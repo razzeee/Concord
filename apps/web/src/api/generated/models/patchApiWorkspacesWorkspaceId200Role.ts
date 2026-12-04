@@ -9,10 +9,9 @@ export type PatchApiWorkspacesWorkspaceId200Role = typeof PatchApiWorkspacesWork
 
 
 export const PatchApiWorkspacesWorkspaceId200Role = {
-  owner: 'owner',
-  product_contributor: 'product_contributor',
+  admin: 'admin',
+  product_owner: 'product_owner',
   designer: 'designer',
   engineer: 'engineer',
-  reviewer: 'reviewer',
   viewer: 'viewer',
 } as const;

@@ -25,40 +25,68 @@ import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 
-export function formatCommandLine(cmd: { request: { command: { executable: string; arguments: readonly string[] } } }): string {
-  return [cmd.request.command.executable, ...cmd.request.command.arguments].join(" ");
+export function formatCommandLine(cmd: {
+  request: { command: { executable: string; arguments: readonly string[] } };
+}): string {
+  return [
+    cmd.request.command.executable,
+    ...cmd.request.command.arguments,
+  ].join(" ");
 }
 
-export function isCommandReviewExpired(cmd: { decision: { expiresAt: string | null } }, nowMs: number): boolean {
-  return cmd.decision.expiresAt !== null && nowMs >= Date.parse(cmd.decision.expiresAt);
+export function isCommandReviewExpired(
+  cmd: { decision: { expiresAt: string | null } },
+  nowMs: number,
+): boolean {
+  return (
+    cmd.decision.expiresAt !== null &&
+    nowMs >= Date.parse(cmd.decision.expiresAt)
+  );
 }
 
 export function canReviewCommand(
-  cmd: Pick<CommandReceipt, "requestedDestination" | "requestedSecretName" | "requestedByUserId">,
-  permissions: { userId: string; canManageReviews: boolean; canUseEngineering: boolean },
+  cmd: Pick<
+    CommandReceipt,
+    "requestedDestination" | "requestedSecretName" | "requestedByUserId"
+  >,
+  permissions: {
+    userId: string;
+    canManageReviews: boolean;
+    canUseEngineering: boolean;
+  },
 ): boolean {
   if (!permissions.userId) return false;
   if (permissions.canManageReviews) return true;
   return (
-    !cmd.requestedDestination
-    && !cmd.requestedSecretName
-    && permissions.userId === cmd.requestedByUserId
-    && permissions.canUseEngineering
+    !cmd.requestedDestination &&
+    !cmd.requestedSecretName &&
+    permissions.userId === cmd.requestedByUserId &&
+    permissions.canUseEngineering
   );
 }
 
 export function effectiveCommandStatus(
-  cmd: { status: CommandReceipt["status"]; decision: { expiresAt: string | null } },
+  cmd: {
+    status: CommandReceipt["status"];
+    decision: { expiresAt: string | null };
+  },
   nowMs: number,
 ): CommandReceipt["status"] {
-  if (cmd.status === "waiting_for_approval" && isCommandReviewExpired(cmd, nowMs)) {
+  if (
+    cmd.status === "waiting_for_approval" &&
+    isCommandReviewExpired(cmd, nowMs)
+  ) {
     return "review_expired";
   }
   return cmd.status;
 }
 
 export function partitionThreadCommands<
-  T extends { status: CommandReceipt["status"]; decision: { expiresAt: string | null }; review: unknown },
+  T extends {
+    status: CommandReceipt["status"];
+    decision: { expiresAt: string | null };
+    review: unknown;
+  },
 >(
   commands: readonly T[],
   nowMs: number,
@@ -68,11 +96,11 @@ export function partitionThreadCommands<
   const backgroundCommands: T[] = [];
   for (const cmd of commands) {
     const actionablePending =
-      cmd.status === "waiting_for_approval"
-      && !cmd.review
-      && !isCommandReviewExpired(cmd, nowMs)
-      && !options?.stale
-      && !options?.cancelled;
+      cmd.status === "waiting_for_approval" &&
+      !cmd.review &&
+      !isCommandReviewExpired(cmd, nowMs) &&
+      !options?.stale &&
+      !options?.cancelled;
     if (actionablePending) {
       pendingApprovals.push(cmd);
     } else {
@@ -83,9 +111,17 @@ export function partitionThreadCommands<
 }
 
 export function summarizeBackgroundCommands(
-  commands: readonly { status: CommandReceipt["status"]; decision: { expiresAt: string | null } }[],
+  commands: readonly {
+    status: CommandReceipt["status"];
+    decision: { expiresAt: string | null };
+  }[],
   nowMs: number,
-): { label: string; hasRunning: boolean; hasActive: boolean; hasFailure: boolean } {
+): {
+  label: string;
+  hasRunning: boolean;
+  hasActive: boolean;
+  hasFailure: boolean;
+} {
   let running = 0;
   let queued = 0;
   let failed = 0;
@@ -142,7 +178,9 @@ export function summarizeBackgroundCommands(
   if (waiting > 0) parts.push(`${waiting} awaiting review`);
 
   return {
-    label: parts.join(" · ") || `${commands.length} ${commands.length === 1 ? "command" : "commands"}`,
+    label:
+      parts.join(" · ") ||
+      `${commands.length} ${commands.length === 1 ? "command" : "commands"}`,
     hasRunning: running > 0,
     hasActive: running > 0 || queued > 0,
     hasFailure: failed > 0 || denied > 0,
@@ -188,8 +226,15 @@ export function ComposerCommandDock({
   stale?: boolean;
   cancelled?: boolean;
   attached?: boolean;
-  onReview: (cmd: CommandReceipt, action: "approve" | "deny", note: string) => Promise<unknown>;
-  onAccessRequest?: (cmd: CommandReceipt, scope: { destination: string } | { secretName: string }) => Promise<void>;
+  onReview: (
+    cmd: CommandReceipt,
+    action: "approve" | "deny",
+    note: string,
+  ) => Promise<unknown>;
+  onAccessRequest?: (
+    cmd: CommandReceipt,
+    scope: { destination: string } | { secretName: string },
+  ) => Promise<void>;
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [pendingIndex, setPendingIndex] = useState(0);
@@ -198,7 +243,10 @@ export function ComposerCommandDock({
   const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
 
   const hasExpiringPending = commands.some(
-    (cmd) => cmd.status === "waiting_for_approval" && !cmd.review && cmd.decision.expiresAt !== null,
+    (cmd) =>
+      cmd.status === "waiting_for_approval" &&
+      !cmd.review &&
+      cmd.decision.expiresAt !== null,
   );
   useEffect(() => {
     if (!hasExpiringPending) return;
@@ -208,15 +256,28 @@ export function ComposerCommandDock({
 
   if (commands.length === 0) return null;
 
-  const { pendingApprovals, backgroundCommands } = partitionThreadCommands(commands, now, { stale, cancelled });
-  const safePendingIndex = pendingApprovals.length > 0 ? Math.min(pendingIndex, pendingApprovals.length - 1) : 0;
+  const { pendingApprovals, backgroundCommands } = partitionThreadCommands(
+    commands,
+    now,
+    { stale, cancelled },
+  );
+  const safePendingIndex =
+    pendingApprovals.length > 0
+      ? Math.min(pendingIndex, pendingApprovals.length - 1)
+      : 0;
   const activeApproval = pendingApprovals[safePendingIndex] ?? null;
-  const inspectedCommand = inspectCommandId ? commands.find((cmd) => cmd.id === inspectCommandId) ?? null : null;
+  const inspectedCommand = inspectCommandId
+    ? (commands.find((cmd) => cmd.id === inspectCommandId) ?? null)
+    : null;
   const summary = summarizeBackgroundCommands(backgroundCommands, now);
 
   const permissions = { userId, canManageReviews, canUseEngineering };
 
-  async function runDecision(cmd: CommandReceipt, action: "approve" | "deny", note = "") {
+  async function runDecision(
+    cmd: CommandReceipt,
+    action: "approve" | "deny",
+    note = "",
+  ) {
     setBusyCommandId(cmd.id);
     try {
       return await onReview(cmd, action, note);
@@ -225,14 +286,21 @@ export function ComposerCommandDock({
     }
   }
 
-  const activeCanReview = activeApproval ? canReviewCommand(activeApproval, permissions) : false;
-  const activeIsBusy = activeApproval ? busyCommandId === activeApproval.id : false;
-  const activeCommandLine = activeApproval ? formatCommandLine(activeApproval) : "";
+  const activeCanReview = activeApproval
+    ? canReviewCommand(activeApproval, permissions)
+    : false;
+  const activeIsBusy = activeApproval
+    ? busyCommandId === activeApproval.id
+    : false;
+  const activeCommandLine = activeApproval
+    ? formatCommandLine(activeApproval)
+    : "";
   const activeScopeLabel = activeApproval?.requestedSecretName
     ? `Secret ${activeApproval.requestedSecretName}`
     : activeApproval?.requestedDestination
       ? activeApproval.requestedDestination
-      : activeApproval && activeApproval.request.command.workingDirectory !== "."
+      : activeApproval &&
+          activeApproval.request.command.workingDirectory !== "."
         ? activeApproval.request.command.workingDirectory
         : null;
 
@@ -243,10 +311,7 @@ export function ComposerCommandDock({
     <>
       <div
         data-slot="composer-command-dock"
-        className={cn(
-          "flex min-w-0 flex-col",
-          attached && "mx-3",
-        )}
+        className={cn("flex min-w-0 flex-col", attached && "mx-3")}
       >
         {hasTopStrip ? (
           <div
@@ -254,7 +319,7 @@ export function ComposerCommandDock({
             className={cn(
               "min-w-0 border border-border bg-card/85 text-xs",
               "rounded-t-xl",
-              (hasApproval || attached) ? "border-b-0" : "rounded-b-xl shadow-xs",
+              hasApproval || attached ? "border-b-0" : "rounded-b-xl shadow-xs",
             )}
           >
             <button
@@ -263,7 +328,10 @@ export function ComposerCommandDock({
               aria-expanded={drawerOpen}
               className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-t-xl px-3 py-1.5 text-left text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
             >
-              <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+              <span
+                className="flex size-4 shrink-0 items-center justify-center"
+                aria-hidden="true"
+              >
                 {summary.hasRunning ? (
                   <Spinner className="size-3 text-primary" />
                 ) : (
@@ -277,7 +345,10 @@ export function ComposerCommandDock({
                 {backgroundCommands.length}
               </span>
               <ChevronDownIcon
-                className={cn("size-3.5 shrink-0 transition-transform", !drawerOpen && "rotate-180")}
+                className={cn(
+                  "size-3.5 shrink-0 transition-transform",
+                  !drawerOpen && "rotate-180",
+                )}
                 aria-hidden="true"
               />
             </button>
@@ -288,7 +359,11 @@ export function ComposerCommandDock({
                   {backgroundCommands.map((cmd) => {
                     const status = effectiveCommandStatus(cmd, now);
                     const commandLine = formatCommandLine(cmd);
-                    const isFailed = status === "failed" || status === "timed_out" || status === "policy_denied" || status === "review_denied";
+                    const isFailed =
+                      status === "failed" ||
+                      status === "timed_out" ||
+                      status === "policy_denied" ||
+                      status === "review_denied";
                     const isRunning = status === "running";
                     const isQueued = status === "execution_queued";
                     const isDone = status === "completed";
@@ -297,7 +372,10 @@ export function ComposerCommandDock({
                         key={cmd.id}
                         className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/60"
                       >
-                        <span className="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
+                        <span
+                          className="flex size-3.5 shrink-0 items-center justify-center"
+                          aria-hidden="true"
+                        >
                           {isRunning ? (
                             <Spinner className="size-3 text-primary" />
                           ) : isQueued ? (
@@ -316,7 +394,11 @@ export function ComposerCommandDock({
                         <span
                           className={cn(
                             "shrink-0 text-[11px] capitalize",
-                            isFailed ? "text-destructive" : isDone ? "text-success" : "text-muted-foreground",
+                            isFailed
+                              ? "text-destructive"
+                              : isDone
+                                ? "text-success"
+                                : "text-muted-foreground",
                           )}
                         >
                           {formatStatusLabel(status)}
@@ -363,9 +445,13 @@ export function ComposerCommandDock({
                 className="col-start-2 row-start-1 flex min-w-0 flex-col items-start gap-1 @max-[540px]:col-end-4"
               >
                 <div className="flex w-full min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
-                  <span className="shrink-0 font-medium text-warning">Command approval</span>
+                  <span className="shrink-0 font-medium text-warning">
+                    Command approval
+                  </span>
                   {activeScopeLabel ? (
-                    <span className="min-w-0 truncate font-mono">{activeScopeLabel}</span>
+                    <span className="min-w-0 truncate font-mono">
+                      {activeScopeLabel}
+                    </span>
                   ) : null}
                   {pendingApprovals.length > 1 ? (
                     <span className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums">
@@ -375,18 +461,29 @@ export function ComposerCommandDock({
                         variant="ghost"
                         className="size-5 text-muted-foreground hover:text-foreground"
                         aria-label="Previous pending approval"
-                        onClick={() => setPendingIndex((safePendingIndex - 1 + pendingApprovals.length) % pendingApprovals.length)}
+                        onClick={() =>
+                          setPendingIndex(
+                            (safePendingIndex - 1 + pendingApprovals.length) %
+                              pendingApprovals.length,
+                          )
+                        }
                       >
                         <ChevronLeftIcon className="size-3" />
                       </Button>
-                      <span>{safePendingIndex + 1}/{pendingApprovals.length}</span>
+                      <span>
+                        {safePendingIndex + 1}/{pendingApprovals.length}
+                      </span>
                       <Button
                         type="button"
                         size="icon-xs"
                         variant="ghost"
                         className="size-5 text-muted-foreground hover:text-foreground"
                         aria-label="Next pending approval"
-                        onClick={() => setPendingIndex((safePendingIndex + 1) % pendingApprovals.length)}
+                        onClick={() =>
+                          setPendingIndex(
+                            (safePendingIndex + 1) % pendingApprovals.length,
+                          )
+                        }
                       >
                         <ChevronRightIcon className="size-3" />
                       </Button>
@@ -405,9 +502,10 @@ export function ComposerCommandDock({
 
                 {!activeCanReview ? (
                   <span className="text-[11px] text-muted-foreground">
-                    {userId !== "" && userId === activeApproval.requestedByUserId
-                      ? "Self-approval is disabled for scoped access. Another reviewer must decide."
-                      : "Reviewer access is required to approve or deny this command."}
+                    {userId !== "" &&
+                    userId === activeApproval.requestedByUserId
+                      ? "Self-approval is disabled for scoped access. Another admin or engineer must decide."
+                      : "Admin or engineer access is required to approve or deny this command."}
                   </span>
                 ) : null}
               </div>
@@ -425,7 +523,10 @@ export function ComposerCommandDock({
                           toast.add({
                             type: "error",
                             title: "Denial failed",
-                            description: err instanceof Error ? err.message : "Could not deny command",
+                            description:
+                              err instanceof Error
+                                ? err.message
+                                : "Could not deny command",
                           }),
                         )
                       }
@@ -438,16 +539,22 @@ export function ComposerCommandDock({
                       variant="default"
                       disabled={activeIsBusy}
                       onClick={() =>
-                        void runDecision(activeApproval, "approve").catch((err) =>
-                          toast.add({
-                            type: "error",
-                            title: "Approval failed",
-                            description: err instanceof Error ? err.message : "Could not approve command",
-                          }),
+                        void runDecision(activeApproval, "approve").catch(
+                          (err) =>
+                            toast.add({
+                              type: "error",
+                              title: "Approval failed",
+                              description:
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not approve command",
+                            }),
                         )
                       }
                     >
-                      {activeIsBusy ? <Spinner data-icon="inline-start" /> : null}
+                      {activeIsBusy ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
                       Approve
                     </Button>
                   </>
@@ -467,7 +574,12 @@ export function ComposerCommandDock({
         ) : null}
       </div>
 
-      <Sheet open={Boolean(inspectedCommand)} onOpenChange={(open) => { if (!open) setInspectCommandId(null); }}>
+      <Sheet
+        open={Boolean(inspectedCommand)}
+        onOpenChange={(open) => {
+          if (!open) setInspectCommandId(null);
+        }}
+      >
         <SheetContent className="flex flex-col gap-0 p-0 data-[side=right]:w-[92vw] data-[side=right]:sm:max-w-xl">
           {inspectedCommand ? (
             <>
@@ -480,19 +592,22 @@ export function ComposerCommandDock({
                     variant={
                       inspectedCommand.status === "waiting_for_approval"
                         ? "default"
-                        : inspectedCommand.status === "failed"
-                          || inspectedCommand.status === "policy_denied"
-                          || inspectedCommand.status === "review_denied"
+                        : inspectedCommand.status === "failed" ||
+                            inspectedCommand.status === "policy_denied" ||
+                            inspectedCommand.status === "review_denied"
                           ? "destructive"
                           : "secondary"
                     }
                     className="h-5 shrink-0 px-1.5 text-[10px] capitalize"
                   >
-                    {formatStatusLabel(effectiveCommandStatus(inspectedCommand, now))}
+                    {formatStatusLabel(
+                      effectiveCommandStatus(inspectedCommand, now),
+                    )}
                   </Badge>
                 </div>
                 <SheetDescription className="text-xs">
-                  Review policy details, frozen worktree diff, output receipts, and audit trail.
+                  Review policy details, frozen worktree diff, output receipts,
+                  and audit trail.
                 </SheetDescription>
               </SheetHeader>
               <div className="flex-1 overflow-y-auto p-4">
@@ -502,7 +617,9 @@ export function ComposerCommandDock({
                   canReview={canReviewCommand(inspectedCommand, permissions)}
                   stale={stale}
                   cancelled={cancelled}
-                  onReview={(_commandId, action, note) => runDecision(inspectedCommand, action, note)}
+                  onReview={(_commandId, action, note) =>
+                    runDecision(inspectedCommand, action, note)
+                  }
                   onAccessRequest={
                     onAccessRequest
                       ? (scope) => onAccessRequest(inspectedCommand, scope)
@@ -512,7 +629,10 @@ export function ComposerCommandDock({
                 <div className="mt-3 flex justify-end">
                   <Link
                     to="/workspaces/$workspaceId/sessions/$sessionId"
-                    params={{ workspaceId, sessionId: inspectedCommand.request.analysisSessionId }}
+                    params={{
+                      workspaceId,
+                      sessionId: inspectedCommand.request.analysisSessionId,
+                    }}
                     className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                   >
                     Open full session

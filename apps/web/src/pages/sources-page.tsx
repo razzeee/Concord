@@ -21,11 +21,17 @@ import type {
   Workspace,
 } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
-import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
+import {
+  RichCombobox,
+  type RichComboboxOption,
+} from "@/components/rich-combobox";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -38,23 +44,45 @@ import {
   WorkspaceShell,
 } from "@/lib/page-primitives";
 
-const PenpotSettingsCard = lazy(() => import("@/penpot").then((m) => ({ default: m.PenpotSettingsCard })));
+const PenpotSettingsCard = lazy(() =>
+  import("@/penpot").then((m) => ({ default: m.PenpotSettingsCard })),
+);
 
-const repositoryKinds: { kind: RepositoryKind; title: string; description: string }[] = [
-  { kind: "context", title: "Context repository", description: "Stories, decisions, and design notes." },
-  { kind: "primary_application", title: "Primary application", description: "The application code your team ships." },
+const repositoryKinds: {
+  kind: RepositoryKind;
+  title: string;
+  description: string;
+}[] = [
+  {
+    kind: "context",
+    title: "Context repository",
+    description: "Stories, decisions, and design notes.",
+  },
+  {
+    kind: "primary_application",
+    title: "Primary application",
+    description: "The application code your team ships.",
+  },
 ];
 
 type StatusTone = "healthy" | "warning" | "error" | "neutral";
 
-function statusTone(status: RepositoryConnection["status"] | "empty" | "managed"): StatusTone {
+function statusTone(
+  status: RepositoryConnection["status"] | "empty" | "managed",
+): StatusTone {
   if (status === "current" || status === "managed") return "healthy";
   if (status === "stale") return "warning";
   if (status === "unavailable") return "error";
   return "neutral";
 }
 
-function StatusPill({ tone, children }: { tone: StatusTone; children: React.ReactNode }) {
+function StatusPill({
+  tone,
+  children,
+}: {
+  tone: StatusTone;
+  children: React.ReactNode;
+}) {
   const styles: Record<StatusTone, string> = {
     healthy: "border-success/25 bg-success/10 text-success",
     warning: "border-warning/30 bg-warning/10 text-warning",
@@ -87,7 +115,10 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       toast.add({ title: `Copied ${label}` });
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.add({ title: "Copy failed", description: "Select and copy the value manually." });
+      toast.add({
+        title: "Copy failed",
+        description: "Select and copy the value manually.",
+      });
     }
   };
   return (
@@ -120,7 +151,9 @@ function SettingsSection({
     <section className="grid grid-cols-1 gap-5 border-t border-border/80 py-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10">
       <div className="min-w-0 space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">{title}</h2>
+          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            {title}
+          </h2>
           {badge}
         </div>
         <p className="text-xs leading-5 text-muted-foreground">{description}</p>
@@ -135,71 +168,111 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManage = workspace?.actions.includes("repositories.manage") ?? false;
-  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, { query: {
-    refetchInterval: 2_000,
-  } });
-  const forgejoKey = concord.getGetApiWorkspacesWorkspaceIdForgejoQueryKey(workspaceId);
-  const forgejoRepositoriesKey = concord.getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryKey(workspaceId);
-  const forgejo = concord.useGetApiWorkspacesWorkspaceIdForgejo(workspaceId, { query: {
-    select: (connection) => forgejoConnectionSchema.parse(connection),
-    retry: false,
-  } });
-  const accessibleRepositories = concord.useGetApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, { query: {
-    enabled: false,
-  } });
-  const refresh = () => client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(workspaceId) });
-  const save = concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind({ mutation: {
-    onSuccess: async () => {
-      await refresh();
-      toast.add({ title: "Repository connection updated" });
+  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+    workspaceId,
+    {
+      query: {
+        refetchInterval: 2_000,
+      },
     },
-  } });
-  const synchronize = concord.usePostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize({ mutation: {
-    onSuccess: async () => {
-      await refresh();
-      toast.add({ title: "Synchronization requested" });
+  );
+  const forgejoKey =
+    concord.getGetApiWorkspacesWorkspaceIdForgejoQueryKey(workspaceId);
+  const forgejoRepositoriesKey =
+    concord.getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryKey(
+      workspaceId,
+    );
+  const forgejo = concord.useGetApiWorkspacesWorkspaceIdForgejo(workspaceId, {
+    query: {
+      select: (connection) => forgejoConnectionSchema.parse(connection),
+      retry: false,
     },
-  } });
-  const remove = concord.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({ mutation: {
-    onSuccess: async () => {
-      await refresh();
-      toast.add({ title: "Repository removed" });
+  });
+  const accessibleRepositories =
+    concord.useGetApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, {
+      query: {
+        enabled: false,
+      },
+    });
+  const refresh = () =>
+    client.invalidateQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(workspaceId),
+    });
+  const save = concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind({
+    mutation: {
+      onSuccess: async () => {
+        await refresh();
+        toast.add({ title: "Repository connection updated" });
+      },
     },
-  } });
-  const testForgejo = concord.usePostApiWorkspacesWorkspaceIdForgejoTest({ mutation: {
-    onSettled: () => client.invalidateQueries({ queryKey: forgejoKey }),
-  } });
-  const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdForgejo({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Forgejo connection saved" });
-      await Promise.all([
-        client.invalidateQueries({ queryKey: forgejoKey }),
-        client.resetQueries({ queryKey: forgejoRepositoriesKey }),
-        refresh(),
-      ]);
+  });
+  const synchronize =
+    concord.usePostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize({
+      mutation: {
+        onSuccess: async () => {
+          await refresh();
+          toast.add({ title: "Synchronization requested" });
+        },
+      },
+    });
+  const remove = concord.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({
+    mutation: {
+      onSuccess: async () => {
+        await refresh();
+        toast.add({ title: "Repository removed" });
+      },
     },
-  } });
-  const connectForgejo = concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Forgejo repository connected" });
-      await Promise.all([
-        refresh(),
-        client.invalidateQueries({ queryKey: forgejoKey }),
-        client.invalidateQueries({ queryKey: forgejoRepositoriesKey }),
-      ]);
+  });
+  const testForgejo = concord.usePostApiWorkspacesWorkspaceIdForgejoTest({
+    mutation: {
+      onSettled: () => client.invalidateQueries({ queryKey: forgejoKey }),
     },
-  } });
-  const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Publication policy saved" });
-      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesQueryKey() });
+  });
+  const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdForgejo({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Forgejo connection saved" });
+        await Promise.all([
+          client.invalidateQueries({ queryKey: forgejoKey }),
+          client.resetQueries({ queryKey: forgejoRepositoriesKey }),
+          refresh(),
+        ]);
+      },
     },
-  } });
+  });
+  const connectForgejo =
+    concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories({
+      mutation: {
+        onSuccess: async () => {
+          toast.add({ title: "Forgejo repository connected" });
+          await Promise.all([
+            refresh(),
+            client.invalidateQueries({ queryKey: forgejoKey }),
+            client.invalidateQueries({ queryKey: forgejoRepositoriesKey }),
+          ]);
+        },
+      },
+    });
+  const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Publication policy saved" });
+        await client.invalidateQueries({
+          queryKey: concord.getGetApiWorkspacesQueryKey(),
+        });
+      },
+    },
+  });
 
-  const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
-  const forgejoMissing = forgejo.error instanceof ApiError && forgejo.error.status === 404;
+  const error =
+    repositories.error ?? save.error ?? synchronize.error ?? remove.error;
+  const forgejoMissing =
+    forgejo.error instanceof ApiError && forgejo.error.status === 404;
   const repoList = repositories.data ?? [];
-  const syncedCount = repoList.filter((repo) => repo.status === "current").length;
+  const syncedCount = repoList.filter(
+    (repo) => repo.status === "current",
+  ).length;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
 
   return (
@@ -210,7 +283,9 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           <div className="min-w-0">
             <h1 className={pageTitle}>Sources</h1>
             <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-              Each operation pins a recorded commit, even if its branch moves later. Automatically provisioned repositories are platform-owned and stay in place if replaced or removed.
+              Each operation pins a recorded commit, even if its branch moves
+              later. Automatically provisioned repositories are platform-owned
+              and stay in place if replaced or removed.
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
@@ -219,28 +294,42 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                 aria-hidden
                 className={`size-1.5 rounded-full ${syncedCount === repositoryKinds.length ? "bg-success" : syncedCount > 0 ? "bg-warning" : "bg-muted-foreground/50"}`}
               />
-              <span className="tabular-nums">{syncedCount}/{repositoryKinds.length} synced</span>
+              <span className="tabular-nums">
+                {syncedCount}/{repositoryKinds.length} synced
+              </span>
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground">
               <GitBranchIcon className="size-3.5" />
-              {currentMode === "forgejo_review" ? "Forgejo review" : "Direct publish"}
+              {currentMode === "forgejo_review"
+                ? "Forgejo review"
+                : "Direct publish"}
             </span>
           </div>
         </header>
 
-        {error ? <div className="mb-6"><RequestErrorAlert error={error} /></div> : null}
+        {error ? (
+          <div className="mb-6">
+            <RequestErrorAlert error={error} />
+          </div>
+        ) : null}
 
         {/* Hero Section: Connected Repositories */}
         <div className="mb-8">
           <div className="mb-4 flex items-baseline justify-between gap-4">
-            <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">Connected repositories</h2>
-            <span className="text-xs text-muted-foreground">Pinned revisions govern all analysis and drafts</span>
+            <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+              Connected repositories
+            </h2>
+            <span className="text-xs text-muted-foreground">
+              Pinned revisions govern all analysis and drafts
+            </span>
           </div>
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
             {repositoryKinds.map(({ kind, title, description }) => {
               const connection = repoList.find((item) => item.kind === kind);
-              const syncingThis = synchronize.isPending && synchronize.variables?.kind === kind;
-              const removingThis = remove.isPending && remove.variables?.kind === kind;
+              const syncingThis =
+                synchronize.isPending && synchronize.variables?.kind === kind;
+              const removingThis =
+                remove.isPending && remove.variables?.kind === kind;
               return (
                 <article
                   className="repository-card flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
@@ -251,12 +340,20 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
-                        <h3 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">{title}</h3>
+                        <h3 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+                          {title}
+                        </h3>
                       </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">{description}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {description}
+                      </p>
                     </div>
-                    <StatusPill tone={statusTone(connection?.status ?? "empty")}>
-                      {connection ? repositoryStatusCopy[connection.status] : "Not connected"}
+                    <StatusPill
+                      tone={statusTone(connection?.status ?? "empty")}
+                    >
+                      {connection
+                        ? repositoryStatusCopy[connection.status]
+                        : "Not connected"}
                     </StatusPill>
                   </div>
 
@@ -280,9 +377,15 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                                       : "text-muted-foreground"
                                   }`}
                                 >
-                                  {connection.revision ?? "Pending first synchronization"}
+                                  {connection.revision ??
+                                    "Pending first synchronization"}
                                 </dd>
-                                {connection.revision ? <CopyButton value={connection.revision} label="pinned revision" /> : null}
+                                {connection.revision ? (
+                                  <CopyButton
+                                    value={connection.revision}
+                                    label="pinned revision"
+                                  />
+                                ) : null}
                               </div>
                             </div>
                           </dl>
@@ -292,21 +395,46 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         <dl className="divide-y divide-border/60 text-xs">
                           {[
                             ["Repository", connection.url],
-                            ["Provider", connection.provider ? `Forgejo, ${connection.provider.fullName}` : "Generic Git"],
+                            [
+                              "Provider",
+                              connection.provider
+                                ? `Forgejo, ${connection.provider.fullName}`
+                                : "Generic Git",
+                            ],
                             ["Reference", connection.ref],
-                            ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"],
-                            ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"],
+                            [
+                              "Source time",
+                              connection.sourceTimestamp
+                                ? new Date(
+                                    connection.sourceTimestamp,
+                                  ).toLocaleString()
+                                : "Not recorded",
+                            ],
+                            [
+                              "Last checked",
+                              connection.synchronizedAt
+                                ? new Date(
+                                    connection.synchronizedAt,
+                                  ).toLocaleString()
+                                : "Not yet",
+                            ],
                             ["Error code", connection.errorCode],
                           ]
                             .filter(([, value]) => value !== null)
                             .map(([term, value]) => (
-                              <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[110px_minmax(0,1fr)] sm:items-baseline">
-                                <dt className="text-muted-foreground">{term}</dt>
+                              <div
+                                key={term}
+                                className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[110px_minmax(0,1fr)] sm:items-baseline"
+                              >
+                                <dt className="text-muted-foreground">
+                                  {term}
+                                </dt>
                                 <dd
                                   className={`min-w-0 wrap-anywhere ${
                                     term === "Error code"
                                       ? "font-mono text-destructive"
-                                      : term === "Reference" || term === "Repository"
+                                      : term === "Reference" ||
+                                          term === "Repository"
                                         ? "font-mono text-foreground"
                                         : "text-foreground"
                                   }`}
@@ -319,12 +447,15 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                       </div>
                     ) : (
                       <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-5 text-sm text-muted-foreground">
-                        Register this source below to verify access and pin its first commit.
+                        Register this source below to verify access and pin its
+                        first commit.
                       </div>
                     )}
 
                     {/* Connection Forms */}
-                    {canManage && forgejo.data && connection?.provider?.connectionId !== forgejo.data.id ? (
+                    {canManage &&
+                    forgejo.data &&
+                    connection?.provider?.connectionId !== forgejo.data.id ? (
                       <ForgejoRepositoryForm
                         workspaceId={workspaceId}
                         kind={kind}
@@ -340,7 +471,11 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         kind={kind}
                         connection={connection}
                         save={save}
-                        separated={Boolean(forgejo.data && connection?.provider?.connectionId !== forgejo.data.id)}
+                        separated={Boolean(
+                          forgejo.data &&
+                          connection?.provider?.connectionId !==
+                            forgejo.data.id,
+                        )}
                       />
                     ) : null}
                   </div>
@@ -352,9 +487,15 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         size="sm"
                         variant="outline"
                         disabled={synchronize.isPending}
-                        onClick={() => synchronize.mutate({ workspaceId, kind })}
+                        onClick={() =>
+                          synchronize.mutate({ workspaceId, kind })
+                        }
                       >
-                        {syncingThis ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-3.5" />}
+                        {syncingThis ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <RefreshCwIcon className="size-3.5" />
+                        )}
                         Synchronize
                       </Button>
                       <Button
@@ -364,7 +505,11 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         disabled={remove.isPending}
                         onClick={() => remove.mutate({ workspaceId, kind })}
                       >
-                        {removingThis ? <Spinner data-icon="inline-start" /> : <Trash2Icon className="size-3.5" />}
+                        {removingThis ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <Trash2Icon className="size-3.5" />
+                        )}
                         Remove
                       </Button>
                     </div>
@@ -379,7 +524,9 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         <ForgejoSection
           workspaceId={workspaceId}
           connection={forgejo.data}
-          managedRepositories={repoList.filter((repo) => repo.provider?.type === "forgejo")}
+          managedRepositories={repoList.filter(
+            (repo) => repo.provider?.type === "forgejo",
+          )}
           loadError={!forgejoMissing ? forgejo.error : null}
           canManage={canManage}
           loading={forgejo.isPending}
@@ -403,7 +550,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 
         {/* Section: Command Access Policy */}
         {workspace?.actions.includes("workspace.setup") ? (
-          <CommandAccessPolicySection key={workspaceId} workspaceId={workspaceId} />
+          <CommandAccessPolicySection
+            key={workspaceId}
+            workspaceId={workspaceId}
+          />
         ) : null}
 
         {/* Section: Penpot Design Studio */}
@@ -438,8 +588,12 @@ function ForgejoSection({
   loadError: Error | null;
   canManage: boolean;
   loading: boolean;
-  test: ReturnType<typeof concord.usePostApiWorkspacesWorkspaceIdForgejoTest<ApiError>>;
-  save: ReturnType<typeof concord.usePutApiWorkspacesWorkspaceIdForgejo<ApiError>>;
+  test: ReturnType<
+    typeof concord.usePostApiWorkspacesWorkspaceIdForgejoTest<ApiError>
+  >;
+  save: ReturnType<
+    typeof concord.usePutApiWorkspacesWorkspaceIdForgejo<ApiError>
+  >;
   repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>;
   onLoadRepositories: () => Promise<void>;
 }) {
@@ -450,7 +604,8 @@ function ForgejoSection({
     if (connection) setBaseUrl(connection.baseUrl);
   }, [connection]);
 
-  const mutationError = loadError ?? test.error ?? save.error ?? repositories.error;
+  const mutationError =
+    loadError ?? test.error ?? save.error ?? repositories.error;
   const usingManaged = !connection && managedRepositories.length > 0;
   const formVisible = !usingManaged || showExternalForm;
 
@@ -463,8 +618,16 @@ function ForgejoSection({
           : "Connect a Forgejo account so Concord can browse repositories and open review pull requests."
       }
       badge={
-        <StatusPill tone={usingManaged ? "healthy" : statusTone(connection?.status ?? "empty")}>
-          {connection ? repositoryStatusCopy[connection.status] : usingManaged ? "Managed (built-in)" : "Not connected"}
+        <StatusPill
+          tone={
+            usingManaged ? "healthy" : statusTone(connection?.status ?? "empty")
+          }
+        >
+          {connection
+            ? repositoryStatusCopy[connection.status]
+            : usingManaged
+              ? "Managed (built-in)"
+              : "Not connected"}
         </StatusPill>
       }
     >
@@ -475,15 +638,26 @@ function ForgejoSection({
               <ServerIcon className="mt-0.5 size-4 shrink-0 text-success" />
               <div className="min-w-0 space-y-1">
                 <p className="text-sm font-medium text-foreground">
-                  Using built-in Forgejo for {managedRepositories.map((r) => r.provider?.fullName).filter(Boolean).join(" and ")}.
+                  Using built-in Forgejo for{" "}
+                  {managedRepositories
+                    .map((r) => r.provider?.fullName)
+                    .filter(Boolean)
+                    .join(" and ")}
+                  .
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  No external access token is required unless you want to bring your own Forgejo server.
+                  No external access token is required unless you want to bring
+                  your own Forgejo server.
                 </p>
               </div>
             </div>
             {canManage ? (
-              <Button type="button" variant="outline" size="sm" onClick={() => setShowExternalForm(true)}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowExternalForm(true)}
+              >
                 Connect external Forgejo
               </Button>
             ) : null}
@@ -494,7 +668,12 @@ function ForgejoSection({
               <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-md border border-border/70 bg-muted/30 px-4 py-3 text-xs sm:grid-cols-2">
                 {[
                   ["Account", connection.account.username],
-                  ["Credential", connection.credentialConfigured ? "Configured" : "Not configured"],
+                  [
+                    "Credential",
+                    connection.credentialConfigured
+                      ? "Configured"
+                      : "Not configured",
+                  ],
                   ["Base URL", connection.baseUrl],
                   ["Updated", new Date(connection.updatedAt).toLocaleString()],
                   ["Error code", connection.errorCode],
@@ -519,7 +698,9 @@ function ForgejoSection({
               </dl>
             ) : !usingManaged ? (
               <p className="text-sm text-muted-foreground">
-                {loading ? "Loading Forgejo connection..." : "No Forgejo account is connected to this workspace."}
+                {loading
+                  ? "Loading Forgejo connection..."
+                  : "No Forgejo account is connected to this workspace."}
               </p>
             ) : null}
 
@@ -528,16 +709,27 @@ function ForgejoSection({
                 onSubmit={(event) => {
                   event.preventDefault();
                   const input = { baseUrl, token };
-                  const submitter = (event.nativeEvent as SubmitEvent).submitter;
-                  const action = submitter instanceof HTMLButtonElement ? submitter.value : "save";
-                  if (action === "test") test.mutate({ workspaceId, data: input });
-                  else save.mutate({ workspaceId, data: input }, { onSuccess: () => setToken("") });
+                  const submitter = (event.nativeEvent as SubmitEvent)
+                    .submitter;
+                  const action =
+                    submitter instanceof HTMLButtonElement
+                      ? submitter.value
+                      : "save";
+                  if (action === "test")
+                    test.mutate({ workspaceId, data: input });
+                  else
+                    save.mutate(
+                      { workspaceId, data: input },
+                      { onSuccess: () => setToken("") },
+                    );
                 }}
               >
                 <FieldGroup>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field>
-                      <FieldLabel htmlFor="forgejo-base-url">Forgejo base URL</FieldLabel>
+                      <FieldLabel htmlFor="forgejo-base-url">
+                        Forgejo base URL
+                      </FieldLabel>
                       <Input
                         id="forgejo-base-url"
                         type="url"
@@ -551,7 +743,9 @@ function ForgejoSection({
                       />
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="forgejo-token">{connection ? "New access token" : "Access token"}</FieldLabel>
+                      <FieldLabel htmlFor="forgejo-token">
+                        {connection ? "New access token" : "Access token"}
+                      </FieldLabel>
                       <Input
                         id="forgejo-token"
                         type="password"
@@ -566,32 +760,67 @@ function ForgejoSection({
                     </Field>
                   </div>
                   {test.data ? (
-                    <p role="status" className="text-sm font-medium text-success">
+                    <p
+                      role="status"
+                      className="text-sm font-medium text-success"
+                    >
                       Connection succeeded for {test.data.username}.
                     </p>
                   ) : null}
-                  {mutationError ? <RequestErrorAlert error={mutationError} /> : null}
+                  {mutationError ? (
+                    <RequestErrorAlert error={mutationError} />
+                  ) : null}
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <Button type="submit" name="action" value="save" size="sm" disabled={test.isPending || save.isPending}>
+                    <Button
+                      type="submit"
+                      name="action"
+                      value="save"
+                      size="sm"
+                      disabled={test.isPending || save.isPending}
+                    >
                       {save.isPending ? "Saving..." : "Save connection"}
                     </Button>
-                    <Button type="submit" name="action" value="test" size="sm" variant="outline" disabled={test.isPending || save.isPending}>
+                    <Button
+                      type="submit"
+                      name="action"
+                      value="test"
+                      size="sm"
+                      variant="outline"
+                      disabled={test.isPending || save.isPending}
+                    >
                       {test.isPending ? "Testing..." : "Test connection"}
                     </Button>
                     {connection ? (
-                      <Button type="button" size="sm" variant="outline" disabled={repositories.isFetching} onClick={onLoadRepositories}>
-                        {repositories.isFetching ? "Loading..." : "Load accessible repositories"}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={repositories.isFetching}
+                        onClick={onLoadRepositories}
+                      >
+                        {repositories.isFetching
+                          ? "Loading..."
+                          : "Load accessible repositories"}
                       </Button>
                     ) : null}
                     {usingManaged ? (
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setShowExternalForm(false)}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => setShowExternalForm(false)}
+                      >
                         Cancel
                       </Button>
                     ) : null}
                   </div>
                   {repositories.isSuccess ? (
                     <p role="status" className="text-xs text-muted-foreground">
-                      {repositories.data.length} accessible {repositories.data.length === 1 ? "repository" : "repositories"} loaded. Select one in the repository cards above.
+                      {repositories.data.length} accessible{" "}
+                      {repositories.data.length === 1
+                        ? "repository"
+                        : "repositories"}{" "}
+                      loaded. Select one in the repository cards above.
                     </p>
                   ) : null}
                 </FieldGroup>
@@ -630,7 +859,9 @@ function PublicationPolicySection({
       title="Draft publication"
       description="Control whether validated context drafts commit straight to the branch or require a merged Forgejo pull request."
       badge={
-        <StatusPill tone={currentMode === "forgejo_review" ? "healthy" : "neutral"}>
+        <StatusPill
+          tone={currentMode === "forgejo_review" ? "healthy" : "neutral"}
+        >
           {currentMode === "forgejo_review" ? "Review" : "Direct"}
         </StatusPill>
       }
@@ -638,7 +869,9 @@ function PublicationPolicySection({
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-foreground">
-            {currentMode === "forgejo_review" ? "Forgejo review required" : "Direct publication"}
+            {currentMode === "forgejo_review"
+              ? "Forgejo review required"
+              : "Direct publication"}
           </h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {currentMode === "forgejo_review"
@@ -650,13 +883,27 @@ function PublicationPolicySection({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              save.mutate({ workspaceId, data: { contextPublicationMode: String(new FormData(event.currentTarget).get("contextPublicationMode")) as Workspace["contextPublicationMode"] } });
+              save.mutate({
+                workspaceId,
+                data: {
+                  contextPublicationMode: String(
+                    new FormData(event.currentTarget).get(
+                      "contextPublicationMode",
+                    ),
+                  ) as Workspace["contextPublicationMode"],
+                },
+              });
             }}
             className="space-y-2.5"
           >
             <div className="flex flex-wrap items-end gap-3">
               <Field className="w-full sm:w-72">
-                <FieldLabel htmlFor="context-publication-mode" className="text-xs text-muted-foreground">How drafts are published</FieldLabel>
+                <FieldLabel
+                  htmlFor="context-publication-mode"
+                  className="text-xs text-muted-foreground"
+                >
+                  How drafts are published
+                </FieldLabel>
                 <NativeSelect
                   id="context-publication-mode"
                   name="contextPublicationMode"
@@ -664,8 +911,13 @@ function PublicationPolicySection({
                   key={currentMode}
                   className="w-full"
                 >
-                  <NativeSelectOption value="direct">Publish directly</NativeSelectOption>
-                  <NativeSelectOption value="forgejo_review" disabled={!reviewAvailable}>
+                  <NativeSelectOption value="direct">
+                    Publish directly
+                  </NativeSelectOption>
+                  <NativeSelectOption
+                    value="forgejo_review"
+                    disabled={!reviewAvailable}
+                  >
                     Require Forgejo review
                   </NativeSelectOption>
                 </NativeSelect>
@@ -679,10 +931,16 @@ function PublicationPolicySection({
                 ? "Forgejo review is available for the connected context repository."
                 : "Connect the context repository through Forgejo to enable pull-request review."}
             </p>
-            {save.isError ? <div className="mt-3"><RequestErrorAlert error={save.error} /></div> : null}
+            {save.isError ? (
+              <div className="mt-3">
+                <RequestErrorAlert error={save.error} />
+              </div>
+            ) : null}
           </form>
         ) : (
-          <p className="text-xs text-muted-foreground">Only a workspace owner can change this policy.</p>
+          <p className="text-xs text-muted-foreground">
+            Only a workspace admin can change this policy.
+          </p>
         )}
       </div>
     </SettingsSection>
@@ -691,14 +949,20 @@ function PublicationPolicySection({
 
 function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
   const client = useQueryClient();
-  const key = concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(workspaceId);
-  const policy = concord.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
-  const save = concord.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({ mutation: {
-    onSuccess: (data) => {
-      client.setQueryData(key, data);
-      toast.add({ title: "Command access policy saved" });
+  const key =
+    concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(
+      workspaceId,
+    );
+  const policy =
+    concord.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
+  const save = concord.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({
+    mutation: {
+      onSuccess: (data) => {
+        client.setQueryData(key, data);
+        toast.add({ title: "Command access policy saved" });
+      },
     },
-  } });
+  });
 
   const destCount = policy.data?.destinations.length ?? 0;
   const secretCount = policy.data?.secretNames.length ?? 0;
@@ -727,13 +991,21 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
                   .split("\n")
                   .map((line) => line.trim())
                   .filter(Boolean);
-              save.mutate({ workspaceId, data: { destinations: lines("destinations"), secretNames: lines("secretNames") } });
+              save.mutate({
+                workspaceId,
+                data: {
+                  destinations: lines("destinations"),
+                  secretNames: lines("secretNames"),
+                },
+              });
             }}
           >
             <FieldGroup>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="command-destinations">HTTPS origins (one per line)</FieldLabel>
+                  <FieldLabel htmlFor="command-destinations">
+                    HTTPS origins (one per line)
+                  </FieldLabel>
                   <Textarea
                     id="command-destinations"
                     name="destinations"
@@ -744,7 +1016,9 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="command-secrets">Secret names (one per line, never values)</FieldLabel>
+                  <FieldLabel htmlFor="command-secrets">
+                    Secret names (one per line, never values)
+                  </FieldLabel>
                   <Textarea
                     id="command-secrets"
                     name="secretNames"
@@ -756,7 +1030,9 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
                 </Field>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <p className="text-xs text-muted-foreground">Leave a list empty to disallow all requests of that kind.</p>
+                <p className="text-xs text-muted-foreground">
+                  Leave a list empty to disallow all requests of that kind.
+                </p>
                 <Button type="submit" size="sm" disabled={save.isPending}>
                   {save.isPending ? "Saving..." : "Save command access policy"}
                 </Button>
@@ -764,7 +1040,7 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
             </FieldGroup>
           </form>
         ) : null}
-        {(policy.error || save.error) ? (
+        {policy.error || save.error ? (
           <div className="mt-4">
             <RequestErrorAlert error={(policy.error ?? save.error)!} />
           </div>
@@ -785,11 +1061,14 @@ function ForgejoRepositoryForm({
   kind: RepositoryKind;
   repositories: ForgejoRepositorySummary[] | undefined;
   loading: boolean;
-  connect: ReturnType<typeof concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories<ApiError>>;
+  connect: ReturnType<
+    typeof concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories<ApiError>
+  >;
 }) {
   const [selectedRepositoryId, setSelectedRepositoryId] = useState("");
   const validSelectedRepositoryId = repositories?.some(
-    (repository) => String(repository.externalRepositoryId) === selectedRepositoryId,
+    (repository) =>
+      String(repository.externalRepositoryId) === selectedRepositoryId,
   )
     ? selectedRepositoryId
     : "";
@@ -800,24 +1079,36 @@ function ForgejoRepositoryForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (!validSelectedRepositoryId) return;
-        connect.mutate({ workspaceId, data: { kind, externalRepositoryId: Number(validSelectedRepositoryId) } });
+        connect.mutate({
+          workspaceId,
+          data: {
+            kind,
+            externalRepositoryId: Number(validSelectedRepositoryId),
+          },
+        });
       }}
     >
       <FieldGroup>
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <Field>
-            <FieldLabel htmlFor={`${kind}-forgejo-repository`}>Forgejo repository</FieldLabel>
+            <FieldLabel htmlFor={`${kind}-forgejo-repository`}>
+              Forgejo repository
+            </FieldLabel>
             <RichCombobox
               id={`${kind}-forgejo-repository`}
               value={validSelectedRepositoryId}
               onValueChange={setSelectedRepositoryId}
               disabled={loading || !repositories?.length}
-              options={(repositories ?? []).map((repository): RichComboboxOption => ({
-                value: String(repository.externalRepositoryId),
-                label: repository.fullName,
-                badge: repository.defaultBranch,
-                keywords: [repository.fullName, repository.defaultBranch].filter(Boolean).join(" "),
-              }))}
+              options={(repositories ?? []).map(
+                (repository): RichComboboxOption => ({
+                  value: String(repository.externalRepositoryId),
+                  label: repository.fullName,
+                  badge: repository.defaultBranch,
+                  keywords: [repository.fullName, repository.defaultBranch]
+                    .filter(Boolean)
+                    .join(" "),
+                }),
+              )}
               popupLabel="Choose a Forgejo repository"
               searchLabel="Search Forgejo repositories"
               listLabel="Forgejo repositories"
@@ -834,11 +1125,24 @@ function ForgejoRepositoryForm({
               className="w-full"
             />
           </Field>
-          <Button type="submit" size="sm" variant="outline" disabled={connect.isPending || !repositories?.length || !validSelectedRepositoryId}>
-            {connect.isPending && connect.variables?.data.kind === kind ? "Connecting..." : "Connect Forgejo repository"}
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={
+              connect.isPending ||
+              !repositories?.length ||
+              !validSelectedRepositoryId
+            }
+          >
+            {connect.isPending && connect.variables?.data.kind === kind
+              ? "Connecting..."
+              : "Connect Forgejo repository"}
           </Button>
         </div>
-        {connect.isError && connect.variables?.data.kind === kind ? <RequestErrorAlert error={connect.error} /> : null}
+        {connect.isError && connect.variables?.data.kind === kind ? (
+          <RequestErrorAlert error={connect.error} />
+        ) : null}
       </FieldGroup>
     </form>
   );
@@ -854,7 +1158,9 @@ function RepositoryForm({
   workspaceId: string;
   kind: RepositoryKind;
   connection: RepositoryConnection | undefined;
-  save: ReturnType<typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>>;
+  save: ReturnType<
+    typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
+  >;
   separated?: boolean;
 }) {
   const [clearCredential, setClearCredential] = useState(false);
@@ -872,7 +1178,9 @@ function RepositoryForm({
           data: {
             url: String(data.get("url")),
             ref: String(data.get("ref")),
-            credential: token ? { token, ...(username ? { username } : {}) } : undefined,
+            credential: token
+              ? { token, ...(username ? { username } : {}) }
+              : undefined,
             clearCredential,
           },
         });
@@ -880,11 +1188,18 @@ function RepositoryForm({
     >
       <FieldGroup className="gap-3.5">
         {separated ? (
-          <p className="text-xs font-medium text-muted-foreground">Or connect generic Git</p>
+          <p className="text-xs font-medium text-muted-foreground">
+            Or connect generic Git
+          </p>
         ) : null}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_116px]">
           <Field>
-            <FieldLabel htmlFor={`${kind}-url`} className="text-xs text-muted-foreground">Repository URL</FieldLabel>
+            <FieldLabel
+              htmlFor={`${kind}-url`}
+              className="text-xs text-muted-foreground"
+            >
+              Repository URL
+            </FieldLabel>
             <Input
               id={`${kind}-url`}
               name="url"
@@ -895,7 +1210,12 @@ function RepositoryForm({
             />
           </Field>
           <Field>
-            <FieldLabel htmlFor={`${kind}-ref`} className="text-xs text-muted-foreground">Reference</FieldLabel>
+            <FieldLabel
+              htmlFor={`${kind}-ref`}
+              className="text-xs text-muted-foreground"
+            >
+              Reference
+            </FieldLabel>
             <Input
               id={`${kind}-ref`}
               name="ref"
@@ -907,19 +1227,47 @@ function RepositoryForm({
         </div>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field>
-            <FieldLabel htmlFor={`${kind}-username`} className="text-xs text-muted-foreground">Username, optional</FieldLabel>
-            <Input id={`${kind}-username`} name="username" autoComplete="username" className="h-8 text-xs" />
+            <FieldLabel
+              htmlFor={`${kind}-username`}
+              className="text-xs text-muted-foreground"
+            >
+              Username, optional
+            </FieldLabel>
+            <Input
+              id={`${kind}-username`}
+              name="username"
+              autoComplete="username"
+              className="h-8 text-xs"
+            />
           </Field>
           <Field>
-            <FieldLabel htmlFor={`${kind}-token`} className="text-xs text-muted-foreground">{connection ? "New token, optional" : "Access token, optional"}</FieldLabel>
-            <Input id={`${kind}-token`} name="token" type="password" autoComplete="new-password" className="h-8 text-xs" />
+            <FieldLabel
+              htmlFor={`${kind}-token`}
+              className="text-xs text-muted-foreground"
+            >
+              {connection ? "New token, optional" : "Access token, optional"}
+            </FieldLabel>
+            <Input
+              id={`${kind}-token`}
+              name="token"
+              type="password"
+              autoComplete="new-password"
+              className="h-8 text-xs"
+            />
           </Field>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           {connection ? (
             <Field orientation="horizontal" className="w-auto">
-              <Checkbox id={`${kind}-clear-credential`} checked={clearCredential} onCheckedChange={setClearCredential} />
-              <FieldLabel htmlFor={`${kind}-clear-credential`} className="text-xs font-normal text-muted-foreground">
+              <Checkbox
+                id={`${kind}-clear-credential`}
+                checked={clearCredential}
+                onCheckedChange={setClearCredential}
+              />
+              <FieldLabel
+                htmlFor={`${kind}-clear-credential`}
+                className="text-xs font-normal text-muted-foreground"
+              >
                 Remove stored credential
               </FieldLabel>
             </Field>

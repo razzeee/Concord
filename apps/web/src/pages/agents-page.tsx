@@ -33,19 +33,24 @@ import type {
   WorkspacePromptKey,
 } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
+import {
+  RichCombobox,
+  type RichComboboxOption,
+} from "@/components/rich-combobox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { pagePad, pageTitle } from "@/lib/page-primitives";
 import { AiUsagePanel } from "./ai-usage";
-
 
 const USE_CASES: readonly { value: AgentSkillUseCase; label: string }[] = [
   { value: "po", label: "PO / Stories" },
@@ -100,13 +105,24 @@ function StatusDotPill({
           : "border-border bg-muted/60 text-muted-foreground"
       }`}
     >
-      <span aria-hidden className={`size-1.5 rounded-full ${active ? "bg-success" : "bg-muted-foreground/50"}`} />
+      <span
+        aria-hidden
+        className={`size-1.5 rounded-full ${active ? "bg-success" : "bg-muted-foreground/50"}`}
+      />
       {active ? activeLabel : inactiveLabel}
     </span>
   );
 }
 
-function CopyTextButton({ value, label, text }: { value: string; label: string; text?: string }) {
+function CopyTextButton({
+  value,
+  label,
+  text,
+}: {
+  value: string;
+  label: string;
+  text?: string;
+}) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -115,12 +131,25 @@ function CopyTextButton({ value, label, text }: { value: string; label: string; 
       toast.add({ title: `Copied ${label}` });
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.add({ title: "Copy failed", description: "Select and copy the value manually." });
+      toast.add({
+        title: "Copy failed",
+        description: "Select and copy the value manually.",
+      });
     }
   };
   return (
-    <Button type="button" size="sm" variant="outline" onClick={() => void copy()} aria-label={`Copy ${label}`}>
-      {copied ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      onClick={() => void copy()}
+      aria-label={`Copy ${label}`}
+    >
+      {copied ? (
+        <CheckIcon className="size-3.5 text-success" />
+      ) : (
+        <CopyIcon className="size-3.5" />
+      )}
       {text ? (copied ? "Copied" : text) : null}
     </Button>
   );
@@ -143,7 +172,11 @@ function UseCaseSelector({
             type="button"
             aria-pressed={active}
             onClick={() =>
-              onChange(active ? selected.filter((item) => item !== value) : [...selected, value])
+              onChange(
+                active
+                  ? selected.filter((item) => item !== value)
+                  : [...selected, value],
+              )
             }
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
               active
@@ -154,7 +187,9 @@ function UseCaseSelector({
             <span
               aria-hidden
               className={`inline-flex size-3.5 items-center justify-center rounded-[3px] border ${
-                active ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background"
+                active
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-input bg-background"
               }`}
             >
               {active ? <CheckIcon className="size-2.5" /> : null}
@@ -176,14 +211,22 @@ export function WorkspaceAgentsView({
 }) {
   const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
   const skillsQuery = concord.useGetApiWorkspacesWorkspaceIdSkills(workspaceId);
-  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId);
-  const mcpTokensQuery = concord.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
+  const promptsQuery =
+    concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId);
+  const mcpTokensQuery =
+    concord.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
 
-  const activeProvidersCount = (agentsQuery.data ?? []).filter((a) => a.enabled).length;
+  const activeProvidersCount = (agentsQuery.data ?? []).filter(
+    (a) => a.enabled,
+  ).length;
   const totalProvidersCount = agentsQuery.data?.length ?? 0;
   const totalSkillsCount = skillsQuery.data?.length ?? 0;
-  const customizedPromptsCount = (promptsQuery.data ?? []).filter((p) => p.isCustomized).length;
-  const activeTokensCount = (mcpTokensQuery.data ?? []).filter((t) => !t.revokedAt).length;
+  const customizedPromptsCount = (promptsQuery.data ?? []).filter(
+    (p) => p.isCustomized,
+  ).length;
+  const activeTokensCount = (mcpTokensQuery.data ?? []).filter(
+    (t) => !t.revokedAt,
+  ).length;
 
   return (
     <section className={`${pagePad} max-w-6xl`}>
@@ -192,7 +235,8 @@ export function WorkspaceAgentsView({
         <div className="min-w-0">
           <h1 className={pageTitle}>Agents &amp; skills</h1>
           <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-            Manage AI providers, reusable workspace skills, workflow prompts, and MCP access.
+            Manage AI providers, reusable workspace skills, workflow prompts,
+            and MCP access.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
@@ -201,7 +245,10 @@ export function WorkspaceAgentsView({
               aria-hidden
               className={`size-1.5 rounded-full ${activeProvidersCount > 0 ? "bg-success" : "bg-muted-foreground/50"}`}
             />
-            <span className="tabular-nums">{activeProvidersCount} active provider{activeProvidersCount === 1 ? "" : "s"}</span>
+            <span className="tabular-nums">
+              {activeProvidersCount} active provider
+              {activeProvidersCount === 1 ? "" : "s"}
+            </span>
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-muted-foreground tabular-nums">
             <SparklesIcon className="size-3.5" />
@@ -213,26 +260,41 @@ export function WorkspaceAgentsView({
       {/* Main Tabbed Workspace */}
       <Tabs defaultValue="providers" className="gap-6">
         <div className="border-b border-border/80">
-          <TabsList variant="line" className="h-auto w-full justify-start gap-2 overflow-x-auto p-0 sm:gap-6">
-            <TabsTrigger value="providers" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
+          <TabsList
+            variant="line"
+            className="h-auto w-full justify-start gap-2 overflow-x-auto p-0 sm:gap-6"
+          >
+            <TabsTrigger
+              value="providers"
+              className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!"
+            >
               <BotIcon className="size-4" />
               <span>Providers</span>
               <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
                 {totalProvidersCount}
               </span>
             </TabsTrigger>
-            <TabsTrigger value="usage" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
+            <TabsTrigger
+              value="usage"
+              className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!"
+            >
               <BarChart3Icon className="size-4" />
               <span>Usage</span>
             </TabsTrigger>
-            <TabsTrigger value="skills" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
+            <TabsTrigger
+              value="skills"
+              className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!"
+            >
               <SparklesIcon className="size-4" />
               <span>Skills</span>
               <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
                 {totalSkillsCount}
               </span>
             </TabsTrigger>
-            <TabsTrigger value="prompts" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
+            <TabsTrigger
+              value="prompts"
+              className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!"
+            >
               <FileCode2Icon className="size-4" />
               <span>Workflow prompts</span>
               {customizedPromptsCount > 0 ? (
@@ -245,7 +307,10 @@ export function WorkspaceAgentsView({
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="mcp" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
+            <TabsTrigger
+              value="mcp"
+              className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!"
+            >
               <TerminalIcon className="size-4" />
               <span>MCP server</span>
               <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
@@ -266,8 +331,14 @@ export function WorkspaceAgentsView({
         </TabsContent>
 
         <TabsContent value="usage">
-          <AiUsagePanel workspaceId={workspaceId} canViewWorkspace={workspace?.actions.includes("workspace.setup")}
-            canReadSessions={workspace?.actions.some(action => action === "engineering.use" || action === "reviews.manage")} />
+          <AiUsagePanel
+            workspaceId={workspaceId}
+            canViewWorkspace={workspace?.actions.includes("workspace.setup")}
+            canReadSessions={workspace?.actions.some(
+              (action) =>
+                action === "engineering.use" || action === "reviews.manage",
+            )}
+          />
         </TabsContent>
 
         <TabsContent value="skills">
@@ -314,52 +385,78 @@ function ProvidersTab({
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const agentsKey = concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
-  const isOwner = workspace?.role === "owner";
+  const agentsKey =
+    concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
+  const canManageBots = Boolean(workspace?.actions.includes("workspace.setup"));
 
   const [composerOpen, setComposerOpen] = useState(false);
-  const [scope, setScope] = useState<"workspace_bot" | "user_agent">("user_agent");
-  const [endpointUrl, setEndpointUrl] = useState("https://openrouter.ai/api/v1");
+  const [scope, setScope] = useState<"workspace_bot" | "user_agent">(
+    "user_agent",
+  );
+  const [endpointUrl, setEndpointUrl] = useState(
+    "https://openrouter.ai/api/v1",
+  );
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [providerInput, setProviderInput] = useState("");
   const [modelInput, setModelInput] = useState("");
-  const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; name: string }>>([]);
+  const [discoveredModels, setDiscoveredModels] = useState<
+    Array<{ id: string; name: string }>
+  >([]);
 
-  const discoverModels = concord.usePostApiWorkspacesWorkspaceIdAgentsDiscover({ mutation: {
-    onSuccess: (res) => {
-      setProviderInput(res.provider);
-      setEndpointUrl(res.baseUrl);
-      setDiscoveredModels(res.models);
-      if (res.models.length > 0 && !res.models.some((m) => m.id === modelInput)) {
-        setModelInput(res.models[0]!.id);
-      }
-      toast.add({ title: `Detected ${res.provider} (${res.models.length} models)` });
+  const discoverModels = concord.usePostApiWorkspacesWorkspaceIdAgentsDiscover({
+    mutation: {
+      onSuccess: (res) => {
+        setProviderInput(res.provider);
+        setEndpointUrl(res.baseUrl);
+        setDiscoveredModels(res.models);
+        if (
+          res.models.length > 0 &&
+          !res.models.some((m) => m.id === modelInput)
+        ) {
+          setModelInput(res.models[0]!.id);
+        }
+        toast.add({
+          title: `Detected ${res.provider} (${res.models.length} models)`,
+        });
+      },
     },
-  } });
+  });
 
-  const createAgent = concord.usePostApiWorkspacesWorkspaceIdAgents({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "AI provider saved" });
-      setComposerOpen(false);
-      await client.invalidateQueries({ queryKey: agentsKey });
+  const createAgent = concord.usePostApiWorkspacesWorkspaceIdAgents({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "AI provider saved" });
+        setComposerOpen(false);
+        await client.invalidateQueries({ queryKey: agentsKey });
+      },
     },
-  } });
+  });
 
-  const toggleAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({ mutation: {
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: agentsKey });
+  const toggleAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
+    mutation: {
+      onSuccess: async () => {
+        await client.invalidateQueries({ queryKey: agentsKey });
+      },
     },
-  } });
-  function submitToggleAgent({ id, enabled }: { id: string; enabled: boolean }) {
+  });
+  function submitToggleAgent({
+    id,
+    enabled,
+  }: {
+    id: string;
+    enabled: boolean;
+  }) {
     toggleAgent.mutate({ workspaceId, agentId: id, data: { enabled } });
   }
 
-  const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Provider removed" });
-      await client.invalidateQueries({ queryKey: agentsKey });
+  const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Provider removed" });
+        await client.invalidateQueries({ queryKey: agentsKey });
+      },
     },
-  } });
+  });
 
   const bots = agents.filter((a) => a.scope === "workspace_bot");
   const personal = agents.filter((a) => a.scope === "user_agent");
@@ -370,9 +467,12 @@ function ProvidersTab({
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">AI model providers</h2>
+          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            AI model providers
+          </h2>
           <p className="text-xs text-muted-foreground">
-            Connect an endpoint once and choose from its models across workflows. API keys are encrypted at rest.
+            Connect an endpoint once and choose from its models across
+            workflows. API keys are encrypted at rest.
           </p>
         </div>
         {agents.length > 0 ? (
@@ -382,7 +482,11 @@ function ProvidersTab({
             variant={showForm ? "outline" : "default"}
             onClick={() => setComposerOpen((open) => !open)}
           >
-            {showForm ? <XIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
+            {showForm ? (
+              <XIcon className="size-3.5" />
+            ) : (
+              <PlusIcon className="size-3.5" />
+            )}
             {showForm ? "Close form" : "Connect provider"}
           </Button>
         ) : null}
@@ -393,13 +497,22 @@ function ProvidersTab({
         <div className="rounded-lg border border-border bg-card p-5">
           <div className="mb-4 flex items-center justify-between gap-3 border-b border-border/70 pb-3.5">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Connect AI provider</h3>
+              <h3 className="text-sm font-semibold text-foreground">
+                Connect AI provider
+              </h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Owners can add shared workspace bots; members can add private personal agents.
+                Admins can add shared workspace bots; members can add private
+                personal agents.
               </p>
             </div>
             {agents.length > 0 ? (
-              <Button type="button" size="icon-sm" variant="ghost" aria-label="Close form" onClick={() => setComposerOpen(false)}>
+              <Button
+                type="button"
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Close form"
+                onClick={() => setComposerOpen(false)}
+              >
                 <XIcon className="size-4" />
               </Button>
             ) : null}
@@ -412,19 +525,25 @@ function ProvidersTab({
               const data = new FormData(form);
               const cred = apiKeyInput.trim();
               const baseUrl = endpointUrl.trim();
-              const resolvedProvider = providerInput.trim() || "openai-compatible";
+              const resolvedProvider =
+                providerInput.trim() || "openai-compatible";
               const resolvedModel = modelInput.trim();
               createAgent.mutate(
-                { workspaceId, data: {
-                  scope,
-                  name: String(data.get("name")),
-                  provider: resolvedProvider,
-                  model: resolvedModel,
-                  ...(baseUrl ? { baseUrl } : {}),
-                  ...(cred ? { credential: cred } : {}),
-                  enabled: true,
-                  allowedCapabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
-                } },
+                {
+                  workspaceId,
+                  data: {
+                    scope,
+                    name: String(data.get("name")),
+                    provider: resolvedProvider,
+                    model: resolvedModel,
+                    ...(baseUrl ? { baseUrl } : {}),
+                    ...(cred ? { credential: cred } : {}),
+                    enabled: true,
+                    allowedCapabilities: (workspace?.capabilities ?? [
+                      "core",
+                    ]) as Capability[],
+                  },
+                },
                 {
                   onSuccess: () => {
                     form.reset();
@@ -442,11 +561,17 @@ function ProvidersTab({
                   <NativeSelect
                     id="agent-scope"
                     value={scope}
-                    onChange={(e) => setScope(e.target.value as "workspace_bot" | "user_agent")}
+                    onChange={(e) =>
+                      setScope(e.target.value as "workspace_bot" | "user_agent")
+                    }
                   >
-                    <NativeSelectOption value="user_agent">Personal agent (private to you)</NativeSelectOption>
-                    {isOwner ? (
-                      <NativeSelectOption value="workspace_bot">Workspace bot (shared project agent)</NativeSelectOption>
+                    <NativeSelectOption value="user_agent">
+                      Personal agent (private to you)
+                    </NativeSelectOption>
+                    {canManageBots ? (
+                      <NativeSelectOption value="workspace_bot">
+                        Workspace bot (shared project agent)
+                      </NativeSelectOption>
                     ) : null}
                   </NativeSelect>
                 </Field>
@@ -455,7 +580,11 @@ function ProvidersTab({
                   <Input
                     id="agent-name"
                     name="name"
-                    placeholder={scope === "workspace_bot" ? "Concord Workspace Bot" : "My Coding Agent"}
+                    placeholder={
+                      scope === "workspace_bot"
+                        ? "Concord Workspace Bot"
+                        : "My Coding Agent"
+                    }
                     required
                   />
                 </Field>
@@ -464,7 +593,9 @@ function ProvidersTab({
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
                 <Field>
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <FieldLabel htmlFor="agent-base-url">Endpoint URL</FieldLabel>
+                    <FieldLabel htmlFor="agent-base-url">
+                      Endpoint URL
+                    </FieldLabel>
                     <div className="flex flex-wrap gap-1">
                       {ENDPOINT_PRESETS.map(({ label, url }) => {
                         const active = endpointUrl.trim() === url;
@@ -515,13 +646,24 @@ function ProvidersTab({
                   variant="outline"
                   size="sm"
                   disabled={discoverModels.isPending || !endpointUrl.trim()}
-                  onClick={() => discoverModels.mutate({ workspaceId, data: {
-                    baseUrl: endpointUrl.trim() || null,
-                    credential: apiKeyInput.trim() || null,
-                  } })}
+                  onClick={() =>
+                    discoverModels.mutate({
+                      workspaceId,
+                      data: {
+                        baseUrl: endpointUrl.trim() || null,
+                        credential: apiKeyInput.trim() || null,
+                      },
+                    })
+                  }
                 >
-                  {discoverModels.isPending ? <Spinner data-icon="inline-start" /> : <PlugIcon className="size-3.5" />}
-                  {discoverModels.isPending ? "Discovering..." : "Discover provider & models"}
+                  {discoverModels.isPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <PlugIcon className="size-3.5" />
+                  )}
+                  {discoverModels.isPending
+                    ? "Discovering..."
+                    : "Discover provider & models"}
                 </Button>
                 {discoveredModels.length > 0 ? (
                   <span className="font-mono text-xs text-success">
@@ -529,7 +671,8 @@ function ProvidersTab({
                   </span>
                 ) : (
                   <span className="text-xs text-muted-foreground">
-                    Probe the endpoint to auto-fill provider and available models, or enter them manually below.
+                    Probe the endpoint to auto-fill provider and available
+                    models, or enter them manually below.
                   </span>
                 )}
               </div>
@@ -537,13 +680,17 @@ function ProvidersTab({
               {discoverModels.isError ? (
                 <Alert variant="destructive">
                   <AlertTitle>Discovery failed</AlertTitle>
-                  <AlertDescription>{discoverModels.error.message}</AlertDescription>
+                  <AlertDescription>
+                    {discoverModels.error.message}
+                  </AlertDescription>
                 </Alert>
               ) : null}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <Field>
-                  <FieldLabel htmlFor="agent-provider">Provider (auto-detected)</FieldLabel>
+                  <FieldLabel htmlFor="agent-provider">
+                    Provider (auto-detected)
+                  </FieldLabel>
                   <Input
                     id="agent-provider"
                     name="provider"
@@ -561,12 +708,15 @@ function ProvidersTab({
                       id="agent-model"
                       value={modelInput}
                       onValueChange={setModelInput}
-                      options={discoveredModels.map((m): RichComboboxOption => ({
-                        value: m.id,
-                        label: m.name || m.id,
-                        subtitle: m.name && m.name !== m.id ? m.id : undefined,
-                        keywords: m.id,
-                      }))}
+                      options={discoveredModels.map(
+                        (m): RichComboboxOption => ({
+                          value: m.id,
+                          label: m.name || m.id,
+                          subtitle:
+                            m.name && m.name !== m.id ? m.id : undefined,
+                          keywords: m.id,
+                        }),
+                      )}
                       popupLabel="Choose a default model"
                       searchLabel="Search models"
                       listLabel="Discovered models"
@@ -592,17 +742,28 @@ function ProvidersTab({
               {createAgent.isError ? (
                 <Alert variant="destructive">
                   <AlertTitle>Could not save provider</AlertTitle>
-                  <AlertDescription>{createAgent.error.message}</AlertDescription>
+                  <AlertDescription>
+                    {createAgent.error.message}
+                  </AlertDescription>
                 </Alert>
               ) : null}
 
               <div className="flex justify-end gap-2 pt-1">
                 {agents.length > 0 ? (
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setComposerOpen(false)}>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setComposerOpen(false)}
+                  >
                     Cancel
                   </Button>
                 ) : null}
-                <Button type="submit" size="sm" disabled={createAgent.isPending}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={createAgent.isPending}
+                >
                   {createAgent.isPending ? "Saving..." : "Save provider"}
                 </Button>
               </div>
@@ -618,7 +779,7 @@ function ProvidersTab({
           subtitle="Shared across members in this workspace."
           icon={<BotIcon className="size-4 text-muted-foreground" />}
           items={bots}
-          canEdit={isOwner}
+          canEdit={canManageBots}
           emptyText="No workspace bot configured yet."
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
           onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
@@ -676,14 +837,21 @@ function ProviderLedger({
         </span>
       </div>
       {items.length === 0 ? (
-        <div className="px-4 py-8 text-center text-xs text-muted-foreground">{emptyText}</div>
+        <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+          {emptyText}
+        </div>
       ) : (
         <ul className="divide-y divide-border/70">
           {items.map((agent) => (
-            <li key={agent.id} className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <li
+              key={agent.id}
+              className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="truncate text-sm font-medium text-foreground">{agent.name}</span>
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {agent.name}
+                  </span>
                   <StatusDotPill active={agent.enabled} />
                   {agent.hasCredential ? (
                     <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 text-[0.68rem] text-muted-foreground">
@@ -739,15 +907,26 @@ function SkillsTab({
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const skillsKey = concord.getGetApiWorkspacesWorkspaceIdSkillsQueryKey(workspaceId);
+  const skillsKey =
+    concord.getGetApiWorkspacesWorkspaceIdSkillsQueryKey(workspaceId);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [skillMode, setSkillMode] = useState<"bulk" | "import" | "manual">("bulk");
-  const [skillUseCases, setSkillUseCases] = useState<AgentSkillUseCase[]>(["po", "implementation", "review"]);
+  const [skillMode, setSkillMode] = useState<"bulk" | "import" | "manual">(
+    "bulk",
+  );
+  const [skillUseCases, setSkillUseCases] = useState<AgentSkillUseCase[]>([
+    "po",
+    "implementation",
+    "review",
+  ]);
   const [skillSyncMsg, setSkillSyncMsg] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [useCaseFilter, setUseCaseFilter] = useState<AgentSkillUseCase | "all">("all");
-  const [expandedSkillIds, setExpandedSkillIds] = useState<Record<string, boolean>>({});
+  const [useCaseFilter, setUseCaseFilter] = useState<AgentSkillUseCase | "all">(
+    "all",
+  );
+  const [expandedSkillIds, setExpandedSkillIds] = useState<
+    Record<string, boolean>
+  >({});
 
   // Bulk import state
   const [bulkRef, setBulkRef] = useState("");
@@ -757,86 +936,118 @@ function SkillsTab({
     source: string;
     ref: string;
     subpath: string;
-    skills: Array<{ skillPath: string; slug: string; directory: string; alreadyImported: boolean }>;
+    skills: Array<{
+      skillPath: string;
+      slug: string;
+      directory: string;
+      alreadyImported: boolean;
+    }>;
   } | null>(null);
   const [selectedBulkPaths, setSelectedBulkPaths] = useState<string[]>([]);
   const [bulkResultMsg, setBulkResultMsg] = useState<string | null>(null);
 
-  const createSkill = concord.usePostApiWorkspacesWorkspaceIdSkills({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Skill saved" });
-      setAddOpen(false);
-      await client.invalidateQueries({ queryKey: skillsKey });
+  const createSkill = concord.usePostApiWorkspacesWorkspaceIdSkills({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Skill saved" });
+        setAddOpen(false);
+        await client.invalidateQueries({ queryKey: skillsKey });
+      },
     },
-  } });
+  });
 
-  const importSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsImport({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Skill imported" });
-      setAddOpen(false);
-      await client.invalidateQueries({ queryKey: skillsKey });
+  const importSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsImport({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Skill imported" });
+        setAddOpen(false);
+        await client.invalidateQueries({ queryKey: skillsKey });
+      },
     },
-  } });
+  });
 
-  const discoverSkills = concord.usePostApiWorkspacesWorkspaceIdSkillsDiscover({ mutation: {
-    onSuccess: (res) => {
-      setDiscoveredRepo(res);
-      setSelectedBulkPaths(res.skills.map((s) => s.skillPath));
-      setBulkFilter("");
-      setBulkResultMsg(null);
+  const discoverSkills = concord.usePostApiWorkspacesWorkspaceIdSkillsDiscover({
+    mutation: {
+      onSuccess: (res) => {
+        setDiscoveredRepo(res);
+        setSelectedBulkPaths(res.skills.map((s) => s.skillPath));
+        setBulkFilter("");
+        setBulkResultMsg(null);
+      },
     },
-  } });
+  });
 
-  const importSkillsBulk = concord.usePostApiWorkspacesWorkspaceIdSkillsImportBulk({ mutation: {
-    onSuccess: async (res) => {
-      setBulkResultMsg(
-        `Imported from ${res.source}: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
-      );
-      setDiscoveredRepo(null);
-      setSelectedBulkPaths([]);
-      await client.invalidateQueries({ queryKey: skillsKey });
-    },
-  } });
+  const importSkillsBulk =
+    concord.usePostApiWorkspacesWorkspaceIdSkillsImportBulk({
+      mutation: {
+        onSuccess: async (res) => {
+          setBulkResultMsg(
+            `Imported from ${res.source}: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
+          );
+          setDiscoveredRepo(null);
+          setSelectedBulkPaths([]);
+          await client.invalidateQueries({ queryKey: skillsKey });
+        },
+      },
+    });
 
-  const refreshSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh({ mutation: {
-    onSuccess: async (res) => {
-      const msg = res.updated
-        ? `Updated "${res.skill.name}" to latest upstream hash.`
-        : `"${res.skill.name}" is already up to date.`;
-      setSkillSyncMsg(msg);
-      toast.add({ title: msg });
-      await client.invalidateQueries({ queryKey: skillsKey });
-    },
-  } });
+  const refreshSkill =
+    concord.usePostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh({
+      mutation: {
+        onSuccess: async (res) => {
+          const msg = res.updated
+            ? `Updated "${res.skill.name}" to latest upstream hash.`
+            : `"${res.skill.name}" is already up to date.`;
+          setSkillSyncMsg(msg);
+          toast.add({ title: msg });
+          await client.invalidateQueries({ queryKey: skillsKey });
+        },
+      },
+    });
 
-  const syncSkillsLock = concord.usePostApiWorkspacesWorkspaceIdSkillsSyncLock({ mutation: {
-    onSuccess: async (res) => {
-      const msg = `Synced skills-lock.json: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`;
-      setSkillSyncMsg(msg);
-      toast.add({ title: "Lockfile synced" });
-      await client.invalidateQueries({ queryKey: skillsKey });
+  const syncSkillsLock = concord.usePostApiWorkspacesWorkspaceIdSkillsSyncLock({
+    mutation: {
+      onSuccess: async (res) => {
+        const msg = `Synced skills-lock.json: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`;
+        setSkillSyncMsg(msg);
+        toast.add({ title: "Lockfile synced" });
+        await client.invalidateQueries({ queryKey: skillsKey });
+      },
     },
-  } });
+  });
 
-  const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({ mutation: {
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: skillsKey });
+  const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
+    mutation: {
+      onSuccess: async () => {
+        await client.invalidateQueries({ queryKey: skillsKey });
+      },
     },
-  } });
-  function submitToggleSkill({ id, enabled }: { id: string; enabled: boolean }) {
+  });
+  function submitToggleSkill({
+    id,
+    enabled,
+  }: {
+    id: string;
+    enabled: boolean;
+  }) {
     toggleSkill.mutate({ workspaceId, skillId: id, data: { enabled } });
   }
 
-  const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "Skill deleted" });
-      await client.invalidateQueries({ queryKey: skillsKey });
+  const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Skill deleted" });
+        await client.invalidateQueries({ queryKey: skillsKey });
+      },
     },
-  } });
+  });
 
   const downloadSkillsLock = async () => {
-    const lock = await concord.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
-    const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], { type: "application/json" });
+    const lock =
+      await concord.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
+    const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], {
+      type: "application/json",
+    });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -848,7 +1059,8 @@ function SkillsTab({
   const filteredSkills = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return skills.filter((skill) => {
-      if (useCaseFilter !== "all" && !skill.useCases.includes(useCaseFilter)) return false;
+      if (useCaseFilter !== "all" && !skill.useCases.includes(useCaseFilter))
+        return false;
       if (!q) return true;
       return (
         skill.name.toLowerCase().includes(q) ||
@@ -865,7 +1077,9 @@ function SkillsTab({
       {/* Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">Workspace skills</h2>
+          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            Workspace skills
+          </h2>
           <p className="text-xs text-muted-foreground">
             Reusable Markdown instructions injected into agent runs by use case.
           </p>
@@ -875,12 +1089,25 @@ function SkillsTab({
             size="sm"
             variant="outline"
             disabled={syncSkillsLock.isPending}
-            onClick={() => syncSkillsLock.mutate({ workspaceId, data: { useCases: skillUseCases } })}
+            onClick={() =>
+              syncSkillsLock.mutate({
+                workspaceId,
+                data: { useCases: skillUseCases },
+              })
+            }
           >
-            {syncSkillsLock.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-3.5" />}
+            {syncSkillsLock.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <RefreshCwIcon className="size-3.5" />
+            )}
             Sync lockfile
           </Button>
-          <Button size="sm" variant="outline" onClick={() => void downloadSkillsLock()}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void downloadSkillsLock()}
+          >
             <DownloadIcon className="size-3.5" />
             Export lockfile
           </Button>
@@ -890,7 +1117,11 @@ function SkillsTab({
               variant={showAddForm ? "outline" : "default"}
               onClick={() => setAddOpen((v) => !v)}
             >
-              {showAddForm ? <XIcon className="size-3.5" /> : <PlusIcon className="size-3.5" />}
+              {showAddForm ? (
+                <XIcon className="size-3.5" />
+              ) : (
+                <PlusIcon className="size-3.5" />
+              )}
               {showAddForm ? "Close" : "Add skill"}
             </Button>
           ) : null}
@@ -923,9 +1154,12 @@ function SkillsTab({
         <div className="rounded-lg border border-border bg-card p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3.5">
             <div>
-              <h3 className="text-sm font-semibold text-foreground">Add agent skill</h3>
+              <h3 className="text-sm font-semibold text-foreground">
+                Add agent skill
+              </h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Import a repository of skills, a single skills.sh or GitHub URL, or write custom Markdown.
+                Import a repository of skills, a single skills.sh or GitHub URL,
+                or write custom Markdown.
               </p>
             </div>
             <div className="inline-flex rounded-md border border-border bg-muted/50 p-0.5">
@@ -958,19 +1192,28 @@ function SkillsTab({
                 event.preventDefault();
                 const ref = bulkRef.trim();
                 if (!ref || skillUseCases.length === 0) return;
-                importSkillsBulk.mutate({ workspaceId, data: {
-                  reference: ref,
-                  ...(bulkSubpath.trim() ? { subpath: bulkSubpath.trim() } : {}),
-                  ...(discoveredRepo ? { skillPaths: selectedBulkPaths } : {}),
-                  useCases: skillUseCases,
-                  enabled: true,
-                } });
+                importSkillsBulk.mutate({
+                  workspaceId,
+                  data: {
+                    reference: ref,
+                    ...(bulkSubpath.trim()
+                      ? { subpath: bulkSubpath.trim() }
+                      : {}),
+                    ...(discoveredRepo
+                      ? { skillPaths: selectedBulkPaths }
+                      : {}),
+                    useCases: skillUseCases,
+                    enabled: true,
+                  },
+                });
               }}
             >
               <FieldGroup className="gap-4">
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
                   <Field>
-                    <FieldLabel htmlFor="bulk-skill-reference">GitHub repository or skills.sh URL</FieldLabel>
+                    <FieldLabel htmlFor="bulk-skill-reference">
+                      GitHub repository or skills.sh URL
+                    </FieldLabel>
                     <div className="flex gap-2">
                       <Input
                         id="bulk-skill-reference"
@@ -990,10 +1233,15 @@ function SkillsTab({
                         variant="outline"
                         disabled={!bulkRef.trim() || discoverSkills.isPending}
                         onClick={() =>
-                          discoverSkills.mutate({ workspaceId, data: {
-                            reference: bulkRef.trim(),
-                            ...(bulkSubpath.trim() ? { subpath: bulkSubpath.trim() } : {}),
-                          } })
+                          discoverSkills.mutate({
+                            workspaceId,
+                            data: {
+                              reference: bulkRef.trim(),
+                              ...(bulkSubpath.trim()
+                                ? { subpath: bulkSubpath.trim() }
+                                : {}),
+                            },
+                          })
                         }
                       >
                         {discoverSkills.isPending ? "Scanning..." : "Scan repo"}
@@ -1001,7 +1249,9 @@ function SkillsTab({
                     </div>
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="bulk-skill-subpath">Subpath filter (optional)</FieldLabel>
+                    <FieldLabel htmlFor="bulk-skill-subpath">
+                      Subpath filter (optional)
+                    </FieldLabel>
                     <Input
                       id="bulk-skill-subpath"
                       value={bulkSubpath}
@@ -1020,16 +1270,25 @@ function SkillsTab({
                   <div className="space-y-2.5 rounded-md border border-border bg-muted/25 p-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                       <span className="font-medium text-foreground">
-                        Found {discoveredRepo.skills.length} skill{discoveredRepo.skills.length === 1 ? "" : "s"} in{" "}
-                        <code className="font-mono">{discoveredRepo.source}</code>{" "}
-                        <span className="text-muted-foreground">({selectedBulkPaths.length} selected)</span>
+                        Found {discoveredRepo.skills.length} skill
+                        {discoveredRepo.skills.length === 1 ? "" : "s"} in{" "}
+                        <code className="font-mono">
+                          {discoveredRepo.source}
+                        </code>{" "}
+                        <span className="text-muted-foreground">
+                          ({selectedBulkPaths.length} selected)
+                        </span>
                       </span>
                       <div className="flex flex-wrap gap-1.5">
                         <Button
                           type="button"
                           size="xs"
                           variant="outline"
-                          onClick={() => setSelectedBulkPaths(discoveredRepo.skills.map((s) => s.skillPath))}
+                          onClick={() =>
+                            setSelectedBulkPaths(
+                              discoveredRepo.skills.map((s) => s.skillPath),
+                            )
+                          }
                         >
                           All
                         </Button>
@@ -1039,13 +1298,20 @@ function SkillsTab({
                           variant="outline"
                           onClick={() =>
                             setSelectedBulkPaths(
-                              discoveredRepo.skills.filter((s) => !s.alreadyImported).map((s) => s.skillPath),
+                              discoveredRepo.skills
+                                .filter((s) => !s.alreadyImported)
+                                .map((s) => s.skillPath),
                             )
                           }
                         >
                           New only
                         </Button>
-                        <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedBulkPaths([])}>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => setSelectedBulkPaths([])}
+                        >
                           None
                         </Button>
                       </div>
@@ -1059,18 +1325,26 @@ function SkillsTab({
                       />
                     ) : null}
                     {discoveredRepo.skills.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">No SKILL.md files found at that path.</p>
+                      <p className="text-xs text-muted-foreground">
+                        No SKILL.md files found at that path.
+                      </p>
                     ) : (
                       <div className="max-h-56 divide-y divide-border/50 overflow-y-auto rounded border border-border/70 bg-background">
                         {discoveredRepo.skills
                           .filter(
                             (item) =>
                               !bulkFilter.trim() ||
-                              item.slug.toLowerCase().includes(bulkFilter.trim().toLowerCase()) ||
-                              item.skillPath.toLowerCase().includes(bulkFilter.trim().toLowerCase()),
+                              item.slug
+                                .toLowerCase()
+                                .includes(bulkFilter.trim().toLowerCase()) ||
+                              item.skillPath
+                                .toLowerCase()
+                                .includes(bulkFilter.trim().toLowerCase()),
                           )
                           .map((item) => {
-                            const checked = selectedBulkPaths.includes(item.skillPath);
+                            const checked = selectedBulkPaths.includes(
+                              item.skillPath,
+                            );
                             return (
                               <label
                                 key={item.skillPath}
@@ -1081,12 +1355,25 @@ function SkillsTab({
                                     checked={checked}
                                     onCheckedChange={(next) =>
                                       setSelectedBulkPaths((cur) =>
-                                        next ? [...new Set([...cur, item.skillPath])] : cur.filter((p) => p !== item.skillPath),
+                                        next
+                                          ? [
+                                              ...new Set([
+                                                ...cur,
+                                                item.skillPath,
+                                              ]),
+                                            ]
+                                          : cur.filter(
+                                              (p) => p !== item.skillPath,
+                                            ),
                                       )
                                     }
                                   />
-                                  <span className="truncate font-mono font-medium text-foreground">{item.slug}</span>
-                                  <span className="truncate text-muted-foreground">{item.directory}</span>
+                                  <span className="truncate font-mono font-medium text-foreground">
+                                    {item.slug}
+                                  </span>
+                                  <span className="truncate text-muted-foreground">
+                                    {item.directory}
+                                  </span>
                                 </span>
                                 {item.alreadyImported ? (
                                   <span className="shrink-0 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[0.65rem] text-muted-foreground">
@@ -1103,19 +1390,26 @@ function SkillsTab({
 
                 <Field>
                   <FieldLabel>Applies to use cases</FieldLabel>
-                  <UseCaseSelector selected={skillUseCases} onChange={setSkillUseCases} />
+                  <UseCaseSelector
+                    selected={skillUseCases}
+                    onChange={setSkillUseCases}
+                  />
                 </Field>
 
                 {discoverSkills.isError ? (
                   <Alert variant="destructive">
                     <AlertTitle>Scan failed</AlertTitle>
-                    <AlertDescription>{discoverSkills.error.message}</AlertDescription>
+                    <AlertDescription>
+                      {discoverSkills.error.message}
+                    </AlertDescription>
                   </Alert>
                 ) : null}
                 {importSkillsBulk.isError ? (
                   <Alert variant="destructive">
                     <AlertTitle>Bulk import failed</AlertTitle>
-                    <AlertDescription>{importSkillsBulk.error.message}</AlertDescription>
+                    <AlertDescription>
+                      {importSkillsBulk.error.message}
+                    </AlertDescription>
                   </Alert>
                 ) : null}
                 {bulkResultMsg ? (
@@ -1127,7 +1421,12 @@ function SkillsTab({
 
                 <div className="flex justify-end gap-2">
                   {skills.length > 0 ? (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setAddOpen(false)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setAddOpen(false)}
+                    >
                       Cancel
                     </Button>
                   ) : null}
@@ -1138,7 +1437,8 @@ function SkillsTab({
                       importSkillsBulk.isPending ||
                       skillUseCases.length === 0 ||
                       !bulkRef.trim() ||
-                      (discoveredRepo !== null && selectedBulkPaths.length === 0)
+                      (discoveredRepo !== null &&
+                        selectedBulkPaths.length === 0)
                     }
                   >
                     {importSkillsBulk.isPending
@@ -1159,12 +1459,15 @@ function SkillsTab({
                 const data = new FormData(form);
                 const sp = String(data.get("skillPath") ?? "").trim();
                 importSkill.mutate(
-                  { workspaceId, data: {
-                    reference: String(data.get("skillReference")),
-                    ...(sp ? { skillPath: sp } : {}),
-                    useCases: skillUseCases,
-                    enabled: true,
-                  } },
+                  {
+                    workspaceId,
+                    data: {
+                      reference: String(data.get("skillReference")),
+                      ...(sp ? { skillPath: sp } : {}),
+                      useCases: skillUseCases,
+                      enabled: true,
+                    },
+                  },
                   { onSuccess: () => form.reset() },
                 );
               }}
@@ -1172,7 +1475,9 @@ function SkillsTab({
               <FieldGroup className="gap-4">
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
                   <Field>
-                    <FieldLabel htmlFor="skill-reference">skills.sh URL, GitHub repo, or raw SKILL.md URL</FieldLabel>
+                    <FieldLabel htmlFor="skill-reference">
+                      skills.sh URL, GitHub repo, or raw SKILL.md URL
+                    </FieldLabel>
                     <Input
                       id="skill-reference"
                       name="skillReference"
@@ -1182,7 +1487,9 @@ function SkillsTab({
                     />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="skill-path">Skill path (optional)</FieldLabel>
+                    <FieldLabel htmlFor="skill-path">
+                      Skill path (optional)
+                    </FieldLabel>
                     <Input
                       id="skill-path"
                       name="skillPath"
@@ -1193,21 +1500,37 @@ function SkillsTab({
                 </div>
                 <Field>
                   <FieldLabel>Applies to use cases</FieldLabel>
-                  <UseCaseSelector selected={skillUseCases} onChange={setSkillUseCases} />
+                  <UseCaseSelector
+                    selected={skillUseCases}
+                    onChange={setSkillUseCases}
+                  />
                 </Field>
                 {importSkill.isError ? (
                   <Alert variant="destructive">
                     <AlertTitle>Import failed</AlertTitle>
-                    <AlertDescription>{importSkill.error.message}</AlertDescription>
+                    <AlertDescription>
+                      {importSkill.error.message}
+                    </AlertDescription>
                   </Alert>
                 ) : null}
                 <div className="flex justify-end gap-2">
                   {skills.length > 0 ? (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setAddOpen(false)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setAddOpen(false)}
+                    >
                       Cancel
                     </Button>
                   ) : null}
-                  <Button type="submit" size="sm" disabled={importSkill.isPending || skillUseCases.length === 0}>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={
+                      importSkill.isPending || skillUseCases.length === 0
+                    }
+                  >
                     {importSkill.isPending ? "Importing..." : "Import skill"}
                   </Button>
                 </div>
@@ -1221,13 +1544,16 @@ function SkillsTab({
                 const form = event.currentTarget;
                 const data = new FormData(form);
                 createSkill.mutate(
-                  { workspaceId, data: {
-                    name: String(data.get("skillName")),
-                    description: String(data.get("skillDescription") ?? ""),
-                    instructions: String(data.get("skillInstructions")),
-                    useCases: skillUseCases,
-                    enabled: true,
-                  } },
+                  {
+                    workspaceId,
+                    data: {
+                      name: String(data.get("skillName")),
+                      description: String(data.get("skillDescription") ?? ""),
+                      instructions: String(data.get("skillInstructions")),
+                      useCases: skillUseCases,
+                      enabled: true,
+                    },
+                  },
                   { onSuccess: () => form.reset() },
                 );
               }}
@@ -1236,19 +1562,35 @@ function SkillsTab({
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <Field>
                     <FieldLabel htmlFor="skill-name">Skill name</FieldLabel>
-                    <Input id="skill-name" name="skillName" placeholder="Acceptance Criteria & Security Standards" required />
+                    <Input
+                      id="skill-name"
+                      name="skillName"
+                      placeholder="Acceptance Criteria & Security Standards"
+                      required
+                    />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="skill-description">Short description</FieldLabel>
-                    <Input id="skill-description" name="skillDescription" placeholder="When and why agents should apply this skill" />
+                    <FieldLabel htmlFor="skill-description">
+                      Short description
+                    </FieldLabel>
+                    <Input
+                      id="skill-description"
+                      name="skillDescription"
+                      placeholder="When and why agents should apply this skill"
+                    />
                   </Field>
                 </div>
                 <Field>
                   <FieldLabel>Applies to use cases</FieldLabel>
-                  <UseCaseSelector selected={skillUseCases} onChange={setSkillUseCases} />
+                  <UseCaseSelector
+                    selected={skillUseCases}
+                    onChange={setSkillUseCases}
+                  />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="skill-instructions">Instructions (Markdown)</FieldLabel>
+                  <FieldLabel htmlFor="skill-instructions">
+                    Instructions (Markdown)
+                  </FieldLabel>
                   <Textarea
                     id="skill-instructions"
                     name="skillInstructions"
@@ -1261,16 +1603,29 @@ function SkillsTab({
                 {createSkill.isError ? (
                   <Alert variant="destructive">
                     <AlertTitle>Error</AlertTitle>
-                    <AlertDescription>{createSkill.error.message}</AlertDescription>
+                    <AlertDescription>
+                      {createSkill.error.message}
+                    </AlertDescription>
                   </Alert>
                 ) : null}
                 <div className="flex justify-end gap-2">
                   {skills.length > 0 ? (
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setAddOpen(false)}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setAddOpen(false)}
+                    >
                       Cancel
                     </Button>
                   ) : null}
-                  <Button type="submit" size="sm" disabled={createSkill.isPending || skillUseCases.length === 0}>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={
+                      createSkill.isPending || skillUseCases.length === 0
+                    }
+                  >
                     {createSkill.isPending ? "Saving skill..." : "Save skill"}
                   </Button>
                 </div>
@@ -1306,7 +1661,9 @@ function SkillsTab({
               All ({skills.length})
             </button>
             {USE_CASES.map(({ value, label }) => {
-              const count = skills.filter((s) => s.useCases.includes(value)).length;
+              const count = skills.filter((s) =>
+                s.useCases.includes(value),
+              ).length;
               if (count === 0) return null;
               const active = useCaseFilter === value;
               return (
@@ -1331,9 +1688,12 @@ function SkillsTab({
       {/* Skills Ledger */}
       {skills.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border bg-muted/20 px-6 py-10 text-center">
-          <p className="text-sm font-medium text-foreground">No workspace skills configured yet</p>
+          <p className="text-sm font-medium text-foreground">
+            No workspace skills configured yet
+          </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Import a repository above, sync from skills-lock.json, or author custom Markdown guidelines.
+            Import a repository above, sync from skills-lock.json, or author
+            custom Markdown guidelines.
           </p>
         </div>
       ) : filteredSkills.length === 0 ? (
@@ -1350,17 +1710,25 @@ function SkillsTab({
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-semibold text-foreground">{skill.name}</h3>
+                        <h3 className="text-sm font-semibold text-foreground">
+                          {skill.name}
+                        </h3>
                         <StatusDotPill active={skill.enabled} />
                         {skill.source ? (
                           <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[0.68rem] text-muted-foreground">
                             {skill.source}
-                            {skill.computedHash ? <span className="text-pin">#{skill.computedHash.slice(0, 7)}</span> : null}
+                            {skill.computedHash ? (
+                              <span className="text-pin">
+                                #{skill.computedHash.slice(0, 7)}
+                              </span>
+                            ) : null}
                           </span>
                         ) : null}
                       </div>
                       {skill.description ? (
-                        <p className="max-w-[72ch] text-xs leading-5 text-muted-foreground">{skill.description}</p>
+                        <p className="max-w-[72ch] text-xs leading-5 text-muted-foreground">
+                          {skill.description}
+                        </p>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {skill.useCases.map((uc) => (
@@ -1374,12 +1742,21 @@ function SkillsTab({
                         <button
                           type="button"
                           onClick={() =>
-                            setExpandedSkillIds((cur) => ({ ...cur, [skill.id]: !cur[skill.id] }))
+                            setExpandedSkillIds((cur) => ({
+                              ...cur,
+                              [skill.id]: !cur[skill.id],
+                            }))
                           }
                           className="ml-1 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                         >
-                          {expanded ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
-                          {expanded ? "Hide instructions" : "Preview instructions"}
+                          {expanded ? (
+                            <ChevronDownIcon className="size-3.5" />
+                          ) : (
+                            <ChevronRightIcon className="size-3.5" />
+                          )}
+                          {expanded
+                            ? "Hide instructions"
+                            : "Preview instructions"}
                         </button>
                       </div>
                     </div>
@@ -1390,7 +1767,12 @@ function SkillsTab({
                           size="sm"
                           variant="outline"
                           disabled={refreshSkill.isPending}
-                          onClick={() => refreshSkill.mutate({ workspaceId, skillId: skill.id })}
+                          onClick={() =>
+                            refreshSkill.mutate({
+                              workspaceId,
+                              skillId: skill.id,
+                            })
+                          }
                         >
                           <RefreshCwIcon className="size-3.5" />
                           Update
@@ -1400,7 +1782,12 @@ function SkillsTab({
                         size="sm"
                         variant="outline"
                         disabled={toggleSkill.isPending}
-                        onClick={() => submitToggleSkill({ id: skill.id, enabled: !skill.enabled })}
+                        onClick={() =>
+                          submitToggleSkill({
+                            id: skill.id,
+                            enabled: !skill.enabled,
+                          })
+                        }
                       >
                         {skill.enabled ? "Disable" : "Enable"}
                       </Button>
@@ -1411,7 +1798,9 @@ function SkillsTab({
                         aria-label={`Delete ${skill.name}`}
                         title={`Delete ${skill.name}`}
                         disabled={deleteSkill.isPending}
-                        onClick={() => deleteSkill.mutate({ workspaceId, skillId: skill.id })}
+                        onClick={() =>
+                          deleteSkill.mutate({ workspaceId, skillId: skill.id })
+                        }
                       >
                         <Trash2Icon className="size-3.5" />
                       </Button>
@@ -1445,39 +1834,57 @@ function WorkflowPromptsTab({
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const promptsKey = concord.getGetApiWorkspacesWorkspaceIdPromptsQueryKey(workspaceId);
-  const [selectedKey, setSelectedKey] = useState<WorkspacePromptKey | null>(null);
-  const [drafts, setDrafts] = useState<Partial<Record<WorkspacePromptKey, string>>>({});
+  const promptsKey =
+    concord.getGetApiWorkspacesWorkspaceIdPromptsQueryKey(workspaceId);
+  const [selectedKey, setSelectedKey] = useState<WorkspacePromptKey | null>(
+    null,
+  );
+  const [drafts, setDrafts] = useState<
+    Partial<Record<WorkspacePromptKey, string>>
+  >({});
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const savePrompt = concord.usePutApiWorkspacesWorkspaceIdPromptsPromptKey({ mutation: {
-    onSuccess: async (saved) => {
-      setDrafts((cur) => {
-        const next = { ...cur };
-        delete next[saved.key];
-        return next;
-      });
-      toast.add({ title: `Saved "${saved.label}" prompt` });
-      await client.invalidateQueries({ queryKey: promptsKey });
+  const savePrompt = concord.usePutApiWorkspacesWorkspaceIdPromptsPromptKey({
+    mutation: {
+      onSuccess: async (saved) => {
+        setDrafts((cur) => {
+          const next = { ...cur };
+          delete next[saved.key];
+          return next;
+        });
+        toast.add({ title: `Saved "${saved.label}" prompt` });
+        await client.invalidateQueries({ queryKey: promptsKey });
+      },
     },
-  } });
-  function submitSavePrompt({ key, content }: { key: WorkspacePromptKey; content: string }) {
+  });
+  function submitSavePrompt({
+    key,
+    content,
+  }: {
+    key: WorkspacePromptKey;
+    content: string;
+  }) {
     savePrompt.mutate({ workspaceId, promptKey: key, data: { content } });
   }
 
-  const resetPrompt = concord.useDeleteApiWorkspacesWorkspaceIdPromptsPromptKey({ mutation: {
-    onSuccess: async (reset) => {
-      setDrafts((cur) => {
-        const next = { ...cur };
-        delete next[reset.key];
-        return next;
-      });
-      toast.add({ title: `Reset "${reset.label}" to built-in default` });
-      await client.invalidateQueries({ queryKey: promptsKey });
+  const resetPrompt = concord.useDeleteApiWorkspacesWorkspaceIdPromptsPromptKey(
+    {
+      mutation: {
+        onSuccess: async (reset) => {
+          setDrafts((cur) => {
+            const next = { ...cur };
+            delete next[reset.key];
+            return next;
+          });
+          toast.add({ title: `Reset "${reset.label}" to built-in default` });
+          await client.invalidateQueries({ queryKey: promptsKey });
+        },
+      },
     },
-  } });
+  );
 
-  const activePrompt = prompts.find((p) => p.key === selectedKey) ?? prompts[0] ?? null;
+  const activePrompt =
+    prompts.find((p) => p.key === selectedKey) ?? prompts[0] ?? null;
 
   const insertVariable = (variable: string) => {
     if (!activePrompt) return;
@@ -1494,12 +1901,19 @@ function WorkflowPromptsTab({
         el.setSelectionRange(start + token.length, start + token.length);
       });
     } else {
-      setDrafts((cur) => ({ ...cur, [activePrompt.key]: `${current}${token}` }));
+      setDrafts((cur) => ({
+        ...cur,
+        [activePrompt.key]: `${current}${token}`,
+      }));
     }
   };
 
   if (loading && prompts.length === 0) {
-    return <div className="py-8 text-sm text-muted-foreground">Loading workflow prompts...</div>;
+    return (
+      <div className="py-8 text-sm text-muted-foreground">
+        Loading workflow prompts...
+      </div>
+    );
   }
 
   if (!activePrompt) {
@@ -1511,32 +1925,44 @@ function WorkflowPromptsTab({
   }
 
   const currentValue = drafts[activePrompt.key] ?? activePrompt.content;
-  const isDirty = drafts[activePrompt.key] !== undefined && drafts[activePrompt.key] !== activePrompt.content;
+  const isDirty =
+    drafts[activePrompt.key] !== undefined &&
+    drafts[activePrompt.key] !== activePrompt.content;
   const lineCount = currentValue.split("\n").length;
 
   return (
     <div className="space-y-4">
       <div>
-        <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">Workflow prompts</h2>
+        <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          Workflow prompts
+        </h2>
         <p className="text-xs text-muted-foreground">
-          Customize the default instructions used for Implement now, Story review, Code review, and Penpot mockups.
+          Customize the default instructions used for Implement now, Story
+          review, Code review, and Penpot mockups.
         </p>
       </div>
 
       {savePrompt.isError || resetPrompt.isError ? (
         <Alert variant="destructive">
           <AlertTitle>Prompt update failed</AlertTitle>
-          <AlertDescription>{savePrompt.error?.message ?? resetPrompt.error?.message}</AlertDescription>
+          <AlertDescription>
+            {savePrompt.error?.message ?? resetPrompt.error?.message}
+          </AlertDescription>
         </Alert>
       ) : null}
 
       <div className="grid grid-cols-1 overflow-hidden rounded-lg border border-border bg-card lg:grid-cols-[260px_minmax(0,1fr)]">
         {/* Master List */}
-        <nav aria-label="Workflow prompts" className="border-b border-border/80 bg-muted/20 lg:border-b-0 lg:border-r">
+        <nav
+          aria-label="Workflow prompts"
+          className="border-b border-border/80 bg-muted/20 lg:border-b-0 lg:border-r"
+        >
           <ul className="flex overflow-x-auto lg:flex-col lg:divide-y lg:divide-border/60">
             {prompts.map((item) => {
               const selected = item.key === activePrompt.key;
-              const dirty = drafts[item.key] !== undefined && drafts[item.key] !== item.content;
+              const dirty =
+                drafts[item.key] !== undefined &&
+                drafts[item.key] !== item.content;
               return (
                 <li key={item.key} className="shrink-0 lg:shrink">
                   <button
@@ -1549,10 +1975,15 @@ function WorkflowPromptsTab({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">{item.label}</span>
+                      <span className="text-sm font-medium text-foreground">
+                        {item.label}
+                      </span>
                       <div className="flex items-center gap-1.5">
                         {dirty ? (
-                          <span title="Unsaved changes" className="size-2 rounded-full bg-warning" />
+                          <span
+                            title="Unsaved changes"
+                            className="size-2 rounded-full bg-warning"
+                          />
                         ) : null}
                         <span
                           className={`rounded px-1.5 py-0.5 text-[0.65rem] font-medium ${
@@ -1579,7 +2010,9 @@ function WorkflowPromptsTab({
         <div className="flex min-w-0 flex-col">
           <div className="border-b border-border/80 px-5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-semibold tracking-tight text-foreground">{activePrompt.label}</h3>
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
+                {activePrompt.label}
+              </h3>
               <span
                 className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
                   activePrompt.isCustomized
@@ -1590,7 +2023,9 @@ function WorkflowPromptsTab({
                 {activePrompt.isCustomized ? "Customized" : "Built-in default"}
               </span>
             </div>
-            <p className="mt-1 text-xs leading-5 text-muted-foreground">{activePrompt.description}</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">
+              {activePrompt.description}
+            </p>
             {activePrompt.variables.length > 0 ? (
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="text-muted-foreground">Insert variable:</span>
@@ -1615,14 +2050,20 @@ function WorkflowPromptsTab({
               aria-label={`${activePrompt.label} prompt`}
               rows={14}
               value={currentValue}
-              onChange={(e) => setDrafts((cur) => ({ ...cur, [activePrompt.key]: e.target.value }))}
+              onChange={(e) =>
+                setDrafts((cur) => ({
+                  ...cur,
+                  [activePrompt.key]: e.target.value,
+                }))
+              }
               className="min-h-[280px] resize-y font-mono text-xs leading-6"
             />
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/80 bg-muted/20 px-5 py-3">
             <span className="font-mono text-[0.7rem] text-muted-foreground tabular-nums">
-              {lineCount} {lineCount === 1 ? "line" : "lines"}, {currentValue.length} chars
+              {lineCount} {lineCount === 1 ? "line" : "lines"},{" "}
+              {currentValue.length} chars
               {isDirty ? " (unsaved)" : ""}
             </span>
             <div className="flex flex-wrap items-center gap-2">
@@ -1632,7 +2073,12 @@ function WorkflowPromptsTab({
                   size="sm"
                   variant="outline"
                   disabled={resetPrompt.isPending}
-                  onClick={() => resetPrompt.mutate({ workspaceId, promptKey: activePrompt.key })}
+                  onClick={() =>
+                    resetPrompt.mutate({
+                      workspaceId,
+                      promptKey: activePrompt.key,
+                    })
+                  }
                 >
                   <RotateCcwIcon className="size-3.5" />
                   Reset to default
@@ -1657,10 +2103,20 @@ function WorkflowPromptsTab({
               <Button
                 type="button"
                 size="sm"
-                disabled={!isDirty || !currentValue.trim() || savePrompt.isPending}
-                onClick={() => submitSavePrompt({ key: activePrompt.key, content: currentValue.trim() })}
+                disabled={
+                  !isDirty || !currentValue.trim() || savePrompt.isPending
+                }
+                onClick={() =>
+                  submitSavePrompt({
+                    key: activePrompt.key,
+                    content: currentValue.trim(),
+                  })
+                }
               >
-                {savePrompt.isPending && savePrompt.variables?.promptKey === activePrompt.key ? "Saving..." : "Save prompt"}
+                {savePrompt.isPending &&
+                savePrompt.variables?.promptKey === activePrompt.key
+                  ? "Saving..."
+                  : "Save prompt"}
               </Button>
             </div>
           </div>
@@ -1680,36 +2136,54 @@ function McpServerTab({
   tokens: McpToken[];
 }) {
   const client = useQueryClient();
-  const mcpTokensKey = concord.getGetApiWorkspacesWorkspaceIdMcpTokensQueryKey(workspaceId);
-  const mcpUrl = new URL(concord.getPostApiWorkspacesWorkspaceIdMcpUrl(workspaceId), window.location.origin).href;
+  const mcpTokensKey =
+    concord.getGetApiWorkspacesWorkspaceIdMcpTokensQueryKey(workspaceId);
+  const mcpUrl = new URL(
+    concord.getPostApiWorkspacesWorkspaceIdMcpUrl(workspaceId),
+    window.location.origin,
+  ).href;
 
-  const [mcpStatus, setMcpStatus] = useState<{ state: "idle" | "testing" | "ok" | "error"; message: string }>({
+  const [mcpStatus, setMcpStatus] = useState<{
+    state: "idle" | "testing" | "ok" | "error";
+    message: string;
+  }>({
     state: "idle",
     message: "",
   });
   const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
   const [showSnippet, setShowSnippet] = useState(false);
 
-  const createMcpToken = concord.usePostApiWorkspacesWorkspaceIdMcpTokens({ mutation: {
-    onSuccess: async (created) => {
-      setNewTokenSecret(created.secret);
-      toast.add({ title: "MCP token created" });
-      await client.invalidateQueries({ queryKey: mcpTokensKey });
+  const createMcpToken = concord.usePostApiWorkspacesWorkspaceIdMcpTokens({
+    mutation: {
+      onSuccess: async (created) => {
+        setNewTokenSecret(created.secret);
+        toast.add({ title: "MCP token created" });
+        await client.invalidateQueries({ queryKey: mcpTokensKey });
+      },
     },
-  } });
+  });
 
-  const revokeMcpToken = concord.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({ mutation: {
-    onSuccess: async () => {
-      toast.add({ title: "MCP token revoked" });
-      await client.invalidateQueries({ queryKey: mcpTokensKey });
-    },
-  } });
+  const revokeMcpToken =
+    concord.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({
+      mutation: {
+        onSuccess: async () => {
+          toast.add({ title: "MCP token revoked" });
+          await client.invalidateQueries({ queryKey: mcpTokensKey });
+        },
+      },
+    });
 
   const testMcp = async () => {
     setMcpStatus({ state: "testing", message: "Testing MCP handshake..." });
     try {
-      const res = await concord.postApiWorkspacesWorkspaceIdMcp(workspaceId, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
-      const result = res?.result as { serverInfo?: { name?: string; version?: string } } | undefined;
+      const res = await concord.postApiWorkspacesWorkspaceIdMcp(workspaceId, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {},
+      });
+      const result = res?.result as
+        { serverInfo?: { name?: string; version?: string } } | undefined;
       setMcpStatus({
         state: "ok",
         message: `Connected: ${result?.serverInfo?.name ?? "concord-mcp"} v${result?.serverInfo?.version ?? "0.1.0"}`,
@@ -1742,19 +2216,30 @@ function McpServerTab({
       {/* Left: Server Endpoint & Tools */}
       <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
         <div className="border-b border-border/80 px-5 py-4">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">Workspace MCP server</h2>
+          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            Workspace MCP server
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Expose this workspace&apos;s documents, code index, sessions, and reviews to external coding agents.
+            Expose this workspace&apos;s documents, code index, sessions, and
+            reviews to external coding agents.
           </p>
         </div>
 
         <div className="flex-1 space-y-5 p-5">
           {/* Endpoint URL */}
           <div className="space-y-2">
-            <p className="text-xs font-medium text-muted-foreground">Endpoint URL</p>
+            <p className="text-xs font-medium text-muted-foreground">
+              Endpoint URL
+            </p>
             <div className="flex items-center gap-2 rounded-md border border-border bg-muted/35 p-2.5 pl-3">
-              <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{mcpUrl}</code>
-              <CopyTextButton value={mcpUrl} label="MCP endpoint URL" text="Copy" />
+              <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
+                {mcpUrl}
+              </code>
+              <CopyTextButton
+                value={mcpUrl}
+                label="MCP endpoint URL"
+                text="Copy"
+              />
             </div>
           </div>
 
@@ -1767,7 +2252,11 @@ function McpServerTab({
               disabled={mcpStatus.state === "testing"}
               onClick={() => void testMcp()}
             >
-              {mcpStatus.state === "testing" ? <Spinner data-icon="inline-start" /> : <PlugIcon className="size-3.5" />}
+              {mcpStatus.state === "testing" ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlugIcon className="size-3.5" />
+              )}
               Test MCP handshake
             </Button>
             {mcpStatus.message ? (
@@ -1789,8 +2278,12 @@ function McpServerTab({
           {/* Exposed Tools */}
           <div className="space-y-2.5 border-t border-border/70 pt-4">
             <div className="flex items-baseline justify-between">
-              <p className="text-xs font-medium text-muted-foreground">Exposed tools</p>
-              <span className="text-xs text-muted-foreground tabular-nums">{MCP_TOOLS.length} tools</span>
+              <p className="text-xs font-medium text-muted-foreground">
+                Exposed tools
+              </p>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {MCP_TOOLS.length} tools
+              </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {MCP_TOOLS.map((tool) => (
@@ -1811,7 +2304,11 @@ function McpServerTab({
               onClick={() => setShowSnippet((v) => !v)}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
-              {showSnippet ? <ChevronDownIcon className="size-3.5" /> : <ChevronRightIcon className="size-3.5" />}
+              {showSnippet ? (
+                <ChevronDownIcon className="size-3.5" />
+              ) : (
+                <ChevronRightIcon className="size-3.5" />
+              )}
               Client configuration JSON
             </button>
             {showSnippet ? (
@@ -1819,7 +2316,11 @@ function McpServerTab({
                 <pre className="overflow-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
                   {clientSnippet}
                 </pre>
-                <CopyTextButton value={clientSnippet} label="MCP client config" text="Copy JSON" />
+                <CopyTextButton
+                  value={clientSnippet}
+                  label="MCP client config"
+                  text="Copy JSON"
+                />
               </div>
             ) : null}
           </div>
@@ -1829,9 +2330,12 @@ function McpServerTab({
       {/* Right: Personal Bearer Tokens */}
       <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
         <div className="border-b border-border/80 px-5 py-4">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">Personal Bearer tokens</h2>
+          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            Personal Bearer tokens
+          </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Authenticate external clients like Claude Code or Codex with your workspace permissions.
+            Authenticate external clients like Claude Code or Codex with your
+            workspace permissions.
           </p>
         </div>
 
@@ -1841,8 +2345,14 @@ function McpServerTab({
             onSubmit={(e) => {
               e.preventDefault();
               const form = e.currentTarget;
-              const name = String(new FormData(form).get("tokenName") ?? "").trim();
-              if (name) createMcpToken.mutate({ workspaceId, data: { name } }, { onSuccess: () => form.reset() });
+              const name = String(
+                new FormData(form).get("tokenName") ?? "",
+              ).trim();
+              if (name)
+                createMcpToken.mutate(
+                  { workspaceId, data: { name } },
+                  { onSuccess: () => form.reset() },
+                );
             }}
           >
             <Input
@@ -1860,7 +2370,9 @@ function McpServerTab({
           {createMcpToken.isError ? (
             <Alert variant="destructive">
               <AlertTitle>Could not create token</AlertTitle>
-              <AlertDescription>{createMcpToken.error.message}</AlertDescription>
+              <AlertDescription>
+                {createMcpToken.error.message}
+              </AlertDescription>
             </Alert>
           ) : null}
 
@@ -1868,9 +2380,15 @@ function McpServerTab({
             <div className="space-y-2.5 rounded-md border border-pin/35 bg-pin-surface/60 p-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-foreground">Copy this token now (shown once)</p>
+                  <p className="text-xs font-semibold text-foreground">
+                    Copy this token now (shown once)
+                  </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Send as <code className="font-mono">Authorization: Bearer &lt;token&gt;</code>.
+                    Send as{" "}
+                    <code className="font-mono">
+                      Authorization: Bearer &lt;token&gt;
+                    </code>
+                    .
                   </p>
                 </div>
                 <button
@@ -1883,8 +2401,14 @@ function McpServerTab({
                 </button>
               </div>
               <div className="flex items-center gap-2 rounded border border-border bg-background p-2">
-                <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">{newTokenSecret}</code>
-                <CopyTextButton value={newTokenSecret} label="MCP token" text="Copy" />
+                <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
+                  {newTokenSecret}
+                </code>
+                <CopyTextButton
+                  value={newTokenSecret}
+                  label="MCP token"
+                  text="Copy"
+                />
               </div>
             </div>
           ) : null}
@@ -1896,17 +2420,24 @@ function McpServerTab({
           ) : (
             <ul className="divide-y divide-border/70 overflow-hidden rounded-md border border-border/80">
               {tokens.map((tok) => (
-                <li key={tok.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
+                <li
+                  key={tok.id}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                >
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex items-center gap-2">
-                      <span className="truncate font-medium text-foreground">{tok.name}</span>
+                      <span className="truncate font-medium text-foreground">
+                        {tok.name}
+                      </span>
                       <StatusDotPill
                         active={!tok.revokedAt}
                         activeLabel="Active"
                         inactiveLabel="Revoked"
                       />
                     </div>
-                    <p className="font-mono text-[0.7rem] text-muted-foreground">{tok.tokenPrefix}…</p>
+                    <p className="font-mono text-[0.7rem] text-muted-foreground">
+                      {tok.tokenPrefix}…
+                    </p>
                   </div>
                   {!tok.revokedAt ? (
                     <Button
@@ -1914,7 +2445,9 @@ function McpServerTab({
                       variant="ghost"
                       className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       disabled={revokeMcpToken.isPending}
-                      onClick={() => revokeMcpToken.mutate({ workspaceId, tokenId: tok.id })}
+                      onClick={() =>
+                        revokeMcpToken.mutate({ workspaceId, tokenId: tok.id })
+                      }
                     >
                       Revoke
                     </Button>

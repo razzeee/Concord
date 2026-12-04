@@ -4,7 +4,7 @@
 
 Concord V1 is a self-hosted product-context, design, code, and AI-delivery platform built around Git-backed canonical context and application repositories:
 
-- **Workspaces, auth & RBAC**: Local accounts with Argon2 password hashing, HTTP-only session cookies, workspace roles (`owner`, `product_contributor`, `designer`, `engineer`, `reviewer`, `viewer`), capability gating (`core`, `product`, `design`, `delivery`), audit logging, account avatar upload/crop, and light/dark/system theme preferences.
+- **Workspaces, auth & RBAC**: Local accounts with Argon2 password hashing, HTTP-only session cookies, workspace roles (`admin`, `product_owner`, `designer`, `engineer`, `viewer`), capability gating (`core`, `product`, `design`, `delivery`), audit logging, account avatar upload/crop, and light/dark/system theme preferences.
 - **Canonical context & stories**: Markdown artifacts with frontmatter validation, full-text + facet search, traceability & relationship neighborhoods, draft authoring with live preview, conflict/stale resolution, direct or Forgejo-PR publication, and AI story reviews.
 - **Penpot design integration**: Workspace Penpot synchronization (polling + webhook), snapshot retention under `CONCORD_ARTIFACT_DIR`, story-to-board linking, per-user Penpot counterpart provisioning with automatic workspace team invitations, and requirement/design impact reviews.
 - **Application code & Workbench**: Application file and symbol indexing, syntax-highlighted code browser, interactive Pi Durable coding threads in isolated Git worktrees, streaming Markdown (`streamdown`), live per-message model switching from provider-discovered model catalogs, resizable `@pierre/diffs` diff viewer, and `⌘K` command palette.

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { WorkspaceRole } from "@concord/contracts";
 
 export interface PenpotObject {
   id: string;
@@ -23,25 +24,36 @@ export interface PenpotSnapshot {
 export interface PenpotProvider {
   testConnection(): Promise<{ id: string; name: string }>;
   readFile(fileId: string): Promise<PenpotSnapshot>;
-  listSnapshots(fileId: string): Promise<{ id: string; label: string; revision: number }[]>;
+  listSnapshots(
+    fileId: string,
+  ): Promise<{ id: string; label: string; revision: number }[]>;
   readSnapshot(fileId: string, snapshotId: string): Promise<PenpotSnapshot>;
 }
 
-export type PenpotErrorCode = "penpot_credential_revoked" | "penpot_rate_limited" | "penpot_unavailable" | "penpot_invalid_response";
+export type PenpotErrorCode =
+  | "penpot_credential_revoked"
+  | "penpot_rate_limited"
+  | "penpot_unavailable"
+  | "penpot_invalid_response";
 
 export class PenpotError extends Error {
   constructor(public readonly code: PenpotErrorCode) {
-    super({
-      penpot_credential_revoked: "Penpot credentials are invalid or lack permission.",
-      penpot_rate_limited: "Penpot rate limit reached.",
-      penpot_unavailable: "Penpot is unavailable.",
-      penpot_invalid_response: "Penpot configuration or response is invalid.",
-    }[code]);
+    super(
+      {
+        penpot_credential_revoked:
+          "Penpot credentials are invalid or lack permission.",
+        penpot_rate_limited: "Penpot rate limit reached.",
+        penpot_unavailable: "Penpot is unavailable.",
+        penpot_invalid_response: "Penpot configuration or response is invalid.",
+      }[code],
+    );
     this.name = "PenpotError";
   }
 }
 
-function invalid(): never { throw new PenpotError("penpot_invalid_response"); }
+function invalid(): never {
+  throw new PenpotError("penpot_invalid_response");
+}
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
   return value as Record<string, unknown>;
@@ -53,29 +65,48 @@ function text(value: unknown): string {
 const zero = "00000000-0000-0000-0000-000000000000";
 function uuid(value: unknown): string {
   const result = text(value);
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result)) invalid();
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      result,
+    )
+  )
+    invalid();
   return result;
 }
 
 function integer(value: unknown): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) invalid();
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
+    invalid();
   return value;
 }
 
 function canonical(value: unknown, depth = 0): string {
   if (depth > 256) invalid();
-  if (Array.isArray(value)) return `[${value.map((item) => canonical(item, depth + 1)).join(",")}]`;
+  if (Array.isArray(value))
+    return `[${value.map((item) => canonical(item, depth + 1)).join(",")}]`;
   if (value !== null && typeof value === "object") {
-    return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item, depth + 1)}`).join(",")}}`;
+    return `{${Object.entries(value)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(
+        ([key, item]) => `${JSON.stringify(key)}:${canonical(item, depth + 1)}`,
+      )
+      .join(",")}}`;
   }
   return JSON.stringify(value);
 }
 
-export function createPenpotProvider(baseUrl: string, token: string, fetchImplementation: typeof fetch = fetch): PenpotProvider {
+export function createPenpotProvider(
+  baseUrl: string,
+  token: string,
+  fetchImplementation: typeof fetch = fetch,
+): PenpotProvider {
   const request = penpotRpc(baseUrl, token, fetchImplementation);
   const prefix = new URL(baseUrl).href.replace(/\/+$/, "");
-  function normalize(value: unknown, fileId: string, historical = false): PenpotSnapshot {
+  function normalize(
+    value: unknown,
+    fileId: string,
+    historical = false,
+  ): PenpotSnapshot {
     const document = record(value);
     if (uuid(document.id) !== fileId) invalid();
     const name = text(document.name);
@@ -87,11 +118,19 @@ export function createPenpotProvider(baseUrl: string, token: string, fetchImplem
     if (!Array.isArray(data.pages)) invalid();
     const pages = data.pages.map(uuid);
     const pagesIndex = record(data.pagesIndex);
-    if (new Set(pages).size !== pages.length || Object.keys(pagesIndex).length !== pages.length) invalid();
+    if (
+      new Set(pages).size !== pages.length ||
+      Object.keys(pagesIndex).length !== pages.length
+    )
+      invalid();
     const projectId = uuid(document.projectId);
-    const teamId = typeof document.teamId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(document.teamId)
-      ? document.teamId
-      : null;
+    const teamId =
+      typeof document.teamId === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        document.teamId,
+      )
+        ? document.teamId
+        : null;
     function link(pageId: string | null, selection?: string): string {
       const query = new URLSearchParams();
       if (teamId) query.set("team-id", teamId);
@@ -102,40 +141,92 @@ export function createPenpotProvider(baseUrl: string, token: string, fetchImplem
       return `${prefix}/#/workspace?${query}`;
     }
     const sourceUrl = link(pages[0] ?? null);
-    const objects: PenpotObject[] = [{ id: fileId, kind: "file", name, pageId: null, sourceUrl }];
+    const objects: PenpotObject[] = [
+      { id: fileId, kind: "file", name, pageId: null, sourceUrl },
+    ];
     for (const pageId of pages) {
       const page = record(pagesIndex[pageId]);
       if (uuid(page.id) !== pageId) invalid();
       text(page.name);
-      for (const [key, value] of Object.entries(record(page.objects)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+      for (const [key, value] of Object.entries(record(page.objects)).sort(
+        ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+      )) {
         const shape = record(value);
         const id = uuid(shape.id);
         if (key !== id) invalid();
         const type = text(shape.type);
         const shapeName = text(shape.name);
-        if (type === "frame" && id !== zero) objects.push({ id, kind: "board", name: shapeName, pageId, sourceUrl: link(pageId, id) });
+        if (type === "frame" && id !== zero)
+          objects.push({
+            id,
+            kind: "board",
+            name: shapeName,
+            pageId,
+            sourceUrl: link(pageId, id),
+          });
       }
-      for (const [key, value] of Object.entries(page.flows === undefined ? {} : record(page.flows)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+      for (const [key, value] of Object.entries(
+        page.flows === undefined ? {} : record(page.flows),
+      ).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
         const flow = record(value);
         const id = uuid(flow.id);
         if (key !== id) invalid();
-        objects.push({ id, kind: "flow", name: text(flow.name), pageId, sourceUrl: link(pageId, uuid(flow.startingFrame)) });
+        objects.push({
+          id,
+          kind: "flow",
+          name: text(flow.name),
+          pageId,
+          sourceUrl: link(pageId, uuid(flow.startingFrame)),
+        });
       }
     }
-    for (const [key, value] of Object.entries(data.components === undefined ? {} : record(data.components)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
+    for (const [key, value] of Object.entries(
+      data.components === undefined ? {} : record(data.components),
+    ).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
       const component = record(value);
       const id = uuid(component.id);
       if (key !== id) invalid();
       const componentName = text(component.name);
-      const pageId = component.mainInstancePage == null ? null : uuid(component.mainInstancePage);
-      const selection = component.mainInstanceId == null ? undefined : uuid(component.mainInstanceId);
+      const pageId =
+        component.mainInstancePage == null
+          ? null
+          : uuid(component.mainInstancePage);
+      const selection =
+        component.mainInstanceId == null
+          ? undefined
+          : uuid(component.mainInstanceId);
       if (component.deleted === true) continue;
-      objects.push({ id, kind: "component", name: componentName, pageId, sourceUrl: link(pageId, selection) });
+      objects.push({
+        id,
+        kind: "component",
+        name: componentName,
+        pageId,
+        sourceUrl: link(pageId, selection),
+      });
     }
     // Hash design content, not permission, timestamp or revision/version-counter metadata.
     // Historical name is current file metadata; file-format version belongs to the snapshot.
-    const checksum = createHash("sha256").update(canonical({ id: fileId, ...(historical ? {} : { name }), data, version: integer(document.version) })).digest("hex");
-    return { fileId, name, revision, version, sourceModifiedAt, sourceUrl, checksum, objects, document };
+    const checksum = createHash("sha256")
+      .update(
+        canonical({
+          id: fileId,
+          ...(historical ? {} : { name }),
+          data,
+          version: integer(document.version),
+        }),
+      )
+      .digest("hex");
+    return {
+      fileId,
+      name,
+      revision,
+      version,
+      sourceModifiedAt,
+      sourceUrl,
+      checksum,
+      objects,
+      document,
+    };
   }
   return {
     async listSnapshots(fileId) {
@@ -144,13 +235,21 @@ export function createPenpotProvider(baseUrl: string, token: string, fetchImplem
       if (!Array.isArray(result)) invalid();
       return result.map((value) => {
         const snapshot = record(value);
-        return { id: uuid(snapshot.id), label: text(snapshot.label), revision: integer(snapshot.revn) };
+        return {
+          id: uuid(snapshot.id),
+          label: text(snapshot.label),
+          revision: integer(snapshot.revn),
+        };
       });
     },
     async readSnapshot(fileId, snapshotId) {
       uuid(fileId);
       uuid(snapshotId);
-      const snapshot = normalize(await request("get-file-snapshot", { fileId, id: snapshotId }), fileId, true);
+      const snapshot = normalize(
+        await request("get-file-snapshot", { fileId, id: snapshotId }),
+        fileId,
+        true,
+      );
       // Historical get-file-snapshot generates vern on every read; it is not a version.
       return { ...snapshot, version: 0 };
     },
@@ -212,7 +311,8 @@ function extractTextFromContent(node: unknown, out: string[], depth = 0): void {
     out.push(obj.text.trim());
   }
   if (Array.isArray(obj.children)) {
-    for (const child of obj.children) extractTextFromContent(child, out, depth + 1);
+    for (const child of obj.children)
+      extractTextFromContent(child, out, depth + 1);
   }
 }
 
@@ -222,8 +322,14 @@ function extractFillColors(rawFills: unknown): string[] {
   for (const fill of rawFills) {
     if (!fill || typeof fill !== "object") continue;
     const f = fill as Record<string, unknown>;
-    const color = typeof f.fillColor === "string" ? f.fillColor : typeof f["fill-color"] === "string" ? f["fill-color"] : null;
-    if (color && !colors.includes(color.toLowerCase())) colors.push(color.toLowerCase());
+    const color =
+      typeof f.fillColor === "string"
+        ? f.fillColor
+        : typeof f["fill-color"] === "string"
+          ? f["fill-color"]
+          : null;
+    if (color && !colors.includes(color.toLowerCase()))
+      colors.push(color.toLowerCase());
   }
   return colors;
 }
@@ -243,7 +349,8 @@ export function extractPenpotDesignBrief(input: {
   for (const obj of input.objects ?? []) urlById.set(obj.id, obj.sourceUrl);
 
   const boards: PenpotBoardBrief[] = [];
-  const components: Array<{ id: string; name: string; sourceUrl?: string }> = [];
+  const components: Array<{ id: string; name: string; sourceUrl?: string }> =
+    [];
   const paletteSet = new Set<string>();
 
   for (const obj of input.objects ?? []) {
@@ -253,29 +360,48 @@ export function extractPenpotDesignBrief(input: {
   }
 
   const doc = input.document;
-  const data = doc && typeof doc.data === "object" && doc.data !== null ? (doc.data as Record<string, unknown>) : doc;
-  const pagesIndex = data && typeof data.pagesIndex === "object" && data.pagesIndex !== null
-    ? (data.pagesIndex as Record<string, Record<string, unknown>>)
-    : data && typeof data["pages-index"] === "object" && data["pages-index"] !== null
-      ? (data["pages-index"] as Record<string, Record<string, unknown>>)
-      : null;
+  const data =
+    doc && typeof doc.data === "object" && doc.data !== null
+      ? (doc.data as Record<string, unknown>)
+      : doc;
+  const pagesIndex =
+    data && typeof data.pagesIndex === "object" && data.pagesIndex !== null
+      ? (data.pagesIndex as Record<string, Record<string, unknown>>)
+      : data &&
+          typeof data["pages-index"] === "object" &&
+          data["pages-index"] !== null
+        ? (data["pages-index"] as Record<string, Record<string, unknown>>)
+        : null;
 
   if (pagesIndex) {
     for (const [pageId, page] of Object.entries(pagesIndex)) {
       const pageName = typeof page.name === "string" ? page.name : "Page";
-      const pageObjects = (page.objects && typeof page.objects === "object" ? page.objects : {}) as Record<string, Record<string, unknown>>;
-      const childrenByParent = new Map<string, Array<{ id: string; raw: Record<string, unknown> }>>();
+      const pageObjects = (
+        page.objects && typeof page.objects === "object" ? page.objects : {}
+      ) as Record<string, Record<string, unknown>>;
+      const childrenByParent = new Map<
+        string,
+        Array<{ id: string; raw: Record<string, unknown> }>
+      >();
       for (const [objId, raw] of Object.entries(pageObjects)) {
         if (objId === zero) continue;
-        const parentId = typeof raw.parentId === "string" ? raw.parentId : typeof raw["parent-id"] === "string" ? raw["parent-id"] : zero;
+        const parentId =
+          typeof raw.parentId === "string"
+            ? raw.parentId
+            : typeof raw["parent-id"] === "string"
+              ? raw["parent-id"]
+              : zero;
         const list = childrenByParent.get(parentId) ?? [];
         list.push({ id: objId, raw });
         childrenByParent.set(parentId, list);
       }
 
-      const topFrames = (childrenByParent.get(zero) ?? []).filter(({ raw }) => raw.type === "frame");
+      const topFrames = (childrenByParent.get(zero) ?? []).filter(
+        ({ raw }) => raw.type === "frame",
+      );
       for (const { id: boardId, raw: boardRaw } of topFrames) {
-        const boardName = typeof boardRaw.name === "string" ? boardRaw.name : "Board";
+        const boardName =
+          typeof boardRaw.name === "string" ? boardRaw.name : "Board";
         const boardFills = extractFillColors(boardRaw.fills);
         for (const c of boardFills) paletteSet.add(c);
         const texts: string[] = [];
@@ -283,7 +409,9 @@ export function extractPenpotDesignBrief(input: {
 
         const walk = (parentId: string, depth: number) => {
           if (depth > 8 || elements.length >= 40) return;
-          for (const { id: childId, raw: child } of childrenByParent.get(parentId) ?? []) {
+          for (const { id: childId, raw: child } of childrenByParent.get(
+            parentId,
+          ) ?? []) {
             const type = typeof child.type === "string" ? child.type : "shape";
             const name = typeof child.name === "string" ? child.name : type;
             const fills = extractFillColors(child.fills);
@@ -296,8 +424,12 @@ export function extractPenpotDesignBrief(input: {
               id: childId,
               type,
               name,
-              ...(typeof child.width === "number" ? { width: Math.round(child.width) } : {}),
-              ...(typeof child.height === "number" ? { height: Math.round(child.height) } : {}),
+              ...(typeof child.width === "number"
+                ? { width: Math.round(child.width) }
+                : {}),
+              ...(typeof child.height === "number"
+                ? { height: Math.round(child.height) }
+                : {}),
               ...(fills.length ? { fills } : {}),
               ...(joinedText ? { text: joinedText } : {}),
             });
@@ -311,8 +443,12 @@ export function extractPenpotDesignBrief(input: {
           name: boardName,
           pageId,
           pageName,
-          width: typeof boardRaw.width === "number" ? Math.round(boardRaw.width) : 0,
-          height: typeof boardRaw.height === "number" ? Math.round(boardRaw.height) : 0,
+          width:
+            typeof boardRaw.width === "number" ? Math.round(boardRaw.width) : 0,
+          height:
+            typeof boardRaw.height === "number"
+              ? Math.round(boardRaw.height)
+              : 0,
           fills: boardFills,
           texts,
           elements,
@@ -335,13 +471,18 @@ export function extractPenpotDesignBrief(input: {
           texts: [],
           elements: [],
           sourceUrl: obj.sourceUrl,
-          linked: preferred.has(obj.id) || (obj.pageId ? preferred.has(obj.pageId) : false),
+          linked:
+            preferred.has(obj.id) ||
+            (obj.pageId ? preferred.has(obj.pageId) : false),
         });
       }
     }
   }
 
-  boards.sort((a, b) => Number(b.linked) - Number(a.linked) || a.name.localeCompare(b.name));
+  boards.sort(
+    (a, b) =>
+      Number(b.linked) - Number(a.linked) || a.name.localeCompare(b.name),
+  );
   return {
     sourceName: input.sourceName,
     fileId: input.fileId,
@@ -353,21 +494,31 @@ export function extractPenpotDesignBrief(input: {
   };
 }
 
-export function formatDesignBriefsForPrompt(briefs: PenpotDesignBrief[]): string {
+export function formatDesignBriefsForPrompt(
+  briefs: PenpotDesignBrief[],
+): string {
   if (briefs.length === 0) return "";
   const sections = briefs.map((brief) => {
     const lines: string[] = [
       `Design file: ${brief.sourceName} (snapshot ${brief.snapshotId.slice(0, 8)}, rev ${brief.revision})`,
     ];
-    if (brief.palette.length > 0) lines.push(`Colors: ${brief.palette.join(", ")}`);
+    if (brief.palette.length > 0)
+      lines.push(`Colors: ${brief.palette.join(", ")}`);
     for (const board of brief.boards.slice(0, 12)) {
-      const dims = board.width && board.height ? ` (${board.width}x${board.height})` : "";
+      const dims =
+        board.width && board.height ? ` (${board.width}x${board.height})` : "";
       const tag = board.linked ? "[LINKED TO STORY] " : "";
-      lines.push(`- ${tag}Board "${board.name}" on ${board.pageName}${dims}${board.fills.length ? ` bg=${board.fills.join("/")}` : ""}`);
-      if (board.texts.length > 0) lines.push(`  Text copy: ${board.texts.map((t) => JSON.stringify(t)).join(", ")}`);
+      lines.push(
+        `- ${tag}Board "${board.name}" on ${board.pageName}${dims}${board.fills.length ? ` bg=${board.fills.join("/")}` : ""}`,
+      );
+      if (board.texts.length > 0)
+        lines.push(
+          `  Text copy: ${board.texts.map((t) => JSON.stringify(t)).join(", ")}`,
+        );
       if (board.elements.length > 0) {
         const summary = board.elements.slice(0, 15).map((el) => {
-          const elDims = el.width && el.height ? ` ${el.width}x${el.height}` : "";
+          const elDims =
+            el.width && el.height ? ` ${el.width}x${el.height}` : "";
           const elFill = el.fills?.length ? ` ${el.fills.join("/")}` : "";
           const elText = el.text ? ` "${el.text}"` : "";
           return `${el.type}:${el.name}${elDims}${elFill}${elText}`;
@@ -376,7 +527,12 @@ export function formatDesignBriefsForPrompt(briefs: PenpotDesignBrief[]): string
       }
     }
     if (brief.components.length > 0) {
-      lines.push(`Components: ${brief.components.slice(0, 15).map((c) => c.name).join(", ")}`);
+      lines.push(
+        `Components: ${brief.components
+          .slice(0, 15)
+          .map((c) => c.name)
+          .join(", ")}`,
+      );
     }
     return lines.join("\n");
   });
@@ -404,14 +560,28 @@ export async function provisionPenpotUser(input: {
   fetchImplementation?: typeof fetch;
 }): Promise<ProvisionPenpotUserResult> {
   let base: URL;
-  try { base = new URL(input.baseUrl); } catch { invalid(); }
-  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) invalid();
+  try {
+    base = new URL(input.baseUrl);
+  } catch {
+    invalid();
+  }
+  if (
+    !["http:", "https:"].includes(base.protocol) ||
+    base.username ||
+    base.password
+  )
+    invalid();
   const prefix = base.href.replace(/\/+$/, "");
   const fetcher = input.fetchImplementation ?? fetch;
-  const password = input.password ?? `concord-${createHash("sha256").update(`${input.email}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 20)}`;
+  const password =
+    input.password ??
+    `concord-${createHash("sha256").update(`${input.email}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 20)}`;
   let cookie = "";
 
-  async function rpc(method: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  async function rpc(
+    method: string,
+    body: Record<string, unknown> = {},
+  ): Promise<Record<string, unknown>> {
     let response: Response;
     try {
       response = await fetcher(`${prefix}/api/main/methods/${method}`, {
@@ -428,15 +598,20 @@ export async function provisionPenpotUser(input: {
     } catch {
       throw new PenpotError("penpot_unavailable");
     }
-    const setCookies = typeof response.headers.getSetCookie === "function"
-      ? response.headers.getSetCookie()
-      : (response.headers.get("set-cookie") ? [response.headers.get("set-cookie")!] : []);
+    const setCookies =
+      typeof response.headers.getSetCookie === "function"
+        ? response.headers.getSetCookie()
+        : response.headers.get("set-cookie")
+          ? [response.headers.get("set-cookie")!]
+          : [];
     if (setCookies.length > 0) {
       cookie = setCookies.map((c) => c.split(";", 1)[0]).join("; ");
     }
     const raw = await response.text();
     if (!response.ok) {
-      const err = new Error(`Penpot RPC ${method} failed (HTTP ${response.status}): ${raw.slice(0, 300)}`) as Error & { status?: number; raw?: string };
+      const err = new Error(
+        `Penpot RPC ${method} failed (HTTP ${response.status}): ${raw.slice(0, 300)}`,
+      ) as Error & { status?: number; raw?: string };
       err.status = response.status;
       err.raw = raw;
       throw err;
@@ -459,35 +634,62 @@ export async function provisionPenpotUser(input: {
     if (typeof prepared.token === "string") {
       await rpc("register-profile", { token: prepared.token });
     }
-    profile = await rpc("login-with-password", { email: input.email, password });
+    profile = await rpc("login-with-password", {
+      email: input.email,
+      password,
+    });
   } catch (err) {
     // If registration failed because the email already exists, try logging in with the supplied password
     if (input.password) {
-      profile = await rpc("login-with-password", { email: input.email, password: input.password });
+      profile = await rpc("login-with-password", {
+        email: input.email,
+        password: input.password,
+      });
     } else {
       throw err;
     }
   }
 
-  const pat = await rpc("create-access-token", { name: input.tokenName ?? "Concord user counterpart" });
+  const pat = await rpc("create-access-token", {
+    name: input.tokenName ?? "Concord user counterpart",
+  });
   const token = typeof pat.token === "string" ? pat.token : "";
   if (!token) throw new PenpotError("penpot_invalid_response");
   const profileId = typeof profile.id === "string" ? profile.id : "";
   return {
     profileId,
     email: input.email,
-    fullname: typeof profile.fullname === "string" ? profile.fullname : input.fullname,
+    fullname:
+      typeof profile.fullname === "string" ? profile.fullname : input.fullname,
     token,
     password,
   };
 }
 
-function penpotRpc(baseUrl: string, token: string, fetchImplementation: typeof fetch) {
+function penpotRpc(
+  baseUrl: string,
+  token: string,
+  fetchImplementation: typeof fetch,
+) {
   let base: URL;
-  try { base = new URL(baseUrl); } catch { invalid(); }
-  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || baseUrl.includes("?") || baseUrl.includes("#")) invalid();
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    invalid();
+  }
+  if (
+    !["http:", "https:"].includes(base.protocol) ||
+    base.username ||
+    base.password ||
+    baseUrl.includes("?") ||
+    baseUrl.includes("#")
+  )
+    invalid();
   const prefix = base.href.replace(/\/+$/, "");
-  async function request(method: string, body: Record<string, unknown>): Promise<unknown> {
+  async function request(
+    method: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
     const controller = new AbortController();
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     let timer: ReturnType<typeof setTimeout>;
@@ -498,15 +700,30 @@ function penpotRpc(baseUrl: string, token: string, fetchImplementation: typeof f
       }, 15_000);
     });
     try {
-      const response = await Promise.race([deadline, fetchImplementation(`${prefix}/api/main/methods/${method}`, {
-        method: "POST", redirect: "error", signal: controller.signal,
-        headers: { Authorization: `Token ${token}`, Accept: "application/json", "Content-Type": "application/json", "X-Client": "concord" },
-        body: JSON.stringify(body),
-      })]);
+      const response = await Promise.race([
+        deadline,
+        fetchImplementation(`${prefix}/api/main/methods/${method}`, {
+          method: "POST",
+          redirect: "error",
+          signal: controller.signal,
+          headers: {
+            Authorization: `Token ${token}`,
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-Client": "concord",
+          },
+          body: JSON.stringify(body),
+        }),
+      ]);
       if (!response.ok || response.redirected) {
         void response.body?.cancel().catch(() => {});
-        throw new PenpotError(response.status === 401 || response.status === 403 ? "penpot_credential_revoked"
-          : response.status === 429 ? "penpot_rate_limited" : "penpot_unavailable");
+        throw new PenpotError(
+          response.status === 401 || response.status === 403
+            ? "penpot_credential_revoked"
+            : response.status === 429
+              ? "penpot_rate_limited"
+              : "penpot_unavailable",
+        );
       }
       if (!response.body) invalid();
       reader = response.body.getReader();
@@ -520,9 +737,17 @@ function penpotRpc(baseUrl: string, token: string, fetchImplementation: typeof f
         if (done) break;
         size += value.byteLength;
         if (size > limit) invalid();
-        try { chunks.push(decoder.decode(value, { stream: true })); } catch { invalid(); }
+        try {
+          chunks.push(decoder.decode(value, { stream: true }));
+        } catch {
+          invalid();
+        }
       }
-      try { return JSON.parse(chunks.join("") + decoder.decode()) as unknown; } catch { invalid(); }
+      try {
+        return JSON.parse(chunks.join("") + decoder.decode()) as unknown;
+      } catch {
+        invalid();
+      }
     } catch (error) {
       controller.abort();
       void reader?.cancel().catch(() => {});
@@ -536,21 +761,40 @@ function penpotRpc(baseUrl: string, token: string, fetchImplementation: typeof f
   return request;
 }
 
-export async function inviteUserToPenpotTeam(input: {
-  baseUrl: string; ownerToken: string; memberToken: string; email: string; role: string;
-  sources: { fileId: string; sourceUrl: string | null }[];
-}, fetchImplementation = fetch) {
+export async function inviteUserToPenpotTeam(
+  input: {
+    baseUrl: string;
+    ownerToken: string;
+    memberToken: string;
+    email: string;
+    role: WorkspaceRole;
+    sources: { fileId: string; sourceUrl: string | null }[];
+  },
+  fetchImplementation = fetch,
+) {
   const owner = penpotRpc(input.baseUrl, input.ownerToken, fetchImplementation);
-  const member = penpotRpc(input.baseUrl, input.memberToken, fetchImplementation);
+  const member = penpotRpc(
+    input.baseUrl,
+    input.memberToken,
+    fetchImplementation,
+  );
   const profile = record(await member("get-profile", {}));
   if (text(profile.email).toLowerCase() !== input.email.toLowerCase()) {
-    throw new Error("Link a Penpot account with your Concord email before joining this team.");
+    throw new Error(
+      "Link a Penpot account with your Concord email before joining this team.",
+    );
   }
   const teamIds = new Set<string>();
   for (const source of input.sources) {
     const url = source.sourceUrl ? new URL(source.sourceUrl) : null;
-    const team = url?.searchParams.get("team-id") ?? new URLSearchParams(url?.hash.split("?")[1]).get("team-id");
-    teamIds.add(uuid(team ?? record(await owner("get-team", { fileId: source.fileId })).id));
+    const team =
+      url?.searchParams.get("team-id") ??
+      new URLSearchParams(url?.hash.split("?")[1]).get("team-id");
+    teamIds.add(
+      uuid(
+        team ?? record(await owner("get-team", { fileId: source.fileId })).id,
+      ),
+    );
   }
   if (!teamIds.size) {
     const teams = await owner("get-teams", {});
@@ -558,31 +802,56 @@ export async function inviteUserToPenpotTeam(input: {
     if (teams.length !== 1) return false;
     teamIds.add(uuid(record(teams[0]).id));
   }
-  const role = input.role === "owner" ? "admin" : input.role === "viewer" ? "viewer" : "editor";
+  const role =
+    input.role === "admin"
+      ? "admin"
+      : input.role === "viewer"
+        ? "viewer"
+        : "editor";
   async function belongs(teamId: string) {
     const teams = await member("get-teams", {});
     if (!Array.isArray(teams)) invalid();
-    return teams.some(team => record(team).id === teamId);
+    return teams.some((team) => record(team).id === teamId);
   }
   for (const teamId of teamIds) {
     if (await belongs(teamId)) continue;
-    await owner("create-team-invitations", { teamId, emails: [input.email], role });
+    await owner("create-team-invitations", {
+      teamId,
+      emails: [input.email],
+      role,
+    });
     if (await belongs(teamId)) continue;
-    const invitation = record(await owner("get-team-invitation-token", { teamId, email: input.email }));
+    const invitation = record(
+      await owner("get-team-invitation-token", { teamId, email: input.email }),
+    );
     await member("verify-token", { token: text(invitation.token) });
-    if (!await belongs(teamId)) throw new Error("Team access is still pending. Check the workspace Penpot connection and retry.");
+    if (!(await belongs(teamId)))
+      throw new Error(
+        "Team access is still pending. Check the workspace Penpot connection and retry.",
+      );
   }
   return true;
 }
 
-export async function provisionWorkspacePenpotProject(input: {
-  baseUrl: string;
-  token: string;
-  workspaceName: string;
-}, fetchImplementation = fetch): Promise<{ teamId: string; projectId: string; fileId: string; fileName: string }> {
+export async function provisionWorkspacePenpotProject(
+  input: {
+    baseUrl: string;
+    token: string;
+    workspaceName: string;
+  },
+  fetchImplementation = fetch,
+): Promise<{
+  teamId: string;
+  projectId: string;
+  fileId: string;
+  fileName: string;
+}> {
   const rpc = penpotRpc(input.baseUrl, input.token, fetchImplementation);
   const profile = record(await rpc("get-profile", {}));
-  let teamId = typeof profile.defaultTeamId === "string" && profile.defaultTeamId ? profile.defaultTeamId : "";
+  let teamId =
+    typeof profile.defaultTeamId === "string" && profile.defaultTeamId
+      ? profile.defaultTeamId
+      : "";
   if (!teamId) {
     const teams = await rpc("get-teams", {});
     if (Array.isArray(teams) && teams.length > 0) {
@@ -591,7 +860,9 @@ export async function provisionWorkspacePenpotProject(input: {
   }
   if (!teamId) invalid();
   const projectName = input.workspaceName.trim() || "Concord workspace";
-  const project = record(await rpc("create-project", { teamId, name: projectName }));
+  const project = record(
+    await rpc("create-project", { teamId, name: projectName }),
+  );
   const projectId = uuid(project.id);
   const fileName = `${projectName} Design`;
   const file = record(await rpc("create-file", { projectId, name: fileName }));

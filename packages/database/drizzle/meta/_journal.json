@@ -330,6 +330,13 @@
       "when": 1796392800002,
       "tag": "0047_ai_usage_calls",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1796392800003,
+      "tag": "0048_workspace_roles",
+      "breakpoints": true
     }
   ]
 }

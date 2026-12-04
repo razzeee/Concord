@@ -6,7 +6,7 @@
  */
 
 export type PatchApiWorkspacesWorkspaceIdMembersMemberIdBody = {
-  role: 'owner' | 'product_contributor' | 'designer' | 'engineer' | 'reviewer' | 'viewer';
+  role: 'admin' | 'product_owner' | 'designer' | 'engineer' | 'viewer';
 } | {
   aiValidationEnabled: boolean;
 };

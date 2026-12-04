@@ -3,69 +3,144 @@ import { expect, test } from "@playwright/test";
 const workspaceId = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
 const draftId = "2ec2e12b-826b-4eb8-a51b-49912c035be2";
 const base = `/api/workspaces/${workspaceId}`;
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const uuid =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
   });
   const responses: Record<string, unknown> = {
-    "/api/session": { user: { name: "Author", email: "author@example.com", isAdministrator: false } },
+    "/api/session": {
+      user: {
+        name: "Author",
+        email: "author@example.com",
+        isAdministrator: false,
+      },
+    },
     "/api/account/theme": { themePreference: "system" },
-    "/api/workspaces": [{ id: workspaceId, name: "Product workspace", role: "owner", capabilities: ["core", "product", "delivery"], actions: ["workspace.view", "product.use", "delivery.use"] }],
+    "/api/workspaces": [
+      {
+        id: workspaceId,
+        name: "Product workspace",
+        role: "admin",
+        capabilities: ["core", "product", "delivery"],
+        actions: ["workspace.view", "product.use", "delivery.use"],
+      },
+    ],
     [`${base}/artifacts`]: { artifacts: [] },
     [`${base}/pull-requests`]: { pullRequests: [] },
     [`${base}/stories/drafts`]: { drafts: [] },
   };
-  await page.route("**/api/**", route => {
+  await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
-    if ([`${base}/stories/drafts`, `${base}/drafts`].includes(path) && route.request().method() === "POST") {
+    if (
+      [`${base}/stories/drafts`, `${base}/drafts`].includes(path) &&
+      route.request().method() === "POST"
+    ) {
       return route.fulfill({ status: 201, json: { id: draftId } });
     }
-    if (path === `${base}/drafts/${draftId}`) return route.fulfill({ status: 404, json: {} });
+    if (path === `${base}/drafts/${draftId}`)
+      return route.fulfill({ status: 404, json: {} });
     return route.fulfill({ json: responses[path] ?? [] });
   });
 });
 
-test("creates a story draft when the browser lacks crypto.randomUUID", async ({ page }) => {
+test("creates a story draft when the browser lacks crypto.randomUUID", async ({
+  page,
+}) => {
   await page.goto(`/workspaces/${workspaceId}/modules/product`);
   const create = page.locator("#start-story");
   await expect(create).toBeEnabled();
   const [response] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith(`${base}/stories/drafts`) && response.request().method() === "POST"),
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`${base}/stories/drafts`) &&
+        response.request().method() === "POST",
+    ),
     create.click(),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
   await expect(page).toHaveURL(new RegExp(`/drafts/${draftId}$`));
 });
 
-test("saves a requirement impact draft when the browser lacks crypto.randomUUID", async ({ page }) => {
+test("saves a requirement impact draft when the browser lacks crypto.randomUUID", async ({
+  page,
+}) => {
   const path = "context/product/requirements/refunds.md";
   const before = { path, revision: "a".repeat(40), text: "Limit each refund." };
-  const after = { path, revision: "b".repeat(40), text: "Limit cumulative refunds." };
-  await page.route(`**${base}/artifact?*`, route => route.fulfill({ json: {
-    artifact: { id: "refunds", type: "requirement", path, title: "Refund limit", status: "active", authoritative: true, owners: ["author@example.com"], properties: {}, markdown: after.text, links: [] },
-    indexedRevision: after.revision, indexStatus: "current", sourceStatus: "current",
-    backlinks: [], incomingRelationships: [], outgoingRelationships: [],
-  } }));
-  await page.route(`**${base}/requirements/refunds/revisions`, route => route.fulfill({ json: [before.revision, after.revision] }));
-  await page.route(`**${base}/requirements/refunds/impact`, route => route.fulfill({ json: {
-    contextConnectionId: workspaceId, before, after,
-    change: { explanation: "The limit now applies cumulatively.", beforeExcerpt: before.text, afterExcerpt: after.text },
-    features: [], relatedArtifacts: [], deletedArtifacts: [], notes: [],
-  } }));
+  const after = {
+    path,
+    revision: "b".repeat(40),
+    text: "Limit cumulative refunds.",
+  };
+  await page.route(`**${base}/artifact?*`, (route) =>
+    route.fulfill({
+      json: {
+        artifact: {
+          id: "refunds",
+          type: "requirement",
+          path,
+          title: "Refund limit",
+          status: "active",
+          authoritative: true,
+          owners: ["author@example.com"],
+          properties: {},
+          markdown: after.text,
+          links: [],
+        },
+        indexedRevision: after.revision,
+        indexStatus: "current",
+        sourceStatus: "current",
+        backlinks: [],
+        incomingRelationships: [],
+        outgoingRelationships: [],
+      },
+    }),
+  );
+  await page.route(`**${base}/requirements/refunds/revisions`, (route) =>
+    route.fulfill({ json: [before.revision, after.revision] }),
+  );
+  await page.route(`**${base}/requirements/refunds/impact`, (route) =>
+    route.fulfill({
+      json: {
+        contextConnectionId: workspaceId,
+        before,
+        after,
+        change: {
+          explanation: "The limit now applies cumulatively.",
+          beforeExcerpt: before.text,
+          afterExcerpt: after.text,
+        },
+        features: [],
+        relatedArtifacts: [],
+        deletedArtifacts: [],
+        notes: [],
+      },
+    }),
+  );
 
-  await page.goto(`/workspaces/${workspaceId}/artifact?${new URLSearchParams({ path })}`);
+  await page.goto(
+    `/workspaces/${workspaceId}/artifact?${new URLSearchParams({ path })}`,
+  );
   await page.getByLabel("Before revision").selectOption(before.revision);
   await page.getByLabel("After revision").selectOption(after.revision);
-  await page.getByRole("button", { name: "Compare requirement revisions" }).click();
+  await page
+    .getByRole("button", { name: "Compare requirement revisions" })
+    .click();
   const [response] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith(`${base}/drafts`) && response.request().method() === "POST"),
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`${base}/drafts`) &&
+        response.request().method() === "POST",
+    ),
     page.getByRole("button", { name: "Save impact report as draft" }).click(),
   ]);
   const body = response.request().postDataJSON();
   expect(body.artifact.id).toMatch(/^impact-refunds-/);
   expect(body.artifact.id.slice("impact-refunds-".length)).toMatch(uuid);
-  expect(body.path).toBe(`context/delivery/impact-reviews/${body.artifact.id}.md`);
+  expect(body.path).toBe(
+    `context/delivery/impact-reviews/${body.artifact.id}.md`,
+  );
   await expect(page).toHaveURL(new RegExp(`/drafts/${draftId}$`));
 });

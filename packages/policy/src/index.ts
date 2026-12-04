@@ -1,5 +1,15 @@
-import type { Capability, ContextPublicationMode, SystemAction, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
-import { getRoleActions, roleAllowsAction } from "@concord/auth/workspace-roles";
+import type {
+  Capability,
+  ContextPublicationMode,
+  SystemAction,
+  WorkspaceAction,
+  WorkspaceRole,
+} from "@concord/contracts";
+import {
+  getRoleActions,
+  getRolesForAction,
+  roleAllowsAction,
+} from "@concord/auth/workspace-roles";
 
 export { decideCommand } from "./commands.js";
 
@@ -15,21 +25,46 @@ const actionCapabilities: Record<WorkspaceAction, Capability> = {
   "reviews.manage": "core",
 };
 
-export function decideWorkspaceAction(role: WorkspaceRole | null, capabilities: Capability[], action: WorkspaceAction) {
+export function decideWorkspaceAction(
+  role: WorkspaceRole | null,
+  capabilities: Capability[],
+  action: WorkspaceAction,
+) {
   if (!role) return { outcome: "deny", reason: "membership_required" } as const;
-  if (!roleAllowsAction(role, action)) return { outcome: "deny", reason: "role_forbidden" } as const;
-  if (!capabilities.includes(actionCapabilities[action])) return { outcome: "deny", reason: "capability_disabled" } as const;
+  if (!roleAllowsAction(role, action))
+    return { outcome: "deny", reason: "role_forbidden" } as const;
+  if (!capabilities.includes(actionCapabilities[action]))
+    return { outcome: "deny", reason: "capability_disabled" } as const;
   return { outcome: "allow" } as const;
 }
 
-export function getWorkspaceActions(role: WorkspaceRole, capabilities: Capability[]) {
-  return getRoleActions(role).filter((action) => decideWorkspaceAction(role, capabilities, action).outcome === "allow");
+export function getWorkspaceActions(
+  role: WorkspaceRole,
+  capabilities: Capability[],
+) {
+  return getRoleActions(role).filter(
+    (action) =>
+      decideWorkspaceAction(role, capabilities, action).outcome === "allow",
+  );
 }
 
-export function decideSystemAction(isAdministrator: boolean, _action: SystemAction) {
-  return isAdministrator ? { outcome: "allow" } as const : { outcome: "deny", reason: "role_forbidden" } as const;
+export function getRolesAllowingAction(
+  action: WorkspaceAction,
+): WorkspaceRole[] {
+  return getRolesForAction(action);
+}
+
+export function decideSystemAction(
+  isAdministrator: boolean,
+  _action: SystemAction,
+) {
+  return isAdministrator
+    ? ({ outcome: "allow" } as const)
+    : ({ outcome: "deny", reason: "role_forbidden" } as const);
 }
 
 export function decideContextPublication(mode: ContextPublicationMode) {
-  return mode === "forgejo_review" ? { outcome: "approval_required" } as const : { outcome: "allow" } as const;
+  return mode === "forgejo_review"
+    ? ({ outcome: "approval_required" } as const)
+    : ({ outcome: "allow" } as const);
 }

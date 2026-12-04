@@ -22,7 +22,7 @@ const SAMPLE_CODE_DIFF = [
   " ): number {",
   "   const remaining = paidCents - refundedCents;",
   "-  if (requestedCents > remaining) {",
-  "-    throw new Error(\"Refund exceeds payment\");",
+  '-    throw new Error("Refund exceeds payment");',
   "+  if (requestedCents > remaining) {",
   "+    return remaining;",
   "   }",
@@ -37,13 +37,13 @@ const SAMPLE_CODE_DIFF = [
   "--- a/src/refunds/receipt.ts",
   "+++ b/src/refunds/receipt.ts",
   "@@ -1,6 +1,11 @@",
-  " import type { RefundRecord } from \"./types\";",
+  ' import type { RefundRecord } from "./types";',
   " ",
   " export async function dispatchRefundReceipt(refund: RefundRecord) {",
   "-  return null;",
   "+  const subject = `Refund receipt for payment ${refund.paymentId}`;",
   "+  await fetch(process.env.MAILER_URL!, {",
-  "+    method: \"POST\",",
+  '+    method: "POST",',
   "+    body: JSON.stringify({ to: refund.customerEmail, subject, amount: refund.amountCents }),",
   "+  });",
   "+  return { dispatched: true };",
@@ -65,7 +65,9 @@ const SAMPLE_STORY_DIFF = [
 ].join("\n");
 
 for (const theme of ["light", "dark"] as const) {
-  test(`integrated code review findings in workbench diff and delivery hub (${theme})`, async ({ page }) => {
+  test(`integrated code review findings in workbench diff and delivery hub (${theme})`, async ({
+    page,
+  }) => {
     await page.emulateMedia({ colorScheme: theme });
     const now = "2026-12-03T16:45:00.000Z";
     const thread = {
@@ -88,7 +90,8 @@ for (const theme of ["light", "dark"] as const) {
         endLine: 25,
         severity: "high",
         verifiersConfirmed: 2,
-        title: "Negative remaining balance bypasses guard and returns negative value",
+        title:
+          "Negative remaining balance bypasses guard and returns negative value",
         body: "When refundedCents already exceeds paidCents from an earlier manual adjustment, remaining is negative. Returning remaining directly violates the non-negative balance invariant instead of clamping to 0.",
         decision: "open",
         decisionNote: null,
@@ -138,8 +141,10 @@ for (const theme of ["light", "dark"] as const) {
       baseRevision: BASE_REV,
       headRevision: HEAD_REV,
       pullRequestNumber: 42,
-      mergeAdvice: "Address the negative balance clamp and mailer error handling before merging.",
-      summary: "Verified against cumulative refund rules. Two open issues remain across balance calculation and receipt dispatch.",
+      mergeAdvice:
+        "Address the negative balance clamp and mailer error handling before merging.",
+      summary:
+        "Verified against cumulative refund rules. Two open issues remain across balance calculation and receipt dispatch.",
       model: "claude-sonnet-4.5",
       verifierModel: "gpt-5",
       status: "completed",
@@ -152,7 +157,9 @@ for (const theme of ["light", "dark"] as const) {
       const path = url.pathname;
       const method = route.request().method();
 
-      const decisionMatch = /\/rev-engine\/findings\/([^/]+)\/decision$/.exec(path);
+      const decisionMatch = /\/rev-engine\/findings\/([^/]+)\/decision$/.exec(
+        path,
+      );
       if (decisionMatch && method === "POST") {
         const body = route.request().postDataJSON() as { decision: string };
         const target = findings.find((f) => f.id === decisionMatch[1]);
@@ -160,21 +167,44 @@ for (const theme of ["light", "dark"] as const) {
         return route.fulfill({ json: target ?? {} });
       }
 
-      if (path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) && method === "POST") {
-        return route.fulfill({ status: 202, json: { submissionId: "sub-1", mode: "follow-up", provider: "anthropic", model: "claude-sonnet-4.5" } });
+      if (
+        path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) &&
+        method === "POST"
+      ) {
+        return route.fulfill({
+          status: 202,
+          json: {
+            submissionId: "sub-1",
+            mode: "follow-up",
+            provider: "anthropic",
+            model: "claude-sonnet-4.5",
+          },
+        });
       }
 
       if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
 
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
-        "/api/session": { user: { id: "u1", name: "Maya Chen", email: "maya@acme.test", themePreference: "system" } },
+        "/api/session": {
+          user: {
+            id: "u1",
+            name: "Maya Chen",
+            email: "maya@acme.test",
+            themePreference: "system",
+          },
+        },
         "/api/workspaces": [
           {
             id: WORKSPACE_ID,
             name: "Acme Billing",
-            role: "owner",
-            actions: ["product.use", "engineering.use", "delivery.use", "reviews.manage"],
+            role: "admin",
+            actions: [
+              "product.use",
+              "engineering.use",
+              "delivery.use",
+              "reviews.manage",
+            ],
             capabilities: ["core", "product", "design", "delivery"],
             contextPublicationMode: "direct",
           },
@@ -206,8 +236,18 @@ for (const theme of ["light", "dark"] as const) {
           view: {
             busy: false,
             items: [
-              { id: "m1", kind: "user", text: "Implement the partial refund cap and receipt email dispatch.", createdAt: now },
-              { id: "m2", kind: "assistant", text: "Updated `src/refunds/balance.ts` and `src/refunds/receipt.ts` and pushed PR #42.", createdAt: now },
+              {
+                id: "m1",
+                kind: "user",
+                text: "Implement the partial refund cap and receipt email dispatch.",
+                createdAt: now,
+              },
+              {
+                id: "m2",
+                kind: "assistant",
+                text: "Updated `src/refunds/balance.ts` and `src/refunds/receipt.ts` and pushed PR #42.",
+                createdAt: now,
+              },
             ],
             activeTools: [],
             queuedInputs: 0,
@@ -248,8 +288,18 @@ for (const theme of ["light", "dark"] as const) {
           pullRequestNumber: 42,
           diff: SAMPLE_CODE_DIFF,
           changedFiles: [
-            { status: "M", path: "src/refunds/balance.ts", additions: 8, deletions: 3 },
-            { status: "M", path: "src/refunds/receipt.ts", additions: 6, deletions: 1 },
+            {
+              status: "M",
+              path: "src/refunds/balance.ts",
+              additions: 8,
+              deletions: 3,
+            },
+            {
+              status: "M",
+              path: "src/refunds/receipt.ts",
+              additions: 6,
+              deletions: 1,
+            },
           ],
         },
         [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
@@ -267,12 +317,24 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     // 1. Workbench integrated diff + inline review findings
-    await page.goto(`/workspaces/${WORKSPACE_ID}/workbench?thread=${THREAD_ID}`);
+    await page.goto(
+      `/workspaces/${WORKSPACE_ID}/workbench?thread=${THREAD_ID}`,
+    );
     await page.getByRole("button", { name: /Review \(2 open\)/ }).click();
 
-    await expect(page.getByText("Address the negative balance clamp and mailer error handling before merging.")).toBeVisible();
-    await expect(page.getByText("Negative remaining balance bypasses guard and returns negative value")).toBeVisible();
-    await expect(page.getByText("Unchecked mailer response and missing request timeout")).toBeVisible();
+    await expect(
+      page.getByText(
+        "Address the negative balance clamp and mailer error handling before merging.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Negative remaining balance bypasses guard and returns negative value",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Unchecked mailer response and missing request timeout"),
+    ).toBeVisible();
 
     // Filter to Open (2) and step through open findings
     await page.getByRole("button", { name: "Open (2)" }).click();
@@ -284,31 +346,55 @@ for (const theme of ["light", "dark"] as const) {
 
     // Show "All (3)" so resolved collapsed finding is also visible
     await page.getByRole("button", { name: "All (3)" }).click();
-    await expect(page.getByText("Clamp helper already handles zero floor cleanly")).toBeVisible();
+    await expect(
+      page.getByText("Clamp helper already handles zero floor cleanly"),
+    ).toBeVisible();
 
     // Verify Mark fixed + Reopen work inline
-    const firstFinding = page.locator('[data-finding-id="11111111-1111-4111-8111-111111111101"]');
+    const firstFinding = page.locator(
+      '[data-finding-id="11111111-1111-4111-8111-111111111101"]',
+    );
     await firstFinding.getByRole("button", { name: "Mark fixed" }).click();
-    await expect(firstFinding.getByRole("button", { name: "Reopen" })).toBeVisible();
+    await expect(
+      firstFinding.getByRole("button", { name: "Reopen" }),
+    ).toBeVisible();
     await firstFinding.getByRole("button", { name: "Reopen" }).click();
-    await expect(firstFinding.getByRole("button", { name: "Mark fixed" })).toBeVisible();
+    await expect(
+      firstFinding.getByRole("button", { name: "Mark fixed" }),
+    ).toBeVisible();
 
     // 2. Delivery Hub PR diff with inline findings
     await page.goto(`/workspaces/${WORKSPACE_ID}/modules/delivery`);
     await page.getByRole("button", { name: "Inspect diff & findings" }).click();
     await expect(page.getByText("PR #42 diff (2 files)")).toBeVisible();
-    await expect(page.getByText("Negative remaining balance bypasses guard and returns negative value")).toBeVisible();
-    await expect(page.getByText("Unchecked mailer response and missing request timeout")).toBeVisible();
+    await expect(
+      page.getByText(
+        "Negative remaining balance bypasses guard and returns negative value",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Unchecked mailer response and missing request timeout"),
+    ).toBeVisible();
 
-    const deliveryFirstFinding = page.locator('[data-finding-id="11111111-1111-4111-8111-111111111101"]');
-    await deliveryFirstFinding.getByRole("button", { name: "Mark fixed" }).click();
+    const deliveryFirstFinding = page.locator(
+      '[data-finding-id="11111111-1111-4111-8111-111111111101"]',
+    );
+    await deliveryFirstFinding
+      .getByRole("button", { name: "Mark fixed" })
+      .click();
     await page.getByRole("button", { name: "All (3)" }).click();
-    await expect(deliveryFirstFinding.getByRole("button", { name: "Reopen" })).toBeVisible();
+    await expect(
+      deliveryFirstFinding.getByRole("button", { name: "Reopen" }),
+    ).toBeVisible();
     await deliveryFirstFinding.getByRole("button", { name: "Reopen" }).click();
-    await expect(deliveryFirstFinding.getByRole("button", { name: "Mark fixed" })).toBeVisible();
+    await expect(
+      deliveryFirstFinding.getByRole("button", { name: "Mark fixed" }),
+    ).toBeVisible();
   });
 
-  test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({ page }) => {
+  test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({
+    page,
+  }) => {
     await page.emulateMedia({ colorScheme: theme });
     const now = "2026-12-03T16:45:00.000Z";
 
@@ -363,28 +449,35 @@ for (const theme of ["light", "dark"] as const) {
       contextRevision: CONTEXT_REV,
       codeRevision: CODE_REV,
       feasibility: "needs_clarification",
-      summary: "Found one missing acceptance criterion for receipt delivery, one conflict with the $50 cumulative refund limit, one conflict with the confirmed confirmation modal design, and one duplicate-refund retry risk.",
+      summary:
+        "Found one missing acceptance criterion for receipt delivery, one conflict with the $50 cumulative refund limit, one conflict with the confirmed confirmation modal design, and one duplicate-refund retry risk.",
       storyFindings: [
         {
           kind: "acceptance_gap",
-          detail: "Add an acceptance criterion verifying that an email receipt containing the refunded amount and original payment ID is dispatched after approval.",
+          detail:
+            "Add an acceptance criterion verifying that an email receipt containing the refunded amount and original payment ID is dispatched after approval.",
           draftQuote: "receive an email receipt for each approved refund",
           requirement: null,
         },
         {
           kind: "requirement_conflict",
-          detail: "Approving a $100 refund on one payment contradicts the workspace's $50 cumulative refund cap.",
-          draftQuote: "Always approve a $100 refund on one payment, even when it exceeds the cumulative refund limit.",
+          detail:
+            "Approving a $100 refund on one payment contradicts the workspace's $50 cumulative refund cap.",
+          draftQuote:
+            "Always approve a $100 refund on one payment, even when it exceeds the cumulative refund limit.",
           requirement: {
             path: "context/product/requirements/refunds.md",
-            quote: "The cumulative refund limit is $50 across all refunds on a single payment.",
+            quote:
+              "The cumulative refund limit is $50 across all refunds on a single payment.",
           },
         },
       ],
       storyDesignConflicts: [
         {
-          detail: "The linked Penpot checkout board requires an explicit confirmation modal before issuing any refund.",
-          draftQuote: "Issue the refund immediately without asking the cashier for confirmation.",
+          detail:
+            "The linked Penpot checkout board requires an explicit confirmation modal before issuing any refund.",
+          draftQuote:
+            "Issue the refund immediately without asking the cashier for confirmation.",
           object: {
             snapshotId: "22222222-2222-4222-8222-222222222201",
             objectId: "board-refund-confirm",
@@ -398,14 +491,18 @@ for (const theme of ["light", "dark"] as const) {
       ],
       storyRisks: [
         {
-          detail: "Submitting a fresh call on retry without an idempotency key risks issuing duplicate refunds to the shopper.",
-          draftQuote: "Retrying a timed-out refund request submits a fresh refund call to the processor.",
+          detail:
+            "Submitting a fresh call on retry without an idempotency key risks issuing duplicate refunds to the shopper.",
+          draftQuote:
+            "Retrying a timed-out refund request submits a fresh refund call to the processor.",
         },
       ],
       storyUnknowns: [
         {
-          question: "Should failed receipt emails retry asynchronously or surface a warning to the cashier?",
-          coverageNote: "No notification SLA requirement is indexed in context.",
+          question:
+            "Should failed receipt emails retry asynchronously or surface a warning to the cashier?",
+          coverageNote:
+            "No notification SLA requirement is indexed in context.",
         },
       ],
       storyCodeImpact: {
@@ -416,7 +513,8 @@ for (const theme of ["light", "dark"] as const) {
             path: "src/refunds/balance.ts",
             name: "computeRemainingRefundable",
             line: 18,
-            reason: "Enforces the cumulative refund limit and clamps remaining refundable balance.",
+            reason:
+              "Enforces the cumulative refund limit and clamps remaining refundable balance.",
           },
           {
             path: "src/refunds/receipt.ts",
@@ -432,17 +530,26 @@ for (const theme of ["light", "dark"] as const) {
         contextArtifactsSupplied: 3,
         citedExcerpts: [],
         designSnapshotIds: ["22222222-2222-4222-8222-222222222201"],
-        coverageNotes: ["Reviewed against indexed application code and confirmed Penpot refund boards."],
+        coverageNotes: [
+          "Reviewed against indexed application code and confirmed Penpot refund boards.",
+        ],
       },
       affectedFiles: [
-        { path: "src/refunds/balance.ts", reason: "Refund cap validation and floor clamping" },
-        { path: "src/refunds/receipt.ts", reason: "Email receipt payload and retry behavior" },
+        {
+          path: "src/refunds/balance.ts",
+          reason: "Refund cap validation and floor clamping",
+        },
+        {
+          path: "src/refunds/receipt.ts",
+          reason: "Email receipt payload and retry behavior",
+        },
       ],
       recommendations: [
         {
           area: "acceptance_criteria",
           title: "Include idempotency key on retries",
-          detail: "Reuse the original refund idempotency key when retrying a timed-out processor request so duplicate refunds cannot occur.",
+          detail:
+            "Reuse the original refund idempotency key when retrying a timed-out processor request so duplicate refunds cannot occur.",
         },
       ],
       questions: [],
@@ -465,19 +572,36 @@ for (const theme of ["light", "dark"] as const) {
 
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
-        "/api/session": { user: { id: "u1", name: "Maya Chen", email: "maya@acme.test", themePreference: "system" } },
+        "/api/session": {
+          user: {
+            id: "u1",
+            name: "Maya Chen",
+            email: "maya@acme.test",
+            themePreference: "system",
+          },
+        },
         "/api/workspaces": [
           {
             id: WORKSPACE_ID,
             name: "Acme Billing",
-            role: "owner",
-            actions: ["product.use", "engineering.use", "delivery.use", "reviews.manage"],
+            role: "admin",
+            actions: [
+              "product.use",
+              "engineering.use",
+              "delivery.use",
+              "reviews.manage",
+            ],
             capabilities: ["core", "product", "design", "delivery"],
             contextPublicationMode: "direct",
           },
         ],
         [`/api/workspaces/${WORKSPACE_ID}/members`]: [
-          { id: "u1", name: "Maya Chen", email: "maya@acme.test", role: "owner" },
+          {
+            id: "u1",
+            name: "Maya Chen",
+            email: "maya@acme.test",
+            role: "admin",
+          },
         ],
         [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
           artifacts: [
@@ -504,10 +628,20 @@ for (const theme of ["light", "dark"] as const) {
         [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}/ai-review`]: {
           report,
           sourcesChanged: false,
-          session: { id: SESSION_ID, status: "completed", error: null, retryable: false },
+          session: {
+            id: SESSION_ID,
+            status: "completed",
+            error: null,
+            retryable: false,
+          },
         },
         [`/api/workspaces/${WORKSPACE_ID}/agents`]: [
-          { id: "agent-1", name: "Product Analyst", enabled: true, allowedCapabilities: ["product"] },
+          {
+            id: "agent-1",
+            name: "Product Analyst",
+            enabled: true,
+            allowedCapabilities: ["product"],
+          },
         ],
         [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
           {
@@ -526,16 +660,24 @@ for (const theme of ["light", "dark"] as const) {
     await page.goto(`/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`);
 
     // Verify inline highlighted marks and regions inside the annotated story preview
-    const gap = page.getByRole("region", { name: "Acceptance criteria gap" }).first();
-    const conflict = page.getByRole("region", { name: "Requirement conflict" }).first();
-    const design = page.getByRole("region", { name: "Design conflict" }).first();
+    const gap = page
+      .getByRole("region", { name: "Acceptance criteria gap" })
+      .first();
+    const conflict = page
+      .getByRole("region", { name: "Requirement conflict" })
+      .first();
+    const design = page
+      .getByRole("region", { name: "Design conflict" })
+      .first();
     const risk = page.getByRole("region", { name: "Story risks" }).first();
 
     await expect(gap).toBeVisible();
     await expect(conflict).toBeVisible();
     await expect(design).toBeVisible();
     await expect(risk).toBeVisible();
-    await expect(page.locator("mark").first()).toContainText("receive an email receipt");
+    await expect(page.locator("mark").first()).toContainText(
+      "receive an email receipt",
+    );
 
     // Step through findings in preview
     await page.getByRole("button", { name: "Next story finding" }).click();
@@ -557,17 +699,25 @@ for (const theme of ["light", "dark"] as const) {
       if (!el || el.id !== "story-description") return "";
       return el.value.slice(el.selectionStart, el.selectionEnd);
     });
-    expect(selectedText).toBe("receive an email receipt for each approved refund");
+    expect(selectedText).toBe(
+      "receive an email receipt for each approved refund",
+    );
 
     // Check changes -> Technical details Git diff renders cleanly
     await page.getByRole("button", { name: "Check changes" }).click();
-    await page.getByText("Technical details: checks, Git diff and Markdown").click();
-    await expect(page.getByText("Exact Git diff", { exact: true })).toBeVisible();
+    await page
+      .getByText("Technical details: checks, Git diff and Markdown")
+      .click();
+    await expect(
+      page.getByText("Exact Git diff", { exact: true }),
+    ).toBeVisible();
     await expect(page.locator("diffs-container")).toHaveCount(1);
 
     // Adding acceptance gap updates the acceptance criteria textarea
     const criteria = page.getByLabel("Acceptance criteria", { exact: true });
-    await gap.getByRole("button", { name: "Add to acceptance criteria", exact: true }).click();
+    await gap
+      .getByRole("button", { name: "Add to acceptance criteria", exact: true })
+      .click();
     await expect(criteria).toContainText("verifying that an email receipt");
   });
 }
