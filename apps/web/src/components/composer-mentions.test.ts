@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { applyMention, findActiveMention } from "./composer-mentions";
+import {
+  applyMention,
+  findActiveMention,
+  parseMentionContextBlocks,
+} from "./composer-mentions";
 
 describe("composer-mentions", () => {
   it("detects an active @mention at start of input or after whitespace", () => {
@@ -53,6 +57,40 @@ describe("composer-mentions", () => {
       value:
         "Fix @searchApplicationIndex (packages/index/src/search.ts:42) in place",
       cursor: 61,
+    });
+  });
+
+  it("parses and strips primed mentioned_file and mentioned_symbol blocks for readable transcripts", () => {
+    const raw = [
+      "Fix @searchApplicationIndex (packages/index/src/search.ts:42) and @src/app.ts",
+      "",
+      '<mentioned_symbol name="searchApplicationIndex" path="packages/index/src/search.ts" line="42" lines="32-92">',
+      "export function searchApplicationIndex() {}",
+      "</mentioned_symbol>",
+      "",
+      '<mentioned_file path="src/app.ts" lines="1-120" truncated="true">',
+      "const a = '&lt;/mentioned_file&gt;';",
+      "</mentioned_file>",
+    ].join("\n");
+
+    expect(parseMentionContextBlocks(raw)).toEqual({
+      displayText:
+        "Fix @searchApplicationIndex (packages/index/src/search.ts:42) and @src/app.ts",
+      loadedMentions: [
+        {
+          kind: "symbol",
+          name: "searchApplicationIndex",
+          path: "packages/index/src/search.ts",
+          line: 42,
+          lines: "32-92",
+        },
+        {
+          kind: "file",
+          path: "src/app.ts",
+          lines: "1-120",
+          truncated: true,
+        },
+      ],
     });
   });
 });

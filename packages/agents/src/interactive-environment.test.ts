@@ -478,3 +478,79 @@ test("reviewed Workbench session provides read-only ls, find, and grep tools wit
     await rm(worktreeDir, { recursive: true, force: true });
   }
 });
+
+test("submit primes @file and @symbol mentions alongside $skill references and supports workspace_context lookup", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-prime-"));
+  const storageDir = join(root, "storage");
+  const worktreeDir = join(root, "worktree");
+  await mkdir(join(worktreeDir, "src"), { recursive: true });
+  await mkdir(storageDir, { recursive: true });
+  await writeFile(
+    join(worktreeDir, "src", "math.ts"),
+    "export function add(a: number, b: number) {\n  return a + b;\n}\n",
+  );
+  const config = {
+    storageDir,
+    worktreeDir,
+    model: "fixture",
+    provider: "fixture",
+    loadWorkspaceSkills: async () => [
+      {
+        name: "Quick Check",
+        description: "Verify math",
+        instructions: "Always verify edge cases.",
+      },
+    ],
+    lookupWorkspaceContext: async (input: {
+      action: "list" | "search" | "get" | "design";
+      idOrPath?: string;
+    }) => ({
+      text: `Artifact ${input.action} ${input.idOrPath ?? ""}`.trim(),
+    }),
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("workspace_context", {
+        action: "get",
+        idOrPath: "STORY-1",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("Reviewed add() and STORY-1"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    await session.submit("Run $quick-check on @add (src/math.ts:1)");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    const snap = await session.snapshot();
+    const userItem = snap.items.find((item) => item.kind === "user");
+    expect(userItem?.text).toContain(
+      '<skill_content name="quick-check" source="workspace">',
+    );
+    expect(userItem?.text).toContain(
+      '<mentioned_symbol name="add" path="src/math.ts" line="1" lines="1-4">',
+    );
+    expect(userItem?.text).toContain("return a + b;");
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        toolName: "workspace_context",
+        text: "Artifact get STORY-1",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
