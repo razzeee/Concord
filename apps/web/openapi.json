@@ -19759,6 +19759,545 @@
                             "dark"
                           ]
                         },
+                        "themeConfig": {
+                          "type": "object",
+                          "properties": {
+                            "lightThemeId": {
+                              "default": "default",
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 48
+                            },
+                            "darkThemeId": {
+                              "default": "default",
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 48
+                            },
+                            "customThemes": {
+                              "default": [],
+                              "maxItems": 24,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  },
+                                  "appearance": {
+                                    "type": "string",
+                                    "enum": [
+                                      "light",
+                                      "dark"
+                                    ]
+                                  },
+                                  "colors": {
+                                    "type": "object",
+                                    "properties": {
+                                      "background": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "foreground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "card": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "cardForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popover": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popoverForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "border": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "input": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "ring": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "muted": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "mutedForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "destructive": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "success": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "warning": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pin": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pinSurface": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebar": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarBorder": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarRing": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "background",
+                                      "foreground",
+                                      "card",
+                                      "cardForeground",
+                                      "popover",
+                                      "popoverForeground",
+                                      "border",
+                                      "input",
+                                      "ring",
+                                      "primary",
+                                      "primaryForeground",
+                                      "secondary",
+                                      "secondaryForeground",
+                                      "muted",
+                                      "mutedForeground",
+                                      "accent",
+                                      "accentForeground",
+                                      "destructive",
+                                      "success",
+                                      "warning",
+                                      "pin",
+                                      "pinSurface",
+                                      "sidebar",
+                                      "sidebarForeground",
+                                      "sidebarPrimary",
+                                      "sidebarPrimaryForeground",
+                                      "sidebarAccent",
+                                      "sidebarAccentForeground",
+                                      "sidebarBorder",
+                                      "sidebarRing"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "variants": {
+                                    "type": "object",
+                                    "properties": {
+                                      "light": {
+                                        "type": "object",
+                                        "properties": {
+                                          "background": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "foreground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "card": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "cardForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popover": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popoverForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "border": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "input": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "ring": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "muted": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "mutedForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "destructive": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "success": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "warning": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pin": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pinSurface": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebar": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarBorder": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarRing": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          }
+                                        },
+                                        "required": [
+                                          "background",
+                                          "foreground",
+                                          "card",
+                                          "cardForeground",
+                                          "popover",
+                                          "popoverForeground",
+                                          "border",
+                                          "input",
+                                          "ring",
+                                          "primary",
+                                          "primaryForeground",
+                                          "secondary",
+                                          "secondaryForeground",
+                                          "muted",
+                                          "mutedForeground",
+                                          "accent",
+                                          "accentForeground",
+                                          "destructive",
+                                          "success",
+                                          "warning",
+                                          "pin",
+                                          "pinSurface",
+                                          "sidebar",
+                                          "sidebarForeground",
+                                          "sidebarPrimary",
+                                          "sidebarPrimaryForeground",
+                                          "sidebarAccent",
+                                          "sidebarAccentForeground",
+                                          "sidebarBorder",
+                                          "sidebarRing"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "dark": {
+                                        "type": "object",
+                                        "properties": {
+                                          "background": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "foreground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "card": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "cardForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popover": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popoverForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "border": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "input": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "ring": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "muted": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "mutedForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "destructive": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "success": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "warning": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pin": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pinSurface": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebar": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarBorder": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarRing": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          }
+                                        },
+                                        "required": [
+                                          "background",
+                                          "foreground",
+                                          "card",
+                                          "cardForeground",
+                                          "popover",
+                                          "popoverForeground",
+                                          "border",
+                                          "input",
+                                          "ring",
+                                          "primary",
+                                          "primaryForeground",
+                                          "secondary",
+                                          "secondaryForeground",
+                                          "muted",
+                                          "mutedForeground",
+                                          "accent",
+                                          "accentForeground",
+                                          "destructive",
+                                          "success",
+                                          "warning",
+                                          "pin",
+                                          "pinSurface",
+                                          "sidebar",
+                                          "sidebarForeground",
+                                          "sidebarPrimary",
+                                          "sidebarPrimaryForeground",
+                                          "sidebarAccent",
+                                          "sidebarAccentForeground",
+                                          "sidebarBorder",
+                                          "sidebarRing"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "managed": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "appearance",
+                                  "colors"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "lightThemeId",
+                            "darkThemeId",
+                            "customThemes"
+                          ],
+                          "additionalProperties": false
+                        },
                         "avatarUrl": {
                           "type": [
                             "string",
@@ -19960,6 +20499,545 @@
                             "dark"
                           ]
                         },
+                        "themeConfig": {
+                          "type": "object",
+                          "properties": {
+                            "lightThemeId": {
+                              "default": "default",
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 48
+                            },
+                            "darkThemeId": {
+                              "default": "default",
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 48
+                            },
+                            "customThemes": {
+                              "default": [],
+                              "maxItems": 24,
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                                  },
+                                  "name": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 48
+                                  },
+                                  "appearance": {
+                                    "type": "string",
+                                    "enum": [
+                                      "light",
+                                      "dark"
+                                    ]
+                                  },
+                                  "colors": {
+                                    "type": "object",
+                                    "properties": {
+                                      "background": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "foreground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "card": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "cardForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popover": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popoverForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "border": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "input": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "ring": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "muted": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "mutedForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "destructive": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "success": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "warning": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pin": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pinSurface": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebar": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarBorder": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarRing": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "background",
+                                      "foreground",
+                                      "card",
+                                      "cardForeground",
+                                      "popover",
+                                      "popoverForeground",
+                                      "border",
+                                      "input",
+                                      "ring",
+                                      "primary",
+                                      "primaryForeground",
+                                      "secondary",
+                                      "secondaryForeground",
+                                      "muted",
+                                      "mutedForeground",
+                                      "accent",
+                                      "accentForeground",
+                                      "destructive",
+                                      "success",
+                                      "warning",
+                                      "pin",
+                                      "pinSurface",
+                                      "sidebar",
+                                      "sidebarForeground",
+                                      "sidebarPrimary",
+                                      "sidebarPrimaryForeground",
+                                      "sidebarAccent",
+                                      "sidebarAccentForeground",
+                                      "sidebarBorder",
+                                      "sidebarRing"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "variants": {
+                                    "type": "object",
+                                    "properties": {
+                                      "light": {
+                                        "type": "object",
+                                        "properties": {
+                                          "background": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "foreground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "card": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "cardForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popover": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popoverForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "border": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "input": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "ring": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "muted": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "mutedForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "destructive": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "success": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "warning": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pin": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pinSurface": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebar": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarBorder": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarRing": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          }
+                                        },
+                                        "required": [
+                                          "background",
+                                          "foreground",
+                                          "card",
+                                          "cardForeground",
+                                          "popover",
+                                          "popoverForeground",
+                                          "border",
+                                          "input",
+                                          "ring",
+                                          "primary",
+                                          "primaryForeground",
+                                          "secondary",
+                                          "secondaryForeground",
+                                          "muted",
+                                          "mutedForeground",
+                                          "accent",
+                                          "accentForeground",
+                                          "destructive",
+                                          "success",
+                                          "warning",
+                                          "pin",
+                                          "pinSurface",
+                                          "sidebar",
+                                          "sidebarForeground",
+                                          "sidebarPrimary",
+                                          "sidebarPrimaryForeground",
+                                          "sidebarAccent",
+                                          "sidebarAccentForeground",
+                                          "sidebarBorder",
+                                          "sidebarRing"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "dark": {
+                                        "type": "object",
+                                        "properties": {
+                                          "background": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "foreground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "card": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "cardForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popover": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "popoverForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "border": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "input": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "ring": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "primaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "secondaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "muted": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "mutedForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "accentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "destructive": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "success": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "warning": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pin": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "pinSurface": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebar": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimary": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarPrimaryForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccent": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarAccentForeground": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarBorder": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          },
+                                          "sidebarRing": {
+                                            "type": "string",
+                                            "pattern": "^#[0-9a-f]{6}$"
+                                          }
+                                        },
+                                        "required": [
+                                          "background",
+                                          "foreground",
+                                          "card",
+                                          "cardForeground",
+                                          "popover",
+                                          "popoverForeground",
+                                          "border",
+                                          "input",
+                                          "ring",
+                                          "primary",
+                                          "primaryForeground",
+                                          "secondary",
+                                          "secondaryForeground",
+                                          "muted",
+                                          "mutedForeground",
+                                          "accent",
+                                          "accentForeground",
+                                          "destructive",
+                                          "success",
+                                          "warning",
+                                          "pin",
+                                          "pinSurface",
+                                          "sidebar",
+                                          "sidebarForeground",
+                                          "sidebarPrimary",
+                                          "sidebarPrimaryForeground",
+                                          "sidebarAccent",
+                                          "sidebarAccentForeground",
+                                          "sidebarBorder",
+                                          "sidebarRing"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "additionalProperties": false
+                                  },
+                                  "managed": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "appearance",
+                                  "colors"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "lightThemeId",
+                            "darkThemeId",
+                            "customThemes"
+                          ],
+                          "additionalProperties": false
+                        },
                         "avatarUrl": {
                           "type": [
                             "string",
@@ -20070,10 +21148,550 @@
                         "light",
                         "dark"
                       ]
+                    },
+                    "themeConfig": {
+                      "type": "object",
+                      "properties": {
+                        "lightThemeId": {
+                          "default": "default",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 48
+                        },
+                        "darkThemeId": {
+                          "default": "default",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 48
+                        },
+                        "customThemes": {
+                          "default": [],
+                          "maxItems": 24,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 48
+                              },
+                              "appearance": {
+                                "type": "string",
+                                "enum": [
+                                  "light",
+                                  "dark"
+                                ]
+                              },
+                              "colors": {
+                                "type": "object",
+                                "properties": {
+                                  "background": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "foreground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "card": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "cardForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "popover": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "popoverForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "border": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "input": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "ring": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "primary": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "primaryForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "secondary": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "secondaryForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "muted": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "mutedForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "accent": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "accentForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "destructive": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "success": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "warning": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "pin": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "pinSurface": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebar": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarPrimary": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarPrimaryForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarAccent": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarAccentForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarBorder": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarRing": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  }
+                                },
+                                "required": [
+                                  "background",
+                                  "foreground",
+                                  "card",
+                                  "cardForeground",
+                                  "popover",
+                                  "popoverForeground",
+                                  "border",
+                                  "input",
+                                  "ring",
+                                  "primary",
+                                  "primaryForeground",
+                                  "secondary",
+                                  "secondaryForeground",
+                                  "muted",
+                                  "mutedForeground",
+                                  "accent",
+                                  "accentForeground",
+                                  "destructive",
+                                  "success",
+                                  "warning",
+                                  "pin",
+                                  "pinSurface",
+                                  "sidebar",
+                                  "sidebarForeground",
+                                  "sidebarPrimary",
+                                  "sidebarPrimaryForeground",
+                                  "sidebarAccent",
+                                  "sidebarAccentForeground",
+                                  "sidebarBorder",
+                                  "sidebarRing"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "variants": {
+                                "type": "object",
+                                "properties": {
+                                  "light": {
+                                    "type": "object",
+                                    "properties": {
+                                      "background": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "foreground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "card": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "cardForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popover": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popoverForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "border": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "input": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "ring": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "muted": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "mutedForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "destructive": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "success": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "warning": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pin": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pinSurface": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebar": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarBorder": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarRing": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "background",
+                                      "foreground",
+                                      "card",
+                                      "cardForeground",
+                                      "popover",
+                                      "popoverForeground",
+                                      "border",
+                                      "input",
+                                      "ring",
+                                      "primary",
+                                      "primaryForeground",
+                                      "secondary",
+                                      "secondaryForeground",
+                                      "muted",
+                                      "mutedForeground",
+                                      "accent",
+                                      "accentForeground",
+                                      "destructive",
+                                      "success",
+                                      "warning",
+                                      "pin",
+                                      "pinSurface",
+                                      "sidebar",
+                                      "sidebarForeground",
+                                      "sidebarPrimary",
+                                      "sidebarPrimaryForeground",
+                                      "sidebarAccent",
+                                      "sidebarAccentForeground",
+                                      "sidebarBorder",
+                                      "sidebarRing"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "dark": {
+                                    "type": "object",
+                                    "properties": {
+                                      "background": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "foreground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "card": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "cardForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popover": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popoverForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "border": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "input": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "ring": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "muted": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "mutedForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "destructive": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "success": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "warning": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pin": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pinSurface": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebar": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarBorder": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarRing": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "background",
+                                      "foreground",
+                                      "card",
+                                      "cardForeground",
+                                      "popover",
+                                      "popoverForeground",
+                                      "border",
+                                      "input",
+                                      "ring",
+                                      "primary",
+                                      "primaryForeground",
+                                      "secondary",
+                                      "secondaryForeground",
+                                      "muted",
+                                      "mutedForeground",
+                                      "accent",
+                                      "accentForeground",
+                                      "destructive",
+                                      "success",
+                                      "warning",
+                                      "pin",
+                                      "pinSurface",
+                                      "sidebar",
+                                      "sidebarForeground",
+                                      "sidebarPrimary",
+                                      "sidebarPrimaryForeground",
+                                      "sidebarAccent",
+                                      "sidebarAccentForeground",
+                                      "sidebarBorder",
+                                      "sidebarRing"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "managed": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "appearance",
+                              "colors"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "lightThemeId",
+                        "darkThemeId",
+                        "customThemes"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
-                    "themePreference"
+                    "themePreference",
+                    "themeConfig"
                   ],
                   "additionalProperties": false
                 }
@@ -20157,11 +21775,542 @@
                       "light",
                       "dark"
                     ]
+                  },
+                  "themeConfig": {
+                    "type": "object",
+                    "properties": {
+                      "lightThemeId": {
+                        "default": "default",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 48
+                      },
+                      "darkThemeId": {
+                        "default": "default",
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 48
+                      },
+                      "customThemes": {
+                        "default": [],
+                        "maxItems": 24,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                            },
+                            "name": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 48
+                            },
+                            "appearance": {
+                              "type": "string",
+                              "enum": [
+                                "light",
+                                "dark"
+                              ]
+                            },
+                            "colors": {
+                              "type": "object",
+                              "properties": {
+                                "background": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "foreground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "card": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "cardForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "popover": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "popoverForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "border": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "input": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "ring": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "primary": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "primaryForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "secondary": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "secondaryForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "muted": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "mutedForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "accent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "accentForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "destructive": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "success": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "warning": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "pin": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "pinSurface": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebar": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarPrimary": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarPrimaryForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarAccent": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarAccentForeground": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarBorder": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                },
+                                "sidebarRing": {
+                                  "type": "string",
+                                  "pattern": "^#[0-9a-f]{6}$"
+                                }
+                              },
+                              "required": [
+                                "background",
+                                "foreground",
+                                "card",
+                                "cardForeground",
+                                "popover",
+                                "popoverForeground",
+                                "border",
+                                "input",
+                                "ring",
+                                "primary",
+                                "primaryForeground",
+                                "secondary",
+                                "secondaryForeground",
+                                "muted",
+                                "mutedForeground",
+                                "accent",
+                                "accentForeground",
+                                "destructive",
+                                "success",
+                                "warning",
+                                "pin",
+                                "pinSurface",
+                                "sidebar",
+                                "sidebarForeground",
+                                "sidebarPrimary",
+                                "sidebarPrimaryForeground",
+                                "sidebarAccent",
+                                "sidebarAccentForeground",
+                                "sidebarBorder",
+                                "sidebarRing"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "variants": {
+                              "type": "object",
+                              "properties": {
+                                "light": {
+                                  "type": "object",
+                                  "properties": {
+                                    "background": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "foreground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "card": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "cardForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "popover": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "popoverForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "border": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "input": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "ring": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "primary": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "primaryForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "secondary": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "secondaryForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "muted": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "mutedForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "accent": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "accentForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "destructive": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "success": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "warning": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "pin": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "pinSurface": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebar": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarPrimary": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarPrimaryForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarAccent": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarAccentForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarBorder": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarRing": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "background",
+                                    "foreground",
+                                    "card",
+                                    "cardForeground",
+                                    "popover",
+                                    "popoverForeground",
+                                    "border",
+                                    "input",
+                                    "ring",
+                                    "primary",
+                                    "primaryForeground",
+                                    "secondary",
+                                    "secondaryForeground",
+                                    "muted",
+                                    "mutedForeground",
+                                    "accent",
+                                    "accentForeground",
+                                    "destructive",
+                                    "success",
+                                    "warning",
+                                    "pin",
+                                    "pinSurface",
+                                    "sidebar",
+                                    "sidebarForeground",
+                                    "sidebarPrimary",
+                                    "sidebarPrimaryForeground",
+                                    "sidebarAccent",
+                                    "sidebarAccentForeground",
+                                    "sidebarBorder",
+                                    "sidebarRing"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "dark": {
+                                  "type": "object",
+                                  "properties": {
+                                    "background": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "foreground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "card": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "cardForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "popover": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "popoverForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "border": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "input": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "ring": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "primary": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "primaryForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "secondary": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "secondaryForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "muted": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "mutedForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "accent": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "accentForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "destructive": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "success": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "warning": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "pin": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "pinSurface": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebar": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarPrimary": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarPrimaryForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarAccent": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarAccentForeground": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarBorder": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    },
+                                    "sidebarRing": {
+                                      "type": "string",
+                                      "pattern": "^#[0-9a-f]{6}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "background",
+                                    "foreground",
+                                    "card",
+                                    "cardForeground",
+                                    "popover",
+                                    "popoverForeground",
+                                    "border",
+                                    "input",
+                                    "ring",
+                                    "primary",
+                                    "primaryForeground",
+                                    "secondary",
+                                    "secondaryForeground",
+                                    "muted",
+                                    "mutedForeground",
+                                    "accent",
+                                    "accentForeground",
+                                    "destructive",
+                                    "success",
+                                    "warning",
+                                    "pin",
+                                    "pinSurface",
+                                    "sidebar",
+                                    "sidebarForeground",
+                                    "sidebarPrimary",
+                                    "sidebarPrimaryForeground",
+                                    "sidebarAccent",
+                                    "sidebarAccentForeground",
+                                    "sidebarBorder",
+                                    "sidebarRing"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "additionalProperties": false
+                            },
+                            "managed": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "appearance",
+                            "colors"
+                          ],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "additionalProperties": false
                   }
                 },
-                "required": [
-                  "themePreference"
-                ],
                 "additionalProperties": false
               }
             }
@@ -20187,10 +22336,550 @@
                         "light",
                         "dark"
                       ]
+                    },
+                    "themeConfig": {
+                      "type": "object",
+                      "properties": {
+                        "lightThemeId": {
+                          "default": "default",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 48
+                        },
+                        "darkThemeId": {
+                          "default": "default",
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 48
+                        },
+                        "customThemes": {
+                          "default": [],
+                          "maxItems": 24,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9][a-z0-9-]{0,47}$"
+                              },
+                              "name": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 48
+                              },
+                              "appearance": {
+                                "type": "string",
+                                "enum": [
+                                  "light",
+                                  "dark"
+                                ]
+                              },
+                              "colors": {
+                                "type": "object",
+                                "properties": {
+                                  "background": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "foreground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "card": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "cardForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "popover": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "popoverForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "border": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "input": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "ring": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "primary": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "primaryForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "secondary": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "secondaryForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "muted": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "mutedForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "accent": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "accentForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "destructive": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "success": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "warning": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "pin": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "pinSurface": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebar": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarPrimary": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarPrimaryForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarAccent": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarAccentForeground": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarBorder": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  },
+                                  "sidebarRing": {
+                                    "type": "string",
+                                    "pattern": "^#[0-9a-f]{6}$"
+                                  }
+                                },
+                                "required": [
+                                  "background",
+                                  "foreground",
+                                  "card",
+                                  "cardForeground",
+                                  "popover",
+                                  "popoverForeground",
+                                  "border",
+                                  "input",
+                                  "ring",
+                                  "primary",
+                                  "primaryForeground",
+                                  "secondary",
+                                  "secondaryForeground",
+                                  "muted",
+                                  "mutedForeground",
+                                  "accent",
+                                  "accentForeground",
+                                  "destructive",
+                                  "success",
+                                  "warning",
+                                  "pin",
+                                  "pinSurface",
+                                  "sidebar",
+                                  "sidebarForeground",
+                                  "sidebarPrimary",
+                                  "sidebarPrimaryForeground",
+                                  "sidebarAccent",
+                                  "sidebarAccentForeground",
+                                  "sidebarBorder",
+                                  "sidebarRing"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "variants": {
+                                "type": "object",
+                                "properties": {
+                                  "light": {
+                                    "type": "object",
+                                    "properties": {
+                                      "background": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "foreground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "card": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "cardForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popover": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popoverForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "border": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "input": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "ring": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "muted": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "mutedForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "destructive": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "success": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "warning": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pin": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pinSurface": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebar": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarBorder": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarRing": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "background",
+                                      "foreground",
+                                      "card",
+                                      "cardForeground",
+                                      "popover",
+                                      "popoverForeground",
+                                      "border",
+                                      "input",
+                                      "ring",
+                                      "primary",
+                                      "primaryForeground",
+                                      "secondary",
+                                      "secondaryForeground",
+                                      "muted",
+                                      "mutedForeground",
+                                      "accent",
+                                      "accentForeground",
+                                      "destructive",
+                                      "success",
+                                      "warning",
+                                      "pin",
+                                      "pinSurface",
+                                      "sidebar",
+                                      "sidebarForeground",
+                                      "sidebarPrimary",
+                                      "sidebarPrimaryForeground",
+                                      "sidebarAccent",
+                                      "sidebarAccentForeground",
+                                      "sidebarBorder",
+                                      "sidebarRing"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "dark": {
+                                    "type": "object",
+                                    "properties": {
+                                      "background": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "foreground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "card": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "cardForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popover": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "popoverForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "border": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "input": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "ring": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "primaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "secondaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "muted": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "mutedForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "accentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "destructive": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "success": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "warning": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pin": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "pinSurface": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebar": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimary": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarPrimaryForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccent": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarAccentForeground": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarBorder": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      },
+                                      "sidebarRing": {
+                                        "type": "string",
+                                        "pattern": "^#[0-9a-f]{6}$"
+                                      }
+                                    },
+                                    "required": [
+                                      "background",
+                                      "foreground",
+                                      "card",
+                                      "cardForeground",
+                                      "popover",
+                                      "popoverForeground",
+                                      "border",
+                                      "input",
+                                      "ring",
+                                      "primary",
+                                      "primaryForeground",
+                                      "secondary",
+                                      "secondaryForeground",
+                                      "muted",
+                                      "mutedForeground",
+                                      "accent",
+                                      "accentForeground",
+                                      "destructive",
+                                      "success",
+                                      "warning",
+                                      "pin",
+                                      "pinSurface",
+                                      "sidebar",
+                                      "sidebarForeground",
+                                      "sidebarPrimary",
+                                      "sidebarPrimaryForeground",
+                                      "sidebarAccent",
+                                      "sidebarAccentForeground",
+                                      "sidebarBorder",
+                                      "sidebarRing"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "additionalProperties": false
+                              },
+                              "managed": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "appearance",
+                              "colors"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "lightThemeId",
+                        "darkThemeId",
+                        "customThemes"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
-                    "themePreference"
+                    "themePreference",
+                    "themeConfig"
                   ],
                   "additionalProperties": false
                 }

@@ -3,19 +3,54 @@ import { toast } from "@/components/ui/toast";
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Cropper, { type Area } from "react-easy-crop";
-import type { Session, ThemePreference } from "@concord/contracts";
-import { CameraIcon, MonitorIcon, MoonIcon, SunIcon, Trash2Icon, ZoomInIcon } from "lucide-react";
+import type {
+  CustomTheme,
+  Session,
+  ThemeConfig,
+  ThemePreference,
+} from "@concord/contracts";
+import {
+  CameraIcon,
+  CopyIcon,
+  DownloadIcon,
+  MonitorIcon,
+  MoonIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  SunIcon,
+  Trash2Icon,
+  UploadIcon,
+  ZoomInIcon,
+} from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { ThemeImportDialog } from "@/components/theme-import-dialog";
+import { ThemePreviewCard } from "@/components/theme-preview-card";
+import { exportConcordTheme } from "@/theme/import-export";
+import { BUILTIN_THEMES, getThemeLabel } from "@/theme/palettes";
+import {
+  getResolvedAppearance,
+  useAccountTheme,
+} from "@/theme/use-account-theme";
 
-
-async function cropImageToDataUrl(imageSrc: string, pixelCrop: Area, size = 256): Promise<string> {
+async function cropImageToDataUrl(
+  imageSrc: string,
+  pixelCrop: Area,
+  size = 256,
+): Promise<string> {
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
@@ -46,16 +81,36 @@ async function cropImageToDataUrl(imageSrc: string, pixelCrop: Area, size = 256)
   return canvas.toDataURL("image/jpeg", 0.88);
 }
 
+function downloadThemeJson(theme: CustomTheme) {
+  const json = exportConcordTheme(theme);
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${theme.id}.concord-theme.json`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export function AccountSettingsDialog({
   open,
   onOpenChange,
   user,
   onPreviewTheme,
+  onOpenThemeEditor,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: Session["user"];
-  onPreviewTheme: (preference: ThemePreference | null) => void;
+  onPreviewTheme: (
+    next: {
+      themePreference?: ThemePreference;
+      themeConfig?: ThemeConfig;
+    } | null,
+  ) => void;
+  onOpenThemeEditor: (theme: CustomTheme | null) => void;
 }) {
   const client = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -64,40 +119,49 @@ export function AccountSettingsDialog({
   const [zoom, setZoom] = useState(1);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const initials = user.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase() || "U";
+  const initials =
+    user.name
+      .split(/\s+/)
+      .map((p) => p[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "U";
 
   const onCropComplete = useCallback((_croppedArea: Area, croppedPixels: Area) => {
     setCroppedAreaPixels(croppedPixels);
   }, []);
 
-  const updateTheme = concord.usePatchApiAccountTheme({ mutation: {
-    onMutate: ({ data }) => { setLocalError(null); onPreviewTheme(data.themePreference); },
-    onSettled: () => onPreviewTheme(null),
-    onSuccess: async ({ themePreference }) => {
-      toast.add({ title: "Appearance updated" });
-      await client.cancelQueries({ queryKey: concord.getGetApiSessionQueryKey() });
-      client.setQueryData<Session>(concord.getGetApiSessionQueryKey(), (session) =>
-        session ? { user: { ...session.user, themePreference } } : session,
-      );
+  const accountTheme = useAccountTheme(user, {
+    onOptimisticApply: (next) => {
+      if (next) setLocalError(null);
+      onPreviewTheme(next);
     },
-    onError: (err) => setLocalError(err.message),
-  } });
+    onError: (msg) => setLocalError(msg),
+  });
 
-  const updateAvatar = concord.usePatchApiAccountAvatar({ mutation: {
-    onMutate: () => setLocalError(null),
-    onSuccess: async ({ avatarUrl }) => {
-      toast.add({ title: "Avatar updated" });
-      setSourceImage(null);
-      setZoom(1);
-      setCrop({ x: 0, y: 0 });
-      await client.cancelQueries({ queryKey: concord.getGetApiSessionQueryKey() });
-      client.setQueryData<Session>(concord.getGetApiSessionQueryKey(), (session) =>
-        session ? { user: { ...session.user, avatarUrl } } : session,
-      );
+  const updateAvatar = concord.usePatchApiAccountAvatar({
+    mutation: {
+      onMutate: () => setLocalError(null),
+      onSuccess: async ({ avatarUrl }) => {
+        toast.add({ title: "Avatar updated" });
+        setSourceImage(null);
+        setZoom(1);
+        setCrop({ x: 0, y: 0 });
+        await client.cancelQueries({
+          queryKey: concord.getGetApiSessionQueryKey(),
+        });
+        client.setQueryData<Session>(
+          concord.getGetApiSessionQueryKey(),
+          (session) =>
+            session ? { user: { ...session.user, avatarUrl } } : session,
+        );
+      },
+      onError: (err) => setLocalError(err.message),
     },
-    onError: (err) => setLocalError(err.message),
-  } });
+  });
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -126,175 +190,506 @@ export function AccountSettingsDialog({
   const handleSaveCrop = async () => {
     if (!sourceImage || !croppedAreaPixels) return;
     try {
-      const dataUrl = await cropImageToDataUrl(sourceImage, croppedAreaPixels, 256);
+      const dataUrl = await cropImageToDataUrl(
+        sourceImage,
+        croppedAreaPixels,
+        256,
+      );
       updateAvatar.mutate({ data: { avatarDataUrl: dataUrl } });
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Could not crop image.");
+      setLocalError(
+        err instanceof Error ? err.message : "Could not crop image.",
+      );
     }
   };
 
-  const selectedTheme = updateTheme.isPending && updateTheme.variables ? updateTheme.variables.data.themePreference : user.themePreference;
+  const selectedTheme =
+    accountTheme.isPending && accountTheme.pendingThemePreference
+      ? accountTheme.pendingThemePreference
+      : accountTheme.themePreference;
+
+  const activeConfig =
+    accountTheme.isPending && accountTheme.pendingThemeConfig
+      ? accountTheme.pendingThemeConfig
+      : accountTheme.themeConfig;
+
+  const displayAppearance = getResolvedAppearance(selectedTheme);
+  const isCustomOrPresetActive =
+    activeConfig.lightThemeId !== "default" ||
+    activeConfig.darkThemeId !== "default";
+  const customThemeIds = activeConfig.customThemes.map((t) => t.id);
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) {
-          setSourceImage(null);
-          setLocalError(null);
-        }
-        onOpenChange(nextOpen);
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Account settings</DialogTitle>
-          <DialogDescription>{user.name} · {user.email}</DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setSourceImage(null);
+            setLocalError(null);
+            setConfirmDeleteId(null);
+          }
+          onOpenChange(nextOpen);
+        }}
+      >
+        <DialogContent className="flex max-h-[88dvh] flex-col overflow-hidden sm:max-w-2xl">
+          <DialogHeader className="shrink-0">
+            <DialogTitle>Account settings</DialogTitle>
+            <DialogDescription>
+              {user.name} · {user.email}
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="flex flex-col gap-5 pt-2">
-          {localError ? (
-            <Alert variant="destructive">
-              <AlertTitle>Could not update account</AlertTitle>
-              <AlertDescription>{localError}</AlertDescription>
-            </Alert>
-          ) : null}
+          <div className="flex flex-1 flex-col gap-5 overflow-y-auto pr-1 pt-2">
+            {localError ? (
+              <Alert variant="destructive">
+                <AlertTitle>Could not update account</AlertTitle>
+                <AlertDescription>{localError}</AlertDescription>
+              </Alert>
+            ) : null}
 
-          {/* Avatar section */}
-          <section className="flex flex-col gap-3" aria-labelledby="account-avatar-heading">
-            <h3 id="account-avatar-heading" className="text-sm font-semibold">Avatar</h3>
+            {/* Avatar section */}
+            <section
+              className="flex flex-col gap-3"
+              aria-labelledby="account-avatar-heading"
+            >
+              <h3 id="account-avatar-heading" className="text-sm font-semibold">
+                Avatar
+              </h3>
 
-            {sourceImage ? (
-              <div className="flex flex-col gap-3">
-                <div className="relative h-64 w-full overflow-hidden rounded-lg border bg-muted">
-                  <Cropper
-                    image={sourceImage}
-                    crop={crop}
-                    zoom={zoom}
-                    aspect={1}
-                    cropShape="round"
-                    showGrid={false}
-                    onCropChange={setCrop}
-                    onZoomChange={setZoom}
-                    onCropComplete={onCropComplete}
-                  />
-                </div>
-                <div className="flex items-center gap-3">
-                  <ZoomInIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <Slider
-                    aria-label="Zoom avatar"
-                    min={1}
-                    max={3}
-                    step={0.05}
-                    value={zoom}
-                    onValueChange={(next) => setZoom(Array.isArray(next) ? (next[0] ?? 1) : next)}
-                    className="flex-1"
-                  />
-                </div>
-                <div className="flex items-center justify-end gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={updateAvatar.isPending}
-                    onClick={() => setSourceImage(null)}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={updateAvatar.isPending || !croppedAreaPixels}
-                    onClick={() => void handleSaveCrop()}
-                  >
-                    {updateAvatar.isPending ? <Spinner data-icon="inline-start" /> : null}
-                    {updateAvatar.isPending ? "Saving..." : "Save avatar"}
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="flex items-center gap-4">
-                <Avatar className="size-14">
-                  {user.avatarUrl ? <AvatarImage src={user.avatarUrl} alt={user.name} /> : null}
-                  <AvatarFallback className="bg-primary/10 text-base font-semibold text-primary">
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={handleFileSelect}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={updateAvatar.isPending}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <CameraIcon data-icon="inline-start" />
-                    {user.avatarUrl ? "Change image" : "Upload image"}
-                  </Button>
-                  {user.avatarUrl ? (
+              {sourceImage ? (
+                <div className="flex flex-col gap-3">
+                  <div className="relative h-64 w-full overflow-hidden rounded-lg border bg-muted">
+                    <Cropper
+                      image={sourceImage}
+                      crop={crop}
+                      zoom={zoom}
+                      aspect={1}
+                      cropShape="round"
+                      showGrid={false}
+                      onCropChange={setCrop}
+                      onZoomChange={setZoom}
+                      onCropComplete={onCropComplete}
+                    />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <ZoomInIcon className="size-4 shrink-0 text-muted-foreground" />
+                    <Slider
+                      aria-label="Zoom avatar"
+                      min={1}
+                      max={3}
+                      step={0.05}
+                      value={zoom}
+                      onValueChange={(next) =>
+                        setZoom(Array.isArray(next) ? (next[0] ?? 1) : next)
+                      }
+                      className="flex-1"
+                    />
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
                     <Button
                       type="button"
                       size="sm"
-                      variant="ghost"
-                      className="text-destructive hover:text-destructive"
+                      variant="outline"
                       disabled={updateAvatar.isPending}
-                      onClick={() => updateAvatar.mutate({ data: { avatarDataUrl: null } })}
+                      onClick={() => setSourceImage(null)}
                     >
-                      <Trash2Icon data-icon="inline-start" />
-                      Remove
+                      Cancel
                     </Button>
-                  ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={updateAvatar.isPending || !croppedAreaPixels}
+                      onClick={() => void handleSaveCrop()}
+                    >
+                      {updateAvatar.isPending ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      {updateAvatar.isPending ? "Saving..." : "Save avatar"}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center gap-4">
+                  <Avatar className="size-14">
+                    {user.avatarUrl ? (
+                      <AvatarImage src={user.avatarUrl} alt={user.name} />
+                    ) : null}
+                    <AvatarFallback className="bg-primary/10 text-base font-semibold text-primary">
+                      {initials}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={handleFileSelect}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={updateAvatar.isPending}
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <CameraIcon data-icon="inline-start" />
+                      {user.avatarUrl ? "Change image" : "Upload image"}
+                    </Button>
+                    {user.avatarUrl ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="text-destructive hover:text-destructive"
+                        disabled={updateAvatar.isPending}
+                        onClick={() =>
+                          updateAvatar.mutate({ data: { avatarDataUrl: null } })
+                        }
+                      >
+                        <Trash2Icon data-icon="inline-start" />
+                        Remove
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            <Separator />
+
+            {/* Appearance / Theme section */}
+            <section
+              className="flex flex-col gap-4"
+              aria-labelledby="account-theme-heading"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex flex-col gap-0.5">
+                  <h3
+                    id="account-theme-heading"
+                    className="text-sm font-semibold"
+                  >
+                    Appearance
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Choose how Concord looks on this account. Syncs across
+                    devices.
+                  </p>
+                </div>
+                {isCustomOrPresetActive ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={accountTheme.isPending}
+                    onClick={() => accountTheme.resetToDefault()}
+                  >
+                    <RotateCcwIcon data-icon="inline-start" />
+                    Reset to default
+                  </Button>
+                ) : null}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <ToggleGroup
+                  aria-label="Color theme"
+                  value={[selectedTheme]}
+                  onValueChange={(value) => {
+                    const next = value[0] as ThemePreference | undefined;
+                    if (next) accountTheme.setPreference(next);
+                  }}
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  disabled={accountTheme.isPending}
+                  className="w-fit"
+                >
+                  {(["system", "light", "dark"] as const).map((theme) => {
+                    const Icon =
+                      theme === "system"
+                        ? MonitorIcon
+                        : theme === "light"
+                          ? SunIcon
+                          : MoonIcon;
+                    return (
+                      <ToggleGroupItem
+                        key={theme}
+                        value={theme}
+                        aria-label={`Use ${theme} theme`}
+                        className="gap-1.5 px-3 capitalize aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary aria-pressed:hover:text-primary-foreground aria-pressed:focus-visible:border-primary-foreground"
+                      >
+                        <Icon aria-hidden className="size-3.5" />
+                        <span>{theme}</span>
+                      </ToggleGroupItem>
+                    );
+                  })}
+                </ToggleGroup>
+
+                {selectedTheme === "system" ? (
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                    <span className="inline-flex items-center gap-1">
+                      <SunIcon aria-hidden className="size-3" />
+                      Light:{" "}
+                      <strong className="font-medium text-foreground">
+                        {getThemeLabel(
+                          activeConfig.lightThemeId,
+                          activeConfig.customThemes,
+                        )}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MoonIcon aria-hidden className="size-3" />
+                      Dark:{" "}
+                      <strong className="font-medium text-foreground">
+                        {getThemeLabel(
+                          activeConfig.darkThemeId,
+                          activeConfig.customThemes,
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Built-in Programmer Presets */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Color presets
+                  </h4>
+                  <span className="text-[11px] text-muted-foreground">
+                    Use Sun / Moon to pair separate light and dark themes
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                  {BUILTIN_THEMES.map((preset) => (
+                    <ThemePreviewCard
+                      key={preset.id}
+                      label={preset.label}
+                      lightColors={preset.light}
+                      darkColors={preset.dark}
+                      displayAppearance={displayAppearance}
+                      isLightActive={activeConfig.lightThemeId === preset.id}
+                      isDarkActive={activeConfig.darkThemeId === preset.id}
+                      disabled={accountTheme.isPending}
+                      onSelectBoth={() =>
+                        accountTheme.selectTheme(preset.id, "both")
+                      }
+                      onSelectLight={
+                        preset.light
+                          ? () => accountTheme.selectTheme(preset.id, "light")
+                          : undefined
+                      }
+                      onSelectDark={
+                        preset.dark
+                          ? () => accountTheme.selectTheme(preset.id, "dark")
+                          : undefined
+                      }
+                    />
+                  ))}
                 </div>
               </div>
-            )}
-          </section>
 
-          <Separator />
+              {/* Custom Themes */}
+              <div className="flex flex-col gap-2.5 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Custom themes ({activeConfig.customThemes.length}/24)
+                  </h4>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        accountTheme.isPending ||
+                        activeConfig.customThemes.length >= 24
+                      }
+                      onClick={() => setImportOpen(true)}
+                    >
+                      <UploadIcon data-icon="inline-start" />
+                      Import theme
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={
+                        accountTheme.isPending ||
+                        activeConfig.customThemes.length >= 24
+                      }
+                      onClick={() => {
+                        onOpenChange(false);
+                        onOpenThemeEditor(null);
+                      }}
+                    >
+                      <PlusIcon data-icon="inline-start" />
+                      New theme
+                    </Button>
+                  </div>
+                </div>
 
-          {/* Appearance / Theme section */}
-          <section className="flex flex-col gap-3" aria-labelledby="account-theme-heading">
-            <div className="flex flex-col gap-0.5">
-              <h3 id="account-theme-heading" className="text-sm font-semibold">Appearance</h3>
-              <p className="text-xs text-muted-foreground">Choose how Concord looks on this account.</p>
-            </div>
-            <ToggleGroup
-              aria-label="Color theme"
-              value={[selectedTheme]}
-              onValueChange={(value) => {
-                const next = value[0] as ThemePreference | undefined;
-                if (next) updateTheme.mutate({ data: { themePreference: next } });
-              }}
-              variant="outline"
-              size="sm"
-              spacing={0}
-              disabled={updateTheme.isPending}
-              className="w-fit"
-            >
-              {(["system", "light", "dark"] as const).map((theme) => {
-                const Icon = theme === "system" ? MonitorIcon : theme === "light" ? SunIcon : MoonIcon;
-                return (
-                  <ToggleGroupItem
-                    key={theme}
-                    value={theme}
-                    aria-label={`Use ${theme} theme`}
-                    className="gap-1.5 px-3 capitalize aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary aria-pressed:hover:text-primary-foreground aria-pressed:focus-visible:border-primary-foreground"
-                  >
-                    <Icon aria-hidden className="size-3.5" />
-                    <span>{theme}</span>
-                  </ToggleGroupItem>
-                );
-              })}
-            </ToggleGroup>
-          </section>
-        </div>
-      </DialogContent>
-    </Dialog>
+                {activeConfig.customThemes.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
+                    Create a custom palette with live preview or import a VS
+                    Code color theme JSON.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {activeConfig.customThemes.map((custom) => {
+                      const lightColors =
+                        custom.appearance === "light"
+                          ? custom.colors
+                          : custom.variants?.light;
+                      const darkColors =
+                        custom.appearance === "dark"
+                          ? custom.colors
+                          : custom.variants?.dark;
+                      const isDeleting = confirmDeleteId === custom.id;
+
+                      return (
+                        <div
+                          key={custom.id}
+                          className="flex flex-col gap-1.5"
+                        >
+                          <ThemePreviewCard
+                            label={custom.name}
+                            lightColors={lightColors}
+                            darkColors={darkColors}
+                            displayAppearance={displayAppearance}
+                            isLightActive={
+                              activeConfig.lightThemeId === custom.id
+                            }
+                            isDarkActive={
+                              activeConfig.darkThemeId === custom.id
+                            }
+                            disabled={accountTheme.isPending}
+                            onSelectBoth={() =>
+                              accountTheme.selectTheme(custom.id, "both")
+                            }
+                            onSelectLight={
+                              lightColors
+                                ? () =>
+                                    accountTheme.selectTheme(custom.id, "light")
+                                : undefined
+                            }
+                            onSelectDark={
+                              darkColors
+                                ? () =>
+                                    accountTheme.selectTheme(custom.id, "dark")
+                                : undefined
+                            }
+                          />
+
+                          <div className="flex items-center justify-end gap-1 px-0.5">
+                            {isDeleting ? (
+                              <>
+                                <span className="mr-auto text-xs text-destructive">
+                                  Delete theme?
+                                </span>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 px-2 text-xs"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="destructive"
+                                  className="h-7 px-2 text-xs"
+                                  disabled={accountTheme.isPending}
+                                  onClick={() => {
+                                    accountTheme.deleteCustomTheme(custom.id);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                >
+                                  Confirm
+                                </Button>
+                              </>
+                            ) : (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-7 px-2 text-xs"
+                                  aria-label={`Edit ${custom.name}`}
+                                  onClick={() => {
+                                    onOpenChange(false);
+                                    onOpenThemeEditor(custom);
+                                  }}
+                                >
+                                  <PencilIcon className="size-3" />
+                                  Edit
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7"
+                                  aria-label={`Duplicate ${custom.name}`}
+                                  title="Duplicate"
+                                  disabled={
+                                    accountTheme.isPending ||
+                                    activeConfig.customThemes.length >= 24
+                                  }
+                                  onClick={() =>
+                                    accountTheme.duplicateCustomTheme(custom.id)
+                                  }
+                                >
+                                  <CopyIcon className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7"
+                                  aria-label={`Export ${custom.name}`}
+                                  title="Export JSON"
+                                  onClick={() => downloadThemeJson(custom)}
+                                >
+                                  <DownloadIcon className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="size-7 text-destructive hover:text-destructive"
+                                  aria-label={`Delete ${custom.name}`}
+                                  title="Delete"
+                                  disabled={accountTheme.isPending}
+                                  onClick={() => setConfirmDeleteId(custom.id)}
+                                >
+                                  <Trash2Icon className="size-3.5" />
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <ThemeImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        existingIds={customThemeIds}
+        isSaving={accountTheme.isPending}
+        onImport={(theme) =>
+          accountTheme.saveCustomTheme(theme, { apply: true })
+        }
+      />
+    </>
   );
 }

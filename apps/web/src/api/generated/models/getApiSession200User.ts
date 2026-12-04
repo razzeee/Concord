@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiSession200UserThemeConfig } from './getApiSession200UserThemeConfig';
 import type { GetApiSession200UserThemePreference } from './getApiSession200UserThemePreference';
 
 export type GetApiSession200User = {
@@ -15,6 +16,7 @@ export type GetApiSession200User = {
   name: string;
   isAdministrator: boolean;
   themePreference: GetApiSession200UserThemePreference;
+  themeConfig?: GetApiSession200UserThemeConfig;
   /** @nullable */
   avatarUrl?: string | null;
 };

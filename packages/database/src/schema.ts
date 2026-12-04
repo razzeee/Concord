@@ -9,6 +9,7 @@ import type {
   NormalizedCommandRequest,
   WorkbenchCapture,
   PenpotObject,
+  ThemeConfig,
 } from "@concord/contracts";
 import {
   bigint,
@@ -151,6 +152,14 @@ export const users = pgTable(
     themePreference: themePreference("theme_preference")
       .notNull()
       .default("system"),
+    themeConfig: jsonb("theme_config")
+      .$type<ThemeConfig>()
+      .notNull()
+      .default({
+        lightThemeId: "default",
+        darkThemeId: "default",
+        customThemes: [],
+      }),
     avatarDataUrl: text("avatar_data_url"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

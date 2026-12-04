@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { BookOpenIcon, GitPullRequestIcon, PenToolIcon, TerminalSquareIcon } from "lucide-react";
+import type { ThemeConfig, ThemePreference } from "@concord/contracts";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -70,7 +71,14 @@ function WorkflowShowcase() {
   );
 }
 
-export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system" | "light" | "dark") => void }) {
+export function LoginPage({
+  onApplyTheme,
+}: {
+  onApplyTheme: (next: {
+    themePreference: ThemePreference;
+    themeConfig?: ThemeConfig;
+  }) => void;
+}) {
   useDocumentTitle("Sign in");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -79,7 +87,10 @@ export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system
     ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link." : "");
   const login = concord.usePostApiAuthLogin({ mutation: {
     onSuccess: async (session) => {
-      onApplyTheme(session.user.themePreference);
+      onApplyTheme({
+        themePreference: session.user.themePreference,
+        themeConfig: session.user.themeConfig,
+      });
       queryClient.setQueryData(concord.getGetApiSessionQueryKey(), session);
       await navigate({ to: "/" });
     },

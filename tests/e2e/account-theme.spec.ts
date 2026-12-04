@@ -12,7 +12,11 @@ test.beforeEach(async ({ page, baseURL }) => {
   });
   expect(response.ok()).toBe(true);
   expect((await page.request.patch("/api/account/theme", {
-    headers: { origin: baseURL! }, data: { themePreference: "light" },
+    headers: { origin: baseURL! },
+    data: {
+      themePreference: "light",
+      themeConfig: { lightThemeId: "default", darkThemeId: "default", customThemes: [] },
+    },
   })).ok()).toBe(true);
   await page.goto("/");
   await openAccountSettings(page);
@@ -241,4 +245,48 @@ test("a session refresh started before a successful save cannot restore the old 
   } finally {
     release();
   }
+});
+
+test("programmer presets apply immediately, persist across reload, and can be switched from the command palette", async ({ page }) => {
+  await page.getByRole("button", { name: "Apply Catppuccin theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-id", "catppuccin");
+  await expect(page.locator("html")).toHaveCSS("--background", "#eff1f5");
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-id", "catppuccin");
+  await expect(page.locator("html")).toHaveCSS("--background", "#eff1f5");
+
+  await page.getByRole("button", { name: "Search or jump to commands" }).click();
+  await page.getByPlaceholder("Search pages, stories and threads…").fill("Dracula");
+  await page.getByRole("option", { name: /Theme: Dracula/i }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-id", "dracula");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+});
+
+test("users can create a custom theme with live preview and import a VS Code JSONC theme", async ({ page }) => {
+  await page.getByRole("button", { name: "New theme" }).click();
+  const editor = page.getByRole("dialog", { name: "Theme editor" });
+  await expect(editor).toBeVisible();
+  await editor.getByLabel("Theme name").fill("Ocean Studio");
+  await editor.getByLabel("Background swatch Solarized").click();
+  await expect(page.locator("html")).toHaveCSS("--background", "#fdf6e3");
+  await editor.getByRole("button", { name: "Save theme" }).click();
+  await expect(editor).toBeHidden();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-id", "ocean-studio");
+
+  await openAccountSettings(page);
+  await page.getByRole("button", { name: "Import theme" }).click();
+  await page.getByLabel("Theme JSON").fill(`{
+    // VS Code JSONC sample
+    "name": "Nordic Import",
+    "type": "dark",
+    "colors": {
+      "editor.background": "#2e3440",
+      "editor.foreground": "#eceff4",
+      "button.background": "#88c0d0",
+    },
+  }`);
+  await page.getByRole("button", { name: "Import & apply" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-id", "nordic-import");
+  await expect(page.locator("html")).toHaveClass(/dark/);
 });

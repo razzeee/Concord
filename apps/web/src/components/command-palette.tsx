@@ -1,8 +1,10 @@
 import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { SearchIcon } from "lucide-react";
-import type { Capability, WorkspaceAction } from "@concord/contracts";
+import { PaletteIcon, SearchIcon } from "lucide-react";
+import type { Capability, Session, WorkspaceAction } from "@concord/contracts";
+import { BUILTIN_THEMES } from "@/theme/palettes";
+import { useAccountTheme } from "@/theme/use-account-theme";
 import { Button } from "@/components/ui/button";
 import {
   Command,
@@ -43,11 +45,14 @@ const destinations: Array<{
 export function CommandPalette({
   openSettings,
   isAdministrator = false,
+  user,
 }: {
   openSettings: () => void;
   isAdministrator?: boolean;
+  user?: Session["user"];
 }) {
   const [open, setOpen] = useState(false);
+  const accountTheme = useAccountTheme(user);
   const { workspaceId } = useParams({ strict: false });
   const navigate = useNavigate();
   const base = `/workspaces/${workspaceId}`;
@@ -138,6 +143,46 @@ export function CommandPalette({
                 Account settings
               </CommandItem>
             </CommandGroup>
+            {user ? (
+              <CommandGroup heading="Themes">
+                {BUILTIN_THEMES.map((preset) => (
+                  <CommandItem
+                    key={`theme:${preset.id}`}
+                    value={`Theme ${preset.label} ${preset.id} appearance color`}
+                    onSelect={() => {
+                      setOpen(false);
+                      accountTheme.selectTheme(preset.id, "both");
+                    }}
+                  >
+                    <PaletteIcon className="size-3.5 text-muted-foreground" />
+                    <span>Theme: {preset.label}</span>
+                  </CommandItem>
+                ))}
+                {accountTheme.themeConfig.customThemes.map((custom) => (
+                  <CommandItem
+                    key={`theme:${custom.id}`}
+                    value={`Theme ${custom.name} ${custom.id} custom appearance color`}
+                    onSelect={() => {
+                      setOpen(false);
+                      accountTheme.selectTheme(custom.id, "both");
+                    }}
+                  >
+                    <PaletteIcon className="size-3.5 text-muted-foreground" />
+                    <span>Theme: {custom.name}</span>
+                  </CommandItem>
+                ))}
+                <CommandItem
+                  value="Customize appearance themes editor colors"
+                  onSelect={() => {
+                    setOpen(false);
+                    openSettings();
+                  }}
+                >
+                  <PaletteIcon className="size-3.5 text-muted-foreground" />
+                  <span>Customize appearance</span>
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
             {isAdministrator ? (
               <CommandGroup heading="Admin">
                 <CommandItem

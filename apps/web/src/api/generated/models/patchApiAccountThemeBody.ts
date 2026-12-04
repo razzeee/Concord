@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PatchApiAccountThemeBodyThemeConfig } from './patchApiAccountThemeBodyThemeConfig';
 import type { PatchApiAccountThemeBodyThemePreference } from './patchApiAccountThemeBodyThemePreference';
 
 export type PatchApiAccountThemeBody = {
-  themePreference: PatchApiAccountThemeBodyThemePreference;
+  themePreference?: PatchApiAccountThemeBodyThemePreference;
+  themeConfig?: PatchApiAccountThemeBodyThemeConfig;
 };

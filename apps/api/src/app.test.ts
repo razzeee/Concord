@@ -12,6 +12,7 @@ import { readFile } from "node:fs/promises";
 import { asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
 import {
+  DEFAULT_THEME_CONFIG,
   commandLimits,
   commandRequestSchema,
   type DraftArtifactInput,
@@ -222,7 +223,10 @@ integration("walking-skeleton API", () => {
       payload: { themePreference: "dark" },
     });
     expect(updated.statusCode).toBe(200);
-    expect(updated.json()).toEqual({ themePreference: "dark" });
+    expect(updated.json()).toEqual({
+      themePreference: "dark",
+      themeConfig: DEFAULT_THEME_CONFIG,
+    });
     expect(
       (
         await app.inject({
@@ -231,7 +235,10 @@ integration("walking-skeleton API", () => {
           headers: { cookie },
         })
       ).json(),
-    ).toEqual({ themePreference: "dark" });
+    ).toEqual({
+      themePreference: "dark",
+      themeConfig: DEFAULT_THEME_CONFIG,
+    });
     expect(
       (
         await app.inject({
@@ -249,7 +256,10 @@ integration("walking-skeleton API", () => {
           headers: { cookie: otherCookie },
         })
       ).json(),
-    ).toEqual({ themePreference: "system" });
+    ).toEqual({
+      themePreference: "system",
+      themeConfig: DEFAULT_THEME_CONFIG,
+    });
 
     const targeted = await app.inject({
       method: "PATCH",
@@ -266,7 +276,10 @@ integration("walking-skeleton API", () => {
           headers: { cookie: otherCookie },
         })
       ).json(),
-    ).toEqual({ themePreference: "system" });
+    ).toEqual({
+      themePreference: "system",
+      themeConfig: DEFAULT_THEME_CONFIG,
+    });
     expect(
       (
         await app.inject({
@@ -295,7 +308,10 @@ integration("walking-skeleton API", () => {
         payload: { themePreference },
       });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ themePreference });
+      expect(response.json()).toEqual({
+        themePreference,
+        themeConfig: DEFAULT_THEME_CONFIG,
+      });
       expect(
         (
           await app.inject({
@@ -364,7 +380,76 @@ integration("walking-skeleton API", () => {
           headers: { cookie },
         })
       ).json(),
-    ).toEqual({ themePreference: "system" });
+    ).toEqual({
+      themePreference: "system",
+      themeConfig: DEFAULT_THEME_CONFIG,
+    });
+  });
+
+  test("persists themeConfig presets and custom themes and rejects invalid references", async () => {
+    const cookie = await signIn();
+    const pairUpdate = await app.inject({
+      method: "PATCH",
+      url: "/api/account/theme",
+      headers: { cookie, origin },
+      payload: {
+        themeConfig: {
+          lightThemeId: "solarized",
+          darkThemeId: "tokyo-night",
+          customThemes: [],
+        },
+      },
+    });
+    expect(pairUpdate.statusCode).toBe(200);
+    expect(pairUpdate.json()).toEqual({
+      themePreference: "system",
+      themeConfig: {
+        lightThemeId: "solarized",
+        darkThemeId: "tokyo-night",
+        customThemes: [],
+      },
+    });
+
+    const invalidPolarity = await app.inject({
+      method: "PATCH",
+      url: "/api/account/theme",
+      headers: { cookie, origin },
+      payload: {
+        themeConfig: {
+          lightThemeId: "dracula",
+          darkThemeId: "dracula",
+          customThemes: [],
+        },
+      },
+    });
+    expect(invalidPolarity.statusCode).toBe(400);
+
+    const unknownId = await app.inject({
+      method: "PATCH",
+      url: "/api/account/theme",
+      headers: { cookie, origin },
+      payload: {
+        themeConfig: {
+          lightThemeId: "default",
+          darkThemeId: "does-not-exist",
+          customThemes: [],
+        },
+      },
+    });
+    expect(unknownId.statusCode).toBe(400);
+
+    const session = (
+      await app.inject({
+        method: "GET",
+        url: "/api/session",
+        headers: { cookie },
+      })
+    ).json();
+    expect(session.user.themeConfig).toEqual({
+      lightThemeId: "solarized",
+      darkThemeId: "tokyo-night",
+      customThemes: [],
+    });
   });
 
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {

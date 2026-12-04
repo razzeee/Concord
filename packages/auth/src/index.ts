@@ -1,7 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "argon2";
 import { and, eq, gt, ne, sql } from "drizzle-orm";
-import type { Capability, WorkspaceRole } from "@concord/contracts";
+import {
+  normalizeThemeConfig,
+  type Capability,
+  type WorkspaceRole,
+} from "@concord/contracts";
 import {
   sessions,
   users,
@@ -58,6 +62,7 @@ export async function getSessionUser(db: Database, token: string | undefined) {
       name: users.name,
       isAdministrator: users.isAdministrator,
       themePreference: users.themePreference,
+      themeConfig: users.themeConfig,
       avatarUrl: users.avatarDataUrl,
     })
     .from(sessions)
@@ -69,7 +74,8 @@ export async function getSessionUser(db: Database, token: string | undefined) {
       ),
     )
     .limit(1);
-  return result ?? null;
+  if (!result) return null;
+  return { ...result, themeConfig: normalizeThemeConfig(result.themeConfig) };
 }
 
 export async function loadWorkspaceAccess(

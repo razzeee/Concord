@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiAuthLogin200UserThemeConfig } from './postApiAuthLogin200UserThemeConfig';
 import type { PostApiAuthLogin200UserThemePreference } from './postApiAuthLogin200UserThemePreference';
 
 export type PostApiAuthLogin200User = {
@@ -15,6 +16,7 @@ export type PostApiAuthLogin200User = {
   name: string;
   isAdministrator: boolean;
   themePreference: PostApiAuthLogin200UserThemePreference;
+  themeConfig?: PostApiAuthLogin200UserThemeConfig;
   /** @nullable */
   avatarUrl?: string | null;
 };
