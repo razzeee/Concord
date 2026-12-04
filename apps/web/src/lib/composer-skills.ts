@@ -1,6 +1,7 @@
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item } from "@/api/generated/models";
 
-export type ComposerSkill = GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item;
+export type ComposerSkill =
+  GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item;
 
 export type ComposerTrigger = {
   kind: "skill" | "slash";
@@ -16,7 +17,10 @@ export interface ComposerMenuItem {
   description: string;
 }
 
-export function detectComposerTrigger(text: string, cursor: number): ComposerTrigger | null {
+export function detectComposerTrigger(
+  text: string,
+  cursor: number,
+): ComposerTrigger | null {
   const safeCursor = Math.max(0, Math.min(cursor, text.length));
 
   let rangeStart = safeCursor;
@@ -84,7 +88,9 @@ export function rankComposerSkills(
       scored.push({ skill, score: Math.min(...scores) });
     }
   }
-  scored.sort((a, b) => a.score - b.score || a.skill.id.localeCompare(b.skill.id));
+  scored.sort(
+    (a, b) => a.score - b.score || a.skill.id.localeCompare(b.skill.id),
+  );
   return scored.slice(0, limit).map((entry) => entry.skill);
 }
 
@@ -97,7 +103,9 @@ export function buildComposerMenuItems(
     id: `skill:${skill.id}`,
     skill,
     label: `${prefix}${skill.id}`,
-    description: skill.description || (skill.source === "repo" ? "Repository skill" : "Workspace skill"),
+    description:
+      skill.description ||
+      (skill.source === "repo" ? "Repository skill" : "Workspace skill"),
   }));
 }
 
@@ -125,17 +133,23 @@ export interface ParsedSkillMessage {
 export function parseInvokedSkillBlocks(text: string): ParsedSkillMessage {
   const loadedSkills: Array<{ name: string; source?: string }> = [];
   const seen = new Set<string>();
-  const blockRegex = /\s*<skill_content\s+([^>]+)>[\s\S]*?<\/skill_content>\s*/g;
-  const displayText = text.replace(blockRegex, (_full, attrStr: string) => {
-    const nameMatch = /\bname="([^"]+)"/.exec(attrStr);
-    const sourceMatch = /\bsource="([^"]+)"/.exec(attrStr);
-    const name = nameMatch?.[1];
-    if (name && !seen.has(name)) {
-      seen.add(name);
-      loadedSkills.push({ name, ...(sourceMatch?.[1] ? { source: sourceMatch[1] } : {}) });
-    }
-    return "\n";
-  }).trim();
+  const blockRegex =
+    /\s*<skill_content\s+([^>]+)>[\s\S]*?<\/skill_content>\s*/g;
+  const displayText = text
+    .replace(blockRegex, (_full, attrStr: string) => {
+      const nameMatch = /\bname="([^"]+)"/.exec(attrStr);
+      const sourceMatch = /\bsource="([^"]+)"/.exec(attrStr);
+      const name = nameMatch?.[1];
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        loadedSkills.push({
+          name,
+          ...(sourceMatch?.[1] ? { source: sourceMatch[1] } : {}),
+        });
+      }
+      return "\n";
+    })
+    .trim();
 
   return { displayText, loadedSkills };
 }

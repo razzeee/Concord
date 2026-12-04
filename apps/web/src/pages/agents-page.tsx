@@ -344,7 +344,7 @@ export function WorkspaceAgentsView({
         <TabsContent value="skills">
           <SkillsTab
             workspaceId={workspaceId}
-
+            isArchived={Boolean(workspace?.archivedAt)}
             skills={skillsQuery.data ?? []}
             loading={skillsQuery.isPending}
           />
@@ -353,7 +353,7 @@ export function WorkspaceAgentsView({
         <TabsContent value="prompts">
           <WorkflowPromptsTab
             workspaceId={workspaceId}
-
+            isArchived={Boolean(workspace?.archivedAt)}
             prompts={promptsQuery.data ?? []}
             loading={promptsQuery.isPending}
           />
@@ -362,7 +362,7 @@ export function WorkspaceAgentsView({
         <TabsContent value="mcp">
           <McpServerTab
             workspaceId={workspaceId}
-
+            isArchived={Boolean(workspace?.archivedAt)}
             tokens={mcpTokensQuery.data ?? []}
           />
         </TabsContent>
@@ -387,7 +387,9 @@ function ProvidersTab({
   const client = useQueryClient();
   const agentsKey =
     concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
-  const canManageBots = Boolean(workspace?.actions.includes("workspace.setup"));
+  const isArchived = Boolean(workspace?.archivedAt);
+  const canManageBots =
+    Boolean(workspace?.actions.includes("workspace.setup")) && !isArchived;
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [scope, setScope] = useState<"workspace_bot" | "user_agent">(
@@ -460,7 +462,8 @@ function ProvidersTab({
 
   const bots = agents.filter((a) => a.scope === "workspace_bot");
   const personal = agents.filter((a) => a.scope === "user_agent");
-  const showForm = composerOpen || (!loading && agents.length === 0);
+  const showForm =
+    !isArchived && (composerOpen || (!loading && agents.length === 0));
 
   return (
     <div className="space-y-6">
@@ -475,7 +478,7 @@ function ProvidersTab({
             workflows. API keys are encrypted at rest.
           </p>
         </div>
-        {agents.length > 0 ? (
+        {!isArchived && agents.length > 0 ? (
           <Button
             type="button"
             size="sm"
@@ -790,7 +793,7 @@ function ProvidersTab({
           subtitle="Private credentials visible only to your account."
           icon={<UserIcon className="size-4 text-muted-foreground" />}
           items={personal}
-          canEdit
+          canEdit={!isArchived}
           emptyText="No personal agent configured yet."
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
           onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
@@ -899,10 +902,12 @@ function ProviderLedger({
 
 function SkillsTab({
   workspaceId,
+  isArchived,
   skills,
   loading,
 }: {
   workspaceId: string;
+  isArchived: boolean;
   skills: AgentSkill[];
   loading: boolean;
 }) {
@@ -1070,7 +1075,8 @@ function SkillsTab({
     });
   }, [skills, searchQuery, useCaseFilter]);
 
-  const showAddForm = addOpen || (!loading && skills.length === 0);
+  const showAddForm =
+    !isArchived && (addOpen || (!loading && skills.length === 0));
 
   return (
     <div className="space-y-6">
@@ -1085,24 +1091,26 @@ function SkillsTab({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={syncSkillsLock.isPending}
-            onClick={() =>
-              syncSkillsLock.mutate({
-                workspaceId,
-                data: { useCases: skillUseCases },
-              })
-            }
-          >
-            {syncSkillsLock.isPending ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <RefreshCwIcon className="size-3.5" />
-            )}
-            Sync lockfile
-          </Button>
+          {!isArchived ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={syncSkillsLock.isPending}
+              onClick={() =>
+                syncSkillsLock.mutate({
+                  workspaceId,
+                  data: { useCases: skillUseCases },
+                })
+              }
+            >
+              {syncSkillsLock.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <RefreshCwIcon className="size-3.5" />
+              )}
+              Sync lockfile
+            </Button>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
@@ -1111,7 +1119,7 @@ function SkillsTab({
             <DownloadIcon className="size-3.5" />
             Export lockfile
           </Button>
-          {skills.length > 0 ? (
+          {!isArchived && skills.length > 0 ? (
             <Button
               size="sm"
               variant={showAddForm ? "outline" : "default"}
@@ -1761,50 +1769,55 @@ function SkillsTab({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                      {skill.source && skill.sourceType !== "manual" ? (
+                    {!isArchived ? (
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {skill.source && skill.sourceType !== "manual" ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={refreshSkill.isPending}
+                            onClick={() =>
+                              refreshSkill.mutate({
+                                workspaceId,
+                                skillId: skill.id,
+                              })
+                            }
+                          >
+                            <RefreshCwIcon className="size-3.5" />
+                            Update
+                          </Button>
+                        ) : null}
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={refreshSkill.isPending}
+                          disabled={toggleSkill.isPending}
                           onClick={() =>
-                            refreshSkill.mutate({
+                            submitToggleSkill({
+                              id: skill.id,
+                              enabled: !skill.enabled,
+                            })
+                          }
+                        >
+                          {skill.enabled ? "Disable" : "Enable"}
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          aria-label={`Delete ${skill.name}`}
+                          title={`Delete ${skill.name}`}
+                          disabled={deleteSkill.isPending}
+                          onClick={() =>
+                            deleteSkill.mutate({
                               workspaceId,
                               skillId: skill.id,
                             })
                           }
                         >
-                          <RefreshCwIcon className="size-3.5" />
-                          Update
+                          <Trash2Icon className="size-3.5" />
                         </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={toggleSkill.isPending}
-                        onClick={() =>
-                          submitToggleSkill({
-                            id: skill.id,
-                            enabled: !skill.enabled,
-                          })
-                        }
-                      >
-                        {skill.enabled ? "Disable" : "Enable"}
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                        aria-label={`Delete ${skill.name}`}
-                        title={`Delete ${skill.name}`}
-                        disabled={deleteSkill.isPending}
-                        onClick={() =>
-                          deleteSkill.mutate({ workspaceId, skillId: skill.id })
-                        }
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </Button>
-                    </div>
+                      </div>
+                    ) : null}
                   </div>
 
                   {expanded ? (
@@ -1826,10 +1839,12 @@ function SkillsTab({
 
 function WorkflowPromptsTab({
   workspaceId,
+  isArchived,
   prompts,
   loading,
 }: {
   workspaceId: string;
+  isArchived: boolean;
   prompts: WorkspacePrompt[];
   loading: boolean;
 }) {
@@ -2033,9 +2048,10 @@ function WorkflowPromptsTab({
                   <button
                     key={v}
                     type="button"
+                    disabled={isArchived}
                     onClick={() => insertVariable(v)}
                     title={`Insert {{${v}}} at cursor`}
-                    className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[0.7rem] text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                    className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-[0.7rem] text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary disabled:pointer-events-none disabled:opacity-50"
                   >
                     {`{{${v}}}`}
                   </button>
@@ -2049,6 +2065,7 @@ function WorkflowPromptsTab({
               ref={textareaRef}
               aria-label={`${activePrompt.label} prompt`}
               rows={14}
+              disabled={isArchived}
               value={currentValue}
               onChange={(e) =>
                 setDrafts((cur) => ({
@@ -2072,7 +2089,7 @@ function WorkflowPromptsTab({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={resetPrompt.isPending}
+                  disabled={isArchived || resetPrompt.isPending}
                   onClick={() =>
                     resetPrompt.mutate({
                       workspaceId,
@@ -2104,7 +2121,10 @@ function WorkflowPromptsTab({
                 type="button"
                 size="sm"
                 disabled={
-                  !isDirty || !currentValue.trim() || savePrompt.isPending
+                  isArchived ||
+                  !isDirty ||
+                  !currentValue.trim() ||
+                  savePrompt.isPending
                 }
                 onClick={() =>
                   submitSavePrompt({
@@ -2130,9 +2150,11 @@ function WorkflowPromptsTab({
 
 function McpServerTab({
   workspaceId,
+  isArchived,
   tokens,
 }: {
   workspaceId: string;
+  isArchived: boolean;
   tokens: McpToken[];
 }) {
   const client = useQueryClient();
@@ -2359,10 +2381,15 @@ function McpServerTab({
               name="tokenName"
               aria-label="Token label"
               placeholder="e.g. Claude Code on MacBook"
+              disabled={isArchived}
               required
               className="h-8 flex-1 text-xs"
             />
-            <Button type="submit" size="sm" disabled={createMcpToken.isPending}>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={isArchived || createMcpToken.isPending}
+            >
               {createMcpToken.isPending ? "Creating..." : "Create token"}
             </Button>
           </form>
@@ -2439,7 +2466,7 @@ function McpServerTab({
                       {tok.tokenPrefix}…
                     </p>
                   </div>
-                  {!tok.revokedAt ? (
+                  {!tok.revokedAt && !isArchived ? (
                     <Button
                       size="sm"
                       variant="ghost"

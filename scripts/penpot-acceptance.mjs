@@ -467,7 +467,7 @@ try {
   console.log(
     "PASS callback/PAT log redaction and credential-free audit events",
   );
-  console.log("PASS disposable live Penpot 2.17.2 acceptance");
+  console.log("PASS disposable live Penpot 2.19.5 acceptance");
 } finally {
   await app.close();
   await pool.end();

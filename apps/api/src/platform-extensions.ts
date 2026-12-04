@@ -3029,6 +3029,7 @@ export function registerPlatformExtensionRoutes(
     const loaded = await loadReviewDraft(request, reply);
     if (!loaded) return;
     const { ctx, draft } = loaded;
+    requireWritableWorkspace(ctx.access);
     if (!ctx.access.aiValidationEnabled)
       throw new ExtensionHttpError(
         403,
@@ -6127,11 +6128,13 @@ export function registerPlatformExtensionRoutes(
   ) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
+    requireWritableWorkspace(ctx.access);
     if (
       decideWorkspaceAction(
         ctx.access.role,
         ctx.access.capabilities,
         "engineering.use",
+        ctx.access.archived,
       ).outcome !== "allow"
     ) {
       throw new ExtensionHttpError(403, "role_forbidden", forbiddenMessage);

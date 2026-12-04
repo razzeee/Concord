@@ -130,14 +130,17 @@ export function PenpotSettingsCard({ workspace }: { workspace: Workspace }) {
                 instance below.
               </p>
             )}
-            {workspace.actions.includes("workspace.setup") ? (
+            {workspace.actions.includes("workspace.setup") &&
+            !workspace.archivedAt ? (
               <ConnectionControls
                 workspaceId={workspace.id}
                 connection={conn}
               />
             ) : (
               <p className="text-xs text-muted-foreground">
-                Only workspace admins can manage Penpot settings.
+                {workspace.archivedAt
+                  ? "Restore this workspace in Settings to change Penpot settings."
+                  : "Only workspace admins can manage Penpot settings."}
               </p>
             )}
           </>
@@ -197,7 +200,8 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
       },
     },
   });
-  const canManage = workspace.actions.includes("workspace.setup");
+  const canManage =
+    workspace.actions.includes("workspace.setup") && !workspace.archivedAt;
   const connected = connection.data?.connection ?? null;
   const primarySourceUrl =
     sources.data?.sources.find((s) => s.sourceUrl)?.sourceUrl ?? null;

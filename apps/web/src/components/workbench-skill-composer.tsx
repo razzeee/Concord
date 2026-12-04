@@ -171,6 +171,8 @@ export function WorkbenchSkillComposer({
     value,
     onChange,
     enabled: !showSkillMenu,
+    cursor,
+    onCursorChange: setCursor,
   });
   const textareaRef = mentions.textareaRef;
 
@@ -269,22 +271,21 @@ export function WorkbenchSkillComposer({
             setMenuHighlight(0);
           }}
           onClick={(e) => {
-            const pos = e.currentTarget.selectionStart ?? value.length;
-            setCursor(pos);
-            mentions.handleCursorSync(pos);
+            setCursor(e.currentTarget.selectionStart ?? value.length);
           }}
           onKeyUp={(e) => {
             if (
-              e.key === "ArrowLeft" ||
-              e.key === "ArrowRight" ||
-              e.key === "Home" ||
-              e.key === "End"
+              !showSkillMenu &&
+              !mentions.activeMention &&
+              (e.key === "ArrowUp" || e.key === "ArrowDown")
             ) {
               setCursor(e.currentTarget.selectionStart ?? value.length);
+              return;
             }
             mentions.handleKeyUp(e);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
             if (showSkillMenu) {
               if (e.key === "ArrowDown" && menuItems.length > 0) {
                 e.preventDefault();
@@ -299,11 +300,11 @@ export function WorkbenchSkillComposer({
                 return;
               }
               if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                e.preventDefault();
                 if (menuItems.length > 0) {
-                  e.preventDefault();
                   selectMenuItem(menuItems[clampedHighlight]!);
-                  return;
                 }
+                return;
               }
               if (e.key === "Escape") {
                 e.preventDefault();

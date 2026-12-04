@@ -177,9 +177,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
   const isAdminUserNotFound =
-    Boolean(session.data?.user.isAdministrator)
-    && add.error instanceof ApiError
-    && add.error.code === "user_not_found";
+    Boolean(session.data?.user.isAdministrator) &&
+    add.error instanceof ApiError &&
+    add.error.code === "user_not_found";
 
   return (
     <WorkspaceShell workspace={workspace} active="members">
@@ -218,7 +218,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 <AlertTitle>User not found</AlertTitle>
                 <AlertDescription>
                   <span>{error.message}. </span>
-                  <Link to="/admin/users" className="font-medium underline underline-offset-4">
+                  <Link
+                    to="/admin/users"
+                    className="font-medium underline underline-offset-4"
+                  >
                     Create a local account in Admin → Users
                   </Link>
                   <span> first, then add them to this workspace.</span>

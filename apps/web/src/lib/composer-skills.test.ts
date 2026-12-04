@@ -9,9 +9,27 @@ import {
 } from "./composer-skills";
 
 const SKILLS: ComposerSkill[] = [
-  { id: "code-review", name: "Code Review", description: "Review changes against standards", source: "repo", path: ".agents/skills/code-review/SKILL.md" },
-  { id: "tdd", name: "tdd", description: "Test-driven development loop", source: "workspace", path: null },
-  { id: "diagnosing-bugs", name: "Diagnosing Bugs", description: "Systematic bug diagnosis", source: "repo", path: ".agents/skills/diagnosing-bugs/SKILL.md" },
+  {
+    id: "code-review",
+    name: "Code Review",
+    description: "Review changes against standards",
+    source: "repo",
+    path: ".agents/skills/code-review/SKILL.md",
+  },
+  {
+    id: "tdd",
+    name: "tdd",
+    description: "Test-driven development loop",
+    source: "workspace",
+    path: null,
+  },
+  {
+    id: "diagnosing-bugs",
+    name: "Diagnosing Bugs",
+    description: "Systematic bug diagnosis",
+    source: "repo",
+    path: ".agents/skills/diagnosing-bugs/SKILL.md",
+  },
 ];
 
 describe("detectComposerTrigger", () => {
@@ -52,9 +70,13 @@ describe("detectComposerTrigger", () => {
 
 describe("buildComposerMenuItems & rankComposerSkills", () => {
   test("ranks exact, prefix, word-boundary, and description matches", () => {
-    expect(rankComposerSkills(SKILLS, "review").map((s) => s.id)).toEqual(["code-review"]);
+    expect(rankComposerSkills(SKILLS, "review").map((s) => s.id)).toEqual([
+      "code-review",
+    ]);
     expect(rankComposerSkills(SKILLS, "tdd").map((s) => s.id)).toEqual(["tdd"]);
-    expect(rankComposerSkills(SKILLS, "bug").map((s) => s.id)).toEqual(["diagnosing-bugs"]);
+    expect(rankComposerSkills(SKILLS, "bug").map((s) => s.id)).toEqual([
+      "diagnosing-bugs",
+    ]);
   });
 
   test("prefixes labels with $ or / matching the trigger", () => {
@@ -75,7 +97,9 @@ describe("buildComposerMenuItems & rankComposerSkills", () => {
 describe("replaceComposerTrigger", () => {
   test("replaces full token and avoids double trailing space", () => {
     const trigger = detectComposerTrigger("Use /code-rev now", 9)!;
-    expect(replaceComposerTrigger("Use /code-rev now", trigger, "$code-review ")).toEqual({
+    expect(
+      replaceComposerTrigger("Use /code-rev now", trigger, "$code-review "),
+    ).toEqual({
       text: "Use $code-review now",
       cursor: 17,
     });
@@ -84,7 +108,8 @@ describe("replaceComposerTrigger", () => {
 
 describe("parseInvokedSkillBlocks", () => {
   test("extracts loaded skill blocks and handles neutralized closing tags inside bodies", () => {
-    const raw = 'Please run $code-review\n\n<skill_content name="code-review" source="repo" path=".agents/skills/code-review/SKILL.md">\nDoc mentions &lt;/skill_content&gt; safely.\n</skill_content>';
+    const raw =
+      'Please run $code-review\n\n<skill_content name="code-review" source="repo" path=".agents/skills/code-review/SKILL.md">\nDoc mentions &lt;/skill_content&gt; safely.\n</skill_content>';
     expect(parseInvokedSkillBlocks(raw)).toEqual({
       displayText: "Please run $code-review",
       loadedSkills: [{ name: "code-review", source: "repo" }],

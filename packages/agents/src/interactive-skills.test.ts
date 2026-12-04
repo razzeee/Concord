@@ -20,13 +20,23 @@ test("discoverWorktreeContext reads the worktree, skips symlinked and oversized 
     const worktree = join(root, "worktree");
     await mkdir(join(worktree, "skills", "review"), { recursive: true });
     await writeFile(join(worktree, "AGENTS.md"), "Repository instructions");
-    await writeFile(join(worktree, "skills", "review", "SKILL.md"), 'name: "Review"\nRead the diff');
+    await writeFile(
+      join(worktree, "skills", "review", "SKILL.md"),
+      'name: "Review"\nRead the diff',
+    );
     await writeFile(join(worktree, "skills", "SKILL.md"), "x".repeat(64_001));
     await writeFile(join(root, "outside.md"), "Outside the worktree");
     await symlink(join(root, "outside.md"), join(worktree, "CLAUDE.md"));
-    const ctx = await discoverWorktreeContext(new NodeExecutionEnv({ cwd: worktree }), BACKGROUND_CONTEXT);
+    const ctx = await discoverWorktreeContext(
+      new NodeExecutionEnv({ cwd: worktree }),
+      BACKGROUND_CONTEXT,
+    );
     expect(ctx.projectInstructions).toEqual([
-      { path: "AGENTS.md", name: "AGENTS.md", content: "Repository instructions" },
+      {
+        path: "AGENTS.md",
+        name: "AGENTS.md",
+        content: "Repository instructions",
+      },
     ]);
     expect(ctx.skills).toEqual([
       {
@@ -47,7 +57,9 @@ test("discoverWorktreeContext uses declared frontmatter name for root SKILL.md a
   const root = await mkdtemp(join(tmpdir(), "concord-worktree-skills-"));
   try {
     const worktree = join(root, "worktree");
-    await mkdir(join(worktree, ".agents", "skills", "code-review"), { recursive: true });
+    await mkdir(join(worktree, ".agents", "skills", "code-review"), {
+      recursive: true,
+    });
     await writeFile(join(worktree, "AGENTS.md"), "Always run tests.");
     await writeFile(
       join(worktree, ".agents", "skills", "code-review", "SKILL.md"),
@@ -57,11 +69,21 @@ test("discoverWorktreeContext uses declared frontmatter name for root SKILL.md a
       join(worktree, ".agents", "skills", "SKILL.md"),
       "---\nname: Repo Root Skill\ndescription: Root-level workflow\n---\nFollow root workflow.\n",
     );
-    const ctx = await discoverWorktreeContext(new NodeExecutionEnv({ cwd: worktree }), BACKGROUND_CONTEXT);
+    const ctx = await discoverWorktreeContext(
+      new NodeExecutionEnv({ cwd: worktree }),
+      BACKGROUND_CONTEXT,
+    );
     expect(ctx.projectInstructions).toEqual([
       { name: "AGENTS.md", path: "AGENTS.md", content: "Always run tests." },
     ]);
-    expect(ctx.skills.map((s) => ({ id: s.id, name: s.name, description: s.description, path: s.path }))).toEqual(
+    expect(
+      ctx.skills.map((s) => ({
+        id: s.id,
+        name: s.name,
+        description: s.description,
+        path: s.path,
+      })),
+    ).toEqual(
       expect.arrayContaining([
         {
           id: "code-review",
@@ -97,8 +119,16 @@ test("parseSkillDocument handles folded multiline YAML descriptions", () => {
 test("mergeAvailableSkills deduplicates by slug and prefers repo skills over workspace skills", () => {
   const merged = mergeAvailableSkills(
     [
-      { name: "Code Review", description: "Workspace copy", instructions: "Old instructions" },
-      { name: "PR Checklist", description: "Workspace only", instructions: "Verify screenshots" },
+      {
+        name: "Code Review",
+        description: "Workspace copy",
+        instructions: "Old instructions",
+      },
+      {
+        name: "PR Checklist",
+        description: "Workspace only",
+        instructions: "Verify screenshots",
+      },
     ],
     [
       {
@@ -111,26 +141,50 @@ test("mergeAvailableSkills deduplicates by slug and prefers repo skills over wor
       },
     ],
   );
-  expect(merged.map((s) => ({ id: s.id, source: s.source, instructions: s.instructions }))).toEqual([
+  expect(
+    merged.map((s) => ({
+      id: s.id,
+      source: s.source,
+      instructions: s.instructions,
+    })),
+  ).toEqual([
     { id: "code-review", source: "repo", instructions: "Branch instructions" },
-    { id: "pr-checklist", source: "workspace", instructions: "Verify screenshots" },
+    {
+      id: "pr-checklist",
+      source: "workspace",
+      instructions: "Verify screenshots",
+    },
   ]);
 });
 
 test("extractInvokedSkillIds and expandInvokedSkills resolve $skill and /skill while ignoring file paths", () => {
-  expect(extractInvokedSkillIds("Use $code-review and /tdd on /etc/hosts or /tmp/build.sh")).toEqual([
-    "code-review",
-    "tdd",
-  ]);
-  expect(extractInvokedSkillIds("/skill:code-review please check this.")).toEqual(["code-review"]);
+  expect(
+    extractInvokedSkillIds(
+      "Use $code-review and /tdd on /etc/hosts or /tmp/build.sh",
+    ),
+  ).toEqual(["code-review", "tdd"]);
+  expect(
+    extractInvokedSkillIds("/skill:code-review please check this."),
+  ).toEqual(["code-review"]);
 
   const available = mergeAvailableSkills(
-    [{ name: "Code Review", description: "Review code", instructions: "Inspect diff carefully." }],
+    [
+      {
+        name: "Code Review",
+        description: "Review code",
+        instructions: "Inspect diff carefully.",
+      },
+    ],
     [],
   );
-  const { expanded, invokedSkills } = expandInvokedSkills("Please run $code-review on the PR", available);
+  const { expanded, invokedSkills } = expandInvokedSkills(
+    "Please run $code-review on the PR",
+    available,
+  );
   expect(invokedSkills.map((s) => s.id)).toEqual(["code-review"]);
-  expect(expanded).toContain('<skill_content name="code-review" source="workspace">');
+  expect(expanded).toContain(
+    '<skill_content name="code-review" source="workspace">',
+  );
   expect(expanded).toContain("Inspect diff carefully.");
 });
 
@@ -152,8 +206,13 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
   const root = await mkdtemp(join(tmpdir(), "concord-ext-skills-"));
   try {
     const worktree = join(root, "worktree");
-    await mkdir(join(worktree, ".agents", "skills", "tdd"), { recursive: true });
-    await writeFile(join(worktree, "AGENTS.md"), "Project rule: keep it simple.");
+    await mkdir(join(worktree, ".agents", "skills", "tdd"), {
+      recursive: true,
+    });
+    await writeFile(
+      join(worktree, "AGENTS.md"),
+      "Project rule: keep it simple.",
+    );
     await writeFile(
       join(worktree, ".agents", "skills", "tdd", "SKILL.md"),
       "---\nname: tdd\ndescription: Red-green-refactor workflow\n---\nSECRET_TDD_INSTRUCTIONS",
@@ -162,19 +221,31 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
     const env = new NodeExecutionEnv({ cwd: worktree });
     const ext = createConcordSkillsExtension({
       loadWorkspaceSkills: async () => [
-        { name: "Security Audit", description: "Audit auth paths", instructions: "SECRET_SECURITY_INSTRUCTIONS" },
+        {
+          name: "Security Audit",
+          description: "Audit auth paths",
+          instructions: "SECRET_SECURITY_INSTRUCTIONS",
+        },
       ],
     });
 
     const skillsSection = ext.sections?.find((s) => s.key === "concord-skills");
-    const instructionsSection = ext.sections?.find((s) => s.key === "concord-project-instructions");
+    const instructionsSection = ext.sections?.find(
+      (s) => s.key === "concord-project-instructions",
+    );
     expect(skillsSection).toBeDefined();
     expect(instructionsSection).toBeDefined();
 
-    const renderedInstructions = await instructionsSection!.render({ env } as never, BACKGROUND_CONTEXT);
+    const renderedInstructions = await instructionsSection!.render(
+      { env } as never,
+      BACKGROUND_CONTEXT,
+    );
     expect(renderedInstructions).toContain("Project rule: keep it simple.");
 
-    const renderedCatalog = await skillsSection!.render({ env } as never, BACKGROUND_CONTEXT);
+    const renderedCatalog = await skillsSection!.render(
+      { env } as never,
+      BACKGROUND_CONTEXT,
+    );
     expect(renderedCatalog).toContain("<available_skills>");
     expect(renderedCatalog).toContain("<id>tdd</id>");
     expect(renderedCatalog).toContain("<id>security-audit</id>");
@@ -184,15 +255,25 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
     const skillTool = ext.tools?.find((t) => t.name === "skill");
     expect(skillTool).toBeDefined();
 
-    const loaded = await skillTool!.execute({ name: "tdd" }, { env } as never, BACKGROUND_CONTEXT);
+    const loaded = await skillTool!.execute(
+      { name: "tdd" },
+      { env } as never,
+      BACKGROUND_CONTEXT,
+    );
     expect(loaded).toEqual({
-      output: [{
-        type: "text",
-        text: '<skill_content name="tdd" source="repo" path=".agents/skills/tdd/SKILL.md">\nSECRET_TDD_INSTRUCTIONS\n</skill_content>',
-      }],
+      output: [
+        {
+          type: "text",
+          text: '<skill_content name="tdd" source="repo" path=".agents/skills/tdd/SKILL.md">\nSECRET_TDD_INSTRUCTIONS\n</skill_content>',
+        },
+      ],
     });
 
-    const missing = await skillTool!.execute({ name: "unknown-skill" }, { env } as never, BACKGROUND_CONTEXT);
+    const missing = await skillTool!.execute(
+      { name: "unknown-skill" },
+      { env } as never,
+      BACKGROUND_CONTEXT,
+    );
     expect(missing).toMatchObject({ isError: true });
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -784,6 +784,7 @@ export async function processAnalysisSession(
             access?.role ?? null,
             access?.capabilities ?? [],
             data.action,
+            access?.archived ?? false,
           )
         : ({ outcome: "deny", reason: "role_forbidden" } as const);
     if (decision.outcome !== "allow") {
@@ -2470,6 +2471,18 @@ function mergeSourceIsCurrent(
   );
 }
 
+async function isWorkspaceArchived(
+  executor: Pick<Database, "select">,
+  workspaceId: string,
+) {
+  const [workspace] = await executor
+    .select({ archivedAt: workspaces.archivedAt })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  return Boolean(workspace?.archivedAt);
+}
+
 async function processForgejoReviewWebhookDelivery(
   db: Database,
   data: ForgejoWebhookJob,
@@ -2553,6 +2566,11 @@ async function processForgejoReviewWebhookDelivery(
         },
       });
     };
+
+    if (await isWorkspaceArchived(tx, connection.workspaceId)) {
+      await finish("ignored", "workspace_archived");
+      return null;
+    }
 
     const webhookAdapter = getGitForgeWebhookAdapter(
       parseGitForgeType(connection.provider),
@@ -3270,6 +3288,11 @@ export async function processForgejoWebhookDelivery(
         },
       });
     };
+
+    if (await isWorkspaceArchived(tx, connection.workspaceId)) {
+      await finishWithoutResolution("ignored", "workspace_archived", null);
+      return null;
+    }
 
     const webhookAdapter = getGitForgeWebhookAdapter(
       parseGitForgeType(connection.provider),

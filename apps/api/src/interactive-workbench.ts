@@ -1,15 +1,29 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { idSchema } from "@concord/contracts";
 import { promisify } from "node:util";
-import { openInteractivePiSession, readInteractivePendingQuestions, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
+import {
+  openInteractivePiSession,
+  readInteractivePendingQuestions,
+  type InteractiveSessionHandle,
+  type InteractiveThreadView,
+} from "@concord/agents/interactive";
 
 const execFileAsync = promisify(execFile);
 
 function resolveWorktreeRoot(): string {
-  const configured = process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
+  const configured =
+    process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
   try {
     mkdirSync(configured, { recursive: true });
     accessSync(configured, constants.W_OK);
@@ -22,11 +36,20 @@ function resolveWorktreeRoot(): string {
 }
 
 function authHeader(username: string, token: string): string {
-  const encoded = Buffer.from(`${username}:${token}`, "utf8").toString("base64");
+  const encoded = Buffer.from(`${username}:${token}`, "utf8").toString(
+    "base64",
+  );
   return `AUTHORIZATION: basic ${encoded}`;
 }
 
-async function runGit(args: string[], opts: { cwd?: string; auth?: { username: string; token: string }; timeoutMs?: number } = {}): Promise<string> {
+async function runGit(
+  args: string[],
+  opts: {
+    cwd?: string;
+    auth?: { username: string; token: string };
+    timeoutMs?: number;
+  } = {},
+): Promise<string> {
   const fullArgs = opts.auth
     ? ["--config-env=http.extraheader=CONCORD_GIT_AUTH_HEADER", ...args]
     : args;
@@ -37,7 +60,14 @@ async function runGit(args: string[], opts: { cwd?: string; auth?: { username: s
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
-      ...(opts.auth ? { CONCORD_GIT_AUTH_HEADER: authHeader(opts.auth.username, opts.auth.token) } : {}),
+      ...(opts.auth
+        ? {
+            CONCORD_GIT_AUTH_HEADER: authHeader(
+              opts.auth.username,
+              opts.auth.token,
+            ),
+          }
+        : {}),
     },
   });
   return stdout;
@@ -52,7 +82,12 @@ export async function createSessionWorktree(input: {
   branch: string;
   username: string;
   token: string;
-}): Promise<{ barePath: string; worktreePath: string; storagePath: string; baseRevision: string }> {
+}): Promise<{
+  barePath: string;
+  worktreePath: string;
+  storagePath: string;
+  baseRevision: string;
+}> {
   const root = resolveWorktreeRoot();
   const wsDir = join(root, input.workspaceId);
   const barePath = join(wsDir, "bare.git");
@@ -66,9 +101,14 @@ export async function createSessionWorktree(input: {
   if (!existsSync(barePath)) {
     await runGit(["clone", "--bare", input.repoCloneUrl, barePath], { auth });
     // Ensure standard fetch refspec so origin/<branch> refs exist
-    await runGit(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { cwd: barePath });
+    await runGit(
+      ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
+      { cwd: barePath },
+    );
   } else {
-    await runGit(["remote", "set-url", "origin", input.repoCloneUrl], { cwd: barePath });
+    await runGit(["remote", "set-url", "origin", input.repoCloneUrl], {
+      cwd: barePath,
+    });
   }
   await runGit(["fetch", "origin", "--prune"], { cwd: barePath, auth });
 
@@ -77,12 +117,24 @@ export async function createSessionWorktree(input: {
   }
   await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
 
-  if (input.pinnedRevision && !/^[a-f0-9]{40}$/.test(input.pinnedRevision)) throw new Error("Invalid pinned application revision");
-  const startRef = input.pinnedRevision ?? `refs/remotes/origin/${input.baseBranch}`;
-  const baseRevision = (await runGit(["rev-parse", "--verify", "--end-of-options", `${startRef}^{commit}`], { cwd: barePath })).trim();
-  await runGit(["worktree", "add", "-b", input.branch, worktreePath, baseRevision], { cwd: barePath });
+  if (input.pinnedRevision && !/^[a-f0-9]{40}$/.test(input.pinnedRevision))
+    throw new Error("Invalid pinned application revision");
+  const startRef =
+    input.pinnedRevision ?? `refs/remotes/origin/${input.baseBranch}`;
+  const baseRevision = (
+    await runGit(
+      ["rev-parse", "--verify", "--end-of-options", `${startRef}^{commit}`],
+      { cwd: barePath },
+    )
+  ).trim();
+  await runGit(
+    ["worktree", "add", "-b", input.branch, worktreePath, baseRevision],
+    { cwd: barePath },
+  );
   await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
-  await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
+  await runGit(["config", "user.email", "agent@concord.local"], {
+    cwd: worktreePath,
+  });
 
   return { barePath, worktreePath, storagePath, baseRevision };
 }
@@ -103,19 +155,35 @@ export async function forkSessionWorktree(input: {
   mkdirSync(join(wsDir, "worktrees"), { recursive: true });
   mkdirSync(storagePath, { recursive: true });
 
-  const startRef = (await runGit(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: input.parentWorktreePath })).trim();
+  const startRef = (
+    await runGit(["rev-parse", "--verify", "HEAD^{commit}"], {
+      cwd: input.parentWorktreePath,
+    })
+  ).trim();
 
-  await runGit(["worktree", "add", "-b", input.newBranch, worktreePath, startRef], { cwd: barePath });
+  await runGit(
+    ["worktree", "add", "-b", input.newBranch, worktreePath, startRef],
+    { cwd: barePath },
+  );
   await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
-  await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
+  await runGit(["config", "user.email", "agent@concord.local"], {
+    cwd: worktreePath,
+  });
 
   if (existsSync(input.parentStoragePath)) {
-    cpSync(input.parentStoragePath, storagePath, { recursive: true, force: true });
+    cpSync(input.parentStoragePath, storagePath, {
+      recursive: true,
+      force: true,
+    });
   }
   return { worktreePath, storagePath };
 }
 
-export async function readWorktreeDiff(worktreePath: string, baseBranch: string, baseRevision?: string | null): Promise<{
+export async function readWorktreeDiff(
+  worktreePath: string,
+  baseBranch: string,
+  baseRevision?: string | null,
+): Promise<{
   changedFiles: Array<{ status: string; path: string }>;
   diff: string;
   headSha: string | null;
@@ -125,10 +193,16 @@ export async function readWorktreeDiff(worktreePath: string, baseBranch: string,
   }
   let headSha: string | null = null;
   try {
-    headSha = (await runGit(["rev-parse", "HEAD"], { cwd: worktreePath })).trim() || null;
-  } catch { /* empty repo */ }
+    headSha =
+      (await runGit(["rev-parse", "HEAD"], { cwd: worktreePath })).trim() ||
+      null;
+  } catch {
+    /* empty repo */
+  }
 
-  const statusOut = await runGit(["status", "--porcelain"], { cwd: worktreePath }).catch(() => "");
+  const statusOut = await runGit(["status", "--porcelain"], {
+    cwd: worktreePath,
+  }).catch(() => "");
   const changedFiles: Array<{ status: string; path: string }> = [];
   const untrackedPaths: string[] = [];
   for (const line of statusOut.split(/\r?\n/)) {
@@ -144,14 +218,25 @@ export async function readWorktreeDiff(worktreePath: string, baseBranch: string,
   const base = baseRevision ?? `origin/${baseBranch}`;
   let baseDiff = "";
   try {
-    baseDiff = await runGit(["diff", "--no-ext-diff", "--no-textconv", `${base}...HEAD`], { cwd: worktreePath });
-  } catch { /* ignore if base ref missing */ }
-  const workingDiff = await runGit(["diff", "--no-ext-diff", "--no-textconv", "HEAD"], { cwd: worktreePath }).catch(() => "");
+    baseDiff = await runGit(
+      ["diff", "--no-ext-diff", "--no-textconv", `${base}...HEAD`],
+      { cwd: worktreePath },
+    );
+  } catch {
+    /* ignore if base ref missing */
+  }
+  const workingDiff = await runGit(
+    ["diff", "--no-ext-diff", "--no-textconv", "HEAD"],
+    { cwd: worktreePath },
+  ).catch(() => "");
 
   const untrackedBlocks: string[] = [];
   for (const rel of untrackedPaths.slice(0, 12)) {
     try {
-      const file = await open(join(worktreePath, rel), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const file = await open(
+        join(worktreePath, rel),
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
       let content: string;
       try {
         if (!(await file.stat()).isFile()) continue;
@@ -161,23 +246,39 @@ export async function readWorktreeDiff(worktreePath: string, baseBranch: string,
       } finally {
         await file.close();
       }
-      const lines = content.split(/\r?\n/).map((l) => `+${l}`).join("\n");
-      untrackedBlocks.push(`diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${content.split(/\r?\n/).length} @@\n${lines}`);
-    } catch { /* ignore binary/unreadable */ }
+      const lines = content
+        .split(/\r?\n/)
+        .map((l) => `+${l}`)
+        .join("\n");
+      untrackedBlocks.push(
+        `diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${content.split(/\r?\n/).length} @@\n${lines}`,
+      );
+    } catch {
+      /* ignore binary/unreadable */
+    }
   }
 
   // Also list files committed on branch vs origin/baseBranch
   if (changedFiles.length === 0) {
-    const committedNames = await runGit(["diff", "--name-status", `${base}...HEAD`], { cwd: worktreePath }).catch(() => "");
+    const committedNames = await runGit(
+      ["diff", "--name-status", `${base}...HEAD`],
+      { cwd: worktreePath },
+    ).catch(() => "");
     for (const line of committedNames.split(/\r?\n/)) {
       const parts = line.trim().split(/\s+/);
       if (parts.length >= 2) {
-        changedFiles.push({ status: parts[0]!, path: parts.slice(1).join(" ") });
+        changedFiles.push({
+          status: parts[0]!,
+          path: parts.slice(1).join(" "),
+        });
       }
     }
   }
 
-  const combinedDiff = [baseDiff.trim(), workingDiff.trim(), ...untrackedBlocks].filter(Boolean).join("\n\n").slice(0, 60_000);
+  const combinedDiff = [baseDiff.trim(), workingDiff.trim(), ...untrackedBlocks]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 60_000);
   return { changedFiles, diff: combinedDiff, headSha };
 }
 
@@ -188,22 +289,31 @@ export async function commitAndPushWorktree(input: {
   username: string;
   token: string;
 }): Promise<{ committed: boolean; headSha: string }> {
-  const statusOut = await runGit(["status", "--porcelain"], { cwd: input.worktreePath });
+  const statusOut = await runGit(["status", "--porcelain"], {
+    cwd: input.worktreePath,
+  });
   let committed = false;
   if (statusOut.trim().length > 0) {
     await runGit(["add", "-A"], { cwd: input.worktreePath });
-    await runGit(["commit", "-m", input.commitMessage], { cwd: input.worktreePath });
+    await runGit(["commit", "-m", input.commitMessage], {
+      cwd: input.worktreePath,
+    });
     committed = true;
   }
   await runGit(["push", "-u", "origin", `HEAD:${input.branch}`], {
     cwd: input.worktreePath,
     auth: { username: input.username, token: input.token },
   });
-  const headSha = (await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })).trim();
+  const headSha = (
+    await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
+  ).trim();
   return { committed, headSha };
 }
 
-export async function removeExpiredWorktrees(workspaceId: string, isRetained: (id: string, path: string) => Promise<boolean>) {
+export async function removeExpiredWorktrees(
+  workspaceId: string,
+  isRetained: (id: string, path: string) => Promise<boolean>,
+) {
   const root = resolve(resolveWorktreeRoot());
   const workspace = join(root, idSchema.parse(workspaceId));
   const bare = join(workspace, "bare.git");
@@ -211,25 +321,51 @@ export async function removeExpiredWorktrees(workspaceId: string, isRetained: (i
   if (!existsSync(bare) || !existsSync(trees)) return [];
   for (const dir of [root, workspace, bare, trees]) {
     const stat = await lstat(dir);
-    if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) || await realpath(dir) !== dir)
+    if (
+      !stat.isDirectory() ||
+      stat.uid !== process.getuid?.() ||
+      stat.mode & 0o022 ||
+      (await realpath(dir)) !== dir
+    )
       throw new Error("Untrusted worktree directory");
   }
   const removed: string[] = [];
   const cutoff = Date.now() - 30 * 86400_000;
-  const registrations = await runGit(["worktree", "list", "--porcelain", "-z"], { cwd: bare });
+  const registrations = await runGit(
+    ["worktree", "list", "--porcelain", "-z"],
+    { cwd: bare },
+  );
   for (const entry of registrations.split("\0\0")) {
     const fields = entry.split("\0");
-    if (!fields[0]?.startsWith("worktree ") || fields.some(field => /^(locked|prunable)(?: |$)/.test(field))) continue;
+    if (
+      !fields[0]?.startsWith("worktree ") ||
+      fields.some((field) => /^(locked|prunable)(?: |$)/.test(field))
+    )
+      continue;
     const path = fields[0].slice("worktree ".length);
     const id = basename(path);
-    if (dirname(path) !== trees || !idSchema.safeParse(id).success || activeHandles.has(id)) continue;
+    if (
+      dirname(path) !== trees ||
+      !idSchema.safeParse(id).success ||
+      activeHandles.has(id)
+    )
+      continue;
     if (await isRetained(id, path)) continue;
     const marker = join(path, ".git");
     const stat = await lstat(marker);
-    if (!stat.isFile() || stat.mtimeMs >= cutoff || await realpath(path) !== path) continue;
+    if (
+      !stat.isFile() ||
+      stat.mtimeMs >= cutoff ||
+      (await realpath(path)) !== path
+    )
+      continue;
     const admin = join(bare, "worktrees", id);
-    if ((await readFile(marker, "utf8")).trimEnd() !== `gitdir: ${admin}` || await realpath(admin) !== admin ||
-      (await readFile(join(admin, "gitdir"), "utf8")).trimEnd() !== marker) continue;
+    if (
+      (await readFile(marker, "utf8")).trimEnd() !== `gitdir: ${admin}` ||
+      (await realpath(admin)) !== admin ||
+      (await readFile(join(admin, "gitdir"), "utf8")).trimEnd() !== marker
+    )
+      continue;
     // A session store may still contain recoverable Pi history after the
     // owning row disappears. Leave both it and its working directory intact.
     const storage = join(workspace, "sessions", id);
@@ -237,15 +373,24 @@ export async function removeExpiredWorktrees(workspaceId: string, isRetained: (i
     // Status intentionally ignores changes to assume-unchanged and
     // skip-worktree entries. Don't rely on a clean status in that case.
     const index = await runGit(["ls-files", "-v", "-z"], { cwd: path });
-    if (index.split("\0").some(entry => /^[a-zS] /.test(entry))) continue;
-    if (await runGit(["status", "--porcelain", "--untracked-files=all", "--ignored"], { cwd: path })) continue;
+    if (index.split("\0").some((entry) => /^[a-zS] /.test(entry))) continue;
+    if (
+      await runGit(
+        ["status", "--porcelain", "--untracked-files=all", "--ignored"],
+        { cwd: path },
+      )
+    )
+      continue;
     await runGit(["worktree", "remove", "--", path], { cwd: bare });
     removed.push(id);
   }
   return removed;
 }
 
-export async function captureWorktreeArchive(worktreePath: string, baseBranch: string): Promise<{
+export async function captureWorktreeArchive(
+  worktreePath: string,
+  baseBranch: string,
+): Promise<{
   base: Buffer;
   worktree: Buffer;
   reviewDiff: string;
@@ -263,11 +408,15 @@ export async function captureWorktreeArchive(worktreePath: string, baseBranch: s
       maxBuffer: 32 * 1024 * 1024,
       timeout: 60_000,
     }),
-    execFileAsync("tar", ["--exclude=.git", "-czf", "-", "-C", worktreePath, "."], {
-      encoding: "buffer",
-      maxBuffer: 32 * 1024 * 1024,
-      timeout: 60_000,
-    }),
+    execFileAsync(
+      "tar",
+      ["--exclude=.git", "-czf", "-", "-C", worktreePath, "."],
+      {
+        encoding: "buffer",
+        maxBuffer: 32 * 1024 * 1024,
+        timeout: 60_000,
+      },
+    ),
     readWorktreeDiff(worktreePath, baseBranch),
   ]);
   return {
@@ -277,11 +426,16 @@ export async function captureWorktreeArchive(worktreePath: string, baseBranch: s
   };
 }
 
-export async function removeSessionWorktree(workspaceId: string, worktreePath: string): Promise<void> {
+export async function removeSessionWorktree(
+  workspaceId: string,
+  worktreePath: string,
+): Promise<void> {
   const root = resolveWorktreeRoot();
   const barePath = join(root, workspaceId, "bare.git");
   if (existsSync(barePath)) {
-    await runGit(["worktree", "remove", "--force", worktreePath], { cwd: barePath }).catch(() => {});
+    await runGit(["worktree", "remove", "--force", worktreePath], {
+      cwd: barePath,
+    }).catch(() => {});
     await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
   }
   if (existsSync(worktreePath)) {
@@ -317,16 +471,23 @@ export async function closeInteractiveSession(threadId: string): Promise<void> {
   try {
     const handle = await existing;
     await handle.close();
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 }
 
-export async function readThreadPendingQuestionCount(threadId: string, storagePath: string): Promise<number> {
+export async function readThreadPendingQuestionCount(
+  threadId: string,
+  storagePath: string,
+): Promise<number> {
   const existing = activeHandles.get(threadId);
   if (existing) {
     try {
       const handle = await existing;
       return (await handle.snapshot()).pendingQuestions.length;
-    } catch { /* fall back to persisted storage */ }
+    } catch {
+      /* fall back to persisted storage */
+    }
   }
   return (await readInteractivePendingQuestions(storagePath)).length;
 }
@@ -367,60 +528,88 @@ export function syncThreadToAgentsView(input: {
     for (const item of input.view.items) {
       const ts = item.timestamp ?? now;
       if (item.kind === "user") {
-        lines.push(JSON.stringify({
-          type: "message",
-          id: item.id,
-          parentId,
-          timestamp: ts,
-          message: { role: "user", content: [{ type: "text", text: item.text }] },
-        }));
+        lines.push(
+          JSON.stringify({
+            type: "message",
+            id: item.id,
+            parentId,
+            timestamp: ts,
+            message: {
+              role: "user",
+              content: [{ type: "text", text: item.text }],
+            },
+          }),
+        );
       } else if (item.kind === "assistant") {
-        lines.push(JSON.stringify({
-          type: "message",
-          id: item.id,
-          parentId,
-          timestamp: ts,
-          message: {
-            role: "assistant",
-            provider: input.provider,
-            model: input.model,
-            content: [{ type: "text", text: item.text }],
-          },
-        }));
+        lines.push(
+          JSON.stringify({
+            type: "message",
+            id: item.id,
+            parentId,
+            timestamp: ts,
+            message: {
+              role: "assistant",
+              provider: input.provider,
+              model: input.model,
+              content: [{ type: "text", text: item.text }],
+            },
+          }),
+        );
       } else if (item.kind === "tool_call") {
         let parsedArgs: unknown = {};
-        try { parsedArgs = JSON.parse(item.text); } catch { parsedArgs = { raw: item.text }; }
-        lines.push(JSON.stringify({
-          type: "message",
-          id: item.id,
-          parentId,
-          timestamp: ts,
-          message: {
-            role: "assistant",
-            provider: input.provider,
-            model: input.model,
-            content: [{ type: "toolCall", id: item.toolCallId ?? item.id, name: item.toolName ?? "tool", arguments: parsedArgs }],
-          },
-        }));
+        try {
+          parsedArgs = JSON.parse(item.text);
+        } catch {
+          parsedArgs = { raw: item.text };
+        }
+        lines.push(
+          JSON.stringify({
+            type: "message",
+            id: item.id,
+            parentId,
+            timestamp: ts,
+            message: {
+              role: "assistant",
+              provider: input.provider,
+              model: input.model,
+              content: [
+                {
+                  type: "toolCall",
+                  id: item.toolCallId ?? item.id,
+                  name: item.toolName ?? "tool",
+                  arguments: parsedArgs,
+                },
+              ],
+            },
+          }),
+        );
       } else if (item.kind === "tool_result") {
-        lines.push(JSON.stringify({
-          type: "message",
-          id: item.id,
-          parentId,
-          timestamp: ts,
-          message: {
-            role: "toolResult",
-            toolCallId: item.toolCallId ?? item.id,
-            toolName: item.toolName ?? "tool",
-            isError: Boolean(item.isError),
-            content: [{ type: "text", text: item.text }],
-          },
-        }));
+        lines.push(
+          JSON.stringify({
+            type: "message",
+            id: item.id,
+            parentId,
+            timestamp: ts,
+            message: {
+              role: "toolResult",
+              toolCallId: item.toolCallId ?? item.id,
+              toolName: item.toolName ?? "tool",
+              isError: Boolean(item.isError),
+              content: [{ type: "text", text: item.text }],
+            },
+          }),
+        );
       }
       parentId = item.id;
     }
-    writeFileSync(join(dir, `${input.threadId}.jsonl`), `${lines.join("\n")}\n`, "utf8");
-  } catch { /* non-fatal */ }
+    writeFileSync(
+      join(dir, `${input.threadId}.jsonl`),
+      `${lines.join("\n")}\n`,
+      "utf8",
+    );
+  } catch {
+    /* non-fatal */
+  }
 }
 
 /** Mirrors a Concord analysis session (events + findings) into AgentsView's native Pi JSONL format so all Concord sessions appear in AgentsView. */
@@ -432,12 +621,21 @@ export function syncAnalysisSessionToAgentsView(input: {
   provider: string;
   model: string;
   createdAt: string;
-  events: Array<{ id: number; type: string; createdAt: string; payload: Record<string, unknown> }>;
+  events: Array<{
+    id: number;
+    type: string;
+    createdAt: string;
+    payload: Record<string, unknown>;
+  }>;
   findings: Array<{ id: string; title: string; summary: string }>;
 }): void {
   try {
     const root = resolveWorktreeRoot();
-    const dir = join(root, "agentsview-pi", input.workspaceSlug || input.workspaceId);
+    const dir = join(
+      root,
+      "agentsview-pi",
+      input.workspaceSlug || input.workspaceId,
+    );
     mkdirSync(dir, { recursive: true });
     const lines: string[] = [
       JSON.stringify({
@@ -446,7 +644,9 @@ export function syncAnalysisSessionToAgentsView(input: {
         id: input.sessionId,
         timestamp: input.createdAt,
         cwd: `/concord/${input.workspaceSlug || input.workspaceId}`,
-        name: input.instruction.split(/\r?\n/)[0]?.slice(0, 120) || "Analysis session",
+        name:
+          input.instruction.split(/\r?\n/)[0]?.slice(0, 120) ||
+          "Analysis session",
       }),
       JSON.stringify({
         type: "model_change",
@@ -460,44 +660,64 @@ export function syncAnalysisSessionToAgentsView(input: {
         id: `${input.sessionId}-user`,
         parentId: `${input.sessionId}-model`,
         timestamp: input.createdAt,
-        message: { role: "user", content: [{ type: "text", text: input.instruction }] },
+        message: {
+          role: "user",
+          content: [{ type: "text", text: input.instruction }],
+        },
       }),
     ];
     let parentId = `${input.sessionId}-user`;
     for (const ev of input.events) {
-      if (ev.type === "conversation" && typeof ev.payload.message === "string" && ev.payload.message.trim()) {
+      if (
+        ev.type === "conversation" &&
+        typeof ev.payload.message === "string" &&
+        ev.payload.message.trim()
+      ) {
         const msgId = `${input.sessionId}-ev-${ev.id}`;
-        lines.push(JSON.stringify({
-          type: "message",
-          id: msgId,
-          parentId,
-          timestamp: ev.createdAt,
-          message: {
-            role: ev.payload.role === "user" ? "user" : "assistant",
-            provider: input.provider,
-            model: input.model,
-            content: [{ type: "text", text: ev.payload.message }],
-          },
-        }));
+        lines.push(
+          JSON.stringify({
+            type: "message",
+            id: msgId,
+            parentId,
+            timestamp: ev.createdAt,
+            message: {
+              role: ev.payload.role === "user" ? "user" : "assistant",
+              provider: input.provider,
+              model: input.model,
+              content: [{ type: "text", text: ev.payload.message }],
+            },
+          }),
+        );
         parentId = msgId;
       }
     }
     if (input.findings.length > 0) {
-      const findingsText = input.findings.map((f) => `## ${f.title}\n${f.summary}`).join("\n\n");
+      const findingsText = input.findings
+        .map((f) => `## ${f.title}\n${f.summary}`)
+        .join("\n\n");
       const findId = `${input.sessionId}-findings`;
-      lines.push(JSON.stringify({
-        type: "message",
-        id: findId,
-        parentId,
-        timestamp: input.events[input.events.length - 1]?.createdAt ?? input.createdAt,
-        message: {
-          role: "assistant",
-          provider: input.provider,
-          model: input.model,
-          content: [{ type: "text", text: findingsText }],
-        },
-      }));
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          id: findId,
+          parentId,
+          timestamp:
+            input.events[input.events.length - 1]?.createdAt ?? input.createdAt,
+          message: {
+            role: "assistant",
+            provider: input.provider,
+            model: input.model,
+            content: [{ type: "text", text: findingsText }],
+          },
+        }),
+      );
     }
-    writeFileSync(join(dir, `${input.sessionId}.jsonl`), `${lines.join("\n")}\n`, "utf8");
-  } catch { /* non-fatal */ }
+    writeFileSync(
+      join(dir, `${input.sessionId}.jsonl`),
+      `${lines.join("\n")}\n`,
+      "utf8",
+    );
+  } catch {
+    /* non-fatal */
+  }
 }

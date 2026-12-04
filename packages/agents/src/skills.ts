@@ -1,4 +1,7 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import {
+  BACKGROUND_CONTEXT,
+  type Context,
+} from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { WorkbenchSkillSummary } from "@concord/contracts";
 
@@ -45,15 +48,19 @@ export function slugifySkillName(value: string): string {
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
   if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"'))
-    || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
   ) {
     return trimmed.slice(1, -1).trim();
   }
   return trimmed;
 }
 
-function extractYamlField(source: string, key: string, allowMultiline: boolean): string {
+function extractYamlField(
+  source: string,
+  key: string,
+  allowMultiline: boolean,
+): string {
   const match = new RegExp(`^${key}:\\s*(.*)$`, "m").exec(source);
   if (!match) return "";
   const inline = match[1]!.trim();
@@ -83,7 +90,11 @@ export function parseSkillDocument(
   const metadataSource = fm ? fm[1]! : trimmed;
   const instructions = (fm ? fm[2]!.trim() : "") || trimmed;
   const name = extractYamlField(metadataSource, "name", false) || fallbackName;
-  const description = extractYamlField(metadataSource, "description", Boolean(fm));
+  const description = extractYamlField(
+    metadataSource,
+    "description",
+    Boolean(fm),
+  );
 
   return {
     name: name.slice(0, 120),
@@ -101,7 +112,8 @@ async function readSafeWorktreeText(
   if (!reader.ok) return null;
   try {
     const info = await reader.value.info(context);
-    if (!info.ok || !info.value.size || info.value.size > MAX_SKILL_FILE_BYTES) return null;
+    if (!info.ok || !info.value.size || info.value.size > MAX_SKILL_FILE_BYTES)
+      return null;
     const bytes = await reader.value.read(0, info.value.size, context);
     if (!bytes.ok) return null;
     const content = new TextDecoder().decode(bytes.value).trim();
@@ -154,7 +166,8 @@ export async function discoverWorktreeContext(
   for (const root of [".agents/skills", ".claude/skills", "skills"]) {
     const canonical = await env.canonicalPath(root, context);
     const expected = await env.joinPath([worktree.value, root], context);
-    if (!canonical.ok || !expected.ok || canonical.value !== expected.value) continue;
+    if (!canonical.ok || !expected.ok || canonical.value !== expected.value)
+      continue;
     const entries = await env.listDir(root, context);
     if (!entries.ok) continue;
     for (const entry of entries.value) {
@@ -181,7 +194,9 @@ export function mergeAvailableSkills(
       id,
       name: sk.name.trim(),
       description: (sk.description ?? "").trim(),
-      instructions: sk.instructions.trim().slice(0, MAX_SKILL_INSTRUCTION_CHARS),
+      instructions: sk.instructions
+        .trim()
+        .slice(0, MAX_SKILL_INSTRUCTION_CHARS),
       source: "workspace",
     });
   }
@@ -191,7 +206,9 @@ export function mergeAvailableSkills(
   return [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export function summarizeInteractiveSkill(skill: InteractiveSkill): WorkbenchSkillSummary {
+export function summarizeInteractiveSkill(
+  skill: InteractiveSkill,
+): WorkbenchSkillSummary {
   return {
     id: skill.id,
     name: skill.name,
@@ -205,21 +222,25 @@ export function findSkillByReference(
   skills: readonly InteractiveSkill[],
   reference: string,
 ): InteractiveSkill | undefined {
-  const cleaned = reference.trim().replace(/^[$@]/, "").replace(/^\/(?:skill:)?/i, "");
+  const cleaned = reference
+    .trim()
+    .replace(/^[$@]/, "")
+    .replace(/^\/(?:skill:)?/i, "");
   if (!cleaned) return undefined;
   const targetSlug = slugifySkillName(cleaned);
   return skills.find(
     (s) =>
-      s.id === targetSlug
-      || s.id.toLowerCase() === cleaned.toLowerCase()
-      || slugifySkillName(s.name) === targetSlug,
+      s.id === targetSlug ||
+      s.id.toLowerCase() === cleaned.toLowerCase() ||
+      slugifySkillName(s.name) === targetSlug,
   );
 }
 
 export function extractInvokedSkillIds(text: string): string[] {
   const found: string[] = [];
   const seen = new Set<string>();
-  const tokenRegex = /(?:^|[\s(])(\$([a-zA-Z0-9][a-zA-Z0-9._-]*)|\/(?:skill:)?([a-zA-Z0-9][a-zA-Z0-9._-]*))(?![/\w-])/g;
+  const tokenRegex =
+    /(?:^|[\s(])(\$([a-zA-Z0-9][a-zA-Z0-9._-]*)|\/(?:skill:)?([a-zA-Z0-9][a-zA-Z0-9._-]*))(?![/\w-])/g;
   for (const match of text.matchAll(tokenRegex)) {
     const rawId = (match[2] ?? match[3] ?? "").replace(/[.,;:!?)]+$/, "");
     if (!rawId) continue;
@@ -249,7 +270,10 @@ export function formatSkillContentBlock(skill: InteractiveSkill): string {
     `source="${escapeXmlAttr(skill.source)}"`,
     ...(skill.path ? [`path="${escapeXmlAttr(skill.path)}"`] : []),
   ].join(" ");
-  const safeBody = skill.instructions.replace(/<\/skill_content>/gi, "&lt;/skill_content&gt;");
+  const safeBody = skill.instructions.replace(
+    /<\/skill_content>/gi,
+    "&lt;/skill_content&gt;",
+  );
   return `<skill_content ${attrs}>\n${safeBody}\n</skill_content>`;
 }
 
@@ -280,16 +304,22 @@ export function expandInvokedSkills(
   };
 }
 
-export function formatAvailableSkillsCatalog(skills: readonly InteractiveSkill[]): string {
+export function formatAvailableSkillsCatalog(
+  skills: readonly InteractiveSkill[],
+): string {
   if (skills.length === 0) return "";
-  const entries = skills.map((sk) => [
-    "  <skill>",
-    `    <id>${escapeXmlText(sk.id)}</id>`,
-    `    <name>${escapeXmlText(sk.name)}</name>`,
-    `    <source>${sk.source}</source>`,
-    ...(sk.description ? [`    <description>${escapeXmlText(sk.description)}</description>`] : []),
-    "  </skill>",
-  ].join("\n"));
+  const entries = skills.map((sk) =>
+    [
+      "  <skill>",
+      `    <id>${escapeXmlText(sk.id)}</id>`,
+      `    <name>${escapeXmlText(sk.name)}</name>`,
+      `    <source>${sk.source}</source>`,
+      ...(sk.description
+        ? [`    <description>${escapeXmlText(sk.description)}</description>`]
+        : []),
+      "  </skill>",
+    ].join("\n"),
+  );
   return [
     "Skills provide specialized instructions and workflows for specific tasks.",
     "Use the `skill` tool with the skill `id` to load a skill's full instructions when a task matches its description or when the user asks for it.",
