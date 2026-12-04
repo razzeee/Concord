@@ -272,6 +272,63 @@ function TranscriptSkeleton({
   );
 }
 
+function formatRunFailureTitle(
+  failure: NonNullable<InteractiveThreadView["runFailure"]>,
+): string {
+  switch (failure.kind) {
+    case "context_limit":
+      return "Context window limit reached";
+    case "no_model":
+      return "Selected model is unavailable";
+    case "transient":
+      return "Provider error. Ready to retry.";
+    case "turn_limit":
+      return "Turn limit reached";
+    case "aborted":
+      return "Run stopped";
+    default:
+      return `Run ended: ${failure.reason}`;
+  }
+}
+
+function RetryActionButton({
+  mode,
+  label,
+  pendingLabel,
+  variant = "outline",
+  showIcon = true,
+  isPending,
+  retryingMode,
+  onRetry,
+}: {
+  mode: "retry" | "compact";
+  label: string;
+  pendingLabel?: string;
+  variant?: "outline" | "ghost";
+  showIcon?: boolean;
+  isPending: boolean;
+  retryingMode: "retry" | "compact" | null;
+  onRetry: (mode: "retry" | "compact") => void;
+}) {
+  const isThisPending = retryingMode === mode;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={variant}
+      disabled={isPending}
+      onClick={() => onRetry(mode)}
+    >
+      {isThisPending ? (
+        <Spinner data-icon="inline-start" />
+      ) : showIcon ? (
+        <RefreshCwIcon data-icon="inline-start" />
+      ) : null}
+      {isThisPending && pendingLabel ? pendingLabel : label}
+    </Button>
+  );
+}
+
 function LoadErrorAlert({
   title,
   message,
@@ -579,8 +636,13 @@ export function InteractiveWorkbenchPanel({
     receivedAt: number;
   } | null>(null);
   const [streamState, setStreamState] = useState<
-    "connecting" | "connected" | "reconnecting"
+    "connecting" | "connected" | "reconnecting" | "error"
   >("connecting");
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const [streamNonce, setStreamNonce] = useState(0);
+  const [retryingMode, setRetryingMode] = useState<"retry" | "compact" | null>(
+    null,
+  );
   const [pendingQuestionSelection, setPendingQuestionSelection] = useState<{
     threadId: string;
     taskId: string;
@@ -689,6 +751,7 @@ export function InteractiveWorkbenchPanel({
           enabled: Boolean(detailTargetId),
           refetchInterval: (q) =>
             q.state.data?.view.busy ||
+            q.state.data?.view.compacting ||
             q.state.data?.commands?.some(
               (c) =>
                 c.status === "waiting_for_approval" ||
@@ -809,8 +872,11 @@ export function InteractiveWorkbenchPanel({
   const { refetch: refetchThread } = detailQuery;
   useEffect(() => {
     setLiveView(null);
+    setStreamError(null);
     setStreamState(activeId ? "connecting" : "connected");
     if (!activeId) return;
+    let disconnected = false;
+    let closedForError = false;
     const source = new EventSource(
       concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(
         workspaceId,
@@ -818,20 +884,23 @@ export function InteractiveWorkbenchPanel({
       ),
       { withCredentials: true },
     );
-    const handle = (event: MessageEvent<string>) => {
+    const handleUpdate = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as InteractiveThreadView;
+        disconnected = false;
         setStreamState("connected");
+        setStreamError(null);
         setLiveView({
           threadId: activeId,
           view: parsed,
           receivedAt: Date.now(),
         });
-        if (!parsed.busy) {
+        if (!parsed.busy && !parsed.compacting) {
           void client.invalidateQueries({ queryKey: detailKey });
         }
       } catch {
-        /* ignore */
+        setStreamError("Received malformed live update payload.");
+        void refetchThread();
       }
     };
     const handleThreadUpdated = () => {
@@ -841,19 +910,65 @@ export function InteractiveWorkbenchPanel({
         client.invalidateQueries({ queryKey: sessionsKey }),
       ]);
     };
-    source.onopen = () => {
-      setStreamState("connected");
+    const handleStreamError = (event: MessageEvent<string>) => {
+      try {
+        const parsed = JSON.parse(event.data) as {
+          message?: string;
+          recoverable?: boolean;
+        };
+        const message =
+          typeof parsed.message === "string" && parsed.message.trim()
+            ? parsed.message.trim()
+            : "Live update stream error";
+        setStreamError(message);
+        disconnected = true;
+        if (parsed.recoverable === false) {
+          closedForError = true;
+          setStreamState("error");
+          source.close();
+        } else {
+          setStreamState("reconnecting");
+        }
+      } catch {
+        setStreamError("Live update stream error");
+        disconnected = true;
+        setStreamState("reconnecting");
+      }
+      void refetchThread();
     };
-    source.addEventListener("update", handle as EventListener);
+    source.onopen = () => {
+      const recovering = disconnected;
+      disconnected = false;
+      setStreamState("connected");
+      setStreamError(null);
+      if (recovering) {
+        void refetchThread();
+      }
+    };
+    source.addEventListener("update", handleUpdate as EventListener);
     source.addEventListener("thread_updated", handleThreadUpdated);
+    source.addEventListener("stream_error", handleStreamError as EventListener);
     source.onerror = () => {
-      setStreamState("reconnecting");
+      if (closedForError) return;
+      disconnected = true;
+      if (source.readyState === EventSource.CLOSED) {
+        setStreamState("error");
+        setStreamError((prev) => prev ?? "Live update stream closed.");
+      } else {
+        setStreamState("reconnecting");
+      }
       void refetchThread();
     };
     return () => {
+      source.removeEventListener("update", handleUpdate as EventListener);
+      source.removeEventListener("thread_updated", handleThreadUpdated);
+      source.removeEventListener(
+        "stream_error",
+        handleStreamError as EventListener,
+      );
       source.close();
     };
-  }, [workspaceId, activeId, refetchThread]);
+  }, [workspaceId, activeId, streamNonce, refetchThread]);
 
   const currentLiveView =
     liveView && liveView.threadId === activeId ? liveView : null;
@@ -1448,6 +1563,47 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
+  const retryThread =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Retry failed",
+            description: error.message,
+          }),
+        onSuccess: async (res) => {
+          toast.add({
+            title: res.compacted
+              ? "Compacting context and resuming run."
+              : "Resumed run.",
+          });
+          await Promise.all([
+            client.invalidateQueries({ queryKey: detailKey }),
+            client.invalidateQueries({ queryKey: threadsKey }),
+          ]);
+        },
+        onSettled: () => setRetryingMode(null),
+      },
+    });
+
+  function submitRetryThread(mode: "retry" | "compact") {
+    if (!activeId) return;
+    setRetryingMode(mode);
+    retryThread.mutate({
+      workspaceId,
+      threadId: activeId,
+      data: {
+        compact: mode === "compact",
+        ...(selectedModel
+          ? {
+              agentProfileId: selectedModel.agentProfileId,
+              model: selectedModel.model,
+            }
+          : {}),
+      },
+    });
+  }
   const renderThreadStatus = (
     status: string,
     isBusy: boolean,
@@ -2410,19 +2566,32 @@ export function InteractiveWorkbenchPanel({
                   </span>
                 </div>
               ) : null}
-              {streamState === "reconnecting" ? (
+              {streamState === "reconnecting" || streamState === "error" ? (
                 <div
-                  role="status"
+                  role={streamState === "error" ? "alert" : "status"}
                   aria-live="polite"
-                  className="flex shrink-0 items-center justify-between gap-2 border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-xs text-foreground"
+                  className={cn(
+                    "flex shrink-0 items-center justify-between gap-2 border-b px-4 py-1.5 text-xs text-foreground",
+                    streamState === "error"
+                      ? "border-destructive/30 bg-destructive/10"
+                      : "border-warning/30 bg-warning/10",
+                  )}
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <WifiOffIcon
-                      className="size-3.5 shrink-0 text-warning"
+                      className={cn(
+                        "size-3.5 shrink-0",
+                        streamState === "error"
+                          ? "text-destructive"
+                          : "text-warning",
+                      )}
                       aria-hidden="true"
                     />
                     <span className="truncate">
-                      Live updates disconnected, reconnecting...
+                      {streamError ??
+                        (streamState === "error"
+                          ? "Live updates disconnected."
+                          : "Live updates disconnected, reconnecting...")}
                     </span>
                   </span>
                   <Button
@@ -2430,26 +2599,117 @@ export function InteractiveWorkbenchPanel({
                     size="xs"
                     variant="ghost"
                     className="shrink-0"
-                    onClick={() => void detailQuery.refetch()}
+                    onClick={() => {
+                      setStreamError(null);
+                      setStreamNonce((n) => n + 1);
+                      void detailQuery.refetch();
+                    }}
                   >
                     <RefreshCwIcon data-icon="inline-start" />
-                    Refresh
+                    {streamState === "error" ? "Reconnect" : "Refresh"}
                   </Button>
                 </div>
               ) : null}
 
-              {view?.runFailure || (view && detailQuery.isError) ? (
+              {view?.compacting ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex shrink-0 items-center gap-2 border-b bg-muted/40 px-4 py-1.5 text-xs text-muted-foreground"
+                >
+                  <Spinner className="size-3.5 shrink-0" />
+                  <span>Compacting conversation context...</span>
+                </div>
+              ) : null}
+
+              {view?.runFailure ||
+              view?.compactionFailure ||
+              (view && detailQuery.isError) ? (
                 <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-4 pt-3">
                   {view?.runFailure ? (
                     <Alert variant="destructive">
                       <AlertTitle>
-                        Run ended: {view.runFailure.reason}
+                        {formatRunFailureTitle(view.runFailure)}
                       </AlertTitle>
-                      {view.runFailure.detail ? (
-                        <AlertDescription>
-                          {view.runFailure.detail}
-                        </AlertDescription>
-                      ) : null}
+                      <AlertDescription className="flex flex-col gap-2">
+                        {view.runFailure.detail ? (
+                          <span>{view.runFailure.detail}</span>
+                        ) : null}
+                        {canEdit &&
+                        thread.status === "active" &&
+                        !view.busy &&
+                        !view.compacting &&
+                        view.runFailure.retryable !== false ? (
+                          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                            {view.runFailure.kind === "context_limit" ||
+                            view.runFailure.canCompactAndRetry ? (
+                              <>
+                                <RetryActionButton
+                                  mode="compact"
+                                  label="Compact & retry"
+                                  pendingLabel="Compacting & retrying..."
+                                  isPending={retryThread.isPending}
+                                  retryingMode={retryingMode}
+                                  onRetry={submitRetryThread}
+                                />
+                                <RetryActionButton
+                                  mode="retry"
+                                  label="Retry without compacting"
+                                  variant="ghost"
+                                  showIcon={false}
+                                  isPending={retryThread.isPending}
+                                  retryingMode={retryingMode}
+                                  onRetry={submitRetryThread}
+                                />
+                              </>
+                            ) : (
+                              <>
+                                <RetryActionButton
+                                  mode="retry"
+                                  label="Retry"
+                                  pendingLabel="Retrying..."
+                                  isPending={retryThread.isPending}
+                                  retryingMode={retryingMode}
+                                  onRetry={submitRetryThread}
+                                />
+                                {view.runFailure.kind === "model_error" ? (
+                                  <RetryActionButton
+                                    mode="compact"
+                                    label="Compact & retry"
+                                    variant="ghost"
+                                    showIcon={false}
+                                    isPending={retryThread.isPending}
+                                    retryingMode={retryingMode}
+                                    onRetry={submitRetryThread}
+                                  />
+                                ) : null}
+                              </>
+                            )}
+                          </div>
+                        ) : null}
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
+                  {view?.compactionFailure ? (
+                    <Alert variant="destructive">
+                      <AlertTitle>Context compaction failed</AlertTitle>
+                      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+                        <span>{view.compactionFailure.error}</span>
+                        {!view?.runFailure &&
+                        canEdit &&
+                        thread.status === "active" &&
+                        !view.busy &&
+                        !view.compacting ? (
+                          <RetryActionButton
+                            mode="compact"
+                            label="Compact & retry"
+                            pendingLabel="Compacting & retrying..."
+                            isPending={retryThread.isPending}
+                            retryingMode={retryingMode}
+                            onRetry={submitRetryThread}
+                          />
+                        ) : null}
+                      </AlertDescription>
                     </Alert>
                   ) : null}
                   {view && detailQuery.isError ? (

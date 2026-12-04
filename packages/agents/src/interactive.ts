@@ -7,6 +7,7 @@ import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
   AssistantEntry,
   configure,
+  ConversationBusy,
   createRegistry,
   defineExtension,
   defineSignal,
@@ -14,6 +15,7 @@ import {
   type SignalResult,
   type TaskId,
   type ToolTaskInput,
+  type WatchEnd,
   defineTool,
   Harness,
   hook,
@@ -56,10 +58,13 @@ import {
   workbenchNonNegativeIntParamSchema,
   type Actor,
   type Command,
+  type InteractiveCompactionFailure,
   type InteractiveContextUsage,
+  type InteractiveRunFailure,
   type InteractiveTranscriptItemKind,
   type PendingQuestion,
   type QuestionResponse,
+  type RunFailureKind,
   type WorkbenchImageInput,
   type WorkbenchImageMimeType,
   type WorkbenchSkillSummary,
@@ -254,6 +259,7 @@ export function createConcordSubagentExtension(): Extension {
 export function createConcordSkillsExtension(input: {
   reviewedCommands?: boolean;
   systemContext?: string;
+  loadSystemContext?: () => Promise<string | undefined>;
   loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
   lookupWorkspaceContext?: WorkspaceContextLookup;
 }) {
@@ -276,8 +282,18 @@ export function createConcordSkillsExtension(input: {
               : []),
             "When a user message includes `@path` or `@symbol (path:line)` mentions, bounded excerpts may be attached as `<mentioned_file>` or `<mentioned_symbol>` blocks; use `read` if you need more of a file.",
             "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
-            ...(input.systemContext ? ["", input.systemContext] : []),
           ].join("\n"),
+        { tag: false },
+      ),
+      section(
+        "concord-workspace-context",
+        async () => {
+          const content = input.loadSystemContext
+            ? await input.loadSystemContext()
+            : input.systemContext;
+          const trimmed = content?.trim();
+          return trimmed ? trimmed : undefined;
+        },
         { tag: false },
       ),
       section("concord-project-instructions", async ({ env }, context) => {
@@ -453,9 +469,62 @@ export interface NormalizedTranscriptItem {
   timestamp?: string;
 }
 
+export type {
+  InteractiveCompactionFailure,
+  InteractiveRunFailure,
+  RunFailureKind,
+};
+
+export function isConversationBusyError(error: unknown): boolean {
+  return error instanceof ConversationBusy;
+}
+
+const CONTEXT_LIMIT_PATTERN =
+  /context[_\s-]*(?:length|window|limit|overflow)|prompt is too long|input is too long|too many tokens|maximum context|exceeds.*(?:context|token)|reduce the length|request too large|payload too large/i;
+
+const TRANSIENT_ERROR_PATTERN =
+  /rate[_\s-]*limit|429|timeout|timed out|overloaded|503|502|504|529|econnreset|socket|network|temporarily unavailable|try again/i;
+
+export function classifyRunFailure(
+  reason: string,
+  detail?: string,
+): InteractiveRunFailure {
+  const detailText = detail ?? "";
+  let kind: RunFailureKind;
+  if (
+    (reason === "model_error" || reason === "faulted") &&
+    CONTEXT_LIMIT_PATTERN.test(detailText)
+  ) {
+    kind = "context_limit";
+  } else if (reason === "no_model") {
+    kind = "no_model";
+  } else if (reason === "aborted") {
+    kind = "aborted";
+  } else if (reason === "turn_limit") {
+    kind = "turn_limit";
+  } else if (reason === "interrupted" || reason === "restart_limit") {
+    kind = "transient";
+  } else if (reason === "model_error") {
+    kind = TRANSIENT_ERROR_PATTERN.test(detailText)
+      ? "transient"
+      : "model_error";
+  } else {
+    kind = "other";
+  }
+
+  return {
+    reason,
+    ...(detail !== undefined ? { detail } : {}),
+    kind,
+    retryable: reason !== "nothing_to_answer" && reason !== "reset",
+    canCompactAndRetry: kind === "context_limit",
+  };
+}
+
 export interface InteractiveThreadView {
   pendingQuestions: PendingQuestion[];
   busy: boolean;
+  compacting?: boolean;
   streamingText: string;
   activeTools: Array<{
     id: string;
@@ -464,7 +533,8 @@ export interface InteractiveThreadView {
     output?: string;
   }>;
   queuedInputs: number;
-  runFailure?: { reason: string; detail?: string } | null;
+  runFailure?: InteractiveRunFailure | null;
+  compactionFailure?: InteractiveCompactionFailure | null;
   contextUsage?: InteractiveContextUsage | null;
   items: NormalizedTranscriptItem[];
 }
@@ -768,27 +838,40 @@ export function normalizeConversationView(
     : Array.isArray(inbox.queued)
       ? inbox.queued
       : [];
-  const runFailure =
+  const compacting =
+    Array.isArray(live.compactions) && live.compactions.length > 0;
+  const rawRunFailure =
     live.runFailure && typeof live.runFailure === "object"
-      ? {
-          reason: String(
-            (live.runFailure as Record<string, unknown>).reason ?? "failed",
-          ),
-          detail:
-            typeof (live.runFailure as Record<string, unknown>).detail ===
-            "string"
-              ? String((live.runFailure as Record<string, unknown>).detail)
-              : undefined,
-        }
+      ? (live.runFailure as Record<string, unknown>)
       : null;
+  const runFailure = rawRunFailure
+    ? classifyRunFailure(
+        String(rawRunFailure.reason ?? "failed"),
+        typeof rawRunFailure.detail === "string"
+          ? rawRunFailure.detail
+          : undefined,
+      )
+    : null;
+  const rawCompactionFailure =
+    live.compactionFailure && typeof live.compactionFailure === "object"
+      ? (live.compactionFailure as Record<string, unknown>)
+      : null;
+  const compactionFailure = rawCompactionFailure
+    ? {
+        trigger: String(rawCompactionFailure.trigger ?? "manual"),
+        error: String(rawCompactionFailure.error ?? "Compaction failed"),
+      }
+    : null;
 
   return {
     busy: Boolean(run),
+    compacting,
     streamingText,
     activeTools,
     pendingQuestions,
     queuedInputs: queuedList.length,
     runFailure,
+    compactionFailure,
     contextUsage,
     items,
   };
@@ -846,6 +929,11 @@ export async function readInteractivePendingQuestions(
   }
 }
 
+export interface InteractiveSubscribeOptions {
+  onError?: (error: unknown) => void;
+  onEnd?: (end: WatchEnd) => void;
+}
+
 export interface InteractiveSessionHandle {
   respond(taskId: string, response: QuestionResponse): Promise<SignalResult>;
   conversation: Conversation;
@@ -860,6 +948,11 @@ export interface InteractiveSessionHandle {
     entryId: string,
     imageIndex: number,
   ): Promise<{ data: Buffer; mimeType: string } | null>;
+  continue(): Promise<{ submissionId: string }>;
+  compactAndContinue(instructions?: string): Promise<{
+    taskId: string;
+    done: Promise<{ submissionId: string }>;
+  }>;
   setModel(next: ConfiguredModel): Promise<void>;
   getModel(): { provider: string; model: string };
   abort(): Promise<void>;
@@ -867,6 +960,7 @@ export interface InteractiveSessionHandle {
   snapshot(): Promise<InteractiveThreadView>;
   subscribe(
     onUpdate: (view: InteractiveThreadView) => void,
+    options?: InteractiveSubscribeOptions,
   ): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
@@ -1017,6 +1111,7 @@ export async function openInteractivePiSession(
     storageDir: string;
     closeEnvironment?: () => void;
     systemContext?: string;
+    loadSystemContext?: () => Promise<string | undefined>;
     loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
     lookupWorkspaceContext?: WorkspaceContextLookup;
     mcp?: InteractiveMcpBridge;
@@ -1113,6 +1208,7 @@ export async function openInteractivePiSession(
     createConcordSkillsExtension({
       reviewedCommands: Boolean(requestCommand),
       systemContext: config.systemContext,
+      loadSystemContext: config.loadSystemContext,
       loadWorkspaceSkills: config.loadWorkspaceSkills,
       lookupWorkspaceContext: config.lookupWorkspaceContext,
     }),
@@ -1149,8 +1245,22 @@ export async function openInteractivePiSession(
       cwd: env.cwd,
     },
   });
-  if ((await conversation.agent(BACKGROUND_CONTEXT)).cwd !== env.cwd) {
-    await conversation.configure({ cwd: env.cwd }, BACKGROUND_CONTEXT);
+  const agentState = await conversation.agent(BACKGROUND_CONTEXT);
+  const agentPatch: {
+    cwd?: string;
+    model?: { provider: string; modelId: string };
+  } = {};
+  if (agentState.cwd !== env.cwd) {
+    agentPatch.cwd = env.cwd;
+  }
+  if (
+    agentState.model?.provider !== config.provider ||
+    agentState.model?.modelId !== config.model
+  ) {
+    agentPatch.model = { provider: config.provider, modelId: config.model };
+  }
+  if (agentPatch.cwd !== undefined || agentPatch.model !== undefined) {
+    await conversation.configure(agentPatch, BACKGROUND_CONTEXT);
   }
   harness.resume();
 
@@ -1372,13 +1482,49 @@ export async function openInteractivePiSession(
         mimeType: safeMime.data,
       };
     },
-    async setModel(next) {
-      await registerConfiguredModel(models, credentials, next);
-      await conversation.configure(
-        { model: { provider: next.provider, modelId: next.model } },
+    async continue() {
+      const sub = await conversation.submit(
+        { type: "continue" },
         BACKGROUND_CONTEXT,
       );
-      activeModel = { provider: next.provider, model: next.model };
+      return { submissionId: String(sub.id) };
+    },
+    async compactAndContinue(instructions?: string) {
+      const taskId = await conversation.compact(
+        instructions,
+        BACKGROUND_CONTEXT,
+      );
+      const done = (async () => {
+        const settled = await harness.waitForTask(taskId, BACKGROUND_CONTEXT);
+        const outcome = settled.state.outcome;
+        if (outcome.status !== "completed") {
+          const reason =
+            outcome.error?.message ||
+            outcome.reason ||
+            `Compaction ended with status "${outcome.status}"`;
+          throw new Error(reason);
+        }
+        const sub = await conversation.submit(
+          { type: "continue" },
+          BACKGROUND_CONTEXT,
+        );
+        return { submissionId: String(sub.id) };
+      })();
+      return { taskId: String(taskId), done };
+    },
+    async setModel(next) {
+      const provider = next.provider.trim();
+      const model = next.model.trim();
+      await registerConfiguredModel(models, credentials, {
+        ...next,
+        provider,
+        model,
+      });
+      await conversation.configure(
+        { model: { provider, modelId: model } },
+        BACKGROUND_CONTEXT,
+      );
+      activeModel = { provider, model };
     },
     getModel() {
       return activeModel;
@@ -1394,15 +1540,27 @@ export async function openInteractivePiSession(
       return { taskId: String(taskId) };
     },
     snapshot,
-    async subscribe(onUpdate: (view: InteractiveThreadView) => void) {
+    async subscribe(
+      onUpdate: (view: InteractiveThreadView) => void,
+      options?: InteractiveSubscribeOptions,
+    ) {
       const watch = await conversation.watch(BACKGROUND_CONTEXT);
+      let stopped = false;
       onUpdate(normalize(watch.value));
       watch.start(async (call) => {
         if (call.kind === "value") {
           onUpdate(normalize(call.value));
+        } else if (call.kind === "failed") {
+          options?.onError?.(call.error);
         }
       });
+      void watch.closed.then((end) => {
+        if (stopped || end.kind === "stopped") return;
+        options?.onEnd?.(end);
+      });
       return async () => {
+        if (stopped) return;
+        stopped = true;
         await watch.stop();
       };
     },

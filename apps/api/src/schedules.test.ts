@@ -82,6 +82,15 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     async getEntryImage() {
       return null;
     },
+    async continue() {
+      return { submissionId: randomUUID() };
+    },
+    async compactAndContinue() {
+      return {
+        taskId: randomUUID(),
+        done: Promise.resolve({ submissionId: randomUUID() }),
+      };
+    },
     async respond(taskId, _response) {
       const idx = view.pendingQuestions.findIndex((q) => q.taskId === taskId);
       if (idx === -1) return "not_found";

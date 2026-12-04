@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { expect, test, vi } from "vitest";
 import {
+  classifyRunFailure,
   normalizeConversationView,
   openInteractivePiSession,
   readInteractivePendingQuestions,
@@ -803,6 +804,287 @@ test("exposes Concord MCP tools to interactive sessions with submitting actor at
   } finally {
     await session?.close();
     provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("refreshes dynamic workspace context between turns without reopening the session", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-dynamic-ctx-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const seenSystemPrompts: string[] = [];
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    (context) => {
+      const systemText = context.messages
+        .filter((m) => m.role === "system")
+        .map((m) => JSON.stringify(m))
+        .join("\n");
+      seenSystemPrompts.push(systemText);
+      return fauxAssistantMessage("First reply");
+    },
+    (context) => {
+      const systemText = context.messages
+        .filter((m) => m.role === "system")
+        .map((m) => JSON.stringify(m))
+        .join("\n");
+      seenSystemPrompts.push(systemText);
+      return fauxAssistantMessage("Second reply");
+    },
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let dynamicContext = "Story v1: initial acceptance criteria";
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      loadSystemContext: async () => dynamicContext,
+    });
+    await session.submit("Start implementing");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    dynamicContext = "Story v2: updated Penpot brief and acceptance criteria";
+    await session.submit("Check the updated story");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(seenSystemPrompts).toHaveLength(2);
+    expect(seenSystemPrompts[0]).toContain(
+      "Story v1: initial acceptance criteria",
+    );
+    expect(seenSystemPrompts[1]).toContain(
+      "Story v2: updated Penpot brief and acceptance criteria",
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("classifyRunFailure distinguishes context-limit, transient, and non-retryable failures", () => {
+  expect(
+    classifyRunFailure(
+      "model_error",
+      "prompt is too long: 210000 tokens > 200000 maximum",
+    ),
+  ).toEqual({
+    reason: "model_error",
+    detail: "prompt is too long: 210000 tokens > 200000 maximum",
+    kind: "context_limit",
+    retryable: true,
+    canCompactAndRetry: true,
+  });
+
+  expect(
+    classifyRunFailure("model_error", "429 Too Many Requests: rate limit"),
+  ).toEqual({
+    reason: "model_error",
+    detail: "429 Too Many Requests: rate limit",
+    kind: "transient",
+    retryable: true,
+    canCompactAndRetry: false,
+  });
+
+  expect(classifyRunFailure("no_model", "openai/missing-model")).toEqual({
+    reason: "no_model",
+    detail: "openai/missing-model",
+    kind: "no_model",
+    retryable: true,
+    canCompactAndRetry: false,
+  });
+
+  expect(classifyRunFailure("nothing_to_answer")).toEqual({
+    reason: "nothing_to_answer",
+    kind: "other",
+    retryable: false,
+    canCompactAndRetry: false,
+  });
+});
+
+test("surfaces provider errors in runFailure, recovers with continue(), and notifies subscribers on close", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-recovery-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage("prompt is too long: 215000 tokens > 200000 maximum", {
+      stopReason: "error",
+      errorMessage: "prompt is too long: 215000 tokens > 200000 maximum",
+    }),
+    fauxAssistantMessage("Recovered cleanly"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    const onEnd = vi.fn();
+    const unsubscribe = await session.subscribe(() => {}, { onEnd });
+
+    await session.submit("Explain the architecture");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const failedSnap = await session.snapshot();
+    expect(failedSnap.busy).toBe(false);
+    expect(failedSnap.runFailure).toMatchObject({
+      reason: "model_error",
+      kind: "context_limit",
+      retryable: true,
+      canCompactAndRetry: true,
+    });
+    expect(failedSnap.runFailure?.detail).toContain("prompt is too long");
+
+    await session.continue();
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const recoveredSnap = await session.snapshot();
+    expect(recoveredSnap.runFailure).toBeNull();
+    expect(recoveredSnap.items).toContainEqual(
+      expect.objectContaining({ kind: "assistant", text: "Recovered cleanly" }),
+    );
+
+    await session.close();
+    session = undefined;
+    await vi.waitFor(() =>
+      expect(onEnd).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "ended" }),
+      ),
+    );
+    await unsubscribe();
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("compactAndContinue compacts and resumes a failed turn asynchronously", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-compact-retry-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage("prompt is too long: 215000 tokens > 200000 maximum", {
+      stopReason: "error",
+      errorMessage: "prompt is too long: 215000 tokens > 200000 maximum",
+    }),
+    fauxAssistantMessage("Recovered after compaction"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    await session.submit("Summarize the repository");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect((await session.snapshot()).runFailure).toMatchObject({
+      reason: "model_error",
+      kind: "context_limit",
+      canCompactAndRetry: true,
+    });
+
+    const { taskId, done } = await session.compactAndContinue();
+    expect(taskId).toBeTruthy();
+    const { submissionId } = await done;
+    expect(submissionId).toBeTruthy();
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const recovered = await session.snapshot();
+    expect(recovered.runFailure).toBeNull();
+    expect(recovered.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Recovered after compaction",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("preserves previous models on mid-thread setModel, rejects invalid switches, and syncs model on reopen", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-model-switch-"));
+  const initialConfig = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "model-a",
+    provider: "openai",
+  };
+  let session;
+  try {
+    session = await openInteractivePiSession(initialConfig);
+    expect(session.getModel()).toEqual({
+      provider: "openai",
+      model: "model-a",
+    });
+
+    await expect(
+      session.setModel({ provider: "openai", model: "   " }),
+    ).rejects.toThrow("non-empty");
+    expect(session.getModel()).toEqual({
+      provider: "openai",
+      model: "model-a",
+    });
+
+    await session.setModel({ provider: "openai", model: "model-b" });
+    expect(session.getModel()).toEqual({
+      provider: "openai",
+      model: "model-b",
+    });
+    expect(
+      (await session.conversation.agent(BACKGROUND_CONTEXT)).model,
+    ).toEqual({
+      provider: "openai",
+      modelId: "model-b",
+    });
+    await session.close();
+
+    session = await openInteractivePiSession({
+      ...initialConfig,
+      model: "model-c",
+    });
+    expect(
+      (await session.conversation.agent(BACKGROUND_CONTEXT)).model,
+    ).toEqual({
+      provider: "openai",
+      modelId: "model-c",
+    });
+  } finally {
+    await session?.close();
     await rm(storageDir, { recursive: true, force: true });
   }
 });

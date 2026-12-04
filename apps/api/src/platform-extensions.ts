@@ -47,6 +47,7 @@ import {
   importAgentSkillSchema,
   mcpTokenSchema,
   patchWorkbenchThreadSchema,
+  retryWorkbenchThreadSchema,
   sessionAnalyticsSchema,
   sessionAnalyticsSearchHitSchema,
   syncSkillsLockSchema,
@@ -150,6 +151,7 @@ import {
 import { z, ZodError } from "zod";
 import {
   createWorktreeExecutionEnv,
+  isConversationBusyError,
   isRepoSkillPath,
   listWorktreeSkills,
   WorkbenchImageError,
@@ -5301,38 +5303,13 @@ export function registerPlatformExtensionRoutes(
     }));
   }
 
-  async function resolveInteractiveContext(
+  async function loadThreadSystemContext(
     workspaceId: string,
-    userId: string,
-    thread: typeof interactiveThreads.$inferSelect,
-  ) {
-    const [profile] = await db
-      .select()
-      .from(workspaceAgentProfiles)
-      .where(
-        and(
-          eq(workspaceAgentProfiles.id, thread.agentProfileId),
-          eq(workspaceAgentProfiles.workspaceId, workspaceId),
-        ),
-      )
-      .limit(1);
-    if (
-      !profile ||
-      !profile.enabled ||
-      (profile.scope === "user_agent" && profile.ownerUserId !== userId)
-    ) {
-      throw new ExtensionHttpError(
-        400,
-        "agent_profile_required",
-        "Configured agent profile is no longer enabled",
-      );
-    }
-    const apiKey = profile.encryptedCredential
-      ? decryptRepositoryCredential(
-          profile.encryptedCredential,
-          options.encryptionKey,
-        ).token
-      : null;
+    thread: Pick<
+      typeof interactiveThreads.$inferSelect,
+      "id" | "branch" | "baseBranch" | "storyArtifactId" | "storyPath"
+    >,
+  ): Promise<string> {
     const [workspaceRow, ctxRun] = await Promise.all([
       db
         .select({ capabilities: workspaces.capabilities })
@@ -5399,7 +5376,7 @@ export function registerPlatformExtensionRoutes(
       }
       workspaceContextSummary = summary;
     }
-    const systemContext = [
+    return [
       `Current Workbench thread ID: ${thread.id}`,
       `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
       "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
@@ -5409,6 +5386,66 @@ export function registerPlatformExtensionRoutes(
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
+
+  async function resolveAuthorizedAgentProfile(
+    workspaceId: string,
+    userId: string,
+    profileId: string,
+    unavailableMessage: string,
+  ) {
+    const [profile] = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.id, profileId),
+          eq(workspaceAgentProfiles.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (
+      !profile ||
+      !profile.enabled ||
+      (profile.scope === "user_agent" && profile.ownerUserId !== userId)
+    ) {
+      throw new ExtensionHttpError(
+        400,
+        "agent_profile_required",
+        unavailableMessage,
+      );
+    }
+    const apiKey = profile.encryptedCredential
+      ? decryptRepositoryCredential(
+          profile.encryptedCredential,
+          options.encryptionKey,
+        ).token
+      : null;
+    return { profile, apiKey };
+  }
+
+  async function resolveInteractiveContext(
+    workspaceId: string,
+    userId: string,
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const [{ profile, apiKey }, workspaceRow] = await Promise.all([
+      resolveAuthorizedAgentProfile(
+        workspaceId,
+        userId,
+        thread.agentProfileId,
+        "Configured agent profile is no longer enabled",
+      ),
+      db
+        .select({ capabilities: workspaces.capabilities })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1)
+        .then((rows) => rows[0] ?? null),
+    ]);
+    const workspaceCapabilities = (workspaceRow?.capabilities ?? [
+      "core",
+    ]) as Capability[];
 
     const commandArtifacts = options.commandArtifacts;
     const requestCommand =
@@ -5606,7 +5643,7 @@ export function registerPlatformExtensionRoutes(
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
       apiKey,
-      systemContext,
+      loadSystemContext: () => loadThreadSystemContext(workspaceId, thread),
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
@@ -6656,14 +6693,6 @@ export function registerPlatformExtensionRoutes(
         "X-Accel-Buffering": "no",
       });
 
-      const sendEvent = (event: string, data: unknown) => {
-        try {
-          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        } catch {
-          /* client disconnected */
-        }
-      };
-
       const [profileRow] = await db
         .select({
           provider: workspaceAgentProfiles.provider,
@@ -6673,45 +6702,127 @@ export function registerPlatformExtensionRoutes(
         .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
         .limit(1);
 
-      const unsubscribe = await handle.subscribe((view) => {
-        sendEvent("update", view);
-        if (!view.busy) {
-          syncThreadToAgentsView({
-            workspaceId: ctx.workspaceId,
-            threadId: thread.id,
-            title: thread.title,
-            worktreePath: thread.worktreePath,
-            provider: profileRow?.provider ?? "openai-compatible",
-            model: profileRow?.model ?? "default",
-            view,
-          });
-        }
-      });
+      let closed = false;
+      let unsubscribe: (() => Promise<void>) | null = null;
+      let heartbeat: ReturnType<typeof setInterval> | null = null;
 
-      const onThreadUpdated = () => {
-        sendEvent("thread_updated", { threadId: thread.id });
-      };
       let listeners = threadUpdateListeners.get(thread.id);
       if (!listeners) {
         listeners = new Set();
         threadUpdateListeners.set(thread.id, listeners);
       }
+
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        if (heartbeat) {
+          clearInterval(heartbeat);
+          heartbeat = null;
+        }
+        listeners.delete(onThreadUpdated);
+        if (listeners.size === 0) threadUpdateListeners.delete(thread.id);
+        const stop = unsubscribe;
+        unsubscribe = null;
+        if (stop) void stop().catch(() => {});
+      };
+
+      const sendEvent = (event: string, data: unknown) => {
+        if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
+          cleanup();
+          return;
+        }
+        try {
+          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          cleanup();
+        }
+      };
+
+      const onThreadUpdated = () => {
+        sendEvent("thread_updated", { threadId: thread.id });
+      };
       listeners.add(onThreadUpdated);
 
-      const heartbeat = setInterval(() => {
+      const endWithStreamError = (message: string, recoverable: boolean) => {
+        sendEvent("stream_error", { message, recoverable });
+        cleanup();
+        if (!reply.raw.writableEnded && !reply.raw.destroyed) {
+          reply.raw.end();
+        }
+      };
+
+      try {
+        unsubscribe = await handle.subscribe(
+          (view) => {
+            sendEvent("update", view);
+            if (!view.busy) {
+              const activeModel = handle.getModel();
+              syncThreadToAgentsView({
+                workspaceId: ctx.workspaceId,
+                threadId: thread.id,
+                title: thread.title,
+                worktreePath: thread.worktreePath,
+                provider:
+                  activeModel.provider ||
+                  profileRow?.provider ||
+                  "openai-compatible",
+                model: activeModel.model || profileRow?.model || "default",
+                view,
+              });
+            }
+          },
+          {
+            onError: (error) => {
+              sendEvent("stream_error", {
+                message:
+                  error instanceof Error
+                    ? error.message
+                    : "Live update stream encountered an error",
+                recoverable: true,
+              });
+            },
+            onEnd: (end) => {
+              const message =
+                end.kind === "ended"
+                  ? "Session closed; reconnecting..."
+                  : (end.kind === "failed" || end.kind === "listener_error") &&
+                      end.error instanceof Error
+                    ? end.error.message
+                    : "Live update stream ended unexpectedly";
+              endWithStreamError(message, end.kind === "ended");
+            },
+          },
+        );
+      } catch (error) {
+        endWithStreamError(
+          error instanceof Error
+            ? error.message
+            : "Could not subscribe to thread updates",
+          false,
+        );
+        return reply;
+      }
+
+      if (request.raw.destroyed || reply.raw.destroyed) {
+        cleanup();
+        return reply;
+      }
+
+      heartbeat = setInterval(() => {
+        if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
+          cleanup();
+          return;
+        }
         try {
           reply.raw.write(": heartbeat\n\n");
         } catch {
-          /* ignore */
+          cleanup();
         }
       }, 15_000);
 
-      request.raw.on("close", () => {
-        clearInterval(heartbeat);
-        listeners.delete(onThreadUpdated);
-        if (listeners.size === 0) threadUpdateListeners.delete(thread.id);
-        void unsubscribe();
-      });
+      request.raw.on("close", cleanup);
+      reply.raw.on("close", cleanup);
+      reply.raw.on("error", cleanup);
 
       return reply;
     },
@@ -6811,6 +6922,76 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  async function maybeSwitchThreadModel(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+    handle: Awaited<ReturnType<typeof getOrOpenInteractiveSession>>,
+    selection: {
+      requestedProfileId: string | null;
+      requestedModel: string | null;
+    },
+  ): Promise<{ provider: string; model: string }> {
+    let activeProvider = handle.getModel().provider;
+    let activeModel = handle.getModel().model;
+
+    if (!selection.requestedProfileId && !selection.requestedModel) {
+      return { provider: activeProvider, model: activeModel };
+    }
+
+    const targetProfileId =
+      selection.requestedProfileId ?? thread.agentProfileId;
+    const { profile, apiKey } = await resolveAuthorizedAgentProfile(
+      ctx.workspaceId,
+      ctx.user.id,
+      targetProfileId,
+      "Selected agent profile is unavailable",
+    );
+    const nextModel = selection.requestedModel ?? profile.model;
+    if (
+      profile.provider !== activeProvider ||
+      nextModel !== activeModel ||
+      targetProfileId !== thread.agentProfileId
+    ) {
+      const snap = await handle.snapshot();
+      if (snap.busy || snap.compacting) {
+        throw new ExtensionHttpError(
+          409,
+          "model_switch_busy",
+          "Wait for the current run to finish or stop it before switching models",
+        );
+      }
+      try {
+        await handle.setModel({
+          recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
+          provider: profile.provider,
+          model: nextModel,
+          baseUrl: profile.baseUrl,
+          apiKey,
+        });
+      } catch (error) {
+        throw new ExtensionHttpError(
+          400,
+          "model_switch_failed",
+          error instanceof Error
+            ? `Could not switch model: ${error.message}`
+            : "Could not switch model",
+        );
+      }
+      activeProvider = profile.provider;
+      activeModel = nextModel;
+      await db
+        .update(interactiveThreads)
+        .set({
+          agentProfileId: profile.id,
+          modelOverride: nextModel === profile.model ? null : nextModel,
+          updatedAt: new Date(),
+        })
+        .where(eq(interactiveThreads.id, thread.id));
+    }
+
+    return { provider: activeProvider, model: activeModel };
+  }
+
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages",
     { bodyLimit: WORKBENCH_MESSAGE_BODY_LIMIT_BYTES },
@@ -6866,40 +7047,26 @@ export function registerPlatformExtensionRoutes(
 
       if (requestedProfileId || requestedModel) {
         const targetProfileId = requestedProfileId ?? thread.agentProfileId;
-        const [profile] = await db
-          .select()
-          .from(workspaceAgentProfiles)
-          .where(
-            and(
-              eq(workspaceAgentProfiles.id, targetProfileId),
-              eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .limit(1);
-        if (
-          !profile ||
-          !profile.enabled ||
-          (profile.scope === "user_agent" &&
-            profile.ownerUserId !== ctx.user.id)
-        ) {
-          throw new ExtensionHttpError(
-            400,
-            "agent_profile_required",
-            "Selected agent profile is unavailable",
-          );
-        }
+        const { profile, apiKey } = await resolveAuthorizedAgentProfile(
+          ctx.workspaceId,
+          ctx.user.id,
+          targetProfileId,
+          "Selected agent profile is unavailable",
+        );
         const nextModel = requestedModel ?? profile.model;
         if (
           profile.provider !== activeProvider ||
           nextModel !== activeModel ||
           targetProfileId !== thread.agentProfileId
         ) {
-          const apiKey = profile.encryptedCredential
-            ? decryptRepositoryCredential(
-                profile.encryptedCredential,
-                options.encryptionKey,
-              ).token
-            : null;
+          const snap = await handle.snapshot();
+          if (snap.busy || snap.compacting) {
+            throw new ExtensionHttpError(
+              409,
+              "model_switch_busy",
+              "Wait for the current run to finish or stop it before switching models",
+            );
+          }
           pendingNextModel = {
             recordUsage: recordProfileUsage(
               db,
@@ -7102,6 +7269,114 @@ export function registerPlatformExtensionRoutes(
           : undefined,
       );
       return reply.code(202).send({ compacted: true, taskId: result.taskId });
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/retry",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot retry interactive threads",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      if (thread.status !== "active") {
+        throw new ExtensionHttpError(
+          409,
+          "thread_closed",
+          "Thread is no longer active",
+        );
+      }
+      const parsed = retryWorkbenchThreadSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          parsed.error.issues[0]?.message ?? "Invalid retry request",
+        );
+      }
+      const compact = Boolean(parsed.data.compact);
+      const instructions = parsed.data.instructions || undefined;
+
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      const snap = await handle.snapshot();
+      if (snap.busy || snap.compacting) {
+        throw new ExtensionHttpError(
+          409,
+          "thread_busy",
+          "Thread is already running",
+        );
+      }
+      const { provider: activeProvider, model: activeModel } =
+        await maybeSwitchThreadModel(ctx, thread, handle, {
+          requestedProfileId: parsed.data.agentProfileId ?? null,
+          requestedModel: parsed.data.model ?? null,
+        });
+
+      try {
+        let submissionId: string | undefined;
+        let taskId: string | undefined;
+        if (compact) {
+          const res = await handle.compactAndContinue(instructions);
+          taskId = res.taskId;
+          void res.done.catch((err) => {
+            request.log.error(
+              { err, threadId: thread.id, taskId: res.taskId },
+              "Post-compaction retry failed",
+            );
+          });
+        } else {
+          const res = await handle.continue();
+          submissionId = res.submissionId;
+        }
+        await db.transaction(async (tx) => {
+          await tx
+            .update(interactiveThreads)
+            .set({ updatedAt: new Date() })
+            .where(eq(interactiveThreads.id, thread.id));
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "workbench.thread_retried",
+            targetType: "interactive_thread",
+            targetId: thread.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              compacted: compact,
+              provider: activeProvider,
+              model: activeModel,
+            },
+          });
+        });
+        return reply.code(202).send({
+          ...(submissionId ? { submissionId } : {}),
+          compacted: compact,
+          ...(taskId ? { taskId } : {}),
+          provider: activeProvider,
+          model: activeModel,
+        });
+      } catch (error) {
+        if (error instanceof ExtensionHttpError) throw error;
+        if (isConversationBusyError(error)) {
+          throw new ExtensionHttpError(
+            409,
+            "thread_busy",
+            "Thread is already running",
+          );
+        }
+        const message =
+          error instanceof Error ? error.message : "Could not retry thread";
+        throw new ExtensionHttpError(
+          502,
+          compact ? "compaction_retry_failed" : "retry_failed",
+          message,
+        );
+      }
     },
   );
 

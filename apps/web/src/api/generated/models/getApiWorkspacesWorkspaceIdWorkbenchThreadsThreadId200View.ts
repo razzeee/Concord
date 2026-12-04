@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem';
@@ -12,11 +13,13 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailu
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View = {
   busy: boolean;
+  compacting?: boolean;
   streamingText: string;
   queuedInputs: number;
   pendingQuestions: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem[];
   activeTools: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem[];
   runFailure?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure;
+  compactionFailure?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure;
   contextUsage?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage;
   items: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem[];
   [key: string]: unknown;
