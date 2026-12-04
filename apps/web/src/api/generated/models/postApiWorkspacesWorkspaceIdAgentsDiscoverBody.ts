@@ -6,6 +6,7 @@
  */
 
 export type PostApiWorkspacesWorkspaceIdAgentsDiscoverBody = {
+  agentId?: string | null;
   baseUrl?: string | null;
   provider?: string | null;
   credential?: string | null;

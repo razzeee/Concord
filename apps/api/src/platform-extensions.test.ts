@@ -1621,6 +1621,112 @@ describe.skipIf(!url)(
       }
     });
 
+    test("reuses saved credential on same-origin discovery and updates agent profile fields", async () => {
+      async function startMockModelsServer(models: Array<{ id: string }>) {
+        let seenAuth = "";
+        const server = createServer((req, res) => {
+          seenAuth = String(req.headers.authorization ?? "");
+          if (req.url === "/v1/models") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ data: models }));
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+        await new Promise<void>((resolve) =>
+          server.listen(0, "127.0.0.1", resolve),
+        );
+        const port = (server.address() as { port: number }).port;
+        return {
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          getSeenAuth: () => seenAuth,
+          close: () => server.close(),
+        };
+      }
+
+      const primary = await startMockModelsServer([
+        { id: "gpt-6.2-sol-us" },
+        { id: "claude-sonnet" },
+      ]);
+      const other = await startMockModelsServer([{ id: "other-model" }]);
+
+      try {
+        const created = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            scope: "user_agent",
+            name: "LiteLLM",
+            provider: "openai-compatible",
+            model: "gpt-6.2-sol-us",
+            baseUrl: primary.baseUrl,
+            credential: "sk-saved-secret",
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        const agentId = created.json().id as string;
+
+        const sameOrigin = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents/discover`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            agentId,
+            baseUrl: primary.baseUrl,
+          },
+        });
+        expect(sameOrigin.statusCode).toBe(200);
+        expect(primary.getSeenAuth()).toBe("Bearer sk-saved-secret");
+
+        const differentOrigin = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents/discover`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            agentId,
+            baseUrl: other.baseUrl,
+          },
+        });
+        expect(differentOrigin.statusCode).toBe(200);
+        expect(other.getSeenAuth()).toBe("");
+
+        const updated = await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/agents/${agentId}`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            name: "LiteLLM Updated",
+            provider: "openai-compatible",
+            model: "claude-sonnet",
+            baseUrl: primary.baseUrl,
+          },
+        });
+        expect(updated.statusCode).toBe(200);
+        expect(updated.json()).toMatchObject({
+          id: agentId,
+          name: "LiteLLM Updated",
+          model: "claude-sonnet",
+          hasCredential: true,
+        });
+
+        const cleared = await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/agents/${agentId}`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            credential: null,
+          },
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json().hasCredential).toBe(false);
+      } finally {
+        primary.close();
+        other.close();
+      }
+    });
+
     test("implements a story on a new Forgejo branch and opens a pull request", async () => {
       const forgejoCalls: string[] = [];
       const mockForgejo = createServer((req, res) => {

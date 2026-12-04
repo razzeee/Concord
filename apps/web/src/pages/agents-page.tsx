@@ -29,6 +29,7 @@ import type {
   AgentSkillUseCase,
   Capability,
   McpToken,
+  UpdateAgentProfile,
   Workspace,
   WorkspacePrompt,
   WorkspacePromptKey,
@@ -84,6 +85,13 @@ const ENDPOINT_PRESETS: readonly { label: string; url: string }[] = [
   { label: "Anthropic", url: "https://api.anthropic.com" },
   { label: "Ollama", url: "http://host.docker.internal:11434/v1" },
 ];
+
+const BUILT_IN_PROVIDERS = new Set([
+  "openrouter",
+  "openai",
+  "anthropic",
+  "ollama",
+]);
 
 const MCP_TOOLS = [
   "workspace_overview",
@@ -407,6 +415,78 @@ export function WorkspaceAgentsView({
 
 /* ==================== TAB 1: PROVIDERS ==================== */
 
+type DiscoveredModel = { id: string; name: string };
+
+type ProviderConnectionState = {
+  endpointUrl: string;
+  setEndpointUrl: (value: string) => void;
+  apiKeyInput: string;
+  setApiKeyInput: (value: string) => void;
+  clearCredential: boolean;
+  setClearCredential: (value: boolean) => void;
+  providerInput: string;
+  setProviderInput: (value: string) => void;
+  modelInput: string;
+  setModelInput: (value: string) => void;
+  discoveredModels: DiscoveredModel[];
+  setDiscoveredModels: (models: DiscoveredModel[]) => void;
+  normalized: () => {
+    baseUrl: string | null;
+    provider: string;
+    model: string;
+    credential: string | null | undefined;
+  };
+  resetAfterSave: () => void;
+};
+
+function useProviderConnectionState(initial: {
+  endpointUrl: string;
+  provider: string;
+  model: string;
+}): ProviderConnectionState {
+  const [endpointUrl, setEndpointUrl] = useState(initial.endpointUrl);
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [clearCredential, setClearCredential] = useState(false);
+  const [providerInput, setProviderInput] = useState(initial.provider);
+  const [modelInput, setModelInput] = useState(initial.model);
+  const [discoveredModels, setDiscoveredModels] = useState<DiscoveredModel[]>(
+    [],
+  );
+
+  return {
+    endpointUrl,
+    setEndpointUrl,
+    apiKeyInput,
+    setApiKeyInput,
+    clearCredential,
+    setClearCredential,
+    providerInput,
+    setProviderInput,
+    modelInput,
+    setModelInput,
+    discoveredModels,
+    setDiscoveredModels,
+    normalized: () => {
+      const trimmedCred = apiKeyInput.trim();
+      return {
+        baseUrl: endpointUrl.trim() || null,
+        provider: providerInput.trim() || "openai-compatible",
+        model: modelInput.trim(),
+        credential: trimmedCred
+          ? trimmedCred
+          : clearCredential
+            ? null
+            : undefined,
+      };
+    },
+    resetAfterSave: () => {
+      setApiKeyInput("");
+      setClearCredential(false);
+      setDiscoveredModels([]);
+    },
+  };
+}
+
 function ProvidersTab({
   workspace,
   workspaceId,
@@ -427,9 +507,19 @@ function ProvidersTab({
   const client = useQueryClient();
   const agentsKey =
     concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
+  const agentsModelsKey =
+    concord.getGetApiWorkspacesWorkspaceIdAgentsModelsQueryKey(workspaceId);
+  const invalidateAgents = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: agentsKey }),
+      client.invalidateQueries({ queryKey: agentsModelsKey }),
+    ]);
+  };
   const canManageProviders = canManageBots || canManagePersonalAgents;
 
   const [composerOpen, setComposerOpen] = useState(false);
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
+  const editingAgent = agents.find((a) => a.id === editingAgentId) ?? null;
   const [scope, setScope] = useState<"workspace_bot" | "user_agent">(
     "user_agent",
   );
@@ -439,33 +529,10 @@ function ProvidersTab({
       : scope === "user_agent" && !canManagePersonalAgents && canManageBots
         ? "workspace_bot"
         : scope;
-  const [endpointUrl, setEndpointUrl] = useState(
-    "https://openrouter.ai/api/v1",
-  );
-  const [apiKeyInput, setApiKeyInput] = useState("");
-  const [providerInput, setProviderInput] = useState("");
-  const [modelInput, setModelInput] = useState("");
-  const [discoveredModels, setDiscoveredModels] = useState<
-    Array<{ id: string; name: string }>
-  >([]);
-
-  const discoverModels = concord.usePostApiWorkspacesWorkspaceIdAgentsDiscover({
-    mutation: {
-      onSuccess: (res) => {
-        setProviderInput(res.provider);
-        setEndpointUrl(res.baseUrl);
-        setDiscoveredModels(res.models);
-        if (
-          res.models.length > 0 &&
-          !res.models.some((m) => m.id === modelInput)
-        ) {
-          setModelInput(res.models[0]!.id);
-        }
-        toast.add({
-          title: `Detected ${res.provider} (${res.models.length} models)`,
-        });
-      },
-    },
+  const connection = useProviderConnectionState({
+    endpointUrl: "https://openrouter.ai/api/v1",
+    provider: "",
+    model: "",
   });
 
   const createAgent = concord.usePostApiWorkspacesWorkspaceIdAgents({
@@ -473,12 +540,11 @@ function ProvidersTab({
       onSuccess: async () => {
         toast.add({ title: "AI provider saved" });
         setComposerOpen(false);
-        await client.invalidateQueries({ queryKey: agentsKey });
+        await invalidateAgents();
       },
     },
   });
 
-  const [editingAgent, setEditingAgent] = useState<AgentProfile | null>(null);
   const [pendingDeleteAgent, setPendingDeleteAgent] =
     useState<AgentProfile | null>(null);
 
@@ -486,7 +552,7 @@ function ProvidersTab({
     mutation: {
       onError: errorToast("Could not update provider"),
       onSuccess: async () => {
-        await client.invalidateQueries({ queryKey: agentsKey });
+        await invalidateAgents();
       },
     },
   });
@@ -500,23 +566,13 @@ function ProvidersTab({
     toggleAgent.mutate({ workspaceId, agentId: id, data: { enabled } });
   }
 
-  const updateAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
-    mutation: {
-      onSuccess: async () => {
-        setEditingAgent(null);
-        toast.add({ title: "Provider updated" });
-        await client.invalidateQueries({ queryKey: agentsKey });
-      },
-    },
-  });
-
   const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onError: errorToast("Could not remove provider"),
       onSuccess: async () => {
         setPendingDeleteAgent(null);
         toast.add({ title: "Provider removed" });
-        await client.invalidateQueries({ queryKey: agentsKey });
+        await invalidateAgents();
       },
     },
   });
@@ -594,21 +650,21 @@ function ProvidersTab({
               event.preventDefault();
               const form = event.currentTarget;
               const data = new FormData(form);
-              const cred = apiKeyInput.trim();
-              const baseUrl = endpointUrl.trim();
-              const resolvedProvider =
-                providerInput.trim() || "openai-compatible";
-              const resolvedModel = modelInput.trim();
+              const normalized = connection.normalized();
               createAgent.mutate(
                 {
                   workspaceId,
                   data: {
                     scope: effectiveScope,
                     name: String(data.get("name")),
-                    provider: resolvedProvider,
-                    model: resolvedModel,
-                    ...(baseUrl ? { baseUrl } : {}),
-                    ...(cred ? { credential: cred } : {}),
+                    provider: normalized.provider,
+                    model: normalized.model,
+                    ...(normalized.baseUrl
+                      ? { baseUrl: normalized.baseUrl }
+                      : {}),
+                    ...(typeof normalized.credential === "string"
+                      ? { credential: normalized.credential }
+                      : {}),
                     enabled: true,
                     allowedCapabilities: (workspace?.capabilities ?? [
                       "core",
@@ -618,8 +674,7 @@ function ProvidersTab({
                 {
                   onSuccess: () => {
                     form.reset();
-                    setApiKeyInput("");
-                    setDiscoveredModels([]);
+                    connection.resetAfterSave();
                   },
                 },
               );
@@ -663,154 +718,15 @@ function ProvidersTab({
                 </Field>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
-                <Field>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <FieldLabel htmlFor="agent-base-url">
-                      Endpoint URL
-                    </FieldLabel>
-                    <div className="flex flex-wrap gap-1">
-                      {ENDPOINT_PRESETS.map(({ label, url }) => {
-                        const active = endpointUrl.trim() === url;
-                        return (
-                          <button
-                            key={label}
-                            type="button"
-                            onClick={() => setEndpointUrl(url)}
-                            className={`rounded border px-2 py-0.5 text-[0.7rem] font-medium transition-colors ${
-                              active
-                                ? "border-primary/40 bg-primary/10 text-primary"
-                                : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <Input
-                    id="agent-base-url"
-                    name="baseUrl"
-                    type="url"
-                    value={endpointUrl}
-                    onChange={(e) => setEndpointUrl(e.target.value)}
-                    placeholder="https://openrouter.ai/api/v1"
-                    className="font-mono text-xs"
-                    required
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="agent-credential">API key</FieldLabel>
-                  <Input
-                    id="agent-credential"
-                    name="credential"
-                    type="password"
-                    value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
-                    placeholder="sk-... (optional for local endpoints)"
-                  />
-                </Field>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 rounded-md border border-border/70 bg-muted/25 px-3.5 py-2.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={discoverModels.isPending || !endpointUrl.trim()}
-                  onClick={() =>
-                    discoverModels.mutate({
-                      workspaceId,
-                      data: {
-                        baseUrl: endpointUrl.trim() || null,
-                        credential: apiKeyInput.trim() || null,
-                      },
-                    })
-                  }
-                >
-                  {discoverModels.isPending ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <PlugIcon className="size-3.5" />
-                  )}
-                  {discoverModels.isPending
-                    ? "Discovering..."
-                    : "Discover provider & models"}
-                </Button>
-                {discoveredModels.length > 0 ? (
-                  <span className="font-mono text-xs text-success">
-                    Detected {providerInput} ({discoveredModels.length} models)
-                  </span>
-                ) : (
-                  <span className="text-xs text-muted-foreground">
-                    Probe the endpoint to auto-fill provider and available
-                    models, or enter them manually below.
-                  </span>
-                )}
-              </div>
-
-              {discoverModels.isError ? (
-                <Alert variant="destructive">
-                  <AlertTitle>Discovery failed</AlertTitle>
-                  <AlertDescription>
-                    {discoverModels.error.message}
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <Field>
-                  <FieldLabel htmlFor="agent-provider">
-                    Provider (auto-detected)
-                  </FieldLabel>
-                  <Input
-                    id="agent-provider"
-                    name="provider"
-                    value={providerInput}
-                    onChange={(e) => setProviderInput(e.target.value)}
-                    placeholder="e.g. openrouter, openai, anthropic"
-                    className="font-mono text-xs"
-                    required
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="agent-model">Default model</FieldLabel>
-                  {discoveredModels.length > 0 ? (
-                    <RichCombobox
-                      id="agent-model"
-                      value={modelInput}
-                      onValueChange={setModelInput}
-                      options={discoveredModels.map(
-                        (m): RichComboboxOption => ({
-                          value: m.id,
-                          label: m.name || m.id,
-                          subtitle:
-                            m.name && m.name !== m.id ? m.id : undefined,
-                          keywords: m.id,
-                        }),
-                      )}
-                      popupLabel="Choose a default model"
-                      searchLabel="Search models"
-                      listLabel="Discovered models"
-                      placeholder="Select a model…"
-                      searchPlaceholder="Search by model name or ID…"
-                      emptyText="No matching models."
-                      className="w-full"
-                    />
-                  ) : (
-                    <Input
-                      id="agent-model"
-                      name="model"
-                      value={modelInput}
-                      onChange={(e) => setModelInput(e.target.value)}
-                      placeholder="Default model ID"
-                      className="font-mono text-xs"
-                      required
-                    />
-                  )}
-                </Field>
-              </div>
+              <ProviderConnectionFields
+                workspaceId={workspaceId}
+                idPrefix="agent"
+                layout="wide"
+                connection={connection}
+                baseUrlRequired
+                providerLabel="Provider (auto-detected)"
+                discoverHint="Probe the endpoint to auto-fill provider and available models, or enter them manually below."
+              />
 
               {createAgent.isError ? (
                 <Alert variant="destructive">
@@ -854,14 +770,10 @@ function ProvidersTab({
           items={bots}
           canEdit={canManageBots}
           emptyText="No workspace bot configured yet."
+          onEdit={(agent) => setEditingAgentId(agent.id)}
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
-          onEdit={(agent) => setEditingAgent(agent)}
           onDelete={(agent) => setPendingDeleteAgent(agent)}
-          busy={
-            toggleAgent.isPending ||
-            updateAgent.isPending ||
-            deleteAgent.isPending
-          }
+          busy={toggleAgent.isPending || deleteAgent.isPending}
         />
         <ProviderLedger
           title="My personal agents"
@@ -870,34 +782,18 @@ function ProvidersTab({
           items={personal}
           canEdit={canManagePersonalAgents}
           emptyText="No personal agent configured yet."
+          onEdit={(agent) => setEditingAgentId(agent.id)}
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
-          onEdit={(agent) => setEditingAgent(agent)}
           onDelete={(agent) => setPendingDeleteAgent(agent)}
-          busy={
-            toggleAgent.isPending ||
-            updateAgent.isPending ||
-            deleteAgent.isPending
-          }
+          busy={toggleAgent.isPending || deleteAgent.isPending}
         />
       </div>
 
       <EditAgentDialog
-        key={editingAgent?.id ?? "none"}
+        workspaceId={workspaceId}
         agent={editingAgent}
-        pending={updateAgent.isPending}
-        error={updateAgent.error}
-        onClose={() => {
-          updateAgent.reset();
-          setEditingAgent(null);
-        }}
-        onSave={(data) => {
-          if (!editingAgent) return;
-          updateAgent.mutate({
-            workspaceId,
-            agentId: editingAgent.id,
-            data,
-          });
-        }}
+        onClose={() => setEditingAgentId(null)}
+        onSaved={invalidateAgents}
       />
 
       <ConfirmDialog
@@ -931,158 +827,427 @@ function ProvidersTab({
 }
 
 function EditAgentDialog({
+  workspaceId,
   agent,
-  pending,
-  error,
   onClose,
-  onSave,
+  onSaved,
 }: {
+  workspaceId: string;
   agent: AgentProfile | null;
-  pending: boolean;
-  error: Error | null;
   onClose: () => void;
-  onSave: (
-    data: concord.PatchApiWorkspacesWorkspaceIdAgentsAgentIdMutationBody,
-  ) => void;
+  onSaved: () => Promise<void>;
 }) {
-  const [name, setName] = useState(agent?.name ?? "");
-  const [provider, setProvider] = useState(agent?.provider ?? "");
-  const [model, setModel] = useState(agent?.model ?? "");
-  const [baseUrl, setBaseUrl] = useState(agent?.baseUrl ?? "");
-  const [newKey, setNewKey] = useState("");
-  const [clearKey, setClearKey] = useState(false);
-
   return (
     <Dialog
-      open={agent !== null}
+      open={Boolean(agent)}
       onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+        if (!open) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-lg" showCloseButton={!pending}>
-        <DialogHeader>
-          <DialogTitle>Edit AI provider</DialogTitle>
-          <DialogDescription>
-            Update provider settings or rotate the stored API key.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const trimmedKey = newKey.trim();
-            const trimmedUrl = baseUrl.trim();
-            onSave({
-              name: name.trim(),
-              provider: provider.trim(),
-              model: model.trim(),
-              baseUrl: trimmedUrl || null,
-              ...(clearKey
-                ? { credential: null }
-                : trimmedKey
-                  ? { credential: trimmedKey }
-                  : {}),
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+        {agent ? (
+          <EditAgentForm
+            key={agent.id}
+            workspaceId={workspaceId}
+            agent={agent}
+            onClose={onClose}
+            onSaved={onSaved}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProviderConnectionFields({
+  workspaceId,
+  idPrefix,
+  layout,
+  connection,
+  savedAgent,
+  baseUrlRequired = false,
+  providerLabel = "Provider",
+  discoverHint,
+}: {
+  workspaceId: string;
+  idPrefix: string;
+  layout: "wide" | "stacked";
+  connection: ProviderConnectionState;
+  savedAgent?: Pick<AgentProfile, "id" | "baseUrl" | "hasCredential">;
+  baseUrlRequired?: boolean;
+  providerLabel?: string;
+  discoverHint: string;
+}) {
+  const {
+    endpointUrl,
+    setEndpointUrl,
+    apiKeyInput,
+    setApiKeyInput,
+    clearCredential,
+    setClearCredential,
+    providerInput,
+    setProviderInput,
+    modelInput,
+    setModelInput,
+    discoveredModels,
+    setDiscoveredModels,
+  } = connection;
+  const hasSavedCredential = Boolean(savedAgent?.hasCredential);
+  const discoverAgentId =
+    savedAgent && !apiKeyInput.trim() && !clearCredential
+      ? savedAgent.id
+      : null;
+
+  const discoverModels = concord.usePostApiWorkspacesWorkspaceIdAgentsDiscover({
+    mutation: {
+      onSuccess: (res) => {
+        setProviderInput(res.provider);
+        setEndpointUrl(res.baseUrl);
+        setDiscoveredModels(res.models);
+        if (
+          res.models.length > 0 &&
+          !res.models.some((m) => m.id === modelInput)
+        ) {
+          setModelInput(res.models[0]!.id);
+        }
+        toast.add({
+          title: `Detected ${res.provider} (${res.models.length} models)`,
+        });
+      },
+    },
+  });
+
+  const endpointField = (
+    <Field>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FieldLabel htmlFor={`${idPrefix}-base-url`}>Endpoint URL</FieldLabel>
+        <div className="flex flex-wrap gap-1">
+          {ENDPOINT_PRESETS.map(({ label, url }) => {
+            const active = endpointUrl.trim() === url;
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setEndpointUrl(url)}
+                className={`rounded border px-2 py-0.5 text-[0.7rem] font-medium transition-colors ${
+                  active
+                    ? "border-primary/40 bg-primary/10 text-primary"
+                    : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <Input
+        id={`${idPrefix}-base-url`}
+        name="baseUrl"
+        type="url"
+        value={endpointUrl}
+        onChange={(e) => setEndpointUrl(e.target.value)}
+        placeholder="https://openrouter.ai/api/v1"
+        className="font-mono text-xs"
+        required={baseUrlRequired}
+      />
+    </Field>
+  );
+
+  const credentialField = (
+    <Field>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FieldLabel htmlFor={`${idPrefix}-credential`}>API key</FieldLabel>
+        {hasSavedCredential ? (
+          clearCredential ? (
+            <button
+              type="button"
+              onClick={() => setClearCredential(false)}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              Keep saved key
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setClearCredential(true);
+                setApiKeyInput("");
+              }}
+              className="text-xs text-muted-foreground hover:text-destructive"
+            >
+              Remove saved key
+            </button>
+          )
+        ) : null}
+      </div>
+      <Input
+        id={`${idPrefix}-credential`}
+        name="credential"
+        type="password"
+        value={apiKeyInput}
+        onChange={(e) => {
+          setApiKeyInput(e.target.value);
+          if (e.target.value.trim()) {
+            setClearCredential(false);
+          }
+        }}
+        placeholder={
+          hasSavedCredential && !clearCredential
+            ? "Leave blank to keep saved key"
+            : "sk-... (optional for local endpoints)"
+        }
+      />
+      {hasSavedCredential && clearCredential ? (
+        <p className="text-xs text-destructive">
+          Saved API key will be removed when you save.
+        </p>
+      ) : null}
+    </Field>
+  );
+
+  const canDiscover = Boolean(endpointUrl.trim() || providerInput.trim());
+
+  return (
+    <>
+      {layout === "wide" ? (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+          {endpointField}
+          {credentialField}
+        </div>
+      ) : (
+        <>
+          {endpointField}
+          {credentialField}
+        </>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-border/70 bg-muted/25 px-3.5 py-2.5">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={discoverModels.isPending || !canDiscover}
+          onClick={() => {
+            const trimmedBaseUrl = endpointUrl.trim();
+            const trimmedProvider = providerInput.trim();
+            const keepConfiguredProvider =
+              Boolean(trimmedProvider) &&
+              (!trimmedBaseUrl ||
+                (savedAgent !== undefined &&
+                  trimmedBaseUrl === (savedAgent.baseUrl ?? "").trim()));
+            discoverModels.mutate({
+              workspaceId,
+              data: {
+                ...(discoverAgentId ? { agentId: discoverAgentId } : {}),
+                baseUrl: trimmedBaseUrl || null,
+                provider: keepConfiguredProvider ? trimmedProvider : null,
+                credential: apiKeyInput.trim() || null,
+              },
             });
           }}
         >
-          {error ? (
+          {discoverModels.isPending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <PlugIcon className="size-3.5" />
+          )}
+          {discoverModels.isPending
+            ? "Discovering..."
+            : "Discover provider & models"}
+        </Button>
+        {discoveredModels.length > 0 ? (
+          <span className="font-mono text-xs text-success">
+            Detected {providerInput} ({discoveredModels.length} models)
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground">{discoverHint}</span>
+        )}
+      </div>
+
+      {discoverModels.isError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Discovery failed</AlertTitle>
+          <AlertDescription>{discoverModels.error.message}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-provider`}>
+            {providerLabel}
+          </FieldLabel>
+          <Input
+            id={`${idPrefix}-provider`}
+            name="provider"
+            value={providerInput}
+            onChange={(e) => setProviderInput(e.target.value)}
+            placeholder="e.g. openrouter, openai, anthropic"
+            className="font-mono text-xs"
+            required
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor={`${idPrefix}-model`}>Default model</FieldLabel>
+          {discoveredModels.length > 0 ? (
+            <RichCombobox
+              id={`${idPrefix}-model`}
+              value={modelInput}
+              onValueChange={setModelInput}
+              options={discoveredModels.map((m): RichComboboxOption => ({
+                value: m.id,
+                label: m.name || m.id,
+                subtitle: m.name && m.name !== m.id ? m.id : undefined,
+                keywords: m.id,
+              }))}
+              popupLabel="Choose a default model"
+              searchLabel="Search models"
+              listLabel="Discovered models"
+              placeholder="Select a model…"
+              searchPlaceholder="Search by model name or ID…"
+              emptyText="No matching models."
+              className="w-full"
+            />
+          ) : (
+            <Input
+              id={`${idPrefix}-model`}
+              name="model"
+              value={modelInput}
+              onChange={(e) => setModelInput(e.target.value)}
+              placeholder="Default model ID"
+              className="font-mono text-xs"
+              required
+            />
+          )}
+        </Field>
+      </div>
+    </>
+  );
+}
+
+function EditAgentForm({
+  workspaceId,
+  agent,
+  onClose,
+  onSaved,
+}: {
+  workspaceId: string;
+  agent: AgentProfile;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [nameInput, setNameInput] = useState(agent.name);
+  const connection = useProviderConnectionState({
+    endpointUrl: agent.baseUrl ?? "",
+    provider: agent.provider,
+    model: agent.model,
+  });
+
+  const updateAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "AI provider updated" });
+        await onSaved();
+        onClose();
+      },
+    },
+  });
+
+  const requiresBaseUrl = !BUILT_IN_PROVIDERS.has(
+    connection.providerInput.trim().toLowerCase(),
+  );
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>
+          Edit{" "}
+          {agent.scope === "workspace_bot" ? "workspace bot" : "personal agent"}
+        </DialogTitle>
+        <DialogDescription>
+          Update the endpoint, model, or credentials for {agent.name}.
+        </DialogDescription>
+      </DialogHeader>
+
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          const normalized = connection.normalized();
+          const data: UpdateAgentProfile = {
+            name: nameInput.trim(),
+            provider: normalized.provider,
+            model: normalized.model,
+            baseUrl: normalized.baseUrl,
+            ...(normalized.credential !== undefined
+              ? { credential: normalized.credential }
+              : {}),
+          };
+          updateAgent.mutate({
+            workspaceId,
+            agentId: agent.id,
+            data,
+          });
+        }}
+      >
+        <FieldGroup className="gap-4">
+          <Field>
+            <FieldLabel htmlFor="edit-agent-name">Name</FieldLabel>
+            <Input
+              id="edit-agent-name"
+              name="name"
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              placeholder={
+                agent.scope === "workspace_bot"
+                  ? "Concord Workspace Bot"
+                  : "My Coding Agent"
+              }
+              required
+            />
+          </Field>
+
+          <ProviderConnectionFields
+            workspaceId={workspaceId}
+            idPrefix="edit-agent"
+            layout="stacked"
+            connection={connection}
+            savedAgent={agent}
+            baseUrlRequired={requiresBaseUrl}
+            discoverHint="Probe the endpoint to refresh available models, or edit fields directly below."
+          />
+
+          {updateAgent.isError ? (
             <Alert variant="destructive">
               <AlertTitle>Could not update provider</AlertTitle>
-              <AlertDescription>{error.message}</AlertDescription>
+              <AlertDescription>{updateAgent.error.message}</AlertDescription>
             </Alert>
           ) : null}
-          <FieldGroup className="gap-3.5">
-            <Field>
-              <FieldLabel htmlFor="edit-agent-name">Name</FieldLabel>
-              <Input
-                id="edit-agent-name"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field>
-                <FieldLabel htmlFor="edit-agent-provider">Provider</FieldLabel>
-                <Input
-                  id="edit-agent-provider"
-                  required
-                  value={provider}
-                  onChange={(e) => setProvider(e.target.value)}
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="edit-agent-model">Model</FieldLabel>
-                <Input
-                  id="edit-agent-model"
-                  required
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  className="font-mono text-xs"
-                />
-              </Field>
-            </div>
-            <Field>
-              <FieldLabel htmlFor="edit-agent-url">
-                Endpoint URL (optional)
-              </FieldLabel>
-              <Input
-                id="edit-agent-url"
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://openrouter.ai/api/v1"
-                className="font-mono text-xs"
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="edit-agent-key">
-                Rotate API key (optional)
-              </FieldLabel>
-              <Input
-                id="edit-agent-key"
-                type="password"
-                autoComplete="off"
-                disabled={clearKey}
-                value={newKey}
-                onChange={(e) => setNewKey(e.target.value)}
-                placeholder={
-                  agent?.hasCredential
-                    ? "Leave blank to keep existing key"
-                    : "Paste a new API key"
-                }
-              />
-              {agent?.hasCredential ? (
-                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
-                  <Checkbox
-                    checked={clearKey}
-                    onCheckedChange={(checked) => {
-                      const next = Boolean(checked);
-                      setClearKey(next);
-                      if (next) setNewKey("");
-                    }}
-                  />
-                  Remove stored API key
-                </label>
-              ) : null}
-            </Field>
-          </FieldGroup>
-          <DialogFooter>
+
+          <DialogFooter className="mt-2">
             <Button
               type="button"
               variant="outline"
-              disabled={pending}
+              disabled={updateAgent.isPending}
               onClick={onClose}
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={pending}>
-              {pending ? "Saving..." : "Save changes"}
+            <Button
+              type="submit"
+              disabled={
+                updateAgent.isPending ||
+                !nameInput.trim() ||
+                !connection.providerInput.trim() ||
+                !connection.modelInput.trim() ||
+                (requiresBaseUrl && !connection.endpointUrl.trim())
+              }
+            >
+              {updateAgent.isPending ? "Saving..." : "Save changes"}
             </Button>
           </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </FieldGroup>
+      </form>
+    </>
   );
 }
 
@@ -1093,8 +1258,8 @@ function ProviderLedger({
   items,
   canEdit,
   emptyText,
-  onToggle,
   onEdit,
+  onToggle,
   onDelete,
   busy,
 }: {
@@ -1104,8 +1269,8 @@ function ProviderLedger({
   items: AgentProfile[];
   canEdit: boolean;
   emptyText: string;
-  onToggle: (id: string, enabled: boolean) => void;
   onEdit: (agent: AgentProfile) => void;
+  onToggle: (id: string, enabled: boolean) => void;
   onDelete: (agent: AgentProfile) => void;
   busy: boolean;
 }) {
@@ -1157,6 +1322,7 @@ function ProviderLedger({
                     size="sm"
                     variant="outline"
                     disabled={busy}
+                    aria-label={`Edit ${agent.name}`}
                     onClick={() => onEdit(agent)}
                   >
                     <PencilIcon className="size-3.5" />
