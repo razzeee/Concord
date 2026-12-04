@@ -516,6 +516,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCre
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItem';

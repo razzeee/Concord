@@ -31,6 +31,12 @@ export const healthSchema = z.object({
   service: z.enum(["api", "worker", "runner"]),
 });
 
+export const actorSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+});
+export type Actor = z.infer<typeof actorSchema>;
 export const userSchema = z.object({
   id: idSchema,
   email: z.string().email(),

@@ -32,6 +32,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   pullRequestNumber: number | null;
   /** @nullable */
   pullRequestUrl: string | null;
+  busy: boolean;
   /**
      * @minimum 0
      * @maximum 9007199254740991

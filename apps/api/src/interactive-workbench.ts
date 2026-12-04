@@ -482,20 +482,28 @@ export async function closeInteractiveSession(threadId: string): Promise<void> {
   }
 }
 
-export async function readThreadPendingQuestionCount(
+export async function readThreadLiveStatus(
   threadId: string,
   storagePath: string,
-): Promise<number> {
+): Promise<{ busy: boolean; pendingQuestionCount: number }> {
   const existing = activeHandles.get(threadId);
   if (existing) {
     try {
       const handle = await existing;
-      return (await handle.snapshot()).pendingQuestions.length;
+      const snap = await handle.snapshot();
+      return {
+        busy: snap.busy,
+        pendingQuestionCount: snap.pendingQuestions.length,
+      };
     } catch {
       /* fall back to persisted storage */
     }
   }
-  return (await readInteractivePendingQuestions(storagePath)).length;
+  return {
+    busy: false,
+    pendingQuestionCount: (await readInteractivePendingQuestions(storagePath))
+      .length,
+  };
 }
 
 /** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/agentsview-pi/<workspaceId>/<threadId>.jsonl. */

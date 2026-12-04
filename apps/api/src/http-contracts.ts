@@ -8,7 +8,7 @@ const object = z.object;
 const jsonObject = z.record(string, z.unknown());
 const optionalString = string.optional();
 const nullableString = string.nullable();
-const actor = object({ id: string, name: string, email: string });
+const actor = c.actorSchema;
 const thread = object({
   id: c.idSchema,
   title: string,
@@ -27,6 +27,7 @@ const threadDetail = thread.extend({
   createdBy: actor.optional(),
   pullRequestNumber: number.nullable(),
   pullRequestUrl: nullableString,
+  busy: boolean,
   pendingQuestionCount: number.int().nonnegative(),
   pendingApprovalCount: number.int().nonnegative(),
   createdAt: string,
@@ -72,6 +73,7 @@ const view = z.looseObject({
       id: string,
       kind: z.enum(["user", "assistant", "tool_call", "tool_result", "system"]),
       text: string,
+      author: actor.optional(),
       toolName: optionalString,
       toolCallId: optionalString,
       isError: boolean.optional(),

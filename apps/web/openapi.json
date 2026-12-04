@@ -12692,6 +12692,9 @@
                           "null"
                         ]
                       },
+                      "busy": {
+                        "type": "boolean"
+                      },
                       "pendingQuestionCount": {
                         "type": "integer",
                         "minimum": 0,
@@ -12722,6 +12725,7 @@
                       "modelOverride",
                       "pullRequestNumber",
                       "pullRequestUrl",
+                      "busy",
                       "pendingQuestionCount",
                       "pendingApprovalCount",
                       "createdAt",
@@ -13300,6 +13304,9 @@
                             "null"
                           ]
                         },
+                        "busy": {
+                          "type": "boolean"
+                        },
                         "pendingQuestionCount": {
                           "type": "integer",
                           "minimum": 0,
@@ -13330,6 +13337,7 @@
                         "modelOverride",
                         "pullRequestNumber",
                         "pullRequestUrl",
+                        "busy",
                         "pendingQuestionCount",
                         "pendingApprovalCount",
                         "createdAt",
@@ -13505,6 +13513,26 @@
                               },
                               "text": {
                                 "type": "string"
+                              },
+                              "author": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "email": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "email"
+                                ],
+                                "additionalProperties": false
                               },
                               "toolName": {
                                 "type": "string"

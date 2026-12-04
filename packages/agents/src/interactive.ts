@@ -38,11 +38,13 @@ import {
 } from "@earendil-works/pi-durable/tools";
 import { arr, obj, str } from "@earendil-works/pi-schema";
 import {
+  actorSchema,
   commandSchema,
   matchesQuestions,
   pendingQuestionSchema,
   questionParametersSchema,
   questionResponseSchema,
+  type Actor,
   type Command,
   type PendingQuestion,
   type QuestionResponse,
@@ -299,6 +301,7 @@ export interface NormalizedTranscriptItem {
   id: string;
   kind: "user" | "assistant" | "tool_call" | "tool_result" | "system";
   text: string;
+  author?: Actor;
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -361,21 +364,29 @@ export function normalizeConversationView(
       ? (entry.model as Array<Record<string, unknown>>)
       : [];
 
-    if (kind === "pi.user") {
+    if (kind === "pi.user" || kind === "concord.user") {
       const textParts: string[] = [];
       for (const msg of modelMessages) {
         const content = msg.content ?? msg;
         const t = extractModelText(content);
         if (t) textParts.push(t);
       }
+      const entryData = entry.data as Record<string, unknown> | undefined;
       if (textParts.length === 0) {
-        const fallback = extractModelText(
-          (entry.data as Record<string, unknown> | undefined)?.content ?? "",
-        );
+        const fallback = extractModelText(entryData?.content ?? "");
         if (fallback) textParts.push(fallback);
       }
+      const parsedAuthor = actorSchema.safeParse(entryData?.author);
+      const author = parsedAuthor.success ? parsedAuthor.data : undefined;
       const text = textParts.join("\n\n").trim();
-      if (text) items.push({ id, kind: "user", text, timestamp });
+      if (text)
+        items.push({
+          id,
+          kind: "user",
+          text,
+          ...(author ? { author } : {}),
+          timestamp,
+        });
     } else if (kind === "pi.compaction") {
       const summary =
         modelMessages
@@ -582,7 +593,7 @@ export interface InteractiveSessionHandle {
   submit(
     content: string,
     mode?: "steer" | "follow-up",
-    actorId?: string,
+    actor?: string | Actor,
   ): Promise<{ submissionId: string }>;
   setModel(next: ConfiguredModel): Promise<void>;
   getModel(): { provider: string; model: string };
@@ -828,7 +839,7 @@ export async function openInteractivePiSession(
     async submit(
       content: string,
       mode: "steer" | "follow-up" = "follow-up",
-      actorId?: string,
+      actor?: string | Actor,
     ) {
       const availableSkills = await resolveAvailableSkills(
         config.loadWorkspaceSkills,
@@ -836,6 +847,11 @@ export async function openInteractivePiSession(
         BACKGROUND_CONTEXT,
       );
       const { expanded } = expandInvokedSkills(content, availableSkills);
+      const actorId = typeof actor === "string" ? actor : actor?.id;
+      const author =
+        typeof actor === "object" && actor !== null
+          ? { id: actor.id, name: actor.name, email: actor.email }
+          : undefined;
       const sub = await conversation.submit(
         {
           type: "input",
@@ -843,6 +859,9 @@ export async function openInteractivePiSession(
           ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
           ...(actorId
             ? { requestId: `${actorId}:${crypto.randomUUID()}` }
+            : {}),
+          ...(author
+            ? { entry: { kind: "concord.user", data: { author } } }
             : {}),
         },
         BACKGROUND_CONTEXT,

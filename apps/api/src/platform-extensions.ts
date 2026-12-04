@@ -118,7 +118,7 @@ import {
   createSessionWorktree,
   forkSessionWorktree,
   getOrOpenInteractiveSession,
-  readThreadPendingQuestionCount,
+  readThreadLiveStatus,
   readWorktreeDiff,
   removeSessionStorage,
   removeSessionWorktree,
@@ -5598,6 +5598,10 @@ export function registerPlatformExtensionRoutes(
     return counts;
   }
 
+  function actorFromUser(user: { id: string; name: string; email: string }) {
+    return { id: user.id, name: user.name, email: user.email };
+  }
+
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads",
     async (request, reply) => {
@@ -5623,7 +5627,7 @@ export function registerPlatformExtensionRoutes(
           .limit(30),
         countPendingWorkbenchApprovals(ctx.workspaceId),
       ]);
-      const pendingQuestionsByThread = new Map<string, number>(
+      const liveStatusByThread = new Map(
         await Promise.all(
           rows
             .filter(({ thread: r }) => r.status === "active")
@@ -5631,7 +5635,7 @@ export function registerPlatformExtensionRoutes(
               async ({ thread: r }) =>
                 [
                   r.id,
-                  await readThreadPendingQuestionCount(r.id, r.storagePath),
+                  await readThreadLiveStatus(r.id, r.storagePath),
                 ] as const,
             ),
         ),
@@ -5658,7 +5662,9 @@ export function registerPlatformExtensionRoutes(
           pullRequestNumber: r.pullRequestNumber,
           pullRequestUrl: r.pullRequestUrl,
           status: r.status,
-          pendingQuestionCount: pendingQuestionsByThread.get(r.id) ?? 0,
+          busy: liveStatusByThread.get(r.id)?.busy ?? false,
+          pendingQuestionCount:
+            liveStatusByThread.get(r.id)?.pendingQuestionCount ?? 0,
           pendingApprovalCount: pendingApprovalsByThread.get(r.id) ?? 0,
           createdBy: {
             id: r.createdByUserId,
@@ -5895,7 +5901,7 @@ export function registerPlatformExtensionRoutes(
       const handle = await getOrOpenInteractiveSession(created!.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
       );
-      await handle.submit(prompt, "follow-up", ctx.user.id);
+      await handle.submit(prompt, "follow-up", actorFromUser(ctx.user));
       await db.transaction(async (tx) => {
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
@@ -5957,6 +5963,7 @@ export function registerPlatformExtensionRoutes(
         view,
         diff,
         [profileRow],
+        [creatorRow],
         linkedCommandSessions,
         pendingApprovalsByThread,
       ] = await Promise.all([
@@ -5973,6 +5980,14 @@ export function registerPlatformExtensionRoutes(
           })
           .from(workspaceAgentProfiles)
           .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
+          .limit(1),
+        db
+          .select({
+            name: users.name,
+            email: users.email,
+          })
+          .from(users)
+          .where(eq(users.id, thread.createdByUserId))
           .limit(1),
         db
           .select({ id: analysisSessions.id })
@@ -6023,8 +6038,14 @@ export function registerPlatformExtensionRoutes(
           pullRequestNumber: thread.pullRequestNumber,
           pullRequestUrl: thread.pullRequestUrl,
           status: thread.status,
+          busy: view.busy,
           pendingQuestionCount: view.pendingQuestions.length,
           pendingApprovalCount: pendingApprovalsByThread.get(thread.id) ?? 0,
+          createdBy: {
+            id: thread.createdByUserId,
+            name: creatorRow?.name ?? "Member",
+            email: creatorRow?.email ?? "",
+          },
           createdAt: thread.createdAt.toISOString(),
           updatedAt: thread.updatedAt.toISOString(),
         },
@@ -6394,7 +6415,11 @@ export function registerPlatformExtensionRoutes(
         }
       }
 
-      const result = await handle.submit(content, mode, ctx.user.id);
+      const result = await handle.submit(
+        content,
+        mode,
+        actorFromUser(ctx.user),
+      );
       await db
         .update(interactiveThreads)
         .set({ updatedAt: new Date() })
@@ -6795,7 +6820,7 @@ export function registerPlatformExtensionRoutes(
       const handle = await getOrOpenInteractiveSession(created!.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
       );
-      await handle.submit(initialPrompt, "follow-up");
+      await handle.submit(initialPrompt, "follow-up", actorFromUser(ctx.user));
 
       return reply.code(201).send({
         id: created!.id,
