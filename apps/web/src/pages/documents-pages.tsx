@@ -143,6 +143,13 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
   },
 ];
 
+function defaultMarkdownForType(type: ArtifactType): string {
+  const match = PRIMARY_TEMPLATES.find((t) => t.type === type);
+  if (match) return match.markdown;
+  const label = type.replaceAll("-", " ");
+  return `## Overview\n\nDescribe this ${label}.\n\n## Details\n\n- \n`;
+}
+
 function folderForType(type: ArtifactType): {
   folder: string;
   capability: Capability;
@@ -768,8 +775,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
   const selectTemplate = (nextType: ArtifactType) => {
     setDocType(nextType);
     if (!markdownEdited) {
-      const tpl = PRIMARY_TEMPLATES.find((t) => t.type === nextType);
-      if (tpl) setMarkdown(tpl.markdown);
+      setMarkdown(defaultMarkdownForType(nextType));
     }
   };
 
@@ -884,11 +890,13 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
               onChange={(e) => selectTemplate(e.target.value as ArtifactType)}
               className="h-8 w-48 text-xs"
             >
-              {artifactTypes.map((type) => (
-                <NativeSelectOption key={type} value={type}>
-                  {type.replaceAll("-", " ")}
-                </NativeSelectOption>
-              ))}
+              {artifactTypes
+                .filter((type) => type !== "story")
+                .map((type) => (
+                  <NativeSelectOption key={type} value={type}>
+                    {type.replaceAll("-", " ")}
+                  </NativeSelectOption>
+                ))}
             </NativeSelect>
             <Link
               to="/workspaces/$workspaceId/modules/$module"

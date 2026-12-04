@@ -2653,6 +2653,12 @@ export function DeliveryHubView({
   const decideFindingMutation =
     concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({
       mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not update finding",
+            description: error.message,
+          }),
         onSuccess: async () => {
           await client.invalidateQueries({
             queryKey:
@@ -2710,12 +2716,19 @@ export function DeliveryHubView({
         onSettled: () => setMergingPr(null),
       },
     });
-  function submitMergePrMutation(pullRequestNumber: number) {
+  function submitMergePrMutation(
+    pullRequestNumber: number,
+    storyPath?: string,
+  ) {
     setMergingPr(pullRequestNumber);
     mergePrMutation.mutate({
       workspaceId,
       number: String(pullRequestNumber),
-      data: { strategy: "merge", deleteBranch: true },
+      data: {
+        strategy: "merge",
+        deleteBranch: true,
+        ...(storyPath ? { storyPath } : {}),
+      },
     });
   }
   const prs = prsQuery.isError ? [] : (prsQuery.data?.pullRequests ?? []);
@@ -2915,7 +2928,7 @@ export function DeliveryHubView({
     );
   };
 
-  const renderPrRow = (pr: WorkspacePullRequest) => {
+  const renderPrRow = (pr: WorkspacePullRequest, storyPath?: string) => {
     const attached = reviewsByPr.get(pr.number) ?? [];
     const latestReview = attached[0] ?? null;
     const openCount = latestReview
@@ -2997,11 +3010,13 @@ export function DeliveryHubView({
                 <Button
                   size="sm"
                   disabled={mergePrMutation.isPending}
-                  onClick={() => submitMergePrMutation(pr.number)}
+                  onClick={() => submitMergePrMutation(pr.number, storyPath)}
                 >
                   {mergingPr === pr.number
                     ? "Merging..."
-                    : "Merge PR and update story"}
+                    : storyPath
+                      ? "Merge PR and update story"
+                      : "Merge PR"}
                 </Button>
               </>
             ) : null}
@@ -3102,7 +3117,7 @@ export function DeliveryHubView({
                 ) : null}
               </div>
               <div className="flex flex-col gap-3">
-                {storyPrs.map(renderPrRow)}
+                {storyPrs.map((pr) => renderPrRow(pr, story.path))}
               </div>
             </div>
           ))}
@@ -3113,7 +3128,7 @@ export function DeliveryHubView({
                   Other pull requests
                 </span>
               ) : null}
-              {ungroupedPrs.map(renderPrRow)}
+              {ungroupedPrs.map((pr) => renderPrRow(pr))}
             </div>
           ) : null}
           {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? (

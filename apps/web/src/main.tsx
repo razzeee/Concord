@@ -4158,17 +4158,40 @@ function NewDraftPage() {
   return <NewDocumentDraftPageView workspaceId={workspaceId} />;
 }
 
+function formatRelationships(
+  relationships: DraftArtifactInput["relationships"],
+) {
+  return relationships
+    .map(({ type, target }) => `${type}: ${target}`)
+    .join("\n");
+}
+
 function ArtifactFields({
   workspaceId,
   artifact,
+  owners: controlledOwners,
+  onOwnersChange,
+  relationships: controlledRelationships,
+  onRelationshipsChange,
 }: {
   workspaceId?: string;
   artifact?: DraftArtifactInput;
+  owners?: DraftArtifactInput["owners"];
+  onOwnersChange?: (next: DraftArtifactInput["owners"]) => void;
+  relationships?: DraftArtifactInput["relationships"];
+  onRelationshipsChange?: (next: DraftArtifactInput["relationships"]) => void;
 }) {
-  const [owners, setOwners] = useState<string[]>(artifact?.owners ?? []);
-  const [relationships, setRelationships] = useState<
-    Array<{ type: ArtifactRelationshipType; target: string }>
+  const [uncontrolledOwners, setUncontrolledOwners] = useState<
+    DraftArtifactInput["owners"]
+  >(artifact?.owners ?? []);
+  const [uncontrolledRelationships, setUncontrolledRelationships] = useState<
+    DraftArtifactInput["relationships"]
   >(artifact?.relationships ?? []);
+  const owners = controlledOwners ?? uncontrolledOwners;
+  const setOwners = onOwnersChange ?? setUncontrolledOwners;
+  const relationships = controlledRelationships ?? uncontrolledRelationships;
+  const setRelationships =
+    onRelationshipsChange ?? setUncontrolledRelationships;
   return (
     <FieldGroup>
       {!artifact ? (
@@ -4905,18 +4928,38 @@ function ArtifactDraftEditor({
 }) {
   const form = useRef<HTMLFormElement>(null);
   const [dirty, setDirty] = useState(false);
-  function markEdited() {
-    if (!form.current) return;
-    const changed = Array.from(form.current.elements).some((field) => {
-      if (field instanceof HTMLSelectElement)
-        return field.selectedOptions[0]?.defaultSelected !== true;
-      return (
-        (field instanceof HTMLInputElement ||
-          field instanceof HTMLTextAreaElement) &&
-        field.value !== field.defaultValue
-      );
-    });
-    setDirty(changed);
+  const [owners, setOwners] = useState<DraftArtifactInput["owners"]>(
+    draft.artifact.owners,
+  );
+  const [relationships, setRelationships] = useState<
+    DraftArtifactInput["relationships"]
+  >(draft.artifact.relationships);
+  const initialOwners = draft.artifact.owners.join(", ");
+  const initialRelationships = formatRelationships(
+    draft.artifact.relationships,
+  );
+  function markEdited(
+    nextOwners: DraftArtifactInput["owners"] = owners,
+    nextRelationships: DraftArtifactInput["relationships"] = relationships,
+  ) {
+    const ownersChanged = nextOwners.join(", ") !== initialOwners;
+    const relationshipsChanged =
+      formatRelationships(nextRelationships) !== initialRelationships;
+    const formChanged = form.current
+      ? Array.from(form.current.elements).some((field) => {
+          if (field instanceof HTMLSelectElement)
+            return field.selectedOptions[0]?.defaultSelected !== true;
+          if (field instanceof HTMLInputElement && field.type === "hidden") {
+            return false;
+          }
+          return (
+            (field instanceof HTMLInputElement ||
+              field instanceof HTMLTextAreaElement) &&
+            field.value !== field.defaultValue
+          );
+        })
+      : false;
+    setDirty(ownersChanged || relationshipsChanged || formChanged);
     onChange();
   }
   function addFinding(_area: string, text: string) {
@@ -4927,22 +4970,25 @@ function ArtifactDraftEditor({
     body.focus();
   }
   function addDesignLink(target: string) {
-    const relationships = form.current?.elements.namedItem("relationships");
-    if (!(relationships instanceof HTMLTextAreaElement)) return;
-    const link = `represented-by: ${target}`;
-    if (!relationships.value.split("\n").some((line) => line.trim() === link)) {
-      relationships.value = [relationships.value.trimEnd(), link]
-        .filter(Boolean)
-        .join("\n");
-      markEdited();
+    if (
+      relationships.some(
+        (rel) => rel.type === "represented-by" && rel.target === target,
+      )
+    ) {
+      return;
     }
-    relationships.focus();
+    const next = [
+      ...relationships,
+      { type: "represented-by" as const, target },
+    ];
+    setRelationships(next);
+    markEdited(owners, next);
   }
   return (
     <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
       <form
         ref={form}
-        onChange={markEdited}
+        onChange={() => markEdited()}
         onSubmit={(event) => {
           event.preventDefault();
           onSave(artifactInput(new FormData(event.currentTarget)));
@@ -4951,6 +4997,16 @@ function ArtifactDraftEditor({
         <ArtifactFields
           workspaceId={draft.workspaceId}
           artifact={draft.artifact}
+          owners={owners}
+          onOwnersChange={(next) => {
+            setOwners(next);
+            markEdited(next, relationships);
+          }}
+          relationships={relationships}
+          onRelationshipsChange={(next) => {
+            setRelationships(next);
+            markEdited(owners, next);
+          }}
         />
         <PublicationIntent mode={mode} />
         <div className="mt-6 flex flex-wrap gap-3">
@@ -5547,6 +5603,9 @@ function ProductStories({
   const hasDeliveryCapability = Boolean(
     workspace?.capabilities.includes("delivery"),
   );
+  const canStartCoding = Boolean(
+    workspace?.actions.includes("engineering.use"),
+  );
   const filters = productSearch(moduleRoute.useSearch());
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const [tab, setTab] = useState<"stories" | "drafts">("stories");
@@ -6079,7 +6138,7 @@ function ProductStories({
                           <TerminalSquareIcon data-icon="inline-start" />
                           Continue thread
                         </Link>
-                      ) : story.id ? (
+                      ) : canStartCoding && story.id ? (
                         <Button
                           size="sm"
                           variant="outline"
@@ -6117,7 +6176,7 @@ function ProductStories({
                     : "Create your first story to link Penpot designs and start coding in a worktree."}
                 </EmptyDescription>
               </EmptyHeader>
-              {!hasFilters ? (
+              {canEdit && !hasFilters ? (
                 <Button
                   size="sm"
                   disabled={create.isPending || !session.data}

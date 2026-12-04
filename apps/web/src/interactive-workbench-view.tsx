@@ -715,6 +715,12 @@ export function InteractiveWorkbenchPanel({
   const decideReviewFinding =
     concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({
       mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not update finding",
+            description: error.message,
+          }),
         onSuccess: async () => {
           await client.invalidateQueries({
             queryKey:
@@ -1529,7 +1535,9 @@ export function InteractiveWorkbenchPanel({
                       )}
                       {mergePr.isPending
                         ? "Merging..."
-                        : "Merge PR and update story"}
+                        : thread.storyPath
+                          ? "Merge PR and update story"
+                          : "Merge PR"}
                     </Button>
                   </>
                 ) : null}

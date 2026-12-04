@@ -88,6 +88,16 @@ const MCP_TOOLS = [
   "decide_rev_engine_finding",
 ] as const;
 
+function errorToast(title: string) {
+  return (error: { message: string }) => {
+    toast.add({
+      type: "error",
+      title,
+      description: error.message,
+    });
+  };
+}
+
 function StatusDotPill({
   active,
   activeLabel = "Enabled",
@@ -227,6 +237,16 @@ export function WorkspaceAgentsView({
   const activeTokensCount = (mcpTokensQuery.data ?? []).filter(
     (t) => !t.revokedAt,
   ).length;
+  const isArchived = Boolean(workspace?.archivedAt);
+  const canManageBots =
+    !isArchived && Boolean(workspace?.actions.includes("workspace.setup"));
+  const canManagePersonalAgents =
+    !isArchived &&
+    Boolean(
+      workspace?.actions.includes("engineering.use") ||
+      workspace?.actions.includes("product.use"),
+    );
+  const canManageAiAssets = canManageBots || canManagePersonalAgents;
 
   return (
     <section className={`${pagePad} max-w-6xl`}>
@@ -324,9 +344,11 @@ export function WorkspaceAgentsView({
           <ProvidersTab
             workspace={workspace}
             workspaceId={workspaceId}
-
             agents={agentsQuery.data ?? []}
             loading={agentsQuery.isPending}
+            isArchived={isArchived}
+            canManageBots={canManageBots}
+            canManagePersonalAgents={canManagePersonalAgents}
           />
         </TabsContent>
 
@@ -344,26 +366,28 @@ export function WorkspaceAgentsView({
         <TabsContent value="skills">
           <SkillsTab
             workspaceId={workspaceId}
-            isArchived={Boolean(workspace?.archivedAt)}
             skills={skillsQuery.data ?? []}
             loading={skillsQuery.isPending}
+            canManage={canManageAiAssets}
+            isArchived={isArchived}
           />
         </TabsContent>
 
         <TabsContent value="prompts">
           <WorkflowPromptsTab
             workspaceId={workspaceId}
-            isArchived={Boolean(workspace?.archivedAt)}
             prompts={promptsQuery.data ?? []}
             loading={promptsQuery.isPending}
+            canManage={canManageAiAssets}
+            isArchived={isArchived}
           />
         </TabsContent>
 
         <TabsContent value="mcp">
           <McpServerTab
             workspaceId={workspaceId}
-            isArchived={Boolean(workspace?.archivedAt)}
             tokens={mcpTokensQuery.data ?? []}
+            isArchived={isArchived}
           />
         </TabsContent>
       </Tabs>
@@ -378,23 +402,33 @@ function ProvidersTab({
   workspaceId,
   agents,
   loading,
+  isArchived,
+  canManageBots,
+  canManagePersonalAgents,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
   agents: AgentProfile[];
   loading: boolean;
+  isArchived: boolean;
+  canManageBots: boolean;
+  canManagePersonalAgents: boolean;
 }) {
   const client = useQueryClient();
   const agentsKey =
     concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
-  const isArchived = Boolean(workspace?.archivedAt);
-  const canManageBots =
-    Boolean(workspace?.actions.includes("workspace.setup")) && !isArchived;
+  const canManageProviders = canManageBots || canManagePersonalAgents;
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [scope, setScope] = useState<"workspace_bot" | "user_agent">(
     "user_agent",
   );
+  const effectiveScope: "workspace_bot" | "user_agent" =
+    scope === "workspace_bot" && !canManageBots && canManagePersonalAgents
+      ? "user_agent"
+      : scope === "user_agent" && !canManagePersonalAgents && canManageBots
+        ? "workspace_bot"
+        : scope;
   const [endpointUrl, setEndpointUrl] = useState(
     "https://openrouter.ai/api/v1",
   );
@@ -436,6 +470,7 @@ function ProvidersTab({
 
   const toggleAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
+      onError: errorToast("Could not update provider"),
       onSuccess: async () => {
         await client.invalidateQueries({ queryKey: agentsKey });
       },
@@ -453,6 +488,7 @@ function ProvidersTab({
 
   const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
+      onError: errorToast("Could not remove provider"),
       onSuccess: async () => {
         toast.add({ title: "Provider removed" });
         await client.invalidateQueries({ queryKey: agentsKey });
@@ -463,7 +499,7 @@ function ProvidersTab({
   const bots = agents.filter((a) => a.scope === "workspace_bot");
   const personal = agents.filter((a) => a.scope === "user_agent");
   const showForm =
-    !isArchived && (composerOpen || (!loading && agents.length === 0));
+    canManageProviders && (composerOpen || (!loading && agents.length === 0));
 
   return (
     <div className="space-y-6">
@@ -478,7 +514,7 @@ function ProvidersTab({
             workflows. API keys are encrypted at rest.
           </p>
         </div>
-        {!isArchived && agents.length > 0 ? (
+        {canManageProviders && agents.length > 0 ? (
           <Button
             type="button"
             size="sm"
@@ -495,7 +531,14 @@ function ProvidersTab({
         ) : null}
       </div>
 
-      {/* Connect AI Provider Form Drawer */}
+      {!canManageProviders ? (
+        <p className="text-xs text-muted-foreground">
+          {isArchived
+            ? "Providers are read-only while this workspace is archived."
+            : "Your workspace role has read-only access to AI providers."}
+        </p>
+      ) : null}
+
       {showForm ? (
         <div className="rounded-lg border border-border bg-card p-5">
           <div className="mb-4 flex items-center justify-between gap-3 border-b border-border/70 pb-3.5">
@@ -535,7 +578,7 @@ function ProvidersTab({
                 {
                   workspaceId,
                   data: {
-                    scope,
+                    scope: effectiveScope,
                     name: String(data.get("name")),
                     provider: resolvedProvider,
                     model: resolvedModel,
@@ -563,14 +606,16 @@ function ProvidersTab({
                   <FieldLabel htmlFor="agent-scope">Agent type</FieldLabel>
                   <NativeSelect
                     id="agent-scope"
-                    value={scope}
+                    value={effectiveScope}
                     onChange={(e) =>
                       setScope(e.target.value as "workspace_bot" | "user_agent")
                     }
                   >
-                    <NativeSelectOption value="user_agent">
-                      Personal agent (private to you)
-                    </NativeSelectOption>
+                    {canManagePersonalAgents ? (
+                      <NativeSelectOption value="user_agent">
+                        Personal agent (private to you)
+                      </NativeSelectOption>
+                    ) : null}
                     {canManageBots ? (
                       <NativeSelectOption value="workspace_bot">
                         Workspace bot (shared project agent)
@@ -584,7 +629,7 @@ function ProvidersTab({
                     id="agent-name"
                     name="name"
                     placeholder={
-                      scope === "workspace_bot"
+                      effectiveScope === "workspace_bot"
                         ? "Concord Workspace Bot"
                         : "My Coding Agent"
                     }
@@ -793,7 +838,7 @@ function ProvidersTab({
           subtitle="Private credentials visible only to your account."
           icon={<UserIcon className="size-4 text-muted-foreground" />}
           items={personal}
-          canEdit={!isArchived}
+          canEdit={canManagePersonalAgents}
           emptyText="No personal agent configured yet."
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
           onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
@@ -902,14 +947,16 @@ function ProviderLedger({
 
 function SkillsTab({
   workspaceId,
-  isArchived,
   skills,
   loading,
+  canManage,
+  isArchived,
 }: {
   workspaceId: string;
-  isArchived: boolean;
   skills: AgentSkill[];
   loading: boolean;
+  canManage: boolean;
+  isArchived: boolean;
 }) {
   const client = useQueryClient();
   const skillsKey =
@@ -999,6 +1046,7 @@ function SkillsTab({
   const refreshSkill =
     concord.usePostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh({
       mutation: {
+        onError: errorToast("Could not update skill"),
         onSuccess: async (res) => {
           const msg = res.updated
             ? `Updated "${res.skill.name}" to latest upstream hash.`
@@ -1023,6 +1071,7 @@ function SkillsTab({
 
   const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
+      onError: errorToast("Could not update skill"),
       onSuccess: async () => {
         await client.invalidateQueries({ queryKey: skillsKey });
       },
@@ -1040,6 +1089,7 @@ function SkillsTab({
 
   const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
+      onError: errorToast("Could not delete skill"),
       onSuccess: async () => {
         toast.add({ title: "Skill deleted" });
         await client.invalidateQueries({ queryKey: skillsKey });
@@ -1048,17 +1098,26 @@ function SkillsTab({
   });
 
   const downloadSkillsLock = async () => {
-    const lock =
-      await concord.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
-    const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "skills-lock.json";
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const lock =
+        await concord.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
+      const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], {
+        type: "application/json",
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "skills-lock.json";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.add({
+        type: "error",
+        title: "Could not export lockfile",
+        description:
+          err instanceof Error ? err.message : "Failed to download lockfile.",
+      });
+    }
   };
 
   const filteredSkills = useMemo(() => {
@@ -1076,7 +1135,7 @@ function SkillsTab({
   }, [skills, searchQuery, useCaseFilter]);
 
   const showAddForm =
-    !isArchived && (addOpen || (!loading && skills.length === 0));
+    canManage && (addOpen || (!loading && skills.length === 0));
 
   return (
     <div className="space-y-6">
@@ -1091,7 +1150,7 @@ function SkillsTab({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {!isArchived ? (
+          {canManage ? (
             <Button
               size="sm"
               variant="outline"
@@ -1119,7 +1178,7 @@ function SkillsTab({
             <DownloadIcon className="size-3.5" />
             Export lockfile
           </Button>
-          {!isArchived && skills.length > 0 ? (
+          {canManage && skills.length > 0 ? (
             <Button
               size="sm"
               variant={showAddForm ? "outline" : "default"}
@@ -1135,6 +1194,14 @@ function SkillsTab({
           ) : null}
         </div>
       </div>
+
+      {!canManage ? (
+        <p className="text-xs text-muted-foreground">
+          {isArchived
+            ? "Workspace skills are read-only while this workspace is archived."
+            : "Your workspace role has read-only access to workspace skills."}
+        </p>
+      ) : null}
 
       {skillSyncMsg ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/35 px-3.5 py-2 text-xs text-foreground">
@@ -1700,8 +1767,9 @@ function SkillsTab({
             No workspace skills configured yet
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Import a repository above, sync from skills-lock.json, or author
-            custom Markdown guidelines.
+            {canManage
+              ? "Import a repository above, sync from skills-lock.json, or author custom Markdown guidelines."
+              : "No reusable skills have been added to this workspace."}
           </p>
         </div>
       ) : filteredSkills.length === 0 ? (
@@ -1769,7 +1837,7 @@ function SkillsTab({
                       </div>
                     </div>
 
-                    {!isArchived ? (
+                    {canManage ? (
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         {skill.source && skill.sourceType !== "manual" ? (
                           <Button
@@ -1839,14 +1907,16 @@ function SkillsTab({
 
 function WorkflowPromptsTab({
   workspaceId,
-  isArchived,
   prompts,
   loading,
+  canManage,
+  isArchived,
 }: {
   workspaceId: string;
-  isArchived: boolean;
   prompts: WorkspacePrompt[];
   loading: boolean;
+  canManage: boolean;
+  isArchived: boolean;
 }) {
   const client = useQueryClient();
   const promptsKey =
@@ -2041,7 +2111,7 @@ function WorkflowPromptsTab({
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
               {activePrompt.description}
             </p>
-            {activePrompt.variables.length > 0 ? (
+            {canManage && activePrompt.variables.length > 0 ? (
               <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
                 <span className="text-muted-foreground">Insert variable:</span>
                 {activePrompt.variables.map((v) => (
@@ -2065,14 +2135,15 @@ function WorkflowPromptsTab({
               ref={textareaRef}
               aria-label={`${activePrompt.label} prompt`}
               rows={14}
-              disabled={isArchived}
+              readOnly={!canManage}
               value={currentValue}
-              onChange={(e) =>
+              onChange={(e) => {
+                if (!canManage) return;
                 setDrafts((cur) => ({
                   ...cur,
                   [activePrompt.key]: e.target.value,
-                }))
-              }
+                }));
+              }}
               className="min-h-[280px] resize-y font-mono text-xs leading-6"
             />
           </div>
@@ -2081,64 +2152,69 @@ function WorkflowPromptsTab({
             <span className="font-mono text-[0.7rem] text-muted-foreground tabular-nums">
               {lineCount} {lineCount === 1 ? "line" : "lines"},{" "}
               {currentValue.length} chars
-              {isDirty ? " (unsaved)" : ""}
+              {canManage && isDirty ? " (unsaved)" : ""}
             </span>
-            <div className="flex flex-wrap items-center gap-2">
-              {activePrompt.isCustomized ? (
+            {canManage ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {activePrompt.isCustomized ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={resetPrompt.isPending}
+                    onClick={() =>
+                      resetPrompt.mutate({
+                        workspaceId,
+                        promptKey: activePrompt.key,
+                      })
+                    }
+                  >
+                    <RotateCcwIcon className="size-3.5" />
+                    Reset to default
+                  </Button>
+                ) : null}
+                {isDirty ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() =>
+                      setDrafts((cur) => {
+                        const next = { ...cur };
+                        delete next[activePrompt.key];
+                        return next;
+                      })
+                    }
+                  >
+                    Discard
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  disabled={isArchived || resetPrompt.isPending}
+                  disabled={
+                    !isDirty || !currentValue.trim() || savePrompt.isPending
+                  }
                   onClick={() =>
-                    resetPrompt.mutate({
-                      workspaceId,
-                      promptKey: activePrompt.key,
+                    submitSavePrompt({
+                      key: activePrompt.key,
+                      content: currentValue.trim(),
                     })
                   }
                 >
-                  <RotateCcwIcon className="size-3.5" />
-                  Reset to default
+                  {savePrompt.isPending &&
+                  savePrompt.variables?.promptKey === activePrompt.key
+                    ? "Saving..."
+                    : "Save prompt"}
                 </Button>
-              ) : null}
-              {isDirty ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setDrafts((cur) => {
-                      const next = { ...cur };
-                      delete next[activePrompt.key];
-                      return next;
-                    })
-                  }
-                >
-                  Discard
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                size="sm"
-                disabled={
-                  isArchived ||
-                  !isDirty ||
-                  !currentValue.trim() ||
-                  savePrompt.isPending
-                }
-                onClick={() =>
-                  submitSavePrompt({
-                    key: activePrompt.key,
-                    content: currentValue.trim(),
-                  })
-                }
-              >
-                {savePrompt.isPending &&
-                savePrompt.variables?.promptKey === activePrompt.key
-                  ? "Saving..."
-                  : "Save prompt"}
-              </Button>
-            </div>
+              </div>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                {isArchived
+                  ? "Read-only while this workspace is archived."
+                  : "Read-only for your workspace role."}
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -2150,12 +2226,12 @@ function WorkflowPromptsTab({
 
 function McpServerTab({
   workspaceId,
-  isArchived,
   tokens,
+  isArchived,
 }: {
   workspaceId: string;
-  isArchived: boolean;
   tokens: McpToken[];
+  isArchived: boolean;
 }) {
   const client = useQueryClient();
   const mcpTokensKey =
@@ -2188,6 +2264,7 @@ function McpServerTab({
   const revokeMcpToken =
     concord.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({
       mutation: {
+        onError: errorToast("Could not revoke MCP token"),
         onSuccess: async () => {
           toast.add({ title: "MCP token revoked" });
           await client.invalidateQueries({ queryKey: mcpTokensKey });
@@ -2362,37 +2439,43 @@ function McpServerTab({
         </div>
 
         <div className="flex-1 space-y-5 p-5">
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              const name = String(
-                new FormData(form).get("tokenName") ?? "",
-              ).trim();
-              if (name)
-                createMcpToken.mutate(
-                  { workspaceId, data: { name } },
-                  { onSuccess: () => form.reset() },
-                );
-            }}
-          >
-            <Input
-              name="tokenName"
-              aria-label="Token label"
-              placeholder="e.g. Claude Code on MacBook"
-              disabled={isArchived}
-              required
-              className="h-8 flex-1 text-xs"
-            />
-            <Button
-              type="submit"
-              size="sm"
-              disabled={isArchived || createMcpToken.isPending}
+          {isArchived ? (
+            <p className="text-xs text-muted-foreground">
+              MCP tokens cannot be created or revoked while this workspace is
+              archived.
+            </p>
+          ) : (
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                const name = String(
+                  new FormData(form).get("tokenName") ?? "",
+                ).trim();
+                if (name)
+                  createMcpToken.mutate(
+                    { workspaceId, data: { name } },
+                    { onSuccess: () => form.reset() },
+                  );
+              }}
             >
-              {createMcpToken.isPending ? "Creating..." : "Create token"}
-            </Button>
-          </form>
+              <Input
+                name="tokenName"
+                aria-label="Token label"
+                placeholder="e.g. Claude Code on MacBook"
+                required
+                className="h-8 flex-1 text-xs"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                disabled={createMcpToken.isPending}
+              >
+                {createMcpToken.isPending ? "Creating..." : "Create token"}
+              </Button>
+            </form>
+          )}
 
           {createMcpToken.isError ? (
             <Alert variant="destructive">
@@ -2466,7 +2549,7 @@ function McpServerTab({
                       {tok.tokenPrefix}…
                     </p>
                   </div>
-                  {!tok.revokedAt && !isArchived ? (
+                  {!isArchived && !tok.revokedAt ? (
                     <Button
                       size="sm"
                       variant="ghost"

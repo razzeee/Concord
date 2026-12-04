@@ -88,8 +88,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const session = concord.useGetApiSession(sessionOptions);
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+  const isArchived = Boolean(workspace?.archivedAt);
   const canManageMembers =
-    workspace?.actions.includes("members.manage") ?? false;
+    !isArchived && (workspace?.actions.includes("members.manage") ?? false);
   const members = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, {
     query: {
       enabled: canManageMembers,
@@ -207,7 +208,25 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
           ) : null}
         </header>
 
-        {workspaces.isSuccess && !canManageMembers ? (
+        {isArchived ? (
+          <Alert>
+            <AlertTitle>This workspace is archived</AlertTitle>
+            <AlertDescription>
+              Member management is disabled while this workspace is archived.{" "}
+              {workspace?.actions.includes("workspace.setup") ? (
+                <Link
+                  to="/workspaces/$workspaceId/settings"
+                  params={{ workspaceId }}
+                  className="font-medium underline underline-offset-4"
+                >
+                  Restore it in Settings
+                </Link>
+              ) : (
+                "A workspace admin can restore it in Settings."
+              )}
+            </AlertDescription>
+          </Alert>
+        ) : workspaces.isSuccess && !canManageMembers ? (
           <ErrorAlert message="You do not have permission to manage this workspace." />
         ) : null}
 
