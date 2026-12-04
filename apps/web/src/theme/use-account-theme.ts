@@ -122,7 +122,10 @@ export function useAccountTheme(
     const supportsDark =
       themeSupportsAppearance(themeId, "dark", currentConfig.customThemes) ===
       "ok";
-    if ((half === "light" && !supportsLight) || (half === "dark" && !supportsDark)) {
+    if (
+      (half === "light" && !supportsLight) ||
+      (half === "dark" && !supportsDark)
+    ) {
       return;
     }
     const data = buildThemeApplyPayload(
@@ -211,7 +214,8 @@ export function useAccountTheme(
 
   const duplicateCustomTheme = (id: string) => {
     const source = currentConfig.customThemes.find((t) => t.id === id);
-    if (!source || currentConfig.customThemes.length >= MAX_CUSTOM_THEMES) return;
+    if (!source || currentConfig.customThemes.length >= MAX_CUSTOM_THEMES)
+      return;
     const copySuffix = " (Copy)";
     const copyName = `${source.name.slice(0, MAX_THEME_NAME_LENGTH - copySuffix.length)}${copySuffix}`;
     const copyId = slugifyThemeId(

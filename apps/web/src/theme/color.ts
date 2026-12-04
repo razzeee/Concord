@@ -65,8 +65,7 @@ function parseRgba(input: string): Rgba | null {
     const r = Number.parseInt(raw.slice(0, 2), 16) / 255;
     const g = Number.parseInt(raw.slice(2, 4), 16) / 255;
     const b = Number.parseInt(raw.slice(4, 6), 16) / 255;
-    const a =
-      raw.length === 8 ? Number.parseInt(raw.slice(6, 8), 16) / 255 : 1;
+    const a = raw.length === 8 ? Number.parseInt(raw.slice(6, 8), 16) / 255 : 1;
     return { r, g, b, a };
   }
 
@@ -241,9 +240,7 @@ export function ensureContrast(
   let best = goLight ? "#ffffff" : "#000000";
   for (let i = 0; i < 16; i += 1) {
     const mid = (low + high) / 2;
-    const nextL = goLight
-      ? start.l + (1 - start.l) * mid
-      : start.l * (1 - mid);
+    const nextL = goLight ? start.l + (1 - start.l) * mid : start.l * (1 - mid);
     const nextC = start.c * (1 - mid * 0.5);
     const candidate = oklchToHex({ l: nextL, c: nextC, h: start.h });
     if (contrastRatio(candidate, bgHex) >= minRatio) {
@@ -256,10 +253,7 @@ export function ensureContrast(
   return best;
 }
 
-export function pickReadableForeground(
-  bgHex: string,
-  minRatio = 4.5,
-): string {
+export function pickReadableForeground(bgHex: string, minRatio = 4.5): string {
   const lightCandidate = "#ffffff";
   const darkCandidate = "#0a101d";
   const lightRatio = contrastRatio(lightCandidate, bgHex);
@@ -339,8 +333,18 @@ export function deriveThemeColors(
   const foreground = ensureContrast(rawFg, background, 7, isDark);
   const cardForeground = ensureContrast(foreground, card, 4.5, isDark);
   const popoverForeground = ensureContrast(foreground, popover, 4.5, isDark);
-  const secondaryForeground = ensureContrast(foreground, secondary, 4.5, isDark);
-  const accentForeground = ensureContrast(foreground, accentSurface, 4.5, isDark);
+  const secondaryForeground = ensureContrast(
+    foreground,
+    secondary,
+    4.5,
+    isDark,
+  );
+  const accentForeground = ensureContrast(
+    foreground,
+    accentSurface,
+    4.5,
+    isDark,
+  );
   const sidebarForeground = ensureContrast(foreground, sidebar, 4.5, isDark);
   const sidebarAccentForeground = ensureContrast(
     foreground,

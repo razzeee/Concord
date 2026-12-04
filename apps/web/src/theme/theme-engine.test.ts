@@ -5,11 +5,7 @@ import {
   BUILTIN_THEME_POLARITIES,
   themeColorsSchema,
 } from "@concord/contracts";
-import {
-  contrastRatio,
-  deriveThemeColors,
-  parseColorToHex,
-} from "./color";
+import { contrastRatio, deriveThemeColors, parseColorToHex } from "./color";
 import {
   BUILTIN_THEMES,
   CONCORD_DEFAULT_DARK,
@@ -24,7 +20,9 @@ describe("color math and theme derivation", () => {
     expect(parseColorToHex("#0f172a")).toBe("#0f172a");
     expect(parseColorToHex("#ffffff80", "#000000")).toBe("#808080");
     expect(parseColorToHex("color(srgb 1 0 0)")).toBe("#ff0000");
-    expect(parseColorToHex("color(display-p3 0 0 1)")).toMatch(/^#[0-9a-f]{6}$/);
+    expect(parseColorToHex("color(display-p3 0 0 1)")).toMatch(
+      /^#[0-9a-f]{6}$/,
+    );
     expect(parseColorToHex("not-a-color")).toBeNull();
   });
 
@@ -40,14 +38,30 @@ describe("color math and theme derivation", () => {
     for (const seed of seeds) {
       const colors = deriveThemeColors(seed.appearance, seed.bg, seed.accent);
       expect(themeColorsSchema.safeParse(colors).success).toBe(true);
-      expect(contrastRatio(colors.foreground, colors.background)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(colors.cardForeground, colors.card)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(colors.sidebarForeground, colors.sidebar)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(colors.primaryForeground, colors.primary)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(colors.mutedForeground, colors.background)).toBeGreaterThanOrEqual(3);
-      expect(contrastRatio(colors.border, colors.background)).toBeGreaterThanOrEqual(3);
-      expect(contrastRatio(colors.input, colors.background)).toBeGreaterThanOrEqual(3);
-      expect(contrastRatio(colors.sidebarBorder, colors.sidebar)).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(colors.foreground, colors.background),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors.cardForeground, colors.card),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors.sidebarForeground, colors.sidebar),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors.primaryForeground, colors.primary),
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(
+        contrastRatio(colors.mutedForeground, colors.background),
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(colors.border, colors.background),
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(colors.input, colors.background),
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrastRatio(colors.sidebarBorder, colors.sidebar),
+      ).toBeGreaterThanOrEqual(3);
     }
   });
 });
@@ -62,7 +76,9 @@ describe("built-in programmer presets", () => {
         ...(preset.light ? ["light"] : []),
         ...(preset.dark ? ["dark"] : []),
       ];
-      expect(actualPolarities).toEqual([...BUILTIN_THEME_POLARITIES[preset.id]]);
+      expect(actualPolarities).toEqual([
+        ...BUILTIN_THEME_POLARITIES[preset.id],
+      ]);
       for (const polarity of ["light", "dark"] as const) {
         const palette = preset[polarity];
         if (!palette) continue;
@@ -108,12 +124,12 @@ describe("built-in programmer presets", () => {
     const rootVars = parseBlock(":root");
     const darkVars = parseBlock("\\.dark");
     for (const [key, cssVar] of Object.entries(THEME_CSS_VAR_MAP)) {
-      expect(CONCORD_DEFAULT_LIGHT[key as keyof typeof CONCORD_DEFAULT_LIGHT]).toBe(
-        rootVars.get(cssVar),
-      );
-      expect(CONCORD_DEFAULT_DARK[key as keyof typeof CONCORD_DEFAULT_DARK]).toBe(
-        darkVars.get(cssVar),
-      );
+      expect(
+        CONCORD_DEFAULT_LIGHT[key as keyof typeof CONCORD_DEFAULT_LIGHT],
+      ).toBe(rootVars.get(cssVar));
+      expect(
+        CONCORD_DEFAULT_DARK[key as keyof typeof CONCORD_DEFAULT_DARK],
+      ).toBe(darkVars.get(cssVar));
     }
   });
 });
@@ -146,7 +162,10 @@ describe("VS Code and Concord JSON theme importer", () => {
     expect(result.theme.colors.sidebar).toBe("#1f2335");
     expect(themeColorsSchema.safeParse(result.theme.colors).success).toBe(true);
     expect(
-      contrastRatio(result.theme.colors.primaryForeground, result.theme.colors.primary),
+      contrastRatio(
+        result.theme.colors.primaryForeground,
+        result.theme.colors.primary,
+      ),
     ).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -170,8 +189,8 @@ describe("VS Code and Concord JSON theme importer", () => {
   it("returns actionable errors for invalid JSON or empty color maps", () => {
     expect(parseImportedTheme("{ bad json", []).ok).toBe(false);
     expect(parseImportedTheme("{}", []).ok).toBe(false);
-    expect(
-      parseImportedTheme('{"colors":{"foo":"not-a-color"}}', []).ok,
-    ).toBe(false);
+    expect(parseImportedTheme('{"colors":{"foo":"not-a-color"}}', []).ok).toBe(
+      false,
+    );
   });
 });

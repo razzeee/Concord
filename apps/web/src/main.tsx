@@ -993,9 +993,7 @@ function AppLayout() {
             onOpenChange={setSettingsOpen}
             user={data.user}
             onPreviewTheme={setPendingTheme}
-            onOpenThemeEditor={(theme) =>
-              setEditorState({ open: true, theme })
-            }
+            onOpenThemeEditor={(theme) => setEditorState({ open: true, theme })}
           />
         </Suspense>
       ) : null}

@@ -51,9 +51,9 @@ describe("theme contracts", () => {
     expect(hexColorSchema.safeParse("#0F172A").success).toBe(false);
     expect(hexColorSchema.safeParse("#fff").success).toBe(false);
     expect(hexColorSchema.safeParse("red").success).toBe(false);
-    expect(hexColorSchema.safeParse("#000000; background: url(x)").success).toBe(
-      false,
-    );
+    expect(
+      hexColorSchema.safeParse("#000000; background: url(x)").success,
+    ).toBe(false);
   });
 
   it("enforces all 30 canonical color roles strictly", () => {

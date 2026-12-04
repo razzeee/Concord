@@ -130,9 +130,12 @@ export function AccountSettingsDialog({
       .slice(0, 2)
       .toUpperCase() || "U";
 
-  const onCropComplete = useCallback((_croppedArea: Area, croppedPixels: Area) => {
-    setCroppedAreaPixels(croppedPixels);
-  }, []);
+  const onCropComplete = useCallback(
+    (_croppedArea: Area, croppedPixels: Area) => {
+      setCroppedAreaPixels(croppedPixels);
+    },
+    [],
+  );
 
   const accountTheme = useAccountTheme(user, {
     onOptimisticApply: (next) => {
@@ -491,7 +494,8 @@ export function AccountSettingsDialog({
               <div className="flex flex-col gap-2.5 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Custom themes ({activeConfig.customThemes.length}/{MAX_CUSTOM_THEMES})
+                    Custom themes ({activeConfig.customThemes.length}/
+                    {MAX_CUSTOM_THEMES})
                   </h4>
                   <div className="flex items-center gap-2">
                     <Button
@@ -539,10 +543,7 @@ export function AccountSettingsDialog({
                       const isDeleting = confirmDeleteId === custom.id;
 
                       return (
-                        <div
-                          key={custom.id}
-                          className="flex flex-col gap-1.5"
-                        >
+                        <div key={custom.id} className="flex flex-col gap-1.5">
                           <ThemePreviewCard
                             label={custom.name}
                             lightColors={lightColors}
@@ -622,7 +623,8 @@ export function AccountSettingsDialog({
                                   title="Duplicate"
                                   disabled={
                                     accountTheme.isPending ||
-                                    activeConfig.customThemes.length >= MAX_CUSTOM_THEMES
+                                    activeConfig.customThemes.length >=
+                                      MAX_CUSTOM_THEMES
                                   }
                                   onClick={() =>
                                     accountTheme.duplicateCustomTheme(custom.id)

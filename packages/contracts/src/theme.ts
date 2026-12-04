@@ -227,11 +227,8 @@ export function normalizeThemeConfig(raw: unknown): ThemeConfig {
       ? config.lightThemeId
       : "default";
   const darkThemeId =
-    themeSupportsAppearance(
-      config.darkThemeId,
-      "dark",
-      config.customThemes,
-    ) === "ok"
+    themeSupportsAppearance(config.darkThemeId, "dark", config.customThemes) ===
+    "ok"
       ? config.darkThemeId
       : "default";
   return {

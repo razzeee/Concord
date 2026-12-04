@@ -158,10 +158,7 @@ export function ThemePreviewCard({
       <div className="flex items-center justify-between gap-1.5 px-0.5">
         <div className="flex min-w-0 items-center gap-1">
           {isActive ? (
-            <CheckIcon
-              aria-hidden
-              className="size-3.5 shrink-0 text-primary"
-            />
+            <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
           ) : null}
           <span className="truncate text-xs font-medium text-foreground">
             {label}

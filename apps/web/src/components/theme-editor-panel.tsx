@@ -26,10 +26,7 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { deriveThemeColors, parseColorToHex } from "@/theme/color";
 import { slugifyThemeId } from "@/theme/import-export";
-import {
-  THEME_TOKEN_GROUPS,
-  getCustomThemePolarities,
-} from "@/theme/palettes";
+import { THEME_TOKEN_GROUPS, getCustomThemePolarities } from "@/theme/palettes";
 import type { ThemePreviewOverride } from "@/theme";
 
 const DEFAULT_SEEDS: Record<ThemeAppearance, { bg: string; accent: string }> = {
@@ -37,7 +34,10 @@ const DEFAULT_SEEDS: Record<ThemeAppearance, { bg: string; accent: string }> = {
   light: { bg: "#f8f9fb", accent: "#1d4ed8" },
 };
 
-const QUICK_BG_SWATCHES: Record<ThemeAppearance, readonly { label: string; hex: string }[]> = {
+const QUICK_BG_SWATCHES: Record<
+  ThemeAppearance,
+  readonly { label: string; hex: string }[]
+> = {
   dark: [
     { label: "Slate", hex: "#0e1116" },
     { label: "Mocha", hex: "#1e1e2e" },
@@ -104,7 +104,10 @@ function ColorTokenInput({
 
   return (
     <div className="flex items-center justify-between gap-2">
-      <Label htmlFor={id} className="truncate text-xs font-normal text-foreground">
+      <Label
+        htmlFor={id}
+        className="truncate text-xs font-normal text-foreground"
+      >
         {label}
       </Label>
       <div className="flex shrink-0 items-center gap-1.5">
@@ -191,12 +194,20 @@ export function ThemeEditorPanel({
     light:
       initialPolarities.light ??
       (defaultAppearance === "light" && !initialTheme
-        ? deriveThemeColors("light", DEFAULT_SEEDS.light.bg, DEFAULT_SEEDS.light.accent)
+        ? deriveThemeColors(
+            "light",
+            DEFAULT_SEEDS.light.bg,
+            DEFAULT_SEEDS.light.accent,
+          )
         : null),
     dark:
       initialPolarities.dark ??
       (defaultAppearance === "dark" && !initialTheme
-        ? deriveThemeColors("dark", DEFAULT_SEEDS.dark.bg, DEFAULT_SEEDS.dark.accent)
+        ? deriveThemeColors(
+            "dark",
+            DEFAULT_SEEDS.dark.bg,
+            DEFAULT_SEEDS.dark.accent,
+          )
         : null),
   };
 
@@ -293,8 +304,7 @@ export function ThemeEditorPanel({
     const otherColors = includeOppositeVariant
       ? palettes[oppositePolarity]
       : null;
-    const id =
-      initialTheme?.id ?? slugifyThemeId(trimmedName, existingIds);
+    const id = initialTheme?.id ?? slugifyThemeId(trimmedName, existingIds);
 
     const nextTheme: CustomTheme = {
       id,

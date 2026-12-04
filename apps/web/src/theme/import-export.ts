@@ -39,7 +39,10 @@ export function slugifyThemeId(
 
 function scanJsonText(
   input: string,
-  onOutsideChar: (index: number, ch: string) => { skipTo?: number; drop?: boolean },
+  onOutsideChar: (
+    index: number,
+    ch: string,
+  ) => { skipTo?: number; drop?: boolean },
 ): string {
   let out = "";
   let inString = false;
@@ -83,7 +86,10 @@ export function stripJsonc(input: string): string {
     }
     if (ch === "/" && next === "*") {
       let end = i + 2;
-      while (end < input.length && !(input[end] === "*" && input[end + 1] === "/")) {
+      while (
+        end < input.length &&
+        !(input[end] === "*" && input[end + 1] === "/")
+      ) {
         end += 1;
       }
       return { skipTo: end + 2 };
@@ -139,7 +145,9 @@ function parseConcordTheme(
       ? rest.name.trim().slice(0, MAX_THEME_NAME_LENGTH)
       : fallbackName;
   const rawId =
-    typeof rest.id === "string" ? rest.id : slugifyThemeId(rawName, existingIds);
+    typeof rest.id === "string"
+      ? rest.id
+      : slugifyThemeId(rawName, existingIds);
   const id =
     existingIds.includes(rawId) || isBuiltinThemeId(rawId)
       ? slugifyThemeId(rawName, existingIds)
@@ -252,7 +260,11 @@ function parseVsCodeTheme(
   const secondary =
     firstColor(
       colorsMap,
-      ["button.secondaryBackground", "sideBarSectionHeader.background", "input.background"],
+      [
+        "button.secondaryBackground",
+        "sideBarSectionHeader.background",
+        "input.background",
+      ],
       background,
     ) ?? base.secondary;
   const accent =
@@ -271,13 +283,22 @@ function parseVsCodeTheme(
     firstColor(colorsMap, ["sideBar.border", "panel.border"], sidebar) ??
     base.sidebarBorder;
 
-  const rawFg = firstColor(colorsMap, ["editor.foreground", "foreground"], background);
+  const rawFg = firstColor(
+    colorsMap,
+    ["editor.foreground", "foreground"],
+    background,
+  );
   const foreground = rawFg
     ? ensureContrast(rawFg, background, 4.5, isDark)
     : base.foreground;
   const cardForeground = ensureContrast(foreground, card, 4.5, isDark);
   const popoverForeground = ensureContrast(foreground, popover, 4.5, isDark);
-  const secondaryForeground = ensureContrast(foreground, secondary, 4.5, isDark);
+  const secondaryForeground = ensureContrast(
+    foreground,
+    secondary,
+    4.5,
+    isDark,
+  );
   const accentForeground = ensureContrast(foreground, accent, 4.5, isDark);
 
   const rawSidebarFg = firstColor(
@@ -297,7 +318,11 @@ function parseVsCodeTheme(
 
   const rawMutedFg = firstColor(
     colorsMap,
-    ["descriptionForeground", "editorLineNumber.foreground", "tab.inactiveForeground"],
+    [
+      "descriptionForeground",
+      "editorLineNumber.foreground",
+      "tab.inactiveForeground",
+    ],
     background,
   );
   const mutedForeground = rawMutedFg
@@ -306,8 +331,7 @@ function parseVsCodeTheme(
 
   const primary = seedAccent;
   const primaryForeground = pickReadableForeground(primary, 4.5);
-  const ring =
-    firstColor(colorsMap, ["focusBorder"], background) ?? primary;
+  const ring = firstColor(colorsMap, ["focusBorder"], background) ?? primary;
 
   const rawError = firstColor(
     colorsMap,
