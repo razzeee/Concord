@@ -45,7 +45,7 @@ import { createApp } from "./app.js";
 const url = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!url)(
-  "Platform extensions: Agents, MCP, RevEngine, AgentsView",
+  "Platform extensions: Agents, MCP, Code Reviews, Session Analytics",
   () => {
     const encryptionKey = Buffer.alloc(32, 9).toString("base64");
     const database = createDatabase(
@@ -1351,10 +1351,10 @@ describe.skipIf(!url)(
       }
     }, 60_000);
 
-    test("records RevEngine reviews, decides findings, and reflects them in AgentsView analytics & MCP", async () => {
+    test("records code reviews, decides findings, and reflects them in session analytics & MCP", async () => {
       const createReview = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        url: `/api/workspaces/${workspaceId}/code-reviews`,
         headers: { cookie: engineerCookie },
         payload: {
           mode: "human",
@@ -1386,7 +1386,7 @@ describe.skipIf(!url)(
       // Mark finding fixed
       const decided = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`,
+        url: `/api/workspaces/${workspaceId}/code-reviews/findings/${findingId}/decision`,
         headers: { cookie: ownerCookie },
         payload: {
           decision: "fixed",
@@ -1396,23 +1396,23 @@ describe.skipIf(!url)(
       expect(decided.statusCode).toBe(200);
       expect(decided.json().decision).toBe("fixed");
 
-      // AgentsView analytics & export
+      // Session analytics & export
       const analytics = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/agentsview/analytics`,
+        url: `/api/workspaces/${workspaceId}/session-analytics`,
         headers: { cookie: ownerCookie },
       });
       expect(analytics.statusCode).toBe(200);
-      expect(analytics.json().totals.revEngineReviews).toBe(1);
-      expect(analytics.json().totals.revEngineFixedFindings).toBe(1);
+      expect(analytics.json().totals.codeReviews).toBe(1);
+      expect(analytics.json().totals.codeReviewFixedFindings).toBe(1);
 
       const exported = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/agentsview/export`,
+        url: `/api/workspaces/${workspaceId}/session-analytics/export`,
         headers: { cookie: ownerCookie },
       });
       expect(exported.statusCode).toBe(200);
-      expect(exported.json().format).toBe("concord-agentsview-v1");
+      expect(exported.json().format).toBe("concord-session-archive-v1");
 
       // MCP initialize, tools/list, and tools/call
       const mcpInit = await app.inject({
@@ -1433,7 +1433,7 @@ describe.skipIf(!url)(
       expect(mcpTools.statusCode).toBe(200);
       expect(
         mcpTools.json().result.tools.map((t: { name: string }) => t.name),
-      ).toContain("list_rev_engine_reviews");
+      ).toContain("list_code_reviews");
 
       const mcpCall = await app.inject({
         method: "POST",
@@ -1443,7 +1443,7 @@ describe.skipIf(!url)(
           jsonrpc: "2.0",
           id: 3,
           method: "tools/call",
-          params: { name: "list_rev_engine_reviews", arguments: {} },
+          params: { name: "list_code_reviews", arguments: {} },
         },
       });
       expect(mcpCall.statusCode).toBe(200);
@@ -1460,7 +1460,7 @@ describe.skipIf(!url)(
       });
       expect(mcpCross.statusCode).toBe(404);
 
-      // MCP write tools: start_analysis_session, record_rev_engine_review, decide_rev_engine_finding
+      // MCP write tools: start_analysis_session, record_code_review, decide_code_review_finding
       const mcpStart = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/mcp`,
@@ -1492,7 +1492,7 @@ describe.skipIf(!url)(
           id: 6,
           method: "tools/call",
           params: {
-            name: "record_rev_engine_review",
+            name: "record_code_review",
             arguments: {
               analysisSessionId: started.sessionId,
               mode: "agent",
@@ -1520,10 +1520,10 @@ describe.skipIf(!url)(
         JSON.parse(mcpRecord.json().result.content[0].text).findingsCount,
       ).toBe(1);
 
-      // AgentsView transcript search finds the MCP-started session
+      // Session transcript search finds the MCP-started session
       const searchRes = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/agentsview/search?q=Review+via+MCP`,
+        url: `/api/workspaces/${workspaceId}/session-analytics/search?q=Review+via+MCP`,
         headers: { cookie: engineerCookie },
       });
       expect(searchRes.statusCode).toBe(200);
@@ -2002,10 +2002,10 @@ describe.skipIf(!url)(
       }
     });
 
-    test("automatically closes earlier open RevEngine findings not reproduced on a newer head revision", async () => {
+    test("automatically closes earlier open code review findings not reproduced on a newer head revision", async () => {
       const first = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        url: `/api/workspaces/${workspaceId}/code-reviews`,
         headers: { cookie: engineerCookie },
         payload: {
           mode: "human",
@@ -2040,7 +2040,7 @@ describe.skipIf(!url)(
       // Follow-up review on newer headRevision reports only "Remaining bug"
       const second = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        url: `/api/workspaces/${workspaceId}/code-reviews`,
         headers: { cookie: engineerCookie },
         payload: {
           mode: "human",
@@ -2065,7 +2065,7 @@ describe.skipIf(!url)(
 
       const list = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        url: `/api/workspaces/${workspaceId}/code-reviews`,
         headers: { cookie: engineerCookie },
       });
       const firstReloaded = list

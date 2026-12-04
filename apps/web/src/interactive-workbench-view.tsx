@@ -876,7 +876,7 @@ export function InteractiveWorkbenchPanel({
   const [showReviewSummary, setShowReviewSummary] = useState(false);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
 
-  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(
+  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
     undefined,
     {
@@ -947,12 +947,12 @@ export function InteractiveWorkbenchPanel({
     setDiffOpen(false);
   }
 
-  const reviewPr = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({
+  const reviewPr = concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
     mutation: {
       onSuccess: async () => {
         await client.invalidateQueries({
           queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(
+            concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
               workspaceId,
             ),
         });
@@ -979,24 +979,26 @@ export function InteractiveWorkbenchPanel({
   }
 
   const decideReviewFinding =
-    concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({
-      mutation: {
-        onError: (error) =>
-          toast.add({
-            type: "error",
-            title: "Could not update finding",
-            description: error.message,
-          }),
-        onSuccess: async () => {
-          await client.invalidateQueries({
-            queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(
-                workspaceId,
-              ),
-          });
+    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision(
+      {
+        mutation: {
+          onError: (error) =>
+            toast.add({
+              type: "error",
+              title: "Could not update finding",
+              description: error.message,
+            }),
+          onSuccess: async () => {
+            await client.invalidateQueries({
+              queryKey:
+                concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
+                  workspaceId,
+                ),
+            });
+          },
         },
       },
-    });
+    );
   function submitDecideReviewFinding({
     findingId,
     decision,

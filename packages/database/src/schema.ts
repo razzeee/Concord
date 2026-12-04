@@ -2339,8 +2339,8 @@ export const aiUsageCalls = pgTable(
   ],
 );
 
-export const revEngineReviews = pgTable(
-  "rev_engine_reviews",
+export const codeReviews = pgTable(
+  "code_reviews",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
@@ -2367,7 +2367,7 @@ export const revEngineReviews = pgTable(
       .defaultNow(),
   },
   (table) => [
-    index("rev_engine_review_workspace_session_idx").on(
+    index("code_review_workspace_session_idx").on(
       table.workspaceId,
       table.analysisSessionId,
       table.createdAt,
@@ -2375,17 +2375,17 @@ export const revEngineReviews = pgTable(
     foreignKey({
       columns: [table.workspaceId, table.analysisSessionId],
       foreignColumns: [analysisSessions.workspaceId, analysisSessions.id],
-      name: "rev_engine_review_session_workspace_fk",
+      name: "code_review_session_workspace_fk",
     }).onDelete("cascade"),
     check(
-      "rev_engine_review_mode_valid",
+      "code_review_mode_valid",
       sql`${table.mode} in ('human', 'agent') and ${table.status} in ('completed', 'failed')`,
     ),
   ],
 );
 
-export const revEngineFindings = pgTable(
-  "rev_engine_findings",
+export const codeReviewFindings = pgTable(
+  "code_review_findings",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
@@ -2393,7 +2393,7 @@ export const revEngineFindings = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     reviewId: uuid("review_id")
       .notNull()
-      .references(() => revEngineReviews.id, { onDelete: "cascade" }),
+      .references(() => codeReviews.id, { onDelete: "cascade" }),
     filePath: text("file_path").notNull(),
     startLine: integer("start_line").notNull(),
     endLine: integer("end_line").notNull(),
@@ -2415,16 +2415,16 @@ export const revEngineFindings = pgTable(
       .defaultNow(),
   },
   (table) => [
-    index("rev_engine_finding_review_idx").on(
+    index("code_review_finding_review_idx").on(
       table.workspaceId,
       table.reviewId,
     ),
     check(
-      "rev_engine_finding_lines_valid",
+      "code_review_finding_lines_valid",
       sql`${table.startLine} > 0 and ${table.endLine} >= ${table.startLine} and ${table.verifiersConfirmed} >= 0`,
     ),
     check(
-      "rev_engine_finding_severity_decision_valid",
+      "code_review_finding_severity_decision_valid",
       sql`${table.severity} in ('low', 'medium', 'high', 'critical') and ${table.decision} in ('open', 'fixed', 'dismissed')`,
     ),
   ],

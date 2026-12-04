@@ -10876,7 +10876,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/rev-engine/reviews": {
+    "/api/workspaces/{workspaceId}/code-reviews": {
       "get": {
         "parameters": [
           {
@@ -11711,7 +11711,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/rev-engine/findings/{findingId}/decision": {
+    "/api/workspaces/{workspaceId}/code-reviews/findings/{findingId}/decision": {
       "post": {
         "requestBody": {
           "required": true,
@@ -11981,7 +11981,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/rev-engine/run": {
+    "/api/workspaces/{workspaceId}/code-reviews/run": {
       "post": {
         "requestBody": {
           "required": true,
@@ -20820,7 +20820,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/agentsview/analytics": {
+    "/api/workspaces/{workspaceId}/session-analytics": {
       "get": {
         "parameters": [
           {
@@ -20898,22 +20898,22 @@
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "revEngineReviews": {
+                        "codeReviews": {
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "revEngineOpenFindings": {
+                        "codeReviewOpenFindings": {
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "revEngineFixedFindings": {
+                        "codeReviewFixedFindings": {
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
                         },
-                        "revEngineDismissedFindings": {
+                        "codeReviewDismissedFindings": {
                           "type": "integer",
                           "minimum": 0,
                           "maximum": 9007199254740991
@@ -20928,10 +20928,10 @@
                         "findings",
                         "commandsApproved",
                         "commandsDenied",
-                        "revEngineReviews",
-                        "revEngineOpenFindings",
-                        "revEngineFixedFindings",
-                        "revEngineDismissedFindings"
+                        "codeReviews",
+                        "codeReviewOpenFindings",
+                        "codeReviewFixedFindings",
+                        "codeReviewDismissedFindings"
                       ],
                       "additionalProperties": false
                     },
@@ -20986,7 +20986,7 @@
                             "enum": [
                               "session_failure",
                               "command_denied",
-                              "rev_engine_high"
+                              "code_review_high"
                             ]
                           },
                           "label": {
@@ -21111,7 +21111,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/agentsview/export": {
+    "/api/workspaces/{workspaceId}/session-analytics/export": {
       "get": {
         "parameters": [
           {
@@ -21173,7 +21173,7 @@
                               "additionalProperties": {}
                             }
                           },
-                          "revEngineReviews": {
+                          "codeReviews": {
                             "type": "array",
                             "items": {
                               "type": "object",
@@ -21188,7 +21188,7 @@
                           "id",
                           "events",
                           "findings",
-                          "revEngineReviews"
+                          "codeReviews"
                         ],
                         "additionalProperties": {}
                       }
@@ -21288,7 +21288,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/agentsview/search": {
+    "/api/workspaces/{workspaceId}/session-analytics/search": {
       "get": {
         "parameters": [
           {
