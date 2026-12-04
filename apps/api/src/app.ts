@@ -4679,40 +4679,46 @@ async function createOwnedApp(options: AppOptions) {
         ? await loadDraft(user.id, workspaceId, input.sourceDraftId)
         : undefined;
       if (previous) {
-        const [review] = await db
-          .select()
-          .from(contextReviews)
-          .where(eq(contextReviews.draftId, previous.id))
-          .orderBy(desc(contextReviews.generation))
-          .limit(1);
-        if (
-          input.artifact ||
-          previous.path !== input.path ||
-          previous.artifact.type !== "story" ||
-          previous.status !== "reviewing" ||
-          !review ||
-          !["closed", "stale"].includes(review.state)
-        )
+        if (input.artifact || previous.path !== input.path)
           throw new HttpError(
             409,
             "invalid_review_restart",
-            "Start a new story draft from a closed or stale review of this path",
+            "Start a new draft from a closed review or abandoned draft of this path",
           );
+        const isAbandonedReopen = previous.status === "abandoned";
+        if (!isAbandonedReopen) {
+          const [review] = await db
+            .select()
+            .from(contextReviews)
+            .where(eq(contextReviews.draftId, previous.id))
+            .orderBy(desc(contextReviews.generation))
+            .limit(1);
+          if (
+            previous.status !== "reviewing" ||
+            !review ||
+            !["closed", "stale"].includes(review.state)
+          )
+            throw new HttpError(
+              409,
+              "invalid_review_restart",
+              "Start a new draft from a closed or stale review of this path",
+            );
+        }
         if (
           baseFile &&
           (parsed?.id !== previous.artifact.id ||
-            parsed.properties.type !== "story")
+            parsed.properties.type !== previous.artifact.type)
         )
           throw new HttpError(
             409,
             "story_source_replaced",
-            "This path no longer identifies the original story. The reviewed proposal is preserved; open the replacement separately.",
+            "This path no longer identifies the original document. The prior draft is preserved; open the replacement separately.",
           );
         if (!baseFile && previous.baseContent !== null && !input.restoreDeleted)
           throw new HttpError(
             409,
             "restore_confirmation_required",
-            "The reviewed story was deleted from current context. Explicitly restore the preserved proposal to start a new draft.",
+            "The source document was deleted from current context. Explicitly restore the preserved proposal to start a new draft.",
           );
       }
       if (baseFile && input.artifact)
@@ -4742,7 +4748,7 @@ async function createOwnedApp(options: AppOptions) {
         );
       const artifact: DraftArtifactInput =
         input.artifact ??
-        (!baseFile && previous
+        (previous && (previous.status === "abandoned" || !baseFile)
           ? previous.artifact
           : draftArtifactInputSchema.parse({
               id: parsed!.id,

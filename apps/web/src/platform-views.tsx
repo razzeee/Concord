@@ -1854,22 +1854,30 @@ function DesignMappingStatusBadge({
 export function StoryDesignLinksCard({
   workspaceId,
   storyArtifactId,
+  artifactPath,
   artifactRevision,
   connectionId,
   featurePath,
   draftContext,
+  hasDesignCapability = true,
+  canManageSources = false,
   canEdit,
 }: {
   workspaceId: string;
   storyArtifactId: string;
+  artifactPath?: string;
   artifactRevision: string;
   connectionId: string;
   featurePath?: string;
   draftContext?: ImpactDraftContext;
+  hasDesignCapability?: boolean;
+  canManageSources?: boolean;
   canEdit: boolean;
 }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [selectedKey, setSelectedKey] = useState("");
+  const [unlinkingTarget, setUnlinkingTarget] = useState<string | null>(null);
   const [mockupOpen, setMockupOpen] = useState(false);
   const [mockupPrompt, setMockupPrompt] = useState("");
   const [replaceBoardId, setReplaceBoardId] = useState("");
@@ -1957,6 +1965,66 @@ export function StoryDesignLinksCard({
       },
     );
 
+  const createUnlinkDraft = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const patchUnlinkDraft =
+    concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+
+  async function unlinkReviewedMapping(target: string, name: string) {
+    if (!artifactPath || unlinkingTarget) return;
+    setUnlinkingTarget(target);
+    try {
+      const created = await createUnlinkDraft.mutateAsync({
+        workspaceId,
+        data: {
+          path: artifactPath,
+          baseRevision: artifactRevision,
+        },
+      });
+      const nextRelationships = created.artifact.relationships.filter(
+        (rel) => !(rel.type === "represented-by" && rel.target === target),
+      );
+      await patchUnlinkDraft.mutateAsync({
+        workspaceId,
+        draftId: created.id,
+        data: {
+          ...created.artifact,
+          relationships: nextRelationships,
+        },
+      });
+      await Promise.all([
+        client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        }),
+        client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+              workspaceId,
+            ),
+        }),
+      ]);
+      toast.add({
+        title: `Draft opened with "${name}" unlinked`,
+        description:
+          "Save and publish the draft to remove the mapping from Git.",
+      });
+      await navigate({
+        to: "/workspaces/$workspaceId/drafts/$draftId",
+        params: { workspaceId, draftId: created.id },
+      });
+    } catch (err) {
+      toast.add({
+        title: "Could not start unlink draft",
+        description:
+          err instanceof Error
+            ? err.message
+            : "Reload the document and try again.",
+      });
+    } finally {
+      setUnlinkingTarget(null);
+    }
+  }
+
   const links = linksQuery.data?.links ?? [];
   const reviewed = linksQuery.data?.reviewedMappings ?? [];
   const available = linksQuery.data?.availableObjects ?? [];
@@ -2032,49 +2100,87 @@ export function StoryDesignLinksCard({
               <div
                 role="group"
                 aria-label={`Mapping: ${pin.name}`}
-                className="space-y-1.5 p-3.5 text-sm"
+                className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm"
                 key={pin.target}
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="capitalize">
-                    {pin.kind}
-                  </Badge>
-                  <strong className="font-medium text-foreground">
-                    {pin.name}
-                  </strong>
-                  <span className="text-xs text-muted-foreground">
-                    proposed by agent, published through draft
-                  </span>
-                  <DesignMappingStatusBadge
-                    unavailable={pin.unavailable}
-                    stale={pin.stale}
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="capitalize">
+                      {pin.kind}
+                    </Badge>
+                    <strong className="font-medium text-foreground">
+                      {pin.name}
+                    </strong>
+                    <span className="text-xs text-muted-foreground">
+                      proposed by agent, published through draft
+                    </span>
+                    <DesignMappingStatusBadge
+                      unavailable={pin.unavailable}
+                      stale={pin.stale}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-[0.7rem] text-muted-foreground">
+                    <span>Object {pin.objectId}</span>
+                    <span>revision {pin.revision}</span>
+                    <span>snapshot {pin.snapshotId}</span>
+                    <span>Artifact revision {pin.artifactRevision}</span>
+                  </div>
+                  <MappingHistory
+                    workspaceId={workspaceId}
+                    sourceId={pin.sourceId}
+                    objectId={pin.objectId}
+                    pinned={pin.snapshotId}
+                    current={pin.currentSnapshotId}
+                    feature={
+                      featurePath
+                        ? {
+                            id: storyArtifactId,
+                            path: featurePath,
+                            revision: pin.artifactRevision,
+                            workspaceId,
+                            connectionId,
+                            draftContext,
+                          }
+                        : undefined
+                    }
                   />
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-[0.7rem] text-muted-foreground">
-                  <span>Object {pin.objectId}</span>
-                  <span>revision {pin.revision}</span>
-                  <span>snapshot {pin.snapshotId}</span>
-                  <span>Artifact revision {pin.artifactRevision}</span>
-                </div>
-                <MappingHistory
-                  workspaceId={workspaceId}
-                  sourceId={pin.sourceId}
-                  objectId={pin.objectId}
-                  pinned={pin.snapshotId}
-                  current={pin.currentSnapshotId}
-                  feature={
-                    featurePath
-                      ? {
-                          id: storyArtifactId,
-                          path: featurePath,
-                          revision: pin.artifactRevision,
-                          workspaceId,
-                          connectionId,
-                          draftContext,
+                {canEdit ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {pin.stale && !pin.unavailable && pin.currentSnapshotId ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={linkMutation.isPending}
+                        onClick={() =>
+                          submitLinkMutation({
+                            penpotSourceId: pin.sourceId,
+                            penpotObjectId: pin.objectId,
+                            currentSnapshotId: pin.currentSnapshotId!,
+                          })
                         }
-                      : undefined
-                  }
-                />
+                      >
+                        <RefreshCwIcon data-icon="inline-start" />
+                        Re-pin latest
+                      </Button>
+                    ) : null}
+                    {artifactPath ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        disabled={unlinkingTarget !== null}
+                        onClick={() =>
+                          void unlinkReviewedMapping(pin.target, pin.name)
+                        }
+                      >
+                        {unlinkingTarget === pin.target
+                          ? "Opening draft..."
+                          : "Unlink"}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
@@ -2177,9 +2283,31 @@ export function StoryDesignLinksCard({
           </div>
         ) : (
           !reviewed.length && (
-            <p className="text-xs text-muted-foreground">
-              No Penpot boards or components linked to this artifact yet.
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                No Penpot boards or components linked to this artifact yet.
+              </span>
+              <span className="flex flex-wrap items-center gap-3">
+                {hasDesignCapability ? (
+                  <Link
+                    to="/workspaces/$workspaceId/modules/$module"
+                    params={{ workspaceId, module: "design" }}
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    Open Design
+                  </Link>
+                ) : null}
+                {canManageSources ? (
+                  <Link
+                    to="/workspaces/$workspaceId/repositories"
+                    params={{ workspaceId }}
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    Configure in Sources
+                  </Link>
+                ) : null}
+              </span>
+            </div>
           )
         )}
 

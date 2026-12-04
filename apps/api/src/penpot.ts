@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, arrayContained, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import {
   getSessionUser,
@@ -10,7 +10,9 @@ import {
 import {
   addPenpotSourceSchema,
   idSchema,
+  parsePenpotReviewTarget,
   penpotConnectionSchema,
+  penpotLinkedArtifactSchema,
   penpotSnapshotSchema,
   penpotSourceSchema,
   provisionUserPenpotSchema,
@@ -18,12 +20,17 @@ import {
   userPenpotAccountSchema,
 } from "@concord/contracts";
 import {
+  contextIndexRuns,
   createDatabase,
+  indexedContextArtifacts,
+  indexedContextRelationships,
   jobOutbox,
   penpotConnections,
   penpotSnapshots,
   penpotSources,
   penpotWebhookDeliveries,
+  repositoryConnections,
+  storyDesignLinks,
   userPenpotAccounts,
   workspaces,
 } from "@concord/database";
@@ -140,7 +147,12 @@ export function registerPenpotRoutes(
       );
     }
     if (request.validationError) throw request.validationError;
-    return { workspaceId, userId: user.id, user };
+    return {
+      workspaceId,
+      userId: user.id,
+      user,
+      capabilities: access.capabilities,
+    };
   }
   function publicConnection(connection: typeof penpotConnections.$inferSelect) {
     return penpotConnectionSchema.parse({
@@ -475,11 +487,128 @@ export function registerPenpotRoutes(
         "not_found",
         "Penpot source was not found",
       );
-    const snapshots = await db
-      .select()
-      .from(penpotSnapshots)
-      .where(eq(penpotSnapshots.sourceId, sourceId))
-      .orderBy(desc(penpotSnapshots.createdAt));
+    const [snapshots, directLinks, currentArtifacts] = await Promise.all([
+      db
+        .select()
+        .from(penpotSnapshots)
+        .where(eq(penpotSnapshots.sourceId, sourceId))
+        .orderBy(desc(penpotSnapshots.createdAt)),
+      db
+        .select({
+          objectId: storyDesignLinks.penpotObjectId,
+          storyArtifactId: storyDesignLinks.storyArtifactId,
+        })
+        .from(storyDesignLinks)
+        .where(
+          and(
+            eq(storyDesignLinks.workspaceId, access.workspaceId),
+            eq(storyDesignLinks.penpotSourceId, sourceId),
+          ),
+        ),
+      db
+        .select({
+          id: indexedContextArtifacts.id,
+          stableId: indexedContextArtifacts.stableId,
+          path: indexedContextArtifacts.path,
+          title: indexedContextArtifacts.title,
+          type: indexedContextArtifacts.type,
+        })
+        .from(contextIndexRuns)
+        .innerJoin(
+          repositoryConnections,
+          eq(contextIndexRuns.connectionId, repositoryConnections.id),
+        )
+        .innerJoin(
+          indexedContextArtifacts,
+          eq(indexedContextArtifacts.runId, contextIndexRuns.id),
+        )
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, access.workspaceId),
+            eq(contextIndexRuns.current, true),
+            eq(
+              contextIndexRuns.revision,
+              repositoryConnections.currentRevision,
+            ),
+            eq(repositoryConnections.status, "current"),
+            eq(indexedContextArtifacts.authoritative, true),
+            arrayContained(
+              indexedContextArtifacts.capabilities,
+              access.capabilities,
+            ),
+          ),
+        ),
+    ]);
+
+    const artifactByStableId = new Map(
+      currentArtifacts
+        .filter((a): a is typeof a & { stableId: string } =>
+          Boolean(a.stableId),
+        )
+        .map((a) => [a.stableId, a]),
+    );
+    const artifactByRowId = new Map(currentArtifacts.map((a) => [a.id, a]));
+    const linkedMap = new Map<
+      string,
+      ReturnType<typeof penpotLinkedArtifactSchema.parse>
+    >();
+
+    for (const link of directLinks) {
+      const artifact = artifactByStableId.get(link.storyArtifactId);
+      if (!artifact) continue;
+      const key = `${link.objectId}:${artifact.path}`;
+      linkedMap.set(
+        key,
+        penpotLinkedArtifactSchema.parse({
+          objectId: link.objectId,
+          artifactId: artifact.stableId,
+          path: artifact.path,
+          title: artifact.title ?? artifact.path,
+          type: artifact.type ?? "document",
+          source: "confirmed",
+        }),
+      );
+    }
+
+    if (currentArtifacts.length > 0 && snapshots.length > 0) {
+      const snapshotIds = new Set(snapshots.map((s) => s.id));
+      const reviewedRels = await db
+        .select({
+          sourceArtifactId: indexedContextRelationships.sourceArtifactId,
+          target: indexedContextRelationships.target,
+        })
+        .from(indexedContextRelationships)
+        .where(
+          and(
+            inArray(
+              indexedContextRelationships.sourceArtifactId,
+              currentArtifacts.map((a) => a.id),
+            ),
+            eq(indexedContextRelationships.type, "represented-by"),
+          ),
+        );
+      for (const rel of reviewedRels) {
+        const parsed = parsePenpotReviewTarget(rel.target);
+        if (!parsed || !snapshotIds.has(parsed.snapshotId)) continue;
+        const artifact = artifactByRowId.get(rel.sourceArtifactId);
+        if (!artifact?.stableId) continue;
+        const key = `${parsed.objectId}:${artifact.path}`;
+        if (!linkedMap.has(key)) {
+          linkedMap.set(
+            key,
+            penpotLinkedArtifactSchema.parse({
+              objectId: parsed.objectId,
+              artifactId: artifact.stableId,
+              path: artifact.path,
+              title: artifact.title ?? artifact.path,
+              type: artifact.type ?? "document",
+              source: "reviewed",
+            }),
+          );
+        }
+      }
+    }
+
     return {
       sourceStatus:
         row.connectionStatus === "current"
@@ -491,6 +620,7 @@ export function registerPenpotRoutes(
           createdAt: snapshot.createdAt.toISOString(),
         }),
       ),
+      linkedArtifacts: Array.from(linkedMap.values()),
     };
   });
   app.post(`${base}/webhook`, async (request, reply) => {

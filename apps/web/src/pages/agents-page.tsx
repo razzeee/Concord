@@ -11,6 +11,7 @@ import {
   DownloadIcon,
   FileCode2Icon,
   KeyRoundIcon,
+  PencilIcon,
   PlugIcon,
   PlusIcon,
   RefreshCwIcon,
@@ -32,7 +33,16 @@ import type {
   WorkspacePrompt,
   WorkspacePromptKey,
 } from "@concord/contracts";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   RichCombobox,
   type RichComboboxOption,
@@ -468,6 +478,10 @@ function ProvidersTab({
     },
   });
 
+  const [editingAgent, setEditingAgent] = useState<AgentProfile | null>(null);
+  const [pendingDeleteAgent, setPendingDeleteAgent] =
+    useState<AgentProfile | null>(null);
+
   const toggleAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onError: errorToast("Could not update provider"),
@@ -486,10 +500,21 @@ function ProvidersTab({
     toggleAgent.mutate({ workspaceId, agentId: id, data: { enabled } });
   }
 
+  const updateAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
+    mutation: {
+      onSuccess: async () => {
+        setEditingAgent(null);
+        toast.add({ title: "Provider updated" });
+        await client.invalidateQueries({ queryKey: agentsKey });
+      },
+    },
+  });
+
   const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onError: errorToast("Could not remove provider"),
       onSuccess: async () => {
+        setPendingDeleteAgent(null);
         toast.add({ title: "Provider removed" });
         await client.invalidateQueries({ queryKey: agentsKey });
       },
@@ -830,8 +855,13 @@ function ProvidersTab({
           canEdit={canManageBots}
           emptyText="No workspace bot configured yet."
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
-          onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
-          busy={toggleAgent.isPending || deleteAgent.isPending}
+          onEdit={(agent) => setEditingAgent(agent)}
+          onDelete={(agent) => setPendingDeleteAgent(agent)}
+          busy={
+            toggleAgent.isPending ||
+            updateAgent.isPending ||
+            deleteAgent.isPending
+          }
         />
         <ProviderLedger
           title="My personal agents"
@@ -841,11 +871,218 @@ function ProvidersTab({
           canEdit={canManagePersonalAgents}
           emptyText="No personal agent configured yet."
           onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
-          onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
-          busy={toggleAgent.isPending || deleteAgent.isPending}
+          onEdit={(agent) => setEditingAgent(agent)}
+          onDelete={(agent) => setPendingDeleteAgent(agent)}
+          busy={
+            toggleAgent.isPending ||
+            updateAgent.isPending ||
+            deleteAgent.isPending
+          }
         />
       </div>
+
+      <EditAgentDialog
+        key={editingAgent?.id ?? "none"}
+        agent={editingAgent}
+        pending={updateAgent.isPending}
+        error={updateAgent.error}
+        onClose={() => {
+          updateAgent.reset();
+          setEditingAgent(null);
+        }}
+        onSave={(data) => {
+          if (!editingAgent) return;
+          updateAgent.mutate({
+            workspaceId,
+            agentId: editingAgent.id,
+            data,
+          });
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingDeleteAgent !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            deleteAgent.reset();
+            setPendingDeleteAgent(null);
+          }
+        }}
+        title="Delete AI provider?"
+        description={
+          pendingDeleteAgent
+            ? `Remove "${pendingDeleteAgent.name}" (${pendingDeleteAgent.provider} / ${pendingDeleteAgent.model}) and its stored API key from this workspace?`
+            : ""
+        }
+        confirmLabel="Delete provider"
+        pending={deleteAgent.isPending}
+        error={deleteAgent.error}
+        onConfirm={() => {
+          if (pendingDeleteAgent) {
+            deleteAgent.mutate({
+              workspaceId,
+              agentId: pendingDeleteAgent.id,
+            });
+          }
+        }}
+      />
     </div>
+  );
+}
+
+function EditAgentDialog({
+  agent,
+  pending,
+  error,
+  onClose,
+  onSave,
+}: {
+  agent: AgentProfile | null;
+  pending: boolean;
+  error: Error | null;
+  onClose: () => void;
+  onSave: (
+    data: concord.PatchApiWorkspacesWorkspaceIdAgentsAgentIdMutationBody,
+  ) => void;
+}) {
+  const [name, setName] = useState(agent?.name ?? "");
+  const [provider, setProvider] = useState(agent?.provider ?? "");
+  const [model, setModel] = useState(agent?.model ?? "");
+  const [baseUrl, setBaseUrl] = useState(agent?.baseUrl ?? "");
+  const [newKey, setNewKey] = useState("");
+  const [clearKey, setClearKey] = useState(false);
+
+  return (
+    <Dialog
+      open={agent !== null}
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-lg" showCloseButton={!pending}>
+        <DialogHeader>
+          <DialogTitle>Edit AI provider</DialogTitle>
+          <DialogDescription>
+            Update provider settings or rotate the stored API key.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmedKey = newKey.trim();
+            const trimmedUrl = baseUrl.trim();
+            onSave({
+              name: name.trim(),
+              provider: provider.trim(),
+              model: model.trim(),
+              baseUrl: trimmedUrl || null,
+              ...(clearKey
+                ? { credential: null }
+                : trimmedKey
+                  ? { credential: trimmedKey }
+                  : {}),
+            });
+          }}
+        >
+          {error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not update provider</AlertTitle>
+              <AlertDescription>{error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <FieldGroup className="gap-3.5">
+            <Field>
+              <FieldLabel htmlFor="edit-agent-name">Name</FieldLabel>
+              <Input
+                id="edit-agent-name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field>
+                <FieldLabel htmlFor="edit-agent-provider">Provider</FieldLabel>
+                <Input
+                  id="edit-agent-provider"
+                  required
+                  value={provider}
+                  onChange={(e) => setProvider(e.target.value)}
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="edit-agent-model">Model</FieldLabel>
+                <Input
+                  id="edit-agent-model"
+                  required
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  className="font-mono text-xs"
+                />
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel htmlFor="edit-agent-url">
+                Endpoint URL (optional)
+              </FieldLabel>
+              <Input
+                id="edit-agent-url"
+                type="url"
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://openrouter.ai/api/v1"
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="edit-agent-key">
+                Rotate API key (optional)
+              </FieldLabel>
+              <Input
+                id="edit-agent-key"
+                type="password"
+                autoComplete="off"
+                disabled={clearKey}
+                value={newKey}
+                onChange={(e) => setNewKey(e.target.value)}
+                placeholder={
+                  agent?.hasCredential
+                    ? "Leave blank to keep existing key"
+                    : "Paste a new API key"
+                }
+              />
+              {agent?.hasCredential ? (
+                <label className="mt-2 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    checked={clearKey}
+                    onCheckedChange={(checked) => {
+                      const next = Boolean(checked);
+                      setClearKey(next);
+                      if (next) setNewKey("");
+                    }}
+                  />
+                  Remove stored API key
+                </label>
+              ) : null}
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? "Saving..." : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -857,6 +1094,7 @@ function ProviderLedger({
   canEdit,
   emptyText,
   onToggle,
+  onEdit,
   onDelete,
   busy,
 }: {
@@ -867,7 +1105,8 @@ function ProviderLedger({
   canEdit: boolean;
   emptyText: string;
   onToggle: (id: string, enabled: boolean) => void;
-  onDelete: (id: string) => void;
+  onEdit: (agent: AgentProfile) => void;
+  onDelete: (agent: AgentProfile) => void;
   busy: boolean;
 }) {
   return (
@@ -918,6 +1157,15 @@ function ProviderLedger({
                     size="sm"
                     variant="outline"
                     disabled={busy}
+                    onClick={() => onEdit(agent)}
+                  >
+                    <PencilIcon className="size-3.5" />
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
                     onClick={() => onToggle(agent.id, !agent.enabled)}
                   >
                     {agent.enabled ? "Disable" : "Enable"}
@@ -929,7 +1177,7 @@ function ProviderLedger({
                     aria-label={`Delete ${agent.name}`}
                     title={`Delete ${agent.name}`}
                     disabled={busy}
-                    onClick={() => onDelete(agent.id)}
+                    onClick={() => onDelete(agent)}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -1069,6 +1317,10 @@ function SkillsTab({
     },
   });
 
+  const [editingSkill, setEditingSkill] = useState<AgentSkill | null>(null);
+  const [pendingDeleteSkill, setPendingDeleteSkill] =
+    useState<AgentSkill | null>(null);
+
   const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onError: errorToast("Could not update skill"),
@@ -1087,10 +1339,21 @@ function SkillsTab({
     toggleSkill.mutate({ workspaceId, skillId: id, data: { enabled } });
   }
 
+  const updateSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
+    mutation: {
+      onSuccess: async () => {
+        setEditingSkill(null);
+        toast.add({ title: "Skill updated" });
+        await client.invalidateQueries({ queryKey: skillsKey });
+      },
+    },
+  });
+
   const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onError: errorToast("Could not delete skill"),
       onSuccess: async () => {
+        setPendingDeleteSkill(null);
         toast.add({ title: "Skill deleted" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
@@ -1854,7 +2117,17 @@ function SkillsTab({
                             <RefreshCwIcon className="size-3.5" />
                             Update
                           </Button>
-                        ) : null}
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={updateSkill.isPending}
+                            onClick={() => setEditingSkill(skill)}
+                          >
+                            <PencilIcon className="size-3.5" />
+                            Edit
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="outline"
@@ -1875,12 +2148,7 @@ function SkillsTab({
                           aria-label={`Delete ${skill.name}`}
                           title={`Delete ${skill.name}`}
                           disabled={deleteSkill.isPending}
-                          onClick={() =>
-                            deleteSkill.mutate({
-                              workspaceId,
-                              skillId: skill.id,
-                            })
-                          }
+                          onClick={() => setPendingDeleteSkill(skill)}
                         >
                           <Trash2Icon className="size-3.5" />
                         </Button>
@@ -1899,7 +2167,168 @@ function SkillsTab({
           </ul>
         </div>
       )}
+
+      <EditSkillDialog
+        key={editingSkill?.id ?? "none"}
+        skill={editingSkill}
+        pending={updateSkill.isPending}
+        error={updateSkill.error}
+        onClose={() => {
+          updateSkill.reset();
+          setEditingSkill(null);
+        }}
+        onSave={(data) => {
+          if (!editingSkill) return;
+          updateSkill.mutate({
+            workspaceId,
+            skillId: editingSkill.id,
+            data,
+          });
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingDeleteSkill !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            deleteSkill.reset();
+            setPendingDeleteSkill(null);
+          }
+        }}
+        title="Delete skill?"
+        description={
+          pendingDeleteSkill
+            ? `Permanently delete "${pendingDeleteSkill.name}" from this workspace?`
+            : ""
+        }
+        confirmLabel="Delete skill"
+        pending={deleteSkill.isPending}
+        error={deleteSkill.error}
+        onConfirm={() => {
+          if (pendingDeleteSkill) {
+            deleteSkill.mutate({
+              workspaceId,
+              skillId: pendingDeleteSkill.id,
+            });
+          }
+        }}
+      />
     </div>
+  );
+}
+
+function EditSkillDialog({
+  skill,
+  pending,
+  error,
+  onClose,
+  onSave,
+}: {
+  skill: AgentSkill | null;
+  pending: boolean;
+  error: Error | null;
+  onClose: () => void;
+  onSave: (
+    data: concord.PatchApiWorkspacesWorkspaceIdSkillsSkillIdMutationBody,
+  ) => void;
+}) {
+  const [name, setName] = useState(skill?.name ?? "");
+  const [description, setDescription] = useState(skill?.description ?? "");
+  const [useCases, setUseCases] = useState<AgentSkillUseCase[]>(
+    skill?.useCases ?? ["po"],
+  );
+  const [instructions, setInstructions] = useState(skill?.instructions ?? "");
+
+  return (
+    <Dialog
+      open={skill !== null}
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-xl" showCloseButton={!pending}>
+        <DialogHeader>
+          <DialogTitle>Edit manual skill</DialogTitle>
+          <DialogDescription>
+            Update the skill metadata, target use cases, and Markdown
+            instructions.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSave({
+              name: name.trim(),
+              description: description.trim(),
+              useCases: useCases.length ? useCases : ["po"],
+              instructions,
+            });
+          }}
+        >
+          {error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not update skill</AlertTitle>
+              <AlertDescription>{error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <FieldGroup className="gap-3.5">
+            <Field>
+              <FieldLabel htmlFor="edit-skill-name">Name</FieldLabel>
+              <Input
+                id="edit-skill-name"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="edit-skill-description">
+                Description (optional)
+              </FieldLabel>
+              <Input
+                id="edit-skill-description"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </Field>
+            <Field>
+              <FieldLabel>Use cases</FieldLabel>
+              <UseCaseSelector selected={useCases} onChange={setUseCases} />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="edit-skill-instructions">
+                Instructions (Markdown)
+              </FieldLabel>
+              <Textarea
+                id="edit-skill-instructions"
+                required
+                rows={10}
+                value={instructions}
+                onChange={(e) => setInstructions(e.target.value)}
+                className="font-mono text-xs"
+              />
+            </Field>
+          </FieldGroup>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={onClose}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              disabled={pending || !name.trim() || !instructions.trim()}
+            >
+              {pending ? "Saving..." : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -2261,11 +2690,16 @@ function McpServerTab({
     },
   });
 
+  const [pendingRevokeToken, setPendingRevokeToken] = useState<McpToken | null>(
+    null,
+  );
+
   const revokeMcpToken =
     concord.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({
       mutation: {
         onError: errorToast("Could not revoke MCP token"),
         onSuccess: async () => {
+          setPendingRevokeToken(null);
           toast.add({ title: "MCP token revoked" });
           await client.invalidateQueries({ queryKey: mcpTokensKey });
         },
@@ -2555,9 +2989,7 @@ function McpServerTab({
                       variant="ghost"
                       className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       disabled={revokeMcpToken.isPending}
-                      onClick={() =>
-                        revokeMcpToken.mutate({ workspaceId, tokenId: tok.id })
-                      }
+                      onClick={() => setPendingRevokeToken(tok)}
                     >
                       Revoke
                     </Button>
@@ -2568,6 +3000,33 @@ function McpServerTab({
           )}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={pendingRevokeToken !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            revokeMcpToken.reset();
+            setPendingRevokeToken(null);
+          }
+        }}
+        title="Revoke MCP token?"
+        description={
+          pendingRevokeToken
+            ? `Revoking "${pendingRevokeToken.name}" (${pendingRevokeToken.tokenPrefix}…) immediately disconnects any external MCP client using it.`
+            : ""
+        }
+        confirmLabel="Revoke token"
+        pending={revokeMcpToken.isPending}
+        error={revokeMcpToken.error}
+        onConfirm={() => {
+          if (pendingRevokeToken) {
+            revokeMcpToken.mutate({
+              workspaceId,
+              tokenId: pendingRevokeToken.id,
+            });
+          }
+        }}
+      />
     </div>
   );
 }

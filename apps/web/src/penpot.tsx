@@ -1380,23 +1380,51 @@ function Source({
               Open snapshot source in Penpot
             </SourceLink>
             <ul className="mt-4 flex min-w-0 flex-col gap-4">
-              {snapshot.objects.map((object, index) => (
-                <li
-                  key={`${object.kind}-${object.id}-${index}`}
-                  className="border-l-2 border-primary pl-3"
-                >
-                  <Badge variant="outline">{object.kind}</Badge>
-                  <p className="mt-2">
-                    <SourceLink url={object.sourceUrl}>
-                      {object.name}
-                    </SourceLink>
-                  </p>
-                  <p className="font-mono text-xs">ID: {object.id}</p>
-                  {object.pageId ? (
-                    <p className="font-mono text-xs">Page: {object.pageId}</p>
-                  ) : null}
-                </li>
-              ))}
+              {snapshot.objects.map((object, index) => {
+                const backlinks = (
+                  snapshots.data?.linkedArtifacts ?? []
+                ).filter((item) => item.objectId === object.id);
+                return (
+                  <li
+                    key={`${object.kind}-${object.id}-${index}`}
+                    className="border-l-2 border-primary pl-3"
+                  >
+                    <Badge variant="outline">{object.kind}</Badge>
+                    <p className="mt-2">
+                      <SourceLink url={object.sourceUrl}>
+                        {object.name}
+                      </SourceLink>
+                    </p>
+                    <p className="font-mono text-xs">ID: {object.id}</p>
+                    {object.pageId ? (
+                      <p className="font-mono text-xs">Page: {object.pageId}</p>
+                    ) : null}
+                    {backlinks.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[0.7rem] font-medium text-muted-foreground">
+                          Linked to:
+                        </span>
+                        {backlinks.map((item) => (
+                          <Link
+                            key={`${item.path}:${item.source}`}
+                            to="/workspaces/$workspaceId/artifact"
+                            params={{ workspaceId }}
+                            search={{ path: item.path }}
+                            className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
+                          >
+                            <span className="text-[0.65rem] uppercase text-muted-foreground">
+                              {item.type}
+                            </span>
+                            <span className="max-w-52 truncate font-medium">
+                              {item.title}
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
             </ul>
             {snapshot.objects.length === 0 ? (
               <p>No supported objects in this snapshot.</p>
