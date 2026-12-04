@@ -1,0 +1,98 @@
+# ACP Workbench Bridge & Workspace Access Tokens
+
+**Status:** ready-for-agent
+
+## Problem Statement
+
+Developers using desktop or editor ACP clients (such as T3 Code or Zed) want to list, open, follow, and steer Concord **Workbench threads** directly from their local client without giving up Concord's workspace isolation, server-side worktrees, sandboxed command runner, or multiplayer audit trail.
+
+Today, Concord embeds `@earendil-works/pi-durable` in-process with no standalone network daemon, and Workbench HTTP/SSE endpoints only accept browser session cookies. Exposing `pi-durable` or `CONCORD_WORKTREE_ROOT` directly would bypass workspace RBAC, `user_agent` profile ownership checks, command approval gates, and multiplayer actor attribution—letting a client see or steer sessions across workspaces it has no permission to access.
+
+In addition, approving repeated safe-but-reviewed commands (such as `pnpm test` or `git diff`) requires clicking approve on every invocation in both the Concord web Workbench and any external ACP client, because Concord has no thread-scoped "Always allow" approval grant.
+
+## Solution
+
+Keep `@earendil-works/pi-durable` private behind Concord's API server and connect external ACP v1 clients through a lightweight local stdio bridge (`concord-acp`) backed by Concord's bearer-authenticated Workbench HTTP and SSE endpoints (per ADR 0001):
+
+1. **Workspace Access Tokens (`concord_pat_...`):** Users create revocable, workspace-scoped bearer tokens in Workspace Settings with explicit least-privilege scopes (`workbench:read`, `workbench:write`, `workbench:approve`) and optional expiry, accompanied by a copyable ACP client configuration snippet. Every request is authorized as the intersection of the token's scopes and the user's current workspace RBAC, capabilities, and archived status.
+2. **Idle Workbench thread creation & bearer-authenticated Workbench API:** Extend the Workbench HTTP, SSE, and command-approval endpoints to accept scoped Workspace Access Tokens (bypassing cookie-only CSRF origin checks for bearer requests) and allow creating an idle **Workbench thread** without an initial prompt so ACP `session/new` produces a real thread immediately.
+3. **Server-side thread-scoped `allow_always` command grants:** Allow authorized users (from either the Concord web Workbench or ACP `session/request_permission`) to grant "Always allow" for a command form on a **Workbench thread** (only for `approval_required` commands, never overriding `deny`), audited with the granting user and visible + revocable in the Workbench UI.
+4. **Local stdio ACP v1 bridge (`concord-acp`):** A dedicated monorepo package translating newline-delimited ACP v1 JSON-RPC on `stdin`/`stdout` into Concord's authenticated HTTPS + SSE API, stripping server worktree path prefixes, keeping all tool execution 100% server-side, and staying synchronized with multiplayer activity in the web Workbench.
+
+## User Stories
+
+1. As a workspace member, I want to create a Workspace Access Token in Workspace Settings with a label, explicit Workbench scopes (`workbench:read`, `workbench:write`, `workbench:approve`), and an optional expiry date, so that I can connect my local ACP client with least-privilege credentials.
+2. As a workspace member, I want the raw token secret to be displayed only once upon creation alongside a copyable ACP client config snippet (including the Concord URL, workspace ID, and token placeholder/env setup), so that I can configure T3 Code or Zed quickly without risking later secret exposure.
+3. As a workspace member, I want to view a list of my Workspace Access Tokens showing their label, scopes, creation date, last-used timestamp, expiry, and revocation status, so that I can audit which devices have access.
+4. As a workspace member, I want to revoke any of my own Workspace Access Tokens at any time, so that a lost or unused client immediately loses access.
+5. As a workspace owner or administrator with member-management permissions, I want to view and revoke any member's Workspace Access Tokens in that workspace, so that I can respond to security incidents or offboard contributors immediately.
+6. As a workspace administrator, I want token creation and revocation events recorded in the workspace audit log, so that credential lifecycle changes are traceable.
+7. As a workspace member, I want my Workspace Access Token to stop working immediately if I am removed from the workspace, my role is demoted below what an action requires, a required capability is disabled, or the workspace is archived, so that tokens can never exceed my current workspace permissions.
+8. As a workspace member, I want a token created for one workspace to be rejected when used against any other workspace's endpoints, so that cross-workspace session leakage is impossible.
+9. As a workspace member with an existing MCP token, I want my MCP token to keep working for MCP endpoints without automatically gaining Workbench access, so that existing integrations remain least-privilege and unaffected.
+10. As a developer using T3 Code or another ACP v1 client, I want to run `concord-acp` configured via environment variables or CLI flags (`CONCORD_URL`, `CONCORD_WORKSPACE_ID`, `CONCORD_TOKEN`), so that my client can launch Concord as a standard stdio ACP agent.
+11. As a developer in an ACP client, I want `initialize` to negotiate ACP v1 capabilities accurately (advertising session list/load and config options, and not relying on client filesystem or terminal delegation), so that the client interacts cleanly with Concord's remote execution model.
+12. As a developer in an ACP client, I want `session/list` to return the authorized **Workbench threads** in my configured workspace (including threads started by teammates or scheduled **Runs**), so that I can pick up any collaborative thread from my desktop client.
+13. As a developer in an ACP client, I want `session/new` to immediately create a real idle **Workbench thread** in Concord using the workspace's default enabled agent profile (without requiring an upfront prompt), so that the session has a real ID and web link before I type my first message.
+14. As a developer in an ACP client, I want an idle **Workbench thread** created via `session/new` to automatically update its default title from my first prompt, so that the thread list stays readable in both ACP and the Concord web UI.
+15. As a developer in an ACP client, I want `session/load` to fetch an existing **Workbench thread**, replay its conversation history via `session/update` notifications, and subscribe to its live SSE stream, so that I see both prior context and real-time updates.
+16. As a developer in an ACP client, I want to see live updates streamed into my ACP client whenever another teammate sends a prompt, answers a question, or approves a command on the same **Workbench thread** in the Concord web UI, so that multiplayer collaboration stays in sync.
+17. As a developer in an ACP client, I want `session/prompt` to send my message to Concord attributed to my authenticated user account and stream back assistant text, thoughts, and tool calls until the turn finishes, so that the Concord audit trail and multiplayer UI show who sent each turn.
+18. As a developer in an ACP client, I want sending `session/prompt` while a turn is already running on the **Workbench thread** (for example, started by a teammate or a scheduled **Run**) to queue my prompt as a `follow-up` turn and resolve once the thread returns to idle, so that concurrent prompts do not fail or clobber in-flight work.
+19. As a developer in an ACP client, I want `session/cancel` to abort the running turn on the **Workbench thread**, so that I can stop a runaway or unwanted agent step from my local client.
+20. As a developer in an ACP client, I want `session/new` and `session/load` to expose the enabled agent profiles/models I am authorized to use (`workspace_bot` profiles plus my own `user_agent` profiles, never another user's `user_agent` profile) as ACP `configOptions`, and let me switch them via `session/set_config_option`, so that I can choose my model without leaving T3 Code.
+21. As a developer in an ACP client, I want all file operations and command executions to remain 100% server-side in Concord's isolated worktree and sandboxed runner, ignoring my local client `cwd`, so that Concord's security boundaries and Push-to-PR workflow are preserved.
+22. As a developer in an ACP client, I want server-internal worktree path prefixes stripped from tool calls and diff metadata before they reach my client, so that tool output shows clean repository-relative paths and never leaks server filesystem layout.
+23. As a developer in an ACP client whose client supports `elicitation.form`, I want a parked Workbench `question` tool call to arrive as an ACP `elicitation/create` form request and submit my structured answer or dismissal back to Concord, so that I can unblock the agent natively in my client.
+24. As a developer in an ACP client that does not advertise `elicitation.form`, I want a single-choice parked `question` to fall back to ACP `session/request_permission`, and multi-question or free-text parked questions to emit a clear notice with a direct link to the Concord web Workbench, so that I am never silently stuck waiting on a parked question.
+25. As a developer in an ACP client with `workbench:approve` token scope and workspace approval permissions, I want a pending sandboxed command approval to appear as an ACP `session/request_permission` prompt offering `allow_once`, `allow_always`, and `reject_once`, so that I can review and unblock commands from my local client.
+26. As a developer in an ACP client whose token lacks `workbench:approve` (or whose workspace role cannot approve commands), I want pending command approvals to appear as a clear notice with a direct link to the Concord web Workbench rather than a broken approval prompt, so that least-privilege tokens degrade gracefully.
+27. As a developer in both the Concord web Workbench and an ACP client, I want to choose "Always allow" for an `approval_required` command on a **Workbench thread**, so that subsequent matching commands in that thread execute automatically without repeated manual prompts.
+28. As a security-conscious workspace member, I want "Always allow" grants to apply only to commands that workspace policy classifies as `approval_required` and never override policy `deny` rules, so that forbidden commands remain strictly blocked.
+29. As a workspace member viewing a **Workbench thread** in the Concord web UI, I want to see any active thread-scoped "Always allow" grants (including what command form they match and who granted them) and revoke them at any time, so that auto-approval is never a one-way door.
+30. As a developer in an ACP client, I want any open `session/request_permission` or `elicitation/create` prompt in my client to be automatically cancelled (`$/cancel_request`) and updated if a teammate resolves that command approval or parked question in the Concord web UI, so that my client never hangs on a stale prompt.
+31. As a developer using a read-only (`workbench:read`) Workspace Access Token, I want `session/list` and `session/load` to succeed while `session/new`, `session/prompt`, `session/cancel`, question responses, and command approvals fail closed with clear permission errors, so that I can safely observe threads without write risk.
+
+## Implementation Decisions
+
+- **Architectural boundary (ADR 0001):** Keep `@earendil-works/pi-durable` embedded inside the API server and never expose `CONCORD_WORKTREE_ROOT` or a raw Pi Durable daemon to external clients. All external ACP clients connect through a dedicated local stdio bridge package speaking ACP v1 over `stdin`/`stdout` and HTTPS + SSE to Concord's API.
+- **Workspace Access Token schema & auth module:** Add a dedicated `workspace_access_tokens` table (separate from `mcp_tokens`) storing workspace ID, owner user ID, label, SHA-256 hash of a `concord_pat_...`-prefixed secret, granted scopes array (`workbench:read`, `workbench:write`, `workbench:approve`), optional `expiresAt`, `lastUsedAt`, `revokedAt`, and `revokedByUserId`. Keep existing `mcp_tokens` unchanged.
+- **Fail-closed authorization intersection:** Introduce a shared bearer-token authenticator in the API layer that validates `concord_pat_...` tokens (active, unrevoked, unexpired, matching route `:workspaceId`), resolves the owning user and their current workspace access, and enforces *both* the required token scope and the existing workspace policy decision (`packages/policy`, capability gating, archived status, and `user_agent` profile ownership). Bearer-authenticated command approval requests bypass the browser-cookie `Origin` CSRF check while enforcing `workbench:approve` scope plus existing command-review RBAC.
+- **Token management API & Workspace Settings UI:** Add workspace-scoped REST endpoints (and regenerate OpenAPI + Orval hooks) to list, create (returning the plaintext token once), and revoke Workspace Access Tokens, plus admin visibility/revocation for users with `members.manage`. Record audit events for token creation and revocation. Expose a Workspace Access Tokens section in Workspace Settings with scope checkboxes, optional expiry, one-time token reveal, and a copyable ACP client JSON configuration snippet.
+- **Idle Workbench thread creation:** Make `prompt` optional on the thread-creation endpoint (`POST /api/workspaces/:workspaceId/workbench/threads`). When omitted, allocate the worktree and session storage immediately, create the thread in active/idle state with a default title (e.g., `"New thread"`), and update that default title from the first submitted user message if the user did not supply a custom title.
+- **Server-side thread-scoped `allow_always` command grants:** Add a thread-scoped command auto-approval grant store linked to the **Workbench thread** (recording workspace ID, thread ID, matched executable/command form derived from the normalized command request, granting user ID, created/revoked timestamps, and audit events). When a Workbench command evaluates to `approval_required` under `packages/policy`, check for an active matching grant on that thread; if matched, automatically record an approved command review attributed to the granting user and proceed to execution. Policy `deny` decisions are never bypassed. Extend the command-approval endpoint (or add an `alwaysAllow: boolean` flag on approve) and add a revoke endpoint so both the web Workbench approval dock and ACP `session/request_permission` share the same server-side mechanism.
+- **ACP v1 stdio bridge package (`packages/acp-bridge`):** Build a focused Node CLI package exporting a `concord-acp` binary and a testable programmatic bridge core. Configuration is accepted via env vars (`CONCORD_URL`, `CONCORD_WORKSPACE_ID`, `CONCORD_TOKEN`) or CLI flags.
+  - **Transport & framing:** Strict newline-delimited UTF-8 JSON-RPC 2.0 on `stdin`/`stdout` (rejecting batches per ACP v1), diagnostics on `stderr`.
+  - **Protocol mapping:** Implement `initialize`, `session/list`, `session/new`, `session/load` (transcript replay + live SSE subscription), `session/prompt` (handling `follow-up` when busy and resolving when idle), `session/cancel`, and `session/set_config_option` (mapping authorized profiles/models as `category: "model"`).
+  - **Path hygiene & execution:** Ignore client `cwd`, never call client `fs/*` or `terminal/*`, and strip the server worktree prefix from tool call arguments/outputs before emitting `session/update`.
+  - **Permissions, questions & multiplayer reconciliation:** Track open server-originated ACP requests (`session/request_permission` for pending commands, `elicitation/create` for parked questions with `session/request_permission` single-choice fallback and notice+web-link fallback). When an SSE update shows a command or question was resolved elsewhere (e.g., in the web UI), send `$/cancel_request` to clear the stale prompt in the ACP client and emit the updated state.
+- **Contracts & OpenAPI:** Put all new shared request/response and token/grant schemas in `packages/contracts` and regenerate the OpenAPI spec and Orval web client.
+
+## Testing Decisions
+
+A good test in this feature asserts externally observable protocol, HTTP, database-backed authorization, or rendered UI behavior—never internal helper calls or private implementation state.
+
+- **Server HTTP + SSE integration seam (existing prior art: `apps/api` platform-extensions tests):** Test against a real Fastify `createApp` instance and PostgreSQL database (`TEST_DATABASE_URL`), stubbing only the upstream LLM provider with a local fake HTTP server. Verify:
+  - Workspace Access Token creation, one-time secret return, listing, self-revocation, admin revocation, expiry, and audit records.
+  - Fail-closed authorization: scope enforcement (`workbench:read` vs `workbench:write` vs `workbench:approve`), role demotion, membership removal, archived workspace, `user_agent` profile ownership, and cross-workspace rejection.
+  - Idle **Workbench thread** creation without `prompt` and automatic title update on first message.
+  - Bearer-authenticated Workbench HTTP, SSE, and command approval routes (without `Origin` header).
+  - Thread-scoped `allow_always` grants: auto-approval of subsequent matching `approval_required` commands, refusal to override `deny` rules, grant revocation, and audit logging.
+- **ACP stdio protocol seam (new highest seam for `packages/acp-bridge`):** Drive `concord-acp` over newline-delimited JSON-RPC on `stdin`/`stdout`:
+  - Fast protocol suite against a local fake Concord HTTP+SSE server covering `initialize`, `session/list`, `session/new`, `session/load` replay + live SSE updates, `session/prompt` (including busy `follow-up`), `session/cancel`, `session/set_config_option`, `session/request_permission` (`allow_once`, `allow_always`, `reject_once`, and no-approve notice fallback), `elicitation/create` + fallbacks, server path prefix stripping, and `$/cancel_request` on multiplayer resolution.
+  - End-to-end integration test wiring `concord-acp` stdio directly to a live `createApp` server to verify the real HTTP/SSE wire contract between bridge and API.
+- **Web UI Playwright E2E seam (existing prior art: Workbench question and navigation Playwright specs):** Test with mocked `/api/**` fixtures across desktop and narrow viewports for Workspace Access Token creation/snippet/revocation in Workspace Settings and "Always allow" + grant revocation in the Workbench command approval dock.
+
+## Out of Scope
+
+- Native remote ACP transport (Streamable HTTP / WebSocket `/acp` endpoint on `apps/api`)—deferred until the ACP remote transport RFD stabilizes.
+- Multi-workspace tokens or cross-workspace session aggregation in a single ACP connection.
+- Delegating file reads/writes (`fs/*`) or command execution (`terminal/*`) to the client's local machine.
+- Exposing Workbench fork, compact, Push-to-PR, or RevEngine review flows over ACP in V1 (handled in the Concord web UI via thread links).
+- OAuth 2.0 device flow or a full multi-command `concord` CLI with local credential-store management.
+- Workspace-wide (cross-thread) `allow_always` command grants.
+
+## Further Notes
+
+- Architectural rationale for keeping `@earendil-works/pi-durable` private behind the scoped Workbench API is recorded in ADR 0001 (`docs/adr/0001-acp-bridge-via-scoped-workbench-api.md`).
+- When updating the web UI, follow Concord's "Hit every surface" checklist: desktop and narrow viewports, clear reverse states (revoke token, revoke `allow_always` grant), and regenerated Orval hooks.
