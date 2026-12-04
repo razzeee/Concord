@@ -4,7 +4,7 @@ import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { idSchema } from "@concord/contracts";
 import { promisify } from "node:util";
-import { openInteractivePiSession, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
+import { openInteractivePiSession, readInteractivePendingQuestions, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
 
 const execFileAsync = promisify(execFile);
 
@@ -318,6 +318,17 @@ export async function closeInteractiveSession(threadId: string): Promise<void> {
     const handle = await existing;
     await handle.close();
   } catch { /* ignore */ }
+}
+
+export async function readThreadPendingQuestionCount(threadId: string, storagePath: string): Promise<number> {
+  const existing = activeHandles.get(threadId);
+  if (existing) {
+    try {
+      const handle = await existing;
+      return (await handle.snapshot()).pendingQuestions.length;
+    } catch { /* fall back to persisted storage */ }
+  }
+  return (await readInteractivePendingQuestions(storagePath)).length;
 }
 
 /** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/agentsview-pi/<workspaceId>/<threadId>.jsonl. */

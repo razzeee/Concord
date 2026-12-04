@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { reactErrorOptions } from "@/lib/reporting";
 import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
+import { browserForgejoUrl } from "@/lib/forgejo";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
@@ -287,6 +288,21 @@ const analysisEvidenceRoute = createRoute({
   }),
   component: AnalysisEvidencePage,
 });
+function workbenchThreadIdFromSession(session: { origin: { kind: string; taskId?: string } }): string | null {
+  if (session.origin.kind === "task" && typeof session.origin.taskId === "string" && session.origin.taskId.startsWith("workbench:")) {
+    const threadId = session.origin.taskId.slice("workbench:".length).trim();
+    return threadId || null;
+  }
+  return null;
+}
+function parsePrSearchParam(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
+  if (typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim())) {
+    const parsed = Number(raw.trim());
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
 function productSearch(search: Record<string, unknown>) {
   const q = typeof search.q === "string" ? search.q.trim().slice(0, 200) : "";
   const owner = typeof search.owner === "string" ? search.owner.trim().slice(0, 200) : "";
@@ -294,19 +310,23 @@ function productSearch(search: Record<string, unknown>) {
   const feature = artifactSearchFiltersSchema.shape.feature.safeParse(search.feature).data;
   return { ...(q ? { q } : {}), ...(owner ? { owner } : {}), ...(status ? { status } : {}), ...(feature ? { feature } : {}) };
 }
+function moduleSearch(search: Record<string, unknown>) {
+  const pr = parsePrSearchParam(search.pr);
+  return { ...productSearch(search), ...(pr ? { pr } : {}) };
+}
 function productNavigation(search: Record<string, unknown>) {
   return { ...productSearch(search), ...(search.product === true ? { product: true as const } : {}) };
 }
 const moduleRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/modules/$module",
-  validateSearch: productSearch,
+  validateSearch: moduleSearch,
   loaderDeps: ({ search }) => search,
   loader: ({ params: { workspaceId, module }, deps }) => {
     const workspaces = queryClient.getQueryData(concord.getGetApiWorkspacesQueryOptions().queryKey);
     if (!workspaces?.find(workspace => workspace.id === workspaceId)?.capabilities.some(capability => capability === module)) return;
     if (module === "product") {
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, { type: "story", capability: "product", ...deps }));
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, { type: "story", capability: "product", ...productSearch(deps) }));
       void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId));
       void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId));
     } else if (module === "design") {
@@ -506,6 +526,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     retry: false,
   } });
   const threadsSummary = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
+    refetchInterval: 15_000,
     retry: false,
   } });
   const prsSummary = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, undefined, { query: {
@@ -526,6 +547,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   } });
   const sessionsSummary = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
     enabled: canReview || canEngineer,
+    refetchInterval: 15_000,
     retry: false,
   } });
   const activityFeed = concord.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, { query: {
@@ -556,12 +578,23 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const activeDrafts = (storyDraftsSummary.data?.drafts ?? []).filter((d) => !["published", "abandoned"].includes(d.status));
   const pendingApprovalSessions = (sessionsSummary.data?.sessions ?? []).filter((s) => s.status === "waiting_for_approval");
   const activeThreads = (threadsSummary.data ?? []).filter((t) => t.status === "active");
+  const blockedThreads = activeThreads.filter(
+    (t) => (canEngineer && t.pendingQuestionCount > 0) || ((canReview || canEngineer) && t.pendingApprovalCount > 0),
+  );
+  const blockedThreadIds = new Set(blockedThreads.map((t) => t.id));
+  const unblockedActiveThreads = activeThreads.filter((t) => !blockedThreadIds.has(t.id));
+  const visiblePendingApprovalSessions = pendingApprovalSessions.filter((s) => {
+    const threadId = workbenchThreadIdFromSession(s);
+    return !threadId || !blockedThreadIds.has(threadId);
+  });
   const openPrs = (prsSummary.data?.pullRequests ?? []).filter((pr) => pr.state === "open");
+  const hasDeliveryCapability = Boolean(workspace?.capabilities.includes("delivery"));
 
   const hasAttentionItems =
-    (canReview && pendingApprovalSessions.length > 0)
+    blockedThreads.length > 0
+    || (canReview && visiblePendingApprovalSessions.length > 0)
     || (canProduct && activeDrafts.length > 0)
-    || (canEngineer && activeThreads.length > 0)
+    || (canEngineer && unblockedActiveThreads.length > 0)
     || ((canDeliver || canReview) && openPrs.length > 0)
     || (canDesign && staleDesigns.length > 0);
 
@@ -638,15 +671,61 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           <CardDescription>Actionable items scoped to your role in this workspace.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 pt-4">
-          {canReview && pendingApprovalSessions.slice(0, 4).map((s) => (
-            <Link key={s.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: s.id }} className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{splitInstruction(s.instruction).headline}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Command awaiting human approval</p>
-              </div>
-              <Badge>Review</Badge>
-            </Link>
-          ))}
+          {blockedThreads.map((t) => {
+            const waitingOnDecision = canEngineer && t.pendingQuestionCount > 0;
+            const waitingOnApproval = (canReview || canEngineer) && t.pendingApprovalCount > 0;
+            const detailText = waitingOnDecision && waitingOnApproval
+              ? "Waiting on your decision and command approval"
+              : waitingOnDecision
+                ? "Waiting on your decision"
+                : "Command awaiting human approval";
+            return (
+              <Link
+                key={t.id}
+                to="/workspaces/$workspaceId/workbench"
+                params={{ workspaceId }}
+                search={{ thread: t.id } as Record<string, string>}
+                className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{t.title}</p>
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {detailText} &middot; <span className="font-mono">{t.branch}</span>
+                  </p>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                  {waitingOnDecision ? <Badge>Decision needed</Badge> : null}
+                  {waitingOnApproval ? <Badge variant={waitingOnDecision ? "secondary" : "default"}>Command approval</Badge> : null}
+                </div>
+              </Link>
+            );
+          })}
+          {canReview && visiblePendingApprovalSessions.slice(0, 4).map((s) => {
+            const workbenchThreadId = workbenchThreadIdFromSession(s);
+            return workbenchThreadId ? (
+              <Link
+                key={s.id}
+                to="/workspaces/$workspaceId/workbench"
+                params={{ workspaceId }}
+                search={{ thread: workbenchThreadId } as Record<string, string>}
+                className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{splitInstruction(s.instruction).headline}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Workbench command awaiting human approval</p>
+                </div>
+                <Badge>Command approval</Badge>
+              </Link>
+            ) : (
+              <Link key={s.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: s.id }} className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary">
+                <div className="min-w-0">
+                  <p className="truncate font-medium">{splitInstruction(s.instruction).headline}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">Command awaiting human approval</p>
+                </div>
+                <Badge>Review</Badge>
+              </Link>
+            );
+          })}
           {canProduct && activeDrafts.slice(0, 4).map((d) => (
             <Link key={d.id} to="/workspaces/$workspaceId/drafts/$draftId" params={{ workspaceId, draftId: d.id }} search={{}} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50">
               <div className="min-w-0">
@@ -656,7 +735,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               <Badge variant={d.status === "conflicted" || d.status === "stale" ? "destructive" : "outline"} className="capitalize">{d.status}</Badge>
             </Link>
           ))}
-          {canEngineer && activeThreads.slice(0, 4).map((t) => (
+          {canEngineer && unblockedActiveThreads.slice(0, 4).map((t) => (
             <Link key={t.id} to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} search={{ thread: t.id } as Record<string, string>} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50">
               <div className="min-w-0">
                 <p className="truncate font-medium">{t.title}</p>
@@ -666,14 +745,32 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </Link>
           ))}
           {(canDeliver || canReview) && openPrs.slice(0, 4).map((pr) => (
-            <div key={pr.number} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+            <div key={pr.number} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm transition-colors hover:border-primary/50">
               <div className="min-w-0">
-                <a href={pr.url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`)} target="_blank" rel="noreferrer" className="truncate font-medium text-primary hover:underline">
-                  #{pr.number} {pr.title}
-                </a>
-                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{pr.headRef}</p>
+                {hasDeliveryCapability ? (
+                  <Link
+                    to="/workspaces/$workspaceId/modules/$module"
+                    params={{ workspaceId, module: "delivery" }}
+                    search={{ pr: pr.number }}
+                    className="block truncate font-medium text-primary hover:underline"
+                  >
+                    #{pr.number} {pr.title}
+                  </Link>
+                ) : (
+                  <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="block truncate font-medium text-primary hover:underline">
+                    #{pr.number} {pr.title}
+                  </a>
+                )}
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                  <span className="truncate font-mono">{pr.headRef}</span>
+                  {hasDeliveryCapability ? (
+                    <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="shrink-0 hover:text-foreground hover:underline">
+                      Open in Forgejo
+                    </a>
+                  ) : null}
+                </div>
               </div>
-              <Badge>Open PR</Badge>
+              <Badge className="shrink-0">Open PR</Badge>
             </div>
           ))}
           {canDesign && staleDesigns.slice(0, 3).map((src) => (
@@ -1201,10 +1298,22 @@ function ArtifactPage() {
                 Continue thread
               </Link>
             ) : showReviewPr && openStoryPr ? (
-              <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={buttonVariants({ size: "default" })}>
-                <GitPullRequestIcon data-icon="inline-start" />
-                Review PR #{openStoryPr.number}
-              </Link>
+              showDelivery ? (
+                <>
+                  <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} search={{ pr: openStoryPr.number }} className={buttonVariants({ size: "default" })}>
+                    <GitPullRequestIcon data-icon="inline-start" />
+                    Review PR #{openStoryPr.number}
+                  </Link>
+                  <a href={browserForgejoUrl(openStoryPr.url)} target="_blank" rel="noreferrer" className={buttonVariants({ size: "default", variant: "ghost" })}>
+                    Open in Forgejo
+                  </a>
+                </>
+              ) : (
+                <a href={browserForgejoUrl(openStoryPr.url)} target="_blank" rel="noreferrer" className={buttonVariants({ size: "default" })}>
+                  <GitPullRequestIcon data-icon="inline-start" />
+                  Review PR #{openStoryPr.number}
+                </a>
+              )
             ) : null}
             {canEditDraft ? (
               <StartDraftButton
@@ -1366,14 +1475,39 @@ function ArtifactPage() {
                       </Link>
                     ) : null}
                     {openStoryPr ? (
-                      <Link
-                        to="/workspaces/$workspaceId/modules/$module"
-                        params={{ workspaceId, module: "delivery" }}
-                        className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
-                      >
-                        <GitPullRequestIcon className="size-3.5 shrink-0" />
-                        <span className="truncate">PR #{openStoryPr.number} open</span>
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                        {showDelivery ? (
+                          <>
+                            <Link
+                              to="/workspaces/$workspaceId/modules/$module"
+                              params={{ workspaceId, module: "delivery" }}
+                              search={{ pr: openStoryPr.number }}
+                              className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                            >
+                              <GitPullRequestIcon className="size-3.5 shrink-0" />
+                              <span className="truncate">PR #{openStoryPr.number} open</span>
+                            </Link>
+                            <a
+                              href={browserForgejoUrl(openStoryPr.url)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                            >
+                              Open in Forgejo
+                            </a>
+                          </>
+                        ) : (
+                          <a
+                            href={browserForgejoUrl(openStoryPr.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                          >
+                            <GitPullRequestIcon className="size-3.5 shrink-0" />
+                            <span className="truncate">PR #{openStoryPr.number} open</span>
+                          </a>
+                        )}
+                      </div>
                     ) : mergedStoryPr ? (
                       <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                         <GitPullRequestIcon className="size-3.5 shrink-0 text-success" />
@@ -2114,7 +2248,9 @@ function MembersPage() {
 
 function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
   const session = concord.useGetApiSession(sessionOptions);
-  const filters = moduleRoute.useSearch();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const hasDeliveryCapability = Boolean(workspace?.capabilities.includes("delivery"));
+  const filters = productSearch(moduleRoute.useSearch());
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const [tab, setTab] = useState<"stories" | "drafts">("stories");
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
@@ -2371,15 +2507,39 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                             </Link>
                           ) : null}
                           {openPr ? (
-                            <a
-                              href={openPr.url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
-                            >
-                              <GitPullRequestIcon className="size-3" />
-                              PR #{openPr.number}
-                            </a>
+                            <>
+                              {hasDeliveryCapability ? (
+                                <Link
+                                  to="/workspaces/$workspaceId/modules/$module"
+                                  params={{ workspaceId, module: "delivery" }}
+                                  search={{ pr: openPr.number }}
+                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                                >
+                                  <GitPullRequestIcon className="size-3" />
+                                  PR #{openPr.number}
+                                </Link>
+                              ) : (
+                                <a
+                                  href={browserForgejoUrl(openPr.url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                                >
+                                  <GitPullRequestIcon className="size-3" />
+                                  PR #{openPr.number}
+                                </a>
+                              )}
+                              {hasDeliveryCapability ? (
+                                <a
+                                  href={browserForgejoUrl(openPr.url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[.7rem] text-muted-foreground hover:text-foreground hover:underline"
+                                >
+                                  Open in Forgejo
+                                </a>
+                              ) : null}
+                            </>
                           ) : null}
                         </div>
                       ) : null}
@@ -2553,6 +2713,7 @@ function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: Index
 
 function ModulePage() {
   const { workspaceId, module } = moduleRoute.useParams();
+  const search = moduleRoute.useSearch();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const moduleMeta = module === "product"
@@ -2575,7 +2736,12 @@ function ModulePage() {
       ) : module === "design" ? (
         <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} />
       ) : (
-        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("delivery.use"))} />
+        <DeliveryHubView
+          key={workspaceId}
+          workspaceId={workspaceId}
+          canEdit={Boolean(workspace?.actions.includes("delivery.use"))}
+          initialPrNumber={search.pr}
+        />
       )}
     </section>
   </WorkspaceShell>;

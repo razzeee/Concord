@@ -32,6 +32,16 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread = {
   pullRequestNumber: number | null;
   /** @nullable */
   pullRequestUrl: string | null;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  pendingQuestionCount: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  pendingApprovalCount: number;
   createdAt: string;
   updatedAt: string;
 };

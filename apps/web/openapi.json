@@ -12686,6 +12686,16 @@
                           "null"
                         ]
                       },
+                      "pendingQuestionCount": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "pendingApprovalCount": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
                       "createdAt": {
                         "type": "string"
                       },
@@ -12706,6 +12716,8 @@
                       "modelOverride",
                       "pullRequestNumber",
                       "pullRequestUrl",
+                      "pendingQuestionCount",
+                      "pendingApprovalCount",
                       "createdAt",
                       "updatedAt"
                     ],
@@ -13282,6 +13294,16 @@
                             "null"
                           ]
                         },
+                        "pendingQuestionCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "pendingApprovalCount": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "createdAt": {
                           "type": "string"
                         },
@@ -13302,6 +13324,8 @@
                         "modelOverride",
                         "pullRequestNumber",
                         "pullRequestUrl",
+                        "pendingQuestionCount",
+                        "pendingApprovalCount",
                         "createdAt",
                         "updatedAt"
                       ],

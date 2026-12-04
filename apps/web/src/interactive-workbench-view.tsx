@@ -7,6 +7,7 @@ import { AssistantMarkdown } from "@/components/assistant-markdown";
 import { ReviewFindingsBar, type ReviewFindingFilter } from "@/components/review-findings-bar";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
+import { browserForgejoUrl } from "@/lib/forgejo";
 import {
   formatLineRange,
   normalizeDiffPath,
@@ -246,10 +247,6 @@ function groupTranscriptItems(items: NormalizedTranscriptItem[]): GroupedTurn[] 
     }
   }
   return groups;
-}
-
-function browserForgejoUrl(url: string): string {
-  return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
 }
 
 export function InteractiveWorkbenchPanel({

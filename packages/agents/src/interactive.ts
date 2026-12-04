@@ -13,6 +13,7 @@ import {
   defineTool,
   Harness,
   hook,
+  ROOT_CONVERSATION_ID,
   section,
   ToolTask,
   type Conversation,
@@ -319,15 +320,11 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
   const streamingText = partial ? extractModelText(partial.content ?? partial) : "";
 
   const activeTools: Array<{ id: string; name: string; status: string; output?: string }> = [];
-  const pendingQuestions: PendingQuestion[] = [];
+  const pendingQuestions = extractPendingQuestions(live);
   const rawTools = (live.tools ?? {}) as Record<string, Record<string, unknown>>;
   if (rawTools && typeof rawTools === "object") {
     for (const [tid, t] of Object.entries(rawTools)) {
       if (!t || typeof t !== "object") continue;
-      if (t.name === "question" && t.status === "sleeping") {
-        const pending = pendingQuestionSchema.safeParse(t.details);
-        if (pending.success) pendingQuestions.push(pending.data);
-      }
       activeTools.push({
         id: tid,
         name: String(t.name ?? t.toolName ?? "tool"),
@@ -356,6 +353,42 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
     runFailure,
     items,
   };
+}
+
+function extractPendingQuestions(live: Record<string, unknown> | undefined): PendingQuestion[] {
+  const pendingQuestions: PendingQuestion[] = [];
+  const rawTools = (live?.tools ?? {}) as Record<string, Record<string, unknown>>;
+  if (rawTools && typeof rawTools === "object") {
+    for (const t of Object.values(rawTools)) {
+      if (!t || typeof t !== "object") continue;
+      if (t.name === "question" && t.status === "sleeping") {
+        const pending = pendingQuestionSchema.safeParse(t.details);
+        if (pending.success) pendingQuestions.push(pending.data);
+      }
+    }
+  }
+  return pendingQuestions;
+}
+
+export async function readInteractivePendingQuestions(storageDir: string): Promise<PendingQuestion[]> {
+  try {
+    const storage = await openNodeJsonlStorage(storageDir, BACKGROUND_CONTEXT, { readOnly: true });
+    try {
+      const record = await storage.findDocument(
+        { kind: "pi.live", scope: { kind: "conversation", conversationId: ROOT_CONVERSATION_ID } },
+        "current",
+        BACKGROUND_CONTEXT,
+      );
+      if (!record) return [];
+      const doc = await storage.document(record.id, "current", BACKGROUND_CONTEXT);
+      if (!doc?.value || typeof doc.value !== "object") return [];
+      return extractPendingQuestions(doc.value as Record<string, unknown>);
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT);
+    }
+  } catch {
+    return [];
+  }
 }
 
 export interface InteractiveSessionHandle {

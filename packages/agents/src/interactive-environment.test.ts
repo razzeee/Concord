@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { expect, test, vi } from "vitest";
-import { openInteractivePiSession } from "./interactive.js";
+import { openInteractivePiSession, readInteractivePendingQuestions } from "./interactive.js";
 import * as pi from "./pi-durable.js";
 
 test.each(["answer", "dismiss", "abort"] as const)("reopens a parked question and handles %s", async outcome => {
@@ -33,6 +33,7 @@ test.each(["answer", "dismiss", "abort"] as const)("reopens a parked question an
     const [pending] = (await session.snapshot()).pendingQuestions;
     expect(pending!.questions).toEqual(questions);
     await session.close();
+    expect(await readInteractivePendingQuestions(storageDir)).toEqual([pending]);
     session = await openInteractivePiSession(config);
     expect((await session.snapshot()).pendingQuestions).toEqual([pending]);
     const task = pending!.taskId;
@@ -55,6 +56,7 @@ test.each(["answer", "dismiss", "abort"] as const)("reopens a parked question an
       expect((await session.snapshot()).items).toContainEqual(expect.objectContaining({ kind: "tool_result", text: JSON.stringify(response) }));
     }
     expect((await session.snapshot()).pendingQuestions).toEqual([]);
+    expect(await readInteractivePendingQuestions(storageDir)).toEqual([]);
     expect(await session.respond(task, { kind: "dismissed" })).toBe("closed");
     expect(await session.respond("999999", { kind: "dismissed" })).toBe("not_found");
   } finally {
