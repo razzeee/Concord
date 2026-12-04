@@ -43,7 +43,7 @@ services:
     volumes:
       - penpot-assets:/opt/data/assets
   penpot-exporter:
-    image: penpotapp/exporter:2.17.2
+    image: penpotapp/exporter:2.19.5
     environment:
       <<: *penpot
       PENPOT_INTERNAL_URI: http://penpot-frontend:8080
