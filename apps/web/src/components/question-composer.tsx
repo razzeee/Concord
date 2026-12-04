@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
   questionOptionValue,
   type PendingQuestion,
@@ -21,6 +22,7 @@ export function QuestionComposer({
   threadId,
   pending,
   attached,
+  queue,
   modelPicker,
   queuedInputs,
   children,
@@ -33,6 +35,12 @@ export function QuestionComposer({
   attached: boolean;
   refresh: () => void;
   stop: () => void;
+  queue?: {
+    index: number;
+    total: number;
+    onPrev: () => void;
+    onNext: () => void;
+  };
   modelPicker: ReactNode;
   queuedInputs: number;
   children: ReactNode;
@@ -124,6 +132,38 @@ export function QuestionComposer({
         attached && "rounded-t-none",
       )}
     >
+      {queue && queue.total > 1 ? (
+        <div className="flex items-center justify-between gap-2 border-b bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">
+            {queue.total} pending questions
+          </span>
+          <span className="flex items-center gap-0.5 tabular-nums">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              className="size-5 text-muted-foreground hover:text-foreground"
+              aria-label="Previous pending question"
+              onClick={queue.onPrev}
+            >
+              <ChevronLeftIcon className="size-3" />
+            </Button>
+            <span>
+              {queue.index + 1}/{queue.total}
+            </span>
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              className="size-5 text-muted-foreground hover:text-foreground"
+              aria-label="Next pending question"
+              onClick={queue.onNext}
+            >
+              <ChevronRightIcon className="size-3" />
+            </Button>
+          </span>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1">
         <Button
           variant="ghost"

@@ -32,6 +32,7 @@ import {
   GitBranchIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  HelpCircleIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
   PencilIcon,
@@ -39,11 +40,14 @@ import {
   PlusIcon,
   RefreshCwIcon,
   Settings2Icon,
+  ShieldIcon,
   TerminalIcon,
   Trash2Icon,
+  WifiOffIcon,
   WrenchIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -83,7 +87,11 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
-import { Message, MessageContent } from "@/components/ui/message";
+import {
+  Message,
+  MessageContent,
+  MessageHeader,
+} from "@/components/ui/message";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -100,6 +108,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Trace,
@@ -124,6 +133,7 @@ import { QuestionComposer } from "@/components/question-composer";
 import {
   ComposerCommandDock,
   partitionThreadCommands,
+  useCommandExpiryClock,
 } from "@/components/composer-command-dock";
 import { WorkbenchSkillComposer } from "@/components/workbench-skill-composer";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
@@ -152,6 +162,111 @@ type GroupedTurn =
   | { kind: "user"; item: NormalizedTranscriptItem }
   | { kind: "assistant"; item: NormalizedTranscriptItem }
   | { kind: "trace"; id: string; steps: PairedToolStep[] };
+
+function initialsFor(name: string, email?: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]![0] ?? ""}${parts[parts.length - 1]![0] ?? ""}`.toUpperCase();
+  }
+  const source = parts[0] || email || "U";
+  return source.slice(0, 2).toUpperCase();
+}
+
+function UserAvatar({
+  user,
+  currentUserId,
+  currentAvatarUrl,
+}: {
+  user: { id: string; name: string; email?: string };
+  currentUserId: string;
+  currentAvatarUrl?: string | null;
+}) {
+  return (
+    <Avatar size="sm" className="size-4">
+      {user.id === currentUserId && currentAvatarUrl ? (
+        <AvatarImage src={currentAvatarUrl} alt={user.name} />
+      ) : null}
+      <AvatarFallback className="bg-primary/10 text-[9px] font-semibold text-primary">
+        {initialsFor(user.name, user.email)}
+      </AvatarFallback>
+    </Avatar>
+  );
+}
+
+function TranscriptSkeleton({
+  label,
+  withHeader = false,
+}: {
+  label: string;
+  withHeader?: boolean;
+}) {
+  const body = (
+    <div
+      className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-5 px-4 py-6"
+      aria-label={withHeader ? undefined : label}
+    >
+      <div className="flex flex-col items-end gap-1.5">
+        <Skeleton className="h-3.5 w-24" />
+        <Skeleton className="h-14 w-2/3 rounded-2xl" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Skeleton className="h-4 w-48" />
+        <Skeleton className="h-4 w-full" />
+        <Skeleton className="h-4 w-5/6" />
+      </div>
+    </div>
+  );
+  if (!withHeader) return body;
+  return (
+    <div
+      className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0"
+      aria-label={label}
+    >
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b bg-card/60 px-4 py-3">
+        <div className="flex flex-col gap-1.5">
+          <Skeleton className="h-4 w-52" />
+          <Skeleton className="h-3 w-72" />
+        </div>
+        <div className="flex items-center gap-2">
+          <Skeleton className="h-7 w-16" />
+          <Skeleton className="h-7 w-20" />
+        </div>
+      </header>
+      {body}
+    </div>
+  );
+}
+
+function LoadErrorAlert({
+  title,
+  message,
+  onRetry,
+  centered = false,
+}: {
+  title: string;
+  message: string;
+  onRetry: () => void;
+  centered?: boolean;
+}) {
+  const alert = (
+    <Alert variant="destructive" className={centered ? "max-w-lg" : undefined}>
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+        <span>{message}</span>
+        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+          <RefreshCwIcon data-icon="inline-start" />
+          Retry
+        </Button>
+      </AlertDescription>
+    </Alert>
+  );
+  if (centered) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-6">{alert}</div>
+    );
+  }
+  return alert;
+}
 
 function isMissingFileRead(
   toolName: string,
@@ -388,7 +503,16 @@ export function InteractiveWorkbenchPanel({
   const [liveView, setLiveView] = useState<{
     threadId: string;
     view: InteractiveThreadView;
+    receivedAt: number;
   } | null>(null);
+  const [streamState, setStreamState] = useState<
+    "connecting" | "connected" | "reconnecting"
+  >("connecting");
+  const [pendingQuestionSelection, setPendingQuestionSelection] = useState<{
+    threadId: string;
+    taskId: string;
+  } | null>(null);
+  const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -596,8 +720,8 @@ export function InteractiveWorkbenchPanel({
 
   const { refetch: refetchThread } = detailQuery;
   useEffect(() => {
-    let streamRevision = 0;
     setLiveView(null);
+    setStreamState(activeId ? "connecting" : "connected");
     if (!activeId) return;
     const source = new EventSource(
       concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(
@@ -609,8 +733,12 @@ export function InteractiveWorkbenchPanel({
     const handle = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as InteractiveThreadView;
-        streamRevision++;
-        setLiveView({ threadId: activeId, view: parsed });
+        setStreamState("connected");
+        setLiveView({
+          threadId: activeId,
+          view: parsed,
+          receivedAt: Date.now(),
+        });
         if (!parsed.busy) {
           void client.invalidateQueries({ queryKey: detailKey });
         }
@@ -618,25 +746,36 @@ export function InteractiveWorkbenchPanel({
         /* ignore */
       }
     };
+    source.onopen = () => {
+      setStreamState("connected");
+    };
     source.addEventListener("update", handle as EventListener);
-    source.onerror = async () => {
-      const revision = ++streamRevision;
-      const result = await refetchThread();
-      if (result.isSuccess && revision === streamRevision) setLiveView(null);
+    source.onerror = () => {
+      setStreamState("reconnecting");
+      void refetchThread();
     };
     return () => {
-      streamRevision++;
       source.close();
     };
   }, [workspaceId, activeId, refetchThread]);
 
+  const currentLiveView =
+    liveView && liveView.threadId === activeId ? liveView : null;
   const view =
-    liveView && liveView.threadId === activeId
-      ? liveView.view
-      : (detailQuery.data?.view ?? null);
+    currentLiveView && currentLiveView.receivedAt >= detailQuery.dataUpdatedAt
+      ? currentLiveView.view
+      : (detailQuery.data?.view ?? currentLiveView?.view ?? null);
   const thread =
     detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
   const diff = detailQuery.data?.diff ?? null;
+  const threadCommands = detailQuery.data?.commands ?? [];
+  const approvalNow = useCommandExpiryClock(threadCommands);
+  const activePendingApprovalCount = useMemo(
+    () =>
+      partitionThreadCommands(threadCommands, approvalNow).pendingApprovals
+        .length,
+    [threadCommands, approvalNow],
+  );
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
 
   useEffect(() => {
@@ -1198,23 +1337,46 @@ export function InteractiveWorkbenchPanel({
 
   const renderThreadRow = (t: (typeof threads)[number], showTitle: boolean) => {
     const selected = activeId === t.id;
-    const isBusy = selected && Boolean(view?.busy);
+    const isBusy = selected ? Boolean(view?.busy ?? t.busy) : Boolean(t.busy);
+    const pendingQuestions = selected
+      ? (view?.pendingQuestions.length ?? t.pendingQuestionCount)
+      : t.pendingQuestionCount;
+    const pendingApprovals = selected
+      ? detailQuery.data
+        ? activePendingApprovalCount
+        : t.pendingApprovalCount
+      : t.pendingApprovalCount;
     const label = showTitle ? t.title : formatBranchLabel(t.branch);
+    const statusHints = [
+      isBusy ? "Running" : null,
+      pendingApprovals > 0
+        ? `${pendingApprovals} pending ${pendingApprovals === 1 ? "approval" : "approvals"}`
+        : null,
+      pendingQuestions > 0
+        ? `${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`
+        : null,
+    ].filter(Boolean);
     return (
       <button
         key={t.id}
         type="button"
-        onClick={() => onSelect({ kind: "thread", id: t.id })}
-        title={`${t.title} (${t.branch})`}
+        onClick={() => {
+          onSelect({ kind: "thread", id: t.id });
+          setMobileRailOpen(false);
+        }}
+        title={`${t.title} (${t.branch})${statusHints.length ? ` · ${statusHints.join(", ")}` : ""}`}
         className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
           selected
             ? "bg-accent font-medium text-accent-foreground"
             : "text-foreground/85 hover:bg-muted/70",
         )}
       >
         {isBusy ? (
-          <Spinner className="size-3 shrink-0 text-primary" />
+          <Spinner
+            className="size-3 shrink-0 text-primary"
+            aria-label="Running"
+          />
         ) : t.status === "merged" ? (
           <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
         ) : t.status === "archived" ? (
@@ -1230,6 +1392,28 @@ export function InteractiveWorkbenchPanel({
         >
           {label}
         </span>
+        {pendingApprovals > 0 ? (
+          <Badge
+            variant="outline"
+            className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-[10px] font-medium text-warning tabular-nums"
+            title={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
+            aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
+          >
+            <ShieldIcon className="size-2.5" aria-hidden="true" />
+            {pendingApprovals}
+          </Badge>
+        ) : null}
+        {pendingQuestions > 0 ? (
+          <Badge
+            variant="outline"
+            className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-[10px] font-medium text-primary tabular-nums"
+            title={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
+            aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
+          >
+            <HelpCircleIcon className="size-2.5" aria-hidden="true" />
+            {pendingQuestions}
+          </Badge>
+        ) : null}
         {t.pullRequestNumber ? (
           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
             #{t.pullRequestNumber}
@@ -1251,7 +1435,10 @@ export function InteractiveWorkbenchPanel({
       <button
         key={s.id}
         type="button"
-        onClick={() => onSelect({ kind: "analysis", id: s.id })}
+        onClick={() => {
+          onSelect({ kind: "analysis", id: s.id });
+          setMobileRailOpen(false);
+        }}
         title={splitInstruction(s.instruction).headline}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
@@ -1350,6 +1537,9 @@ export function InteractiveWorkbenchPanel({
     </div>
   );
 
+  const showMobileRailBody = mobileRailOpen || !effectiveSelection;
+  const totalRailItems = workingCount + settledCount;
+
   return (
     <div className="grid min-h-[540px] flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden">
       {/* Left rail: edge-to-edge collapsible Working / Settled sessions */}
@@ -1358,9 +1548,28 @@ export function InteractiveWorkbenchPanel({
         aria-label="Stories and threads"
       >
         <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-2">
-          <span className="text-xs font-semibold tracking-tight text-foreground">
+          <span className="hidden text-xs font-semibold tracking-tight text-foreground lg:inline">
             Workbench
           </span>
+          <button
+            type="button"
+            onClick={() => setMobileRailOpen((open) => !open)}
+            aria-expanded={showMobileRailBody}
+            className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-semibold tracking-tight text-foreground hover:bg-muted/60 lg:hidden"
+          >
+            <ChevronRightIcon
+              className={cn(
+                "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                showMobileRailBody && "rotate-90",
+              )}
+            />
+            <span>Workbench</span>
+            {totalRailItems > 0 ? (
+              <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
+                ({totalRailItems})
+              </span>
+            ) : null}
+          </button>
           <div className="flex items-center gap-0.5">
             {canEdit ? (
               startableStories.length > 0 ? (
@@ -1457,7 +1666,14 @@ export function InteractiveWorkbenchPanel({
           </div>
         </div>
 
-        <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5">
+        <div
+          className={cn(
+            showMobileRailBody
+              ? "flex max-h-[40dvh] lg:max-h-none"
+              : "hidden lg:flex",
+            "flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5",
+          )}
+        >
           {startForStory.isError ? (
             <Alert variant="destructive" className="mb-1">
               <AlertDescription>{startForStory.error.message}</AlertDescription>
@@ -1664,11 +1880,31 @@ export function InteractiveWorkbenchPanel({
                     </Badge>
                   ) : null}
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[.7rem] text-muted-foreground">
-                  <GitBranchIcon className="size-3" />
-                  <span className="truncate">{thread.branch}</span>
-                  <span>into</span>
-                  <span>{thread.baseBranch}</span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[.7rem] text-muted-foreground">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
+                    <GitBranchIcon className="size-3 shrink-0" />
+                    <span className="truncate">{thread.branch}</span>
+                    <span>into</span>
+                    <span>{thread.baseBranch}</span>
+                  </span>
+                  {thread.createdBy ? (
+                    <span
+                      className="inline-flex items-center gap-1 text-muted-foreground"
+                      title={
+                        thread.createdBy.email
+                          ? `Started by ${thread.createdBy.name} (${thread.createdBy.email})`
+                          : `Started by ${thread.createdBy.name}`
+                      }
+                    >
+                      <span aria-hidden="true">·</span>
+                      <UserAvatar
+                        user={thread.createdBy}
+                        currentUserId={currentUserId}
+                        currentAvatarUrl={account.data?.user.avatarUrl}
+                      />
+                      <span className="truncate">{thread.createdBy.name}</span>
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -1845,7 +2081,35 @@ export function InteractiveWorkbenchPanel({
             </header>
 
             <div className="flex min-h-0 flex-1 flex-col">
-              {view?.runFailure ? (
+              {streamState === "reconnecting" ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex shrink-0 items-center justify-between gap-2 border-b border-warning/30 bg-warning/10 px-4 py-1.5 text-xs text-foreground"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <WifiOffIcon
+                      className="size-3.5 shrink-0 text-warning"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      Live updates disconnected, reconnecting...
+                    </span>
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    className="shrink-0"
+                    onClick={() => void detailQuery.refetch()}
+                  >
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Refresh
+                  </Button>
+                </div>
+              ) : null}
+
+              {view?.runFailure || (view && detailQuery.isError) ? (
                 <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-4 pt-3">
                   {view?.runFailure ? (
                     <Alert variant="destructive">
@@ -1859,105 +2123,208 @@ export function InteractiveWorkbenchPanel({
                       ) : null}
                     </Alert>
                   ) : null}
+                  {view && detailQuery.isError ? (
+                    <LoadErrorAlert
+                      title="Failed to refresh thread"
+                      message={detailQuery.error.message}
+                      onRetry={() => void detailQuery.refetch()}
+                    />
+                  ) : null}
                 </div>
               ) : null}
 
               <div className="min-h-0 flex-1">
-                <MessageScrollerProvider autoScroll>
-                  <MessageScroller>
-                    <MessageScrollerViewport className="px-4 py-5">
-                      <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
-                        {groupedTurns.map((turn) => {
-                          if (turn.kind === "user") {
-                            const { displayText, loadedSkills } =
-                              parseInvokedSkillBlocks(turn.item.text);
-                            return (
-                              <MessageScrollerItem
-                                key={turn.item.id}
-                                messageId={turn.item.id}
-                                scrollAnchor
-                              >
-                                <Message align="end">
-                                  <MessageContent className="max-w-[85%]">
-                                    <Bubble
-                                      variant="secondary"
-                                      align="end"
-                                      className="rounded-2xl px-4 py-2.5 text-sm"
-                                    >
-                                      <BubbleContent>
-                                        {displayText ? (
-                                          <FormattedMessage
-                                            text={displayText}
+                {!view && detailQuery.isPending ? (
+                  <TranscriptSkeleton label="Loading transcript" />
+                ) : !view && detailQuery.isError ? (
+                  <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-8">
+                    <LoadErrorAlert
+                      title="Failed to load thread"
+                      message={detailQuery.error.message}
+                      onRetry={() => void detailQuery.refetch()}
+                    />
+                  </div>
+                ) : (
+                  <MessageScrollerProvider autoScroll>
+                    <MessageScroller>
+                      <MessageScrollerViewport className="px-4 py-5">
+                        <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
+                          {groupedTurns.map((turn) => {
+                            if (turn.kind === "user") {
+                              const { displayText, loadedSkills } =
+                                parseInvokedSkillBlocks(turn.item.text);
+                              const author = turn.item.author;
+                              return (
+                                <MessageScrollerItem
+                                  key={turn.item.id}
+                                  messageId={turn.item.id}
+                                  scrollAnchor
+                                >
+                                  <Message align="end">
+                                    <MessageContent className="max-w-[85%] gap-1">
+                                      {author ? (
+                                        <MessageHeader className="gap-1.5 px-1">
+                                          <UserAvatar
+                                            user={author}
+                                            currentUserId={currentUserId}
+                                            currentAvatarUrl={
+                                              account.data?.user.avatarUrl
+                                            }
                                           />
-                                        ) : null}
-                                        {loadedSkills.length > 0 ? (
-                                          <div
-                                            className={cn(
-                                              "flex flex-wrap items-center gap-1.5",
-                                              displayText && "mt-2",
-                                            )}
-                                          >
-                                            {loadedSkills.map((sk) => (
-                                              <Badge
-                                                key={sk.name}
-                                                variant="outline"
-                                                className="h-5 gap-1 px-1.5 font-mono text-[11px]"
-                                              >
-                                                <BookOpenIcon className="size-3" />
-                                                ${sk.name}
-                                              </Badge>
-                                            ))}
-                                          </div>
-                                        ) : null}
-                                      </BubbleContent>
-                                    </Bubble>
-                                  </MessageContent>
-                                </Message>
-                              </MessageScrollerItem>
-                            );
-                          }
+                                          <span className="truncate">
+                                            {author.name}
+                                          </span>
+                                          {turn.item.timestamp ? (
+                                            <RelativeTime
+                                              iso={turn.item.timestamp}
+                                              className="text-[11px] font-normal text-muted-foreground/80"
+                                            />
+                                          ) : null}
+                                        </MessageHeader>
+                                      ) : null}
+                                      <Bubble
+                                        variant="secondary"
+                                        align="end"
+                                        className="rounded-2xl px-4 py-2.5 text-sm"
+                                      >
+                                        <BubbleContent>
+                                          {displayText ? (
+                                            <FormattedMessage
+                                              text={displayText}
+                                            />
+                                          ) : null}
+                                          {loadedSkills.length > 0 ? (
+                                            <div
+                                              className={cn(
+                                                "flex flex-wrap items-center gap-1.5",
+                                                displayText && "mt-2",
+                                              )}
+                                            >
+                                              {loadedSkills.map((sk) => (
+                                                <Badge
+                                                  key={sk.name}
+                                                  variant="outline"
+                                                  className="h-5 gap-1 px-1.5 font-mono text-[11px]"
+                                                >
+                                                  <BookOpenIcon className="size-3" />
+                                                  ${sk.name}
+                                                </Badge>
+                                              ))}
+                                            </div>
+                                          ) : null}
+                                        </BubbleContent>
+                                      </Bubble>
+                                    </MessageContent>
+                                  </Message>
+                                </MessageScrollerItem>
+                              );
+                            }
 
-                          if (turn.kind === "trace") {
-                            const hasRealError = turn.steps.some(
-                              (step) => step.isError && !step.isMissingFile,
-                            );
-                            const renderTraceStep = (step: PairedToolStep) => {
-                              const showErrorStyle =
-                                step.isError && !step.isMissingFile;
-                              const Icon =
-                                step.toolName === "bash" ||
-                                step.toolName === "request_command"
-                                  ? TerminalIcon
-                                  : step.toolName === "read"
-                                    ? FileTextIcon
-                                    : step.toolName === "write" ||
-                                        step.toolName === "edit"
-                                      ? FilePenIcon
-                                      : step.toolName === "subagent"
-                                        ? BotIcon
-                                        : step.toolName === "skill"
-                                          ? BookOpenIcon
-                                          : WrenchIcon;
-                              const cleanedResult =
-                                step.resultText !== undefined
-                                  ? cleanToolOutput(step.resultText) ||
-                                    "(empty output)"
-                                  : null;
-                              const combinedOutput = [
-                                step.argsText
-                                  ? `$ ${step.toolName}\n${step.argsText}`
-                                  : null,
-                                cleanedResult,
-                              ]
-                                .filter(Boolean)
-                                .join("\n\n---\n\n");
-                              const isLongOutput =
-                                combinedOutput.length > 900 ||
-                                combinedOutput.split("\n").length > 24;
-                              if (isLongOutput) {
+                            if (turn.kind === "trace") {
+                              const hasRealError = turn.steps.some(
+                                (step) => step.isError && !step.isMissingFile,
+                              );
+                              const renderTraceStep = (
+                                step: PairedToolStep,
+                              ) => {
+                                const showErrorStyle =
+                                  step.isError && !step.isMissingFile;
+                                const Icon =
+                                  step.toolName === "bash" ||
+                                  step.toolName === "request_command"
+                                    ? TerminalIcon
+                                    : step.toolName === "read"
+                                      ? FileTextIcon
+                                      : step.toolName === "write" ||
+                                          step.toolName === "edit"
+                                        ? FilePenIcon
+                                        : step.toolName === "subagent"
+                                          ? BotIcon
+                                          : step.toolName === "skill"
+                                            ? BookOpenIcon
+                                            : WrenchIcon;
+                                const cleanedResult =
+                                  step.resultText !== undefined
+                                    ? cleanToolOutput(step.resultText) ||
+                                      "(empty output)"
+                                    : null;
+                                const combinedOutput = [
+                                  step.argsText
+                                    ? `$ ${step.toolName}\n${step.argsText}`
+                                    : null,
+                                  cleanedResult,
+                                ]
+                                  .filter(Boolean)
+                                  .join("\n\n---\n\n");
+                                const isLongOutput =
+                                  combinedOutput.length > 900 ||
+                                  combinedOutput.split("\n").length > 24;
+                                if (isLongOutput) {
+                                  return (
+                                    <Sheet key={step.id}>
+                                      <SheetTrigger>
+                                        <TraceLine
+                                          status={
+                                            showErrorStyle ? "error" : undefined
+                                          }
+                                          className={`text-xs ${step.isMissingFile ? "opacity-65" : ""}`}
+                                        >
+                                          <TraceIcon>
+                                            {showErrorStyle ? (
+                                              <AlertCircleIcon />
+                                            ) : (
+                                              <Icon />
+                                            )}
+                                          </TraceIcon>
+                                          <TraceTitle>{step.label}</TraceTitle>
+                                          <TraceIcon>
+                                            <ChevronRightIcon />
+                                          </TraceIcon>
+                                        </TraceLine>
+                                      </SheetTrigger>
+                                      <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
+                                        <SheetHeader>
+                                          <SheetTitle className="font-mono text-sm">
+                                            {step.label}
+                                          </SheetTitle>
+                                          <SheetDescription>
+                                            {combinedOutput.split("\n").length}{" "}
+                                            lines · {step.toolName}
+                                          </SheetDescription>
+                                        </SheetHeader>
+                                        <CodeBlock
+                                          size="sm"
+                                          variant={
+                                            showErrorStyle
+                                              ? "destructive"
+                                              : "default"
+                                          }
+                                          className="mx-4 mb-4 w-auto"
+                                        >
+                                          <CodeBlockActions>
+                                            <CodeBlockCopyButton
+                                              value={
+                                                cleanedResult ??
+                                                step.argsText ??
+                                                ""
+                                              }
+                                            />
+                                          </CodeBlockActions>
+                                          <CodeBlockContent
+                                            lineNumbers
+                                            wrap
+                                            className="max-h-[75dvh]"
+                                          >
+                                            {combinedOutput}
+                                          </CodeBlockContent>
+                                        </CodeBlock>
+                                      </SheetContent>
+                                    </Sheet>
+                                  );
+                                }
                                 return (
-                                  <Sheet key={step.id}>
-                                    <SheetTrigger>
+                                  <TraceCollapsible key={step.id}>
+                                    <TraceCollapsibleTrigger>
                                       <TraceLine
                                         status={
                                           showErrorStyle ? "error" : undefined
@@ -1972,21 +2339,9 @@ export function InteractiveWorkbenchPanel({
                                           )}
                                         </TraceIcon>
                                         <TraceTitle>{step.label}</TraceTitle>
-                                        <TraceIcon>
-                                          <ChevronRightIcon />
-                                        </TraceIcon>
                                       </TraceLine>
-                                    </SheetTrigger>
-                                    <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
-                                      <SheetHeader>
-                                        <SheetTitle className="font-mono text-sm">
-                                          {step.label}
-                                        </SheetTitle>
-                                        <SheetDescription>
-                                          {combinedOutput.split("\n").length}{" "}
-                                          lines · {step.toolName}
-                                        </SheetDescription>
-                                      </SheetHeader>
+                                    </TraceCollapsibleTrigger>
+                                    <TraceCollapsibleContent>
                                       <CodeBlock
                                         size="sm"
                                         variant={
@@ -1994,7 +2349,6 @@ export function InteractiveWorkbenchPanel({
                                             ? "destructive"
                                             : "default"
                                         }
-                                        className="mx-4 mb-4 w-auto"
                                       >
                                         <CodeBlockActions>
                                           <CodeBlockCopyButton
@@ -2006,225 +2360,202 @@ export function InteractiveWorkbenchPanel({
                                           />
                                         </CodeBlockActions>
                                         <CodeBlockContent
-                                          lineNumbers
                                           wrap
-                                          className="max-h-[75dvh]"
+                                          className="max-h-64"
                                         >
-                                          {combinedOutput}
+                                          {combinedOutput || "(no details)"}
                                         </CodeBlockContent>
                                       </CodeBlock>
-                                    </SheetContent>
-                                  </Sheet>
+                                    </TraceCollapsibleContent>
+                                  </TraceCollapsible>
                                 );
-                              }
+                              };
+
                               return (
-                                <TraceCollapsible key={step.id}>
-                                  <TraceCollapsibleTrigger>
-                                    <TraceLine
-                                      status={
-                                        showErrorStyle ? "error" : undefined
-                                      }
-                                      className={`text-xs ${step.isMissingFile ? "opacity-65" : ""}`}
-                                    >
-                                      <TraceIcon>
-                                        {showErrorStyle ? (
-                                          <AlertCircleIcon />
-                                        ) : (
-                                          <Icon />
-                                        )}
-                                      </TraceIcon>
-                                      <TraceTitle>{step.label}</TraceTitle>
-                                    </TraceLine>
-                                  </TraceCollapsibleTrigger>
-                                  <TraceCollapsibleContent>
-                                    <CodeBlock
-                                      size="sm"
-                                      variant={
-                                        showErrorStyle
-                                          ? "destructive"
-                                          : "default"
-                                      }
-                                    >
-                                      <CodeBlockActions>
-                                        <CodeBlockCopyButton
-                                          value={
-                                            cleanedResult ?? step.argsText ?? ""
-                                          }
-                                        />
-                                      </CodeBlockActions>
-                                      <CodeBlockContent
-                                        wrap
-                                        className="max-h-64"
+                                <MessageScrollerItem
+                                  key={turn.id}
+                                  messageId={turn.id}
+                                >
+                                  {turn.steps.length > 2 ? (
+                                    <Trace className="gap-1.5 pl-1">
+                                      <TraceCollapsible
+                                        defaultOpen={hasRealError}
                                       >
-                                        {combinedOutput || "(no details)"}
-                                      </CodeBlockContent>
-                                    </CodeBlock>
-                                  </TraceCollapsibleContent>
-                                </TraceCollapsible>
+                                        <TraceCollapsibleTrigger>
+                                          <TraceLine
+                                            status={
+                                              hasRealError ? "error" : undefined
+                                            }
+                                            className="text-xs"
+                                          >
+                                            <TraceIcon>
+                                              {hasRealError ? (
+                                                <AlertCircleIcon />
+                                              ) : (
+                                                <WrenchIcon />
+                                              )}
+                                            </TraceIcon>
+                                            <TraceTitle>
+                                              {summarizeTraceSteps(turn.steps)}
+                                            </TraceTitle>
+                                          </TraceLine>
+                                        </TraceCollapsibleTrigger>
+                                        <TraceCollapsibleContent>
+                                          <Trace className="gap-1.5">
+                                            {turn.steps.map(renderTraceStep)}
+                                          </Trace>
+                                        </TraceCollapsibleContent>
+                                      </TraceCollapsible>
+                                    </Trace>
+                                  ) : (
+                                    <Trace className="gap-1.5 pl-1">
+                                      {turn.steps.map(renderTraceStep)}
+                                    </Trace>
+                                  )}
+                                </MessageScrollerItem>
                               );
-                            };
+                            }
 
-                            return (
-                              <MessageScrollerItem
-                                key={turn.id}
-                                messageId={turn.id}
-                              >
-                                {turn.steps.length > 2 ? (
-                                  <Trace className="gap-1.5 pl-1">
-                                    <TraceCollapsible
-                                      defaultOpen={hasRealError}
-                                    >
-                                      <TraceCollapsibleTrigger>
-                                        <TraceLine
-                                          status={
-                                            hasRealError ? "error" : undefined
-                                          }
-                                          className="text-xs"
-                                        >
-                                          <TraceIcon>
-                                            {hasRealError ? (
-                                              <AlertCircleIcon />
-                                            ) : (
-                                              <WrenchIcon />
-                                            )}
-                                          </TraceIcon>
-                                          <TraceTitle>
-                                            {summarizeTraceSteps(turn.steps)}
-                                          </TraceTitle>
-                                        </TraceLine>
-                                      </TraceCollapsibleTrigger>
-                                      <TraceCollapsibleContent>
-                                        <Trace className="gap-1.5">
-                                          {turn.steps.map(renderTraceStep)}
-                                        </Trace>
-                                      </TraceCollapsibleContent>
-                                    </TraceCollapsible>
-                                  </Trace>
-                                ) : (
-                                  <Trace className="gap-1.5 pl-1">
-                                    {turn.steps.map(renderTraceStep)}
-                                  </Trace>
-                                )}
-                              </MessageScrollerItem>
-                            );
-                          }
+                            if (turn.item.kind === "system") {
+                              return (
+                                <MessageScrollerItem
+                                  key={turn.item.id}
+                                  messageId={turn.item.id}
+                                >
+                                  <Marker variant="separator">
+                                    <MarkerContent>
+                                      {turn.item.text.split("\n")[0]}
+                                    </MarkerContent>
+                                  </Marker>
+                                </MessageScrollerItem>
+                              );
+                            }
 
-                          if (turn.item.kind === "system") {
                             return (
                               <MessageScrollerItem
                                 key={turn.item.id}
                                 messageId={turn.item.id}
                               >
-                                <Marker variant="separator">
-                                  <MarkerContent>
-                                    {turn.item.text.split("\n")[0]}
-                                  </MarkerContent>
-                                </Marker>
+                                <div className={assistantProse}>
+                                  <AssistantMarkdown>
+                                    {turn.item.text}
+                                  </AssistantMarkdown>
+                                </div>
                               </MessageScrollerItem>
                             );
-                          }
+                          })}
 
-                          return (
-                            <MessageScrollerItem
-                              key={turn.item.id}
-                              messageId={turn.item.id}
-                            >
+                          {view?.activeTools.length ? (
+                            <MessageScrollerItem messageId="active-tools">
+                              <Trace className="gap-1.5 pl-1">
+                                {view.activeTools.map((tool) =>
+                                  tool.output ? (
+                                    <TraceCollapsible key={tool.id} defaultOpen>
+                                      <TraceCollapsibleTrigger>
+                                        <TraceLine
+                                          status="running"
+                                          className="text-xs"
+                                        >
+                                          <TraceIcon>
+                                            <TerminalIcon />
+                                          </TraceIcon>
+                                          <TraceTitle>
+                                            Running {tool.name}
+                                          </TraceTitle>
+                                          <TraceDescription>
+                                            {tool.status}
+                                          </TraceDescription>
+                                        </TraceLine>
+                                      </TraceCollapsibleTrigger>
+                                      <TraceCollapsibleContent>
+                                        <CodeBlock size="sm">
+                                          <CodeBlockContent wrap>
+                                            {tool.output}
+                                          </CodeBlockContent>
+                                        </CodeBlock>
+                                      </TraceCollapsibleContent>
+                                    </TraceCollapsible>
+                                  ) : (
+                                    <TraceLine
+                                      key={tool.id}
+                                      status="running"
+                                      className="text-xs"
+                                    >
+                                      <TraceIcon>
+                                        <WrenchIcon />
+                                      </TraceIcon>
+                                      <TraceTitle>
+                                        Running {tool.name}
+                                      </TraceTitle>
+                                      <TraceDescription>
+                                        {tool.status}
+                                      </TraceDescription>
+                                    </TraceLine>
+                                  ),
+                                )}
+                              </Trace>
+                            </MessageScrollerItem>
+                          ) : null}
+
+                          {view?.streamingText ? (
+                            <MessageScrollerItem messageId="streaming-reply">
                               <div className={assistantProse}>
-                                <AssistantMarkdown>
-                                  {turn.item.text}
+                                <AssistantMarkdown streaming>
+                                  {view.streamingText}
                                 </AssistantMarkdown>
                               </div>
                             </MessageScrollerItem>
-                          );
-                        })}
-
-                        {view?.activeTools.length ? (
-                          <MessageScrollerItem messageId="active-tools">
-                            <Trace className="gap-1.5 pl-1">
-                              {view.activeTools.map((tool) =>
-                                tool.output ? (
-                                  <TraceCollapsible key={tool.id} defaultOpen>
-                                    <TraceCollapsibleTrigger>
-                                      <TraceLine
-                                        status="running"
-                                        className="text-xs"
-                                      >
-                                        <TraceIcon>
-                                          <TerminalIcon />
-                                        </TraceIcon>
-                                        <TraceTitle>
-                                          Running {tool.name}
-                                        </TraceTitle>
-                                        <TraceDescription>
-                                          {tool.status}
-                                        </TraceDescription>
-                                      </TraceLine>
-                                    </TraceCollapsibleTrigger>
-                                    <TraceCollapsibleContent>
-                                      <CodeBlock size="sm">
-                                        <CodeBlockContent wrap>
-                                          {tool.output}
-                                        </CodeBlockContent>
-                                      </CodeBlock>
-                                    </TraceCollapsibleContent>
-                                  </TraceCollapsible>
-                                ) : (
-                                  <TraceLine
-                                    key={tool.id}
-                                    status="running"
-                                    className="text-xs"
-                                  >
-                                    <TraceIcon>
-                                      <WrenchIcon />
-                                    </TraceIcon>
-                                    <TraceTitle>Running {tool.name}</TraceTitle>
-                                    <TraceDescription>
-                                      {tool.status}
-                                    </TraceDescription>
-                                  </TraceLine>
-                                ),
-                              )}
-                            </Trace>
-                          </MessageScrollerItem>
-                        ) : null}
-
-                        {view?.streamingText ? (
-                          <MessageScrollerItem messageId="streaming-reply">
-                            <div className={assistantProse}>
-                              <AssistantMarkdown streaming>
-                                {view.streamingText}
-                              </AssistantMarkdown>
-                            </div>
-                          </MessageScrollerItem>
-                        ) : view?.busy && view.activeTools.length === 0 ? (
-                          <MessageScrollerItem messageId="thinking-marker">
-                            <Marker className="pl-1">
-                              <MarkerIcon>
-                                <Spinner />
-                              </MarkerIcon>
-                              <MarkerContent className="shimmer text-xs">
-                                Thinking…
-                              </MarkerContent>
-                            </Marker>
-                          </MessageScrollerItem>
-                        ) : null}
-                      </MessageScrollerContent>
-                    </MessageScrollerViewport>
-                    <MessageScrollerButton />
-                  </MessageScroller>
-                </MessageScrollerProvider>
+                          ) : view?.busy && view.activeTools.length === 0 ? (
+                            <MessageScrollerItem messageId="thinking-marker">
+                              <Marker className="pl-1">
+                                <MarkerIcon>
+                                  <Spinner />
+                                </MarkerIcon>
+                                <MarkerContent className="shimmer text-xs">
+                                  Thinking…
+                                </MarkerContent>
+                              </Marker>
+                            </MessageScrollerItem>
+                          ) : null}
+                        </MessageScrollerContent>
+                      </MessageScrollerViewport>
+                      <MessageScrollerButton />
+                    </MessageScroller>
+                  </MessageScrollerProvider>
+                )}
               </div>
 
               {(() => {
-                const threadCommands = detailQuery.data?.commands ?? [];
                 const showComposer = canEdit && thread.status === "active";
                 if (!showComposer && threadCommands.length === 0) return null;
-                const pendingQuestion = showComposer
-                  ? view?.pendingQuestions?.[0]
-                  : undefined;
-                const hasPendingApproval =
-                  partitionThreadCommands(threadCommands, Date.now())
-                    .pendingApprovals.length > 0;
+                const pendingQuestions = showComposer
+                  ? (view?.pendingQuestions ?? [])
+                  : [];
+                const activeQuestionTaskId =
+                  pendingQuestionSelection?.threadId === thread.id
+                    ? pendingQuestionSelection.taskId
+                    : null;
+                const activeQuestionIndex = activeQuestionTaskId
+                  ? Math.max(
+                      0,
+                      pendingQuestions.findIndex(
+                        (q) => q.taskId === activeQuestionTaskId,
+                      ),
+                    )
+                  : 0;
+                const pendingQuestion = pendingQuestions[activeQuestionIndex];
+                const stepPendingQuestion = (delta: -1 | 1) => {
+                  const nextIdx =
+                    (activeQuestionIndex + delta + pendingQuestions.length) %
+                    pendingQuestions.length;
+                  const nextTaskId = pendingQuestions[nextIdx]?.taskId;
+                  setPendingQuestionSelection(
+                    nextTaskId
+                      ? { threadId: thread.id, taskId: nextTaskId }
+                      : null,
+                  );
+                };
+                const hasPendingApproval = activePendingApprovalCount > 0;
                 const modelPicker = (
                   <WorkspaceModelPicker
                     workspaceId={workspaceId}
@@ -2293,6 +2624,16 @@ export function InteractiveWorkbenchPanel({
                           threadId={thread.id}
                           pending={pendingQuestion}
                           attached={threadCommands.length > 0}
+                          queue={
+                            pendingQuestions.length > 1
+                              ? {
+                                  index: activeQuestionIndex,
+                                  total: pendingQuestions.length,
+                                  onPrev: () => stepPendingQuestion(-1),
+                                  onNext: () => stepPendingQuestion(1),
+                                }
+                              : undefined
+                          }
                           modelPicker={modelPicker}
                           queuedInputs={view?.queuedInputs ?? 0}
                           refresh={() => {
@@ -2321,6 +2662,15 @@ export function InteractiveWorkbenchPanel({
               })()}
             </div>
           </div>
+        ) : activeId && detailQuery.isPending ? (
+          <TranscriptSkeleton label="Loading thread" withHeader />
+        ) : activeId && detailQuery.isError ? (
+          <LoadErrorAlert
+            title="Failed to load thread"
+            message={detailQuery.error.message}
+            onRetry={() => void detailQuery.refetch()}
+            centered
+          />
         ) : activeAnalysisId ? (
           <WorkbenchAnalysisView
             key={activeAnalysisId}
@@ -2346,6 +2696,8 @@ export function InteractiveWorkbenchPanel({
             onReviewCommand={reviewCommandReceipt}
             onAccessRequest={requestCommandAccess}
           />
+        ) : threadsQuery.isPending || sessionsQuery.isPending ? (
+          <TranscriptSkeleton label="Loading workbench" withHeader />
         ) : (
           <Empty className="flex-1 py-20">
             <EmptyHeader>
@@ -2397,11 +2749,11 @@ export function InteractiveWorkbenchPanel({
               aria-orientation="vertical"
               aria-label="Resize diff panel"
               onPointerDown={startResizeDiff}
-              className="group absolute inset-y-0 left-0 z-20 flex w-2 -translate-x-1 cursor-col-resize items-center justify-center"
+              className="group absolute inset-y-0 left-0 z-20 hidden w-2 -translate-x-1 cursor-col-resize items-center justify-center sm:flex"
             >
               <div className="h-full w-0.5 bg-transparent transition-colors group-hover:bg-primary/60 group-active:bg-primary" />
             </div>
-            <SheetHeader className="flex shrink-0 flex-row items-center justify-between gap-4 border-b px-5 py-3.5">
+            <SheetHeader className="flex shrink-0 flex-col items-start gap-2.5 border-b px-4 py-3 pr-12 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-3.5">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <SheetTitle className="text-sm font-semibold">
                   Changes ({diff?.changedFiles.length ?? 0})
@@ -2410,7 +2762,7 @@ export function InteractiveWorkbenchPanel({
                   {thread.branch} into {thread.baseBranch}
                 </SheetDescription>
               </div>
-              <div className="mr-8 flex shrink-0 flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
                   variant="outline"
@@ -2515,8 +2867,8 @@ export function InteractiveWorkbenchPanel({
               </div>
             ) : null}
 
-            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[232px_minmax(0,1fr)]">
-              <div className="overflow-y-auto border-b p-3 md:border-r md:border-b-0">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[232px_minmax(0,1fr)]">
+              <div className="max-h-44 shrink-0 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0">
                 {diff?.changedFiles.length ? (
                   <ChangedFilesTree
                     files={diff.changedFiles}
@@ -2530,7 +2882,7 @@ export function InteractiveWorkbenchPanel({
                   </p>
                 )}
               </div>
-              <div className="min-w-0 overflow-y-auto p-4">
+              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
                 {diff?.diff ? (
                   <UnifiedDiffViewer
                     split={split}

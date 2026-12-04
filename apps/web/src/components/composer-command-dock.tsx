@@ -44,6 +44,50 @@ export function isCommandReviewExpired(
   );
 }
 
+export function formatExpiryCountdown(
+  expiresAt: string | null,
+  nowMs: number,
+): string | null {
+  if (expiresAt === null) return null;
+  const remainingMs = Date.parse(expiresAt) - nowMs;
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return "Expired";
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  if (totalSeconds >= 3600) {
+    const hours = Math.floor(totalSeconds / 3600);
+    const mins = Math.floor((totalSeconds % 3600) / 60);
+    return `${hours}h ${mins}m`;
+  }
+  if (totalSeconds >= 60) {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${mins}m ${secs}s`;
+  }
+  return `${totalSeconds}s`;
+}
+
+export function useCommandExpiryClock(
+  commands: readonly {
+    status: CommandReceipt["status"];
+    review: unknown;
+    decision: { expiresAt: string | null };
+  }[],
+): number {
+  const [now, setNow] = useState(() => Date.now());
+  const hasExpiringPending = commands.some(
+    (cmd) =>
+      cmd.status === "waiting_for_approval" &&
+      !cmd.review &&
+      cmd.decision.expiresAt !== null,
+  );
+  useEffect(() => {
+    if (!hasExpiringPending) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasExpiringPending]);
+  return now;
+}
+
 export function canReviewCommand(
   cmd: Pick<
     CommandReceipt,
@@ -236,23 +280,11 @@ export function ComposerCommandDock({
     scope: { destination: string } | { secretName: string },
   ) => Promise<void>;
 }) {
-  const [now, setNow] = useState(() => Date.now());
+  const now = useCommandExpiryClock(commands);
   const [pendingIndex, setPendingIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [busyCommandId, setBusyCommandId] = useState<string | null>(null);
   const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
-
-  const hasExpiringPending = commands.some(
-    (cmd) =>
-      cmd.status === "waiting_for_approval" &&
-      !cmd.review &&
-      cmd.decision.expiresAt !== null,
-  );
-  useEffect(() => {
-    if (!hasExpiringPending) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hasExpiringPending]);
 
   if (commands.length === 0) return null;
 
@@ -303,6 +335,9 @@ export function ComposerCommandDock({
           activeApproval.request.command.workingDirectory !== "."
         ? activeApproval.request.command.workingDirectory
         : null;
+  const activeExpiryCountdown = activeApproval
+    ? formatExpiryCountdown(activeApproval.decision.expiresAt, now)
+    : null;
 
   const hasTopStrip = backgroundCommands.length > 0;
   const hasApproval = activeApproval !== null;
@@ -444,13 +479,32 @@ export function ComposerCommandDock({
                 aria-label="Command approval"
                 className="col-start-2 row-start-1 flex min-w-0 flex-col items-start gap-1 @max-[540px]:col-end-4"
               >
-                <div className="flex w-full min-w-0 items-center gap-2 text-[11px] text-muted-foreground">
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                   <span className="shrink-0 font-medium text-warning">
                     Command approval
                   </span>
                   {activeScopeLabel ? (
                     <span className="min-w-0 truncate font-mono">
                       {activeScopeLabel}
+                    </span>
+                  ) : null}
+                  {activeExpiryCountdown ? (
+                    <span
+                      data-slot="approval-expiry-countdown"
+                      className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+                      title={
+                        activeApproval.decision.expiresAt
+                          ? `Expires at ${new Date(activeApproval.decision.expiresAt).toLocaleString()}`
+                          : undefined
+                      }
+                    >
+                      <ClockIcon
+                        className="size-3 shrink-0"
+                        aria-hidden="true"
+                      />
+                      {activeExpiryCountdown === "Expired"
+                        ? "Expired"
+                        : `Expires in ${activeExpiryCountdown}`}
                     </span>
                   ) : null}
                   {pendingApprovals.length > 1 ? (

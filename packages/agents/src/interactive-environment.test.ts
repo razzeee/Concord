@@ -232,3 +232,60 @@ test("reopening a saved Workbench thread runs tools in the supplied environment"
     await rm(storageDir, { recursive: true, force: true });
   }
 });
+
+test("records and recovers multiplayer user author metadata in the Workbench journal", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-author-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage("Checked the build"),
+    fauxAssistantMessage("Updated the test"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const alice = {
+    id: crypto.randomUUID(),
+    name: "Alice Rivera",
+    email: "alice@example.com",
+  };
+  const bob = {
+    id: crypto.randomUUID(),
+    name: "Bob Chen",
+    email: "bob@example.com",
+  };
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    await session.submit("Can you check the build?", "follow-up", alice);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    await session.submit("Now update the test too", "follow-up", bob);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    await session.close();
+
+    session = await openInteractivePiSession(config);
+    const snap = await session.snapshot();
+    const userItems = snap.items.filter((item) => item.kind === "user");
+    expect(userItems).toEqual([
+      expect.objectContaining({
+        text: "Can you check the build?",
+        author: alice,
+      }),
+      expect.objectContaining({ text: "Now update the test too", author: bob }),
+    ]);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});

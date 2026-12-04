@@ -43,6 +43,7 @@ import { AiSourcesTrace } from "@/components/ai-elements";
 import {
   ComposerCommandDock,
   partitionThreadCommands,
+  useCommandExpiryClock,
 } from "@/components/composer-command-dock";
 import {
   ComposerMentionMenu,
@@ -141,6 +142,7 @@ export function WorkbenchAnalysisView({
     onChange: onComposerChange,
     enabled: canEdit,
   });
+  const approvalNow = useCommandExpiryClock(detailQuery.data?.commands ?? []);
 
   if (detailQuery.isError) {
     return (
@@ -641,7 +643,7 @@ export function WorkbenchAnalysisView({
                       ref={mentions.textareaRef}
                       rows={2}
                       placeholder={
-                        partitionThreadCommands(commands, Date.now(), {
+                        partitionThreadCommands(commands, approvalNow, {
                           stale: s.stale,
                           cancelled: Boolean(s.cancellation),
                         }).pendingApprovals.length > 0
