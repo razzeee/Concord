@@ -536,6 +536,7 @@ async function createOwnedApp(options: AppOptions) {
       return forgejoConnectionSchema.parse({
         id: connection.id,
         workspaceId: connection.workspaceId,
+        provider: parseGitForgeType(connection.provider),
         baseUrl: connection.baseUrl,
         account: {
           id: connection.accountId,
@@ -3106,6 +3107,123 @@ async function createOwnedApp(options: AppOptions) {
         );
       return publicForgejoConnection(connection);
     });
+
+    app.delete(
+      "/api/workspaces/:workspaceId/forgejo",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:forgejo`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [existing] = await tx
+            .select()
+            .from(forgejoConnections)
+            .where(
+              and(
+                eq(forgejoConnections.workspaceId, workspaceId),
+                eq(forgejoConnections.managed, false),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          if (!existing)
+            throw new HttpError(
+              404,
+              "forgejo_not_found",
+              "No external git forge connection is configured",
+            );
+          const now = new Date();
+          const linkedProvider = eq(
+            repositoryConnections.forgejoConnectionId,
+            existing.id,
+          );
+          const clearedPendingFields = {
+            pendingUrl: null,
+            pendingRef: null,
+            pendingCredentialEncrypted: null,
+            pendingForgejoConnectionId: null,
+            pendingExternalRepositoryId: null,
+            pendingFullName: null,
+            pendingDefaultBranch: null,
+            pendingSourceGeneration: null,
+            generation: sql`${repositoryConnections.generation} + 1`,
+            updatedAt: now,
+          };
+          await tx
+            .update(repositoryConnections)
+            .set({
+              forgejoConnectionId: null,
+              externalRepositoryId: null,
+              fullName: null,
+              defaultBranch: null,
+              credentialEncrypted: null,
+              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'stale'::repository_status when ${repositoryConnections.status} = 'synchronizing' then 'never_synchronized'::repository_status else ${repositoryConnections.status} end`,
+              ...clearedPendingFields,
+            })
+            .where(
+              and(linkedProvider, isNull(repositoryConnections.deletedAt)),
+            );
+          await tx
+            .update(repositoryConnections)
+            .set({
+              ...clearedPendingFields,
+              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`,
+            })
+            .where(
+              and(
+                eq(
+                  repositoryConnections.pendingForgejoConnectionId,
+                  existing.id,
+                ),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            );
+          await tx
+            .update(workspaces)
+            .set({ contextPublicationMode: "direct" })
+            .where(
+              and(
+                eq(workspaces.id, workspaceId),
+                eq(workspaces.contextPublicationMode, "forgejo_review"),
+              ),
+            );
+          await tx
+            .delete(forgejoConnections)
+            .where(eq(forgejoConnections.id, existing.id));
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "forgejo.connection_deleted",
+            targetType: "forgejo_connection",
+            targetId: existing.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              provider: existing.provider,
+              baseUrl: existing.baseUrl,
+              accountId: existing.accountId,
+              accountUsername: existing.accountUsername,
+            },
+          });
+        });
+        return reply.code(204).send();
+      },
+    );
 
     app.get(
       "/api/workspaces/:workspaceId/forgejo/repositories",

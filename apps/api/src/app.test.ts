@@ -3616,6 +3616,135 @@ integration("walking-skeleton API", () => {
     ).toEqual([managed]);
   });
 
+  test("disconnecting an external forge connection detaches linked repositories, resets review mode, and preserves managed connections", async () => {
+    const cookie = await signIn();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Disconnect Forge",
+          slug: "disconnect-forge",
+          capabilities: ["core"],
+        },
+      })
+    ).json().id;
+
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/workspaces/${workspaceId}/forgejo`,
+          headers: { cookie, origin },
+        })
+      ).statusCode,
+    ).toBe(404);
+
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const [managed] = await database.db
+      .insert(forgejoConnections)
+      .values({
+        workspaceId,
+        baseUrl: "http://forgejo.internal:3000",
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: "platform-token" },
+          key,
+        ),
+        webhookSecretEncrypted: encryptRepositoryCredential(
+          { token: "platform-webhook" },
+          key,
+        ),
+        accountId: 1,
+        accountUsername: "concord-platform",
+        managed: true,
+      })
+      .returning();
+
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: {
+        baseUrl: "https://external.example.test",
+        token: "external-token",
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().provider).toBe("forgejo");
+    const externalId = saved.json().id;
+
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      managed: false,
+      url: "https://external.example.test/team/context.git",
+      ref: "main",
+      credentialEncrypted: encryptRepositoryCredential(
+        { username: "reviewer", token: "external-token" },
+        key,
+      ),
+      forgejoConnectionId: externalId,
+      externalRepositoryId: 77,
+      fullName: "team/context",
+      defaultBranch: "main",
+      status: "current",
+      currentRevision: "b".repeat(40),
+    });
+
+    const reviewMode = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie, origin },
+      payload: { contextPublicationMode: "forgejo_review" },
+    });
+    expect(reviewMode.statusCode).toBe(200);
+    expect(reviewMode.json().contextPublicationMode).toBe("forgejo_review");
+
+    const disconnected = await app.inject({
+      method: "DELETE",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+    });
+    expect(disconnected.statusCode).toBe(204);
+
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/forgejo`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
+
+    const [workspaceRow] = await database.db
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId));
+    expect(workspaceRow?.contextPublicationMode).toBe("direct");
+
+    const [contextRepo] = await database.db
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    expect(contextRepo).toMatchObject({
+      status: "stale",
+      forgejoConnectionId: null,
+      externalRepositoryId: null,
+      fullName: null,
+      defaultBranch: null,
+      credentialEncrypted: null,
+    });
+
+    expect(
+      await database.db
+        .select()
+        .from(forgejoConnections)
+        .where(eq(forgejoConnections.id, managed!.id)),
+    ).toEqual([managed]);
+  });
+
   test("repository PUT observes a synchronization committing while the request is in flight", async () => {
     const cookie = await signIn();
     const workspaceId = (

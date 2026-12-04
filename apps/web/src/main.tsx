@@ -11,7 +11,11 @@ import {
   useState,
 } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
-import { browserForgejoUrl } from "@/lib/forgejo";
+import {
+  browserForgeUrl,
+  gitForgeDisplayName,
+  openInForgeLabel,
+} from "@/lib/git-forge";
 import { createRoot } from "react-dom/client";
 import {
   QueryClient,
@@ -1064,7 +1068,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
             </span>
             {archived
               ? " · Read-only"
-              : `, ${workspace.contextPublicationMode === "forgejo_review" ? "Forgejo review required" : "direct publish"}`}
+              : `, ${workspace.contextPublicationMode === "forgejo_review" ? "pull request review required" : "direct publish"}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1963,7 +1967,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                         </Link>
                       ) : (
                         <a
-                          href={browserForgejoUrl(pr.url)}
+                          href={browserForgeUrl(pr.url)}
                           target="_blank"
                           rel="noreferrer"
                           className="block truncate font-medium text-primary hover:underline"
@@ -1975,12 +1979,12 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                         <span className="truncate font-mono">{pr.headRef}</span>
                         {hasDeliveryCapability ? (
                           <a
-                            href={browserForgejoUrl(pr.url)}
+                            href={browserForgeUrl(pr.url)}
                             target="_blank"
                             rel="noreferrer"
                             className="shrink-0 hover:text-foreground hover:underline"
                           >
-                            Open in Forgejo
+                            {openInForgeLabel(prsSummary.data?.provider)}
                           </a>
                         ) : null}
                       </div>
@@ -2832,6 +2836,7 @@ function ArtifactPage() {
       },
     },
   );
+  const storyPrForgeName = gitForgeDisplayName(storyPrsQuery.data?.provider);
   const storyValidationSessions = (
     storySessionsQuery.data?.sessions ?? []
   ).filter(
@@ -3099,7 +3104,7 @@ function ArtifactPage() {
                         Review PR #{openStoryPr.number}
                       </Link>
                       <a
-                        href={browserForgejoUrl(openStoryPr.url)}
+                        href={browserForgeUrl(openStoryPr.url)}
                         target="_blank"
                         rel="noreferrer"
                         className={buttonVariants({
@@ -3107,12 +3112,12 @@ function ArtifactPage() {
                           variant: "ghost",
                         })}
                       >
-                        Open in Forgejo
+                        {openInForgeLabel(storyPrsQuery.data?.provider)}
                       </a>
                     </>
                   ) : (
                     <a
-                      href={browserForgejoUrl(openStoryPr.url)}
+                      href={browserForgeUrl(openStoryPr.url)}
                       target="_blank"
                       rel="noreferrer"
                       className={buttonVariants({ size: "default" })}
@@ -3359,7 +3364,9 @@ function ArtifactPage() {
                       (storyPrsQuery.isError ||
                         storyPrsQuery.data?.delivery?.unavailable) && (
                         <p role="status">
-                          Forgejo pull requests are unavailable.
+                          {storyPrForgeName
+                            ? `${storyPrForgeName} pull requests are unavailable.`
+                            : "Pull requests are unavailable."}
                         </p>
                       )}
                     {activeStoryThread ||
@@ -3402,17 +3409,19 @@ function ArtifactPage() {
                                   </span>
                                 </Link>
                                 <a
-                                  href={browserForgejoUrl(openStoryPr.url)}
+                                  href={browserForgeUrl(openStoryPr.url)}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="text-xs text-muted-foreground hover:text-foreground hover:underline"
                                 >
-                                  Open in Forgejo
+                                  {openInForgeLabel(
+                                    storyPrsQuery.data?.provider,
+                                  )}
                                 </a>
                               </>
                             ) : (
                               <a
-                                href={browserForgejoUrl(openStoryPr.url)}
+                                href={browserForgeUrl(openStoryPr.url)}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
@@ -4610,6 +4619,19 @@ function DraftPage() {
     },
   });
   const current = draft.data;
+  const draftRepositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+    workspaceId,
+    {
+      query: {
+        enabled:
+          workspace?.contextPublicationMode === "forgejo_review" ||
+          current?.status === "reviewing",
+      },
+    },
+  );
+  const reviewProvider = draftRepositories.data?.find(
+    (repo) => repo.kind === "context",
+  )?.provider?.type;
   const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     undefined,
@@ -4756,7 +4778,7 @@ function DraftPage() {
             <ArrowLeftIcon className="size-3.5" />
             All stories
           </Link>
-          <PageHeading description={draftGuidance(current)}>
+          <PageHeading description={draftGuidance(current, reviewProvider)}>
             {(liveArtifact?.title ?? current.artifact.title) || "New story"}
           </PageHeading>
           {error || saveStory.error || previewStory.error ? (
@@ -4775,6 +4797,7 @@ function DraftPage() {
                 workspaceId={workspaceId}
                 draft={current}
                 publicationMode={workspace?.contextPublicationMode}
+                provider={reviewProvider}
                 features={features.data}
                 featureError={features.error}
                 pending={
@@ -4850,7 +4873,7 @@ function DraftPage() {
               <PublishedDraft draft={current} />
             </div>
           ) : current.status === "reviewing" && current.review ? (
-            <ReviewDraft draft={current} />
+            <ReviewDraft draft={current} provider={reviewProvider} />
           ) : current.status === "conflicted" ? (
             <ConflictDraft
               draft={current}
@@ -5004,15 +5027,19 @@ function DraftPage() {
                     Checking settings before creating the draft branch.
                   </AlertDescription>
                 </Alert>
-                <PublicationIntent mode={workspace?.contextPublicationMode} />
+                <PublicationIntent
+                  mode={workspace?.contextPublicationMode}
+                  provider={reviewProvider}
+                />
               </>
             ) : current.status === "reviewing" && current.review ? (
-              <ReviewDraft draft={current} />
+              <ReviewDraft draft={current} provider={reviewProvider} />
             ) : (
               <ArtifactDraftEditor
                 key={current.updatedAt}
                 draft={current}
                 mode={workspace?.contextPublicationMode}
+                provider={reviewProvider}
                 preview={preview}
                 saving={save.isPending}
                 publishing={publish.isPending}
@@ -5060,6 +5087,7 @@ function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
 function ArtifactDraftEditor({
   draft,
   mode,
+  provider,
   preview,
   saving,
   publishing,
@@ -5071,6 +5099,7 @@ function ArtifactDraftEditor({
 }: {
   draft: ContextDraft;
   mode: Workspace["contextPublicationMode"] | undefined;
+  provider?: string | null;
   preview?: ContextDraftPreview;
   saving: boolean;
   publishing: boolean;
@@ -5080,6 +5109,7 @@ function ArtifactDraftEditor({
   onAbandon: () => void;
   onChange: () => void;
 }) {
+  const providerName = gitForgeDisplayName(provider);
   const form = useRef<HTMLFormElement>(null);
   const [dirty, setDirty] = useState(false);
   const [owners, setOwners] = useState<DraftArtifactInput["owners"]>(
@@ -5162,7 +5192,7 @@ function ArtifactDraftEditor({
             markEdited(owners, next);
           }}
         />
-        <PublicationIntent mode={mode} />
+        <PublicationIntent mode={mode} provider={provider} />
         <div className="mt-6 flex flex-wrap gap-3">
           <Button type="submit" disabled={saving}>
             {saving ? "Preparing preview..." : "Save and preview"}
@@ -5178,7 +5208,9 @@ function ArtifactDraftEditor({
             {publishing
               ? "Queuing..."
               : mode === "forgejo_review"
-                ? "Send for Forgejo review"
+                ? providerName
+                  ? `Send for ${providerName} review`
+                  : "Send for pull request review"
                 : "Publish validated draft"}
           </Button>
           <Button
@@ -5216,9 +5248,12 @@ function ArtifactDraftEditor({
 
 function PublicationIntent({
   mode,
+  provider,
 }: {
   mode: Workspace["contextPublicationMode"] | undefined;
+  provider?: string | null;
 }) {
+  const providerName = gitForgeDisplayName(provider);
   return (
     <Alert className="mt-6">
       <AlertTitle>
@@ -5232,7 +5267,9 @@ function PublicationIntent({
         {!mode
           ? "Wait for workspace settings before publishing."
           : mode === "forgejo_review"
-            ? "After checking your changes, request a review. Concord opens a pull request in Forgejo. A reviewer with merge permission must merge it before your story is published."
+            ? providerName
+              ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your story is published.`
+              : "After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your story is published."
             : "Save your draft and check the preview. Publishing then adds the story to your team's repository without a pull request."}
       </AlertDescription>
     </Alert>
@@ -5353,39 +5390,52 @@ function StoryPreview({
   );
 }
 
-const reviewStateCopy = {
-  open: {
-    title: "Review open",
-    action: "Review and approve or merge the pull request in Forgejo.",
-  },
-  approved: {
-    title: "Approved, waiting for merge",
-    action:
-      "A reviewer with merge permission must merge the pull request in Forgejo to publish these changes.",
-  },
-  merged: {
-    title: "Review merged",
-    action: "The changes are in the repository.",
-  },
-  closed: {
-    title: "Review closed",
-    action:
-      "The draft and pull request remain in history. Start a new draft for another attempt.",
-  },
-  stale: {
-    title: "Review stale",
-    action: "The branch changed outside Concord. Start a new draft.",
-  },
-  unavailable: {
-    title: "Review temporarily unavailable",
-    action:
-      "Concord will keep checking. Restore Forgejo access if this state persists.",
-  },
-} as const;
+function getReviewStateCopy(provider?: string | null) {
+  const host = gitForgeDisplayName(provider);
+  return {
+    open: {
+      title: "Review open",
+      action: host
+        ? `Review and approve or merge the pull request in ${host}.`
+        : "Review and approve or merge the pull request on your git host.",
+    },
+    approved: {
+      title: "Approved, waiting for merge",
+      action: host
+        ? `A reviewer with merge permission must merge the pull request in ${host} to publish these changes.`
+        : "A reviewer with merge permission must merge the pull request to publish these changes.",
+    },
+    merged: {
+      title: "Review merged",
+      action: "The changes are in the repository.",
+    },
+    closed: {
+      title: "Review closed",
+      action:
+        "The draft and pull request remain in history. Start a new draft for another attempt.",
+    },
+    stale: {
+      title: "Review stale",
+      action: "The branch changed outside Concord. Start a new draft.",
+    },
+    unavailable: {
+      title: "Review temporarily unavailable",
+      action: host
+        ? `Concord will keep checking. Restore ${host} access if this state persists.`
+        : "Concord will keep checking. Restore git host access if this state persists.",
+    },
+  } as const;
+}
 
-function ReviewDraft({ draft }: { draft: ContextDraft }) {
+function ReviewDraft({
+  draft,
+  provider,
+}: {
+  draft: ContextDraft;
+  provider?: string | null;
+}) {
   const review = draft.review!;
-  const copy = reviewStateCopy[review.state];
+  const copy = getReviewStateCopy(provider)[review.state];
   return (
     <section className="mt-8 flex min-w-0 flex-col gap-5">
       <Alert
@@ -5410,11 +5460,14 @@ function ReviewDraft({ draft }: { draft: ContextDraft }) {
       {review.pullRequest ? (
         <a
           className={buttonVariants({ variant: "outline" })}
-          href={review.pullRequest.url}
+          href={browserForgeUrl(review.pullRequest.url)}
           target="_blank"
           rel="noreferrer"
         >
-          Open pull request #{review.pullRequest.number} in Forgejo
+          {openInForgeLabel(
+            provider,
+            `pull request #${review.pullRequest.number}`,
+          )}
         </a>
       ) : (
         <p role="status" className="text-sm">
@@ -6233,7 +6286,7 @@ function ProductStories({
                                 </Link>
                               ) : (
                                 <a
-                                  href={browserForgejoUrl(openPr.url)}
+                                  href={browserForgeUrl(openPr.url)}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
@@ -6244,12 +6297,12 @@ function ProductStories({
                               )}
                               {hasDeliveryCapability ? (
                                 <a
-                                  href={browserForgejoUrl(openPr.url)}
+                                  href={browserForgeUrl(openPr.url)}
                                   target="_blank"
                                   rel="noreferrer"
                                   className="text-[.7rem] text-muted-foreground hover:text-foreground hover:underline"
                                 >
-                                  Open in Forgejo
+                                  {openInForgeLabel(prsQuery.data?.provider)}
                                 </a>
                               ) : null}
                             </>

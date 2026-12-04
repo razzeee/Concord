@@ -4387,11 +4387,13 @@ export function registerPlatformExtensionRoutes(
         return {
           repositoryFullName: null,
           repositoryUrl: null,
+          provider: null,
           pullRequests: [],
           delivery,
         };
       }
       const { forge, fullName } = repository;
+      const provider = parseGitForgeType(forge.provider);
       const repositoryUrl = `${forge.baseUrl.replace(/\/+$/, "")}/${fullName}`;
       try {
         const client = forgeDelivery(
@@ -4437,6 +4439,7 @@ export function registerPlatformExtensionRoutes(
           delivery,
           repositoryFullName: fullName,
           repositoryUrl,
+          provider,
           pullRequests: await Promise.all(
             raw.slice(0, 30).map(async (pr) => ({
               number: pr.number,
@@ -4468,6 +4471,7 @@ export function registerPlatformExtensionRoutes(
         return {
           repositoryFullName: fullName,
           repositoryUrl,
+          provider,
           pullRequests: [],
           delivery: delivery && { ...delivery, unavailable: true },
         };

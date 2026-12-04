@@ -6,6 +6,7 @@
  */
 import type { GetApiWorkspacesWorkspaceIdForgejo200Account } from './getApiWorkspacesWorkspaceIdForgejo200Account';
 import type { GetApiWorkspacesWorkspaceIdForgejo200ErrorCode } from './getApiWorkspacesWorkspaceIdForgejo200ErrorCode';
+import type { GetApiWorkspacesWorkspaceIdForgejo200Provider } from './getApiWorkspacesWorkspaceIdForgejo200Provider';
 import type { GetApiWorkspacesWorkspaceIdForgejo200Status } from './getApiWorkspacesWorkspaceIdForgejo200Status';
 
 export type GetApiWorkspacesWorkspaceIdForgejo200 = {
@@ -13,6 +14,7 @@ export type GetApiWorkspacesWorkspaceIdForgejo200 = {
   id: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   workspaceId: string;
+  provider?: GetApiWorkspacesWorkspaceIdForgejo200Provider;
   baseUrl: unknown;
   account: GetApiWorkspacesWorkspaceIdForgejo200Account;
   status: GetApiWorkspacesWorkspaceIdForgejo200Status;

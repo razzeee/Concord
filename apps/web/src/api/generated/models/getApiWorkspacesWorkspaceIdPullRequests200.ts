@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdPullRequests200Delivery } from './getApiWorkspacesWorkspaceIdPullRequests200Delivery';
+import type { GetApiWorkspacesWorkspaceIdPullRequests200Provider } from './getApiWorkspacesWorkspaceIdPullRequests200Provider';
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200 = {
@@ -12,6 +13,7 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200 = {
   repositoryFullName: string | null;
   /** @nullable */
   repositoryUrl: string | null;
+  provider?: GetApiWorkspacesWorkspaceIdPullRequests200Provider;
   pullRequests: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem[];
   delivery?: GetApiWorkspacesWorkspaceIdPullRequests200Delivery;
 };

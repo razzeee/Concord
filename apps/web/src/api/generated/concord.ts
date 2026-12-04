@@ -9868,6 +9868,74 @@ export function useGetApiWorkspacesWorkspaceIdForgejo<TData = Awaited<ReturnType
 
 
 
+export const getDeleteApiWorkspacesWorkspaceIdForgejoUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/forgejo`
+}
+
+export const deleteApiWorkspacesWorkspaceIdForgejo = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdForgejoUrl(workspaceId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdForgejoMutationKey = () => ['deleteApiWorkspacesWorkspaceIdForgejo'] as const;
+
+export const getDeleteApiWorkspacesWorkspaceIdForgejoMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, TError,DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, TError,DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdForgejoMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables> = (props) => {
+          const {workspaceId} = props ?? {};
+
+          return  deleteApiWorkspacesWorkspaceIdForgejo(workspaceId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiWorkspacesWorkspaceIdForgejoMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>>
+
+    export type DeleteApiWorkspacesWorkspaceIdForgejoMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables = {workspaceId: string}
+
+    export const useDeleteApiWorkspacesWorkspaceIdForgejo = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, TError,DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>,
+        TError,
+        DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdForgejoMutationOptions(options), queryClient);
+    }
+
 export const getGetApiWorkspacesWorkspaceIdForgejoRepositoriesUrl = (workspaceId: string,) => {
 
 

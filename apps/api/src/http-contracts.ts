@@ -291,6 +291,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.saveForgejoConnectionSchema,
   ),
   "GET /forgejo": read(c.forgejoConnectionSchema),
+  "DELETE /forgejo": noContent,
   "GET /command-access-policy": read(c.commandAccessPolicySchema),
   "PUT /command-access-policy": response(
     200,

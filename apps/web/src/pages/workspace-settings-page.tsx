@@ -33,6 +33,7 @@ import { RelativeTime } from "@/components/relative-time";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import type { ApiError } from "@/lib/api-client";
+import { gitForgeDisplayName } from "@/lib/git-forge";
 import {
   pagePad,
   pageTitle,
@@ -600,11 +601,14 @@ function PublicationPolicySection({
     contextRepository.provider?.connectionId === forgejo.id;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
   const canChange = workspace?.actions.includes("workspace.setup") ?? false;
+  const providerLabel = gitForgeDisplayName(
+    contextRepository?.provider?.type ?? forgejo?.provider,
+  );
 
   return (
     <SettingsSection
       title="Draft publication"
-      description="Control whether validated context drafts commit straight to the branch or require a merged Forgejo pull request."
+      description="Control whether validated context drafts commit straight to the branch or require a merged pull request."
       badge={
         <Badge
           variant={currentMode === "forgejo_review" ? "default" : "outline"}
@@ -617,12 +621,12 @@ function PublicationPolicySection({
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-foreground">
             {currentMode === "forgejo_review"
-              ? "Forgejo review required"
+              ? "Pull request review required"
               : "Direct publication"}
           </h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {currentMode === "forgejo_review"
-              ? "Validated drafts create a branch and pull request. Context becomes authoritative only after Forgejo reports the merge."
+              ? `Validated drafts create a branch and pull request. Context becomes authoritative only after ${providerLabel ? `${providerLabel} reports the merge` : "the pull request is merged"}.`
               : "Checked drafts are committed straight to the context repository."}
           </p>
         </div>
@@ -667,7 +671,7 @@ function PublicationPolicySection({
                     value="forgejo_review"
                     disabled={!reviewAvailable}
                   >
-                    Require Forgejo review
+                    Require pull request review
                   </NativeSelectOption>
                 </NativeSelect>
               </Field>
@@ -677,8 +681,8 @@ function PublicationPolicySection({
             </div>
             <p className="text-xs leading-5 text-muted-foreground">
               {reviewAvailable
-                ? "Forgejo review is available for the connected context repository."
-                : "Connect the context repository through Forgejo in Sources to enable pull-request review."}
+                ? `Pull request review is available for the connected context repository${providerLabel ? ` (${providerLabel})` : ""}.`
+                : "Connect the context repository through a git host in Sources to enable pull-request review."}
             </p>
             {save.isError ? (
               <div className="mt-3">

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+export const gitForgeProviderSchema = z.enum(["forgejo"]);
 export const commitShaSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
@@ -18,6 +19,7 @@ export type CommitStatus = z.infer<typeof commitStatusSchema>;
 export const deliveryPullRequestsSchema = z.object({
   repositoryFullName: z.string().nullable(),
   repositoryUrl: z.string().nullable(),
+  provider: gitForgeProviderSchema.nullable().optional(),
   pullRequests: z.array(
     z.object({
       number: z.number(),

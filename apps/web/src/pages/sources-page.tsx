@@ -10,6 +10,7 @@ import {
   RefreshCwIcon,
   ServerIcon,
   Trash2Icon,
+  UnlinkIcon,
 } from "lucide-react";
 import type {
   ForgejoConnection,
@@ -20,6 +21,16 @@ import type {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
   RichCombobox,
   type RichComboboxOption,
 } from "@/components/rich-combobox";
@@ -29,6 +40,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
+import { gitForgeDisplayName } from "@/lib/git-forge";
 import {
   pagePad,
   pageTitle,
@@ -233,8 +245,9 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   });
   const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdForgejo({
     mutation: {
-      onSuccess: async () => {
-        toast.add({ title: "Forgejo connection saved" });
+      onSuccess: async (saved) => {
+        const label = gitForgeDisplayName(saved.provider) ?? "Git host";
+        toast.add({ title: `${label} connection saved` });
         await Promise.all([
           client.invalidateQueries({ queryKey: forgejoKey }),
           client.resetQueries({ queryKey: forgejoRepositoriesKey }),
@@ -243,11 +256,31 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
+  const disconnectForgejo = concord.useDeleteApiWorkspacesWorkspaceIdForgejo({
+    mutation: {
+      onSuccess: async () => {
+        client.removeQueries({ queryKey: forgejoKey });
+        await Promise.all([
+          client.invalidateQueries({ queryKey: forgejoKey }),
+          client.resetQueries({ queryKey: forgejoRepositoriesKey }),
+          client.invalidateQueries({
+            queryKey: concord.getGetApiWorkspacesQueryKey(),
+          }),
+          refresh(),
+        ]);
+      },
+    },
+  });
   const connectForgejo =
     concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories({
       mutation: {
-        onSuccess: async () => {
-          toast.add({ title: "Forgejo repository connected" });
+        onSuccess: async (connected) => {
+          const label = gitForgeDisplayName(connected.provider?.type);
+          toast.add({
+            title: label
+              ? `${label} repository connected`
+              : "Repository connected",
+          });
           await Promise.all([
             refresh(),
             client.invalidateQueries({ queryKey: forgejoKey }),
@@ -313,17 +346,24 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           </div>
         ) : null}
 
-        <ForgejoSection
+        <GitForgeSection
           workspaceId={workspaceId}
           connection={forgejo.data}
-          managedRepositories={repoList.filter(
-            (repo) => repo.provider?.type === "forgejo",
-          )}
+          managedRepositories={
+            forgejo.isPending
+              ? []
+              : repoList.filter(
+                  (repo) =>
+                    Boolean(repo.provider) &&
+                    repo.provider?.connectionId !== forgejo.data?.id,
+                )
+          }
           loadError={!forgejoMissing ? forgejo.error : null}
           canManage={canManage}
           loading={forgejo.isPending}
           test={testForgejo}
           save={saveForgejo}
+          disconnect={disconnectForgejo}
           repositories={accessibleRepositories}
           onLoadRepositories={loadAccessibleRepositories}
         />
@@ -412,7 +452,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                             [
                               "Provider",
                               connection.provider
-                                ? `Forgejo, ${connection.provider.fullName}`
+                                ? `${gitForgeDisplayName(connection.provider.type) ?? "Git host"}, ${connection.provider.fullName}`
                                 : "Generic Git",
                             ],
                             ["Reference", connection.ref],
@@ -470,9 +510,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                     {canManage &&
                     forgejo.data &&
                     connection?.provider?.connectionId !== forgejo.data.id ? (
-                      <ForgejoRepositoryForm
+                      <GitForgeRepositoryForm
                         workspaceId={workspaceId}
                         kind={kind}
+                        provider={forgejo.data.provider}
                         repositories={accessibleRepositories.data}
                         loading={accessibleRepositories.isFetching}
                         connect={connectForgejo}
@@ -549,7 +590,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function ForgejoSection({
+function GitForgeSection({
   workspaceId,
   connection,
   managedRepositories,
@@ -558,6 +599,7 @@ function ForgejoSection({
   loading,
   test,
   save,
+  disconnect,
   repositories,
   onLoadRepositories,
 }: {
@@ -573,28 +615,53 @@ function ForgejoSection({
   save: ReturnType<
     typeof concord.usePutApiWorkspacesWorkspaceIdForgejo<ApiError>
   >;
+  disconnect: ReturnType<
+    typeof concord.useDeleteApiWorkspacesWorkspaceIdForgejo<ApiError>
+  >;
   repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>;
   onLoadRepositories: () => Promise<void>;
 }) {
   const [baseUrl, setBaseUrl] = useState("");
   const [token, setToken] = useState("");
   const [showExternalForm, setShowExternalForm] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
   useEffect(() => {
     if (connection) setBaseUrl(connection.baseUrl);
   }, [connection]);
 
   const mutationError =
     loadError ?? test.error ?? save.error ?? repositories.error;
-  const usingManaged = !connection && managedRepositories.length > 0;
+  const hasManaged = managedRepositories.length > 0;
+  const usingManaged = !connection && hasManaged;
   const formVisible = !usingManaged || showExternalForm;
+  const providerLabel = gitForgeDisplayName(connection?.provider);
+  const managedProviderLabel = gitForgeDisplayName(
+    managedRepositories[0]?.provider?.type,
+  );
+  const hostTitle = providerLabel ? `${providerLabel} host` : "Git host";
+  const disconnectCopy = hasManaged
+    ? {
+        action: "Revert to built-in",
+        pending: "Reverting...",
+        title: `Revert to built-in ${managedProviderLabel ?? "git host"}?`,
+        suffix: ` Your workspace will return to Concord's built-in ${managedProviderLabel ?? "git"} server.`,
+        toast: `Reverted to built-in ${managedProviderLabel ?? "git host"}`,
+      }
+    : {
+        action: "Disconnect",
+        pending: "Disconnecting...",
+        title: `Disconnect ${providerLabel ?? "external git host"}?`,
+        suffix: "",
+        toast: `${providerLabel ?? "External git host"} disconnected`,
+      };
 
   return (
     <SettingsSection
-      title="Forgejo host"
+      title={hostTitle}
       description={
         usingManaged
-          ? "Repositories are hosted on Concord's built-in Forgejo server. Connect an external server only to import repositories hosted elsewhere."
-          : "Connect a Forgejo account so Concord can browse repositories and open review pull requests."
+          ? `Repositories are hosted on Concord's built-in ${managedProviderLabel ?? "git"} server. Connect an external git host only to import repositories hosted elsewhere.`
+          : "Connect a git host account so Concord can browse repositories and open review pull requests."
       }
       badge={
         <StatusPill
@@ -617,7 +684,7 @@ function ForgejoSection({
               <ServerIcon className="mt-0.5 size-4 shrink-0 text-success" />
               <div className="min-w-0 space-y-1">
                 <p className="text-sm font-medium text-foreground">
-                  Using built-in Forgejo for{" "}
+                  Using built-in {managedProviderLabel ?? "git host"} for{" "}
                   {managedRepositories
                     .map((r) => r.provider?.fullName)
                     .filter(Boolean)
@@ -626,7 +693,7 @@ function ForgejoSection({
                 </p>
                 <p className="text-xs text-muted-foreground">
                   No external access token is required unless you want to bring
-                  your own Forgejo server.
+                  your own git host.
                 </p>
               </div>
             </div>
@@ -637,7 +704,7 @@ function ForgejoSection({
                 size="sm"
                 onClick={() => setShowExternalForm(true)}
               >
-                Connect external Forgejo
+                Connect external git host
               </Button>
             ) : null}
           </div>
@@ -646,6 +713,7 @@ function ForgejoSection({
             {connection ? (
               <dl className="grid grid-cols-1 gap-x-6 gap-y-2 rounded-md border border-border/70 bg-muted/30 px-4 py-3 text-xs sm:grid-cols-2">
                 {[
+                  ["Provider", providerLabel],
                   ["Account", connection.account.username],
                   [
                     "Credential",
@@ -678,8 +746,8 @@ function ForgejoSection({
             ) : !usingManaged ? (
               <p className="text-sm text-muted-foreground">
                 {loading
-                  ? "Loading Forgejo connection..."
-                  : "No Forgejo account is connected to this workspace."}
+                  ? "Loading git host connection..."
+                  : "No external git host is connected to this workspace."}
               </p>
             ) : null}
 
@@ -707,7 +775,7 @@ function ForgejoSection({
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <Field>
                       <FieldLabel htmlFor="forgejo-base-url">
-                        Forgejo base URL
+                        Git host base URL
                       </FieldLabel>
                       <Input
                         id="forgejo-base-url"
@@ -717,7 +785,7 @@ function ForgejoSection({
                           setBaseUrl(event.target.value);
                           test.reset();
                         }}
-                        placeholder="https://forgejo.example.com"
+                        placeholder="https://git.example.com"
                         required
                       />
                     </Field>
@@ -755,7 +823,9 @@ function ForgejoSection({
                       name="action"
                       value="save"
                       size="sm"
-                      disabled={test.isPending || save.isPending}
+                      disabled={
+                        test.isPending || save.isPending || disconnect.isPending
+                      }
                     >
                       {save.isPending ? "Saving..." : "Save connection"}
                     </Button>
@@ -765,7 +835,9 @@ function ForgejoSection({
                       value="test"
                       size="sm"
                       variant="outline"
-                      disabled={test.isPending || save.isPending}
+                      disabled={
+                        test.isPending || save.isPending || disconnect.isPending
+                      }
                     >
                       {test.isPending ? "Testing..." : "Test connection"}
                     </Button>
@@ -774,13 +846,95 @@ function ForgejoSection({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={repositories.isFetching}
+                        disabled={
+                          repositories.isFetching || disconnect.isPending
+                        }
                         onClick={onLoadRepositories}
                       >
                         {repositories.isFetching
                           ? "Loading..."
                           : "Load accessible repositories"}
                       </Button>
+                    ) : null}
+                    {connection ? (
+                      <Dialog
+                        open={disconnectOpen}
+                        onOpenChange={(open) => {
+                          setDisconnectOpen(open);
+                          if (!open) disconnect.reset();
+                        }}
+                      >
+                        <DialogTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="destructive"
+                              disabled={disconnect.isPending}
+                            />
+                          }
+                        >
+                          <UnlinkIcon className="size-3.5" />
+                          {disconnectCopy.action}
+                        </DialogTrigger>
+                        <DialogContent className="sm:max-w-md">
+                          <DialogHeader>
+                            <DialogTitle>{disconnectCopy.title}</DialogTitle>
+                            <DialogDescription>
+                              Disconnecting removes the external connection to{" "}
+                              <span className="font-mono">
+                                {connection.baseUrl}
+                              </span>
+                              . Any repositories linked to this connection will
+                              be detached, and pull-request review publication
+                              mode will revert to direct publish.
+                              {disconnectCopy.suffix}
+                            </DialogDescription>
+                          </DialogHeader>
+                          {disconnect.isError ? (
+                            <RequestErrorAlert error={disconnect.error} />
+                          ) : null}
+                          <DialogFooter>
+                            <DialogClose
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                />
+                              }
+                            >
+                              Cancel
+                            </DialogClose>
+                            <Button
+                              type="button"
+                              variant="destructive"
+                              size="sm"
+                              disabled={disconnect.isPending}
+                              onClick={() =>
+                                disconnect.mutate(
+                                  { workspaceId },
+                                  {
+                                    onSuccess: () => {
+                                      setDisconnectOpen(false);
+                                      setShowExternalForm(false);
+                                      setBaseUrl("");
+                                      setToken("");
+                                      toast.add({
+                                        title: disconnectCopy.toast,
+                                      });
+                                    },
+                                  },
+                                )
+                              }
+                            >
+                              {disconnect.isPending
+                                ? disconnectCopy.pending
+                                : disconnectCopy.action}
+                            </Button>
+                          </DialogFooter>
+                        </DialogContent>
+                      </Dialog>
                     ) : null}
                     {usingManaged ? (
                       <Button
@@ -812,9 +966,10 @@ function ForgejoSection({
   );
 }
 
-function ForgejoRepositoryForm({
+function GitForgeRepositoryForm({
   workspaceId,
   kind,
+  provider,
   repositories,
   loading,
   connect,
@@ -822,6 +977,7 @@ function ForgejoRepositoryForm({
 }: {
   workspaceId: string;
   kind: RepositoryKind;
+  provider?: string | null;
   repositories: ForgejoRepositorySummary[] | undefined;
   loading: boolean;
   connect: ReturnType<
@@ -829,6 +985,7 @@ function ForgejoRepositoryForm({
   >;
   onLoadRepositories: () => Promise<void>;
 }) {
+  const providerLabel = gitForgeDisplayName(provider) ?? "Git host";
   const [selectedRepositoryId, setSelectedRepositoryId] = useState("");
   const validSelectedRepositoryId = repositories?.some(
     (repository) =>
@@ -856,7 +1013,7 @@ function ForgejoRepositoryForm({
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <Field>
             <FieldLabel htmlFor={`${kind}-forgejo-repository`}>
-              Forgejo repository
+              {providerLabel} repository
             </FieldLabel>
             <RichCombobox
               id={`${kind}-forgejo-repository`}
@@ -873,9 +1030,9 @@ function ForgejoRepositoryForm({
                     .join(" "),
                 }),
               )}
-              popupLabel="Choose a Forgejo repository"
-              searchLabel="Search Forgejo repositories"
-              listLabel="Forgejo repositories"
+              popupLabel={`Choose a ${providerLabel} repository`}
+              searchLabel={`Search ${providerLabel} repositories`}
+              listLabel={`${providerLabel} repositories`}
               placeholder={
                 loading
                   ? "Loading repositories…"
@@ -902,7 +1059,7 @@ function ForgejoRepositoryForm({
             >
               {connect.isPending && connect.variables?.data.kind === kind
                 ? "Connecting..."
-                : "Connect Forgejo repository"}
+                : `Connect ${providerLabel} repository`}
             </Button>
           ) : (
             <Button
