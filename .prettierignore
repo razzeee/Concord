@@ -3,3 +3,6 @@
 /apps/web/src/api/generated/
 /packages/database/drizzle/meta/
 /pnpm-lock.yaml
+
+# Skills managed by the Skills CLI
+/.agents/skills/
