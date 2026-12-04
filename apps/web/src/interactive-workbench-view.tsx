@@ -139,6 +139,10 @@ import {
   partitionThreadCommands,
   useCommandExpiryClock,
 } from "@/components/composer-command-dock";
+import {
+  WorkbenchPermissionModePicker,
+  formatWorkbenchPermissionMode,
+} from "@/components/workbench-permission-mode-picker";
 import { WorkbenchSkillComposer } from "@/components/workbench-skill-composer";
 import {
   WorkbenchImageLightbox,
@@ -827,10 +831,18 @@ export function InteractiveWorkbenchPanel({
         /* ignore */
       }
     };
+    const handleThreadUpdated = () => {
+      void Promise.all([
+        client.invalidateQueries({ queryKey: detailKey }),
+        client.invalidateQueries({ queryKey: threadsKey }),
+        client.invalidateQueries({ queryKey: sessionsKey }),
+      ]);
+    };
     source.onopen = () => {
       setStreamState("connected");
     };
     source.addEventListener("update", handle as EventListener);
+    source.addEventListener("thread_updated", handleThreadUpdated);
     source.onerror = () => {
       setStreamState("reconnecting");
       void refetchThread();
@@ -1155,6 +1167,9 @@ export function InteractiveWorkbenchPanel({
           await Promise.all([
             client.invalidateQueries({ queryKey: threadsKey }),
             client.invalidateQueries({ queryKey: detailKey }),
+            ...(variables.data.permissionMode !== undefined
+              ? [client.invalidateQueries({ queryKey: sessionsKey })]
+              : []),
           ]);
           if (variables.data.title !== undefined) {
             setRenameDialogOpen(false);
@@ -1163,6 +1178,10 @@ export function InteractiveWorkbenchPanel({
             toast.add({ title: "Thread archived." });
           } else if (variables.data.status === "active") {
             toast.add({ title: "Thread restored." });
+          } else if (variables.data.permissionMode !== undefined) {
+            toast.add({
+              title: `Switched to ${formatWorkbenchPermissionMode(updated.permissionMode)} mode.`,
+            });
           }
         },
       },
@@ -2150,6 +2169,18 @@ export function InteractiveWorkbenchPanel({
                       <span className="truncate">{thread.createdBy.name}</span>
                     </span>
                   ) : null}
+                  {!(canEdit && thread.status === "active") ? (
+                    <Badge
+                      variant={
+                        thread.permissionMode === "full_access"
+                          ? "secondary"
+                          : "outline"
+                      }
+                      className="h-4 px-1.5 text-[10px]"
+                    >
+                      {formatWorkbenchPermissionMode(thread.permissionMode)}
+                    </Badge>
+                  ) : null}
                 </div>
               </div>
 
@@ -2938,6 +2969,21 @@ export function InteractiveWorkbenchPanel({
                     disabled={sendMessage.isPending}
                   />
                 );
+                const permissionModePicker = (
+                  <WorkbenchPermissionModePicker
+                    value={thread.permissionMode}
+                    variant="composer"
+                    disabled={!canUseEngineering || thread.status !== "active"}
+                    pending={updateThread.isPending}
+                    onChange={(nextMode) =>
+                      updateThread.mutate({
+                        workspaceId,
+                        threadId: thread.id,
+                        data: { permissionMode: nextMode },
+                      })
+                    }
+                  />
+                );
                 const messageComposer = showComposer ? (
                   <WorkbenchSkillComposer
                     key={activeId ?? "workbench"}
@@ -2959,6 +3005,7 @@ export function InteractiveWorkbenchPanel({
                     isAborting={abortRun.isPending}
                     isCompacting={compactThread.isPending}
                     modelPicker={modelPicker}
+                    permissionModePicker={permissionModePicker}
                     onSend={submitSendMessage}
                     onAbort={() =>
                       abortRun.mutate({ workspaceId, threadId: activeId ?? "" })
@@ -3002,8 +3049,19 @@ export function InteractiveWorkbenchPanel({
                         userId={currentUserId}
                         canManageReviews={canManageReviews}
                         canUseEngineering={canUseEngineering}
+                        permissionMode={thread.permissionMode}
                         attached={showComposer}
                         onReview={reviewCommandReceipt}
+                        onApproveAndAllowThread={
+                          canUseEngineering && thread.status === "active"
+                            ? () =>
+                                updateThread.mutateAsync({
+                                  workspaceId,
+                                  threadId: thread.id,
+                                  data: { permissionMode: "full_access" },
+                                })
+                            : undefined
+                        }
                         onAccessRequest={requestCommandAccess}
                       />
                       {pendingQuestion ? (

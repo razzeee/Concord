@@ -155,6 +155,7 @@ export function WorkbenchSkillComposer({
   isAborting,
   isCompacting = false,
   modelPicker,
+  permissionModePicker,
   onSend,
   onAbort,
   onCompact,
@@ -175,6 +176,7 @@ export function WorkbenchSkillComposer({
   isAborting: boolean;
   isCompacting?: boolean;
   modelPicker: ReactNode;
+  permissionModePicker?: ReactNode;
   onSend: (input: { content: string; mode: "steer" | "follow-up" }) => void;
   onAbort: () => void;
   onCompact?: (instructions?: string) => void;
@@ -447,6 +449,7 @@ export function WorkbenchSkillComposer({
         >
           <div className="flex flex-wrap items-center gap-2">
             {modelPicker}
+            {permissionModePicker}
             <InputGroupButton
               type="button"
               size="sm"

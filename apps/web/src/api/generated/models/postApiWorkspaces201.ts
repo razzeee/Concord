@@ -8,6 +8,7 @@ import type { PostApiWorkspaces201ActionsItem } from './postApiWorkspaces201Acti
 import type { PostApiWorkspaces201CapabilitiesItem } from './postApiWorkspaces201CapabilitiesItem';
 import type { PostApiWorkspaces201ContextPublicationMode } from './postApiWorkspaces201ContextPublicationMode';
 import type { PostApiWorkspaces201Role } from './postApiWorkspaces201Role';
+import type { PostApiWorkspaces201WorkbenchPermissionMode } from './postApiWorkspaces201WorkbenchPermissionMode';
 
 export type PostApiWorkspaces201 = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -23,6 +24,7 @@ export type PostApiWorkspaces201 = {
   role: PostApiWorkspaces201Role;
   actions: PostApiWorkspaces201ActionsItem[];
   contextPublicationMode: PostApiWorkspaces201ContextPublicationMode;
+  workbenchPermissionMode: PostApiWorkspaces201WorkbenchPermissionMode;
   archivedAt: string | null;
   /** @pattern ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$ */
   createdAt: string;

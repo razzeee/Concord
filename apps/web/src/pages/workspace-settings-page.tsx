@@ -1,4 +1,7 @@
-import { gitForgeConnectionSchema } from "@concord/contracts";
+import {
+  gitForgeConnectionSchema,
+  workbenchPermissionModeSchema,
+} from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -30,6 +33,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
+import { formatWorkbenchPermissionMode } from "@/components/workbench-permission-mode-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import type { ApiError } from "@/lib/api-client";
@@ -161,6 +165,15 @@ export function WorkspaceSettingsPage({
     mutation: {
       onSuccess: async () => {
         toast.add({ title: "Publication policy saved" });
+        await invalidateWorkspaces();
+      },
+    },
+  });
+
+  const saveWorkbenchPermissionMode = concord.usePatchApiWorkspacesWorkspaceId({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Workbench permission default saved" });
         await invalidateWorkspaces();
       },
     },
@@ -443,6 +456,13 @@ export function WorkspaceSettingsPage({
           save={savePublicationMode}
         />
 
+        <WorkbenchPermissionsSection
+          workspaceId={workspaceId}
+          workspace={workspace}
+          isArchived={isArchived}
+          save={saveWorkbenchPermissionMode}
+        />
+
         {canSetup ? (
           <CommandAccessPolicySection
             key={workspaceId}
@@ -691,6 +711,105 @@ function PublicationPolicySection({
         ) : (
           <p className="text-xs text-muted-foreground">
             Only a workspace admin can change this policy.
+          </p>
+        )}
+      </div>
+    </SettingsSection>
+  );
+}
+
+function WorkbenchPermissionsSection({
+  workspaceId,
+  workspace,
+  isArchived,
+  save,
+}: {
+  workspaceId: string;
+  workspace: Workspace | undefined;
+  isArchived: boolean;
+  save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
+}) {
+  const currentMode = workspace?.workbenchPermissionMode ?? "supervised";
+  const canChange = workspace?.actions.includes("workspace.setup") ?? false;
+
+  return (
+    <SettingsSection
+      title="Workbench command permissions"
+      description="Choose the default command permission mode for new Workbench threads. Engineers can still switch modes per thread."
+      badge={
+        <Badge variant={currentMode === "full_access" ? "default" : "outline"}>
+          {formatWorkbenchPermissionMode(currentMode)}
+        </Badge>
+      }
+    >
+      <div className="rounded-lg border border-border bg-card p-5">
+        <div className="mb-4">
+          <h3 className="text-sm font-semibold text-foreground">
+            {currentMode === "full_access"
+              ? "Full access by default"
+              : "Supervised by default"}
+          </h3>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            {currentMode === "full_access"
+              ? "New Workbench threads auto-approve sandboxed build, test, and local git commands. Disallowed executables and scoped network or secret access still require review."
+              : "New Workbench threads pause for human approval before running build, test, or mutating git commands."}
+          </p>
+        </div>
+        {canChange ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (isArchived) return;
+              const parsed = workbenchPermissionModeSchema.safeParse(
+                new FormData(event.currentTarget).get(
+                  "workbenchPermissionMode",
+                ),
+              );
+              if (!parsed.success) return;
+              save.mutate({
+                workspaceId,
+                data: { workbenchPermissionMode: parsed.data },
+              });
+            }}
+            className="space-y-2.5"
+          >
+            <div className="flex flex-wrap items-end gap-3">
+              <Field className="w-full sm:w-72">
+                <FieldLabel
+                  htmlFor="workbench-permission-mode"
+                  className="text-xs text-muted-foreground"
+                >
+                  Default mode for new threads
+                </FieldLabel>
+                <NativeSelect
+                  id="workbench-permission-mode"
+                  name="workbenchPermissionMode"
+                  defaultValue={currentMode}
+                  key={currentMode}
+                  disabled={isArchived || save.isPending}
+                  className="w-full"
+                >
+                  <NativeSelectOption value="supervised">
+                    Supervised (ask per command)
+                  </NativeSelectOption>
+                  <NativeSelectOption value="full_access">
+                    Full access (auto-approve sandboxed)
+                  </NativeSelectOption>
+                </NativeSelect>
+              </Field>
+              <Button type="submit" disabled={isArchived || save.isPending}>
+                {save.isPending ? "Saving..." : "Save default"}
+              </Button>
+            </div>
+            {save.isError ? (
+              <div className="mt-3">
+                <RequestErrorAlert error={save.error} />
+              </div>
+            ) : null}
+          </form>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Only a workspace admin can change the default permission mode.
           </p>
         )}
       </div>

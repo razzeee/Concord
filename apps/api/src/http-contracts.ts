@@ -16,6 +16,7 @@ const thread = object({
   branch: string,
   baseBranch: string,
   status: string,
+  permissionMode: c.workbenchPermissionModeSchema,
   storyArtifactId: nullableString.optional(),
   storyPath: nullableString.optional(),
 });
@@ -854,6 +855,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       agentProfileId: optionalString,
       model: optionalString,
       branch: optionalString,
+      permissionMode: c.workbenchPermissionModeSchema.optional(),
     }),
   ),
   "GET /workbench/threads/:threadId": read(
@@ -934,6 +936,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({
       prompt: optionalString,
       agentProfileId: optionalString,
+      permissionMode: c.workbenchPermissionModeSchema.optional(),
     }).optional(),
   ),
   "POST /agentsview/sync": read(object({ synced: number })),

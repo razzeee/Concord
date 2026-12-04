@@ -2489,6 +2489,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                       "updated workspace capabilities",
                     "workspace.archived": "archived this workspace",
                     "workspace.restored": "restored this workspace",
+                    "workspace.workbench_permission_mode_changed":
+                      "updated default Workbench permissions",
                     "context_draft.created": "started a draft",
                     "context_draft.published": "published a draft",
                     "story.deleted": "deleted a story",
@@ -2496,6 +2498,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     "story.implementation_pr_opened":
                       "opened an implementation PR",
                     "workbench.thread_started": "started coding in a worktree",
+                    "workbench.thread_permission_mode_changed":
+                      "changed Workbench thread permissions",
                     "analysis_session.created": "started an analysis session",
                     "pull_request.merged_in_tandem":
                       "merged a PR and updated the story",

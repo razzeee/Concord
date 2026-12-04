@@ -41,6 +41,14 @@ export const deliveryPullRequestsSchema = z.object({
 });
 export type DeliveryPullRequests = z.infer<typeof deliveryPullRequestsSchema>;
 
+export const workbenchPermissionModeSchema = z.enum([
+  "supervised",
+  "full_access",
+]);
+export type WorkbenchPermissionMode = z.infer<
+  typeof workbenchPermissionModeSchema
+>;
+
 export const patchWorkbenchThreadSchema = z
   .object({
     title: z
@@ -50,8 +58,15 @@ export const patchWorkbenchThreadSchema = z
       .max(120)
       .optional(),
     status: z.enum(["active", "archived"]).optional(),
+    permissionMode: workbenchPermissionModeSchema.optional(),
   })
-  .refine((value) => value.title !== undefined || value.status !== undefined, {
-    message: "Provide a title or status to update",
-  });
+  .refine(
+    (value) =>
+      value.title !== undefined ||
+      value.status !== undefined ||
+      value.permissionMode !== undefined,
+    {
+      message: "Provide a title, status, or permission mode to update",
+    },
+  );
 export type PatchWorkbenchThread = z.infer<typeof patchWorkbenchThreadSchema>;

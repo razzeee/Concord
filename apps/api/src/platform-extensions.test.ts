@@ -417,6 +417,31 @@ describe.skipIf(!url)(
           id: thread!.id,
           title: "Renamed thread",
           status: "active",
+          permissionMode: "supervised",
+        });
+
+        const fullAccess = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { permissionMode: "full_access" },
+        });
+        expect(fullAccess.statusCode, fullAccess.body).toBe(200);
+        expect(fullAccess.json()).toMatchObject({
+          id: thread!.id,
+          permissionMode: "full_access",
+        });
+
+        const backToSupervised = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { permissionMode: "supervised" },
+        });
+        expect(backToSupervised.statusCode, backToSupervised.body).toBe(200);
+        expect(backToSupervised.json()).toMatchObject({
+          id: thread!.id,
+          permissionMode: "supervised",
         });
 
         const archived = await app.inject({
@@ -429,6 +454,35 @@ describe.skipIf(!url)(
         expect(archived.json()).toMatchObject({
           id: thread!.id,
           status: "archived",
+        });
+
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: ownerCookie },
+              payload: { permissionMode: "full_access" },
+            })
+          ).statusCode,
+        ).toBe(409);
+
+        const wsDefaultUpdated = await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${otherWorkspaceId}`,
+          headers: { cookie: ownerCookie },
+          payload: { workbenchPermissionMode: "full_access" },
+        });
+        expect(wsDefaultUpdated.statusCode, wsDefaultUpdated.body).toBe(200);
+        expect(wsDefaultUpdated.json()).toMatchObject({
+          id: otherWorkspaceId,
+          workbenchPermissionMode: "full_access",
+        });
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${otherWorkspaceId}`,
+          headers: { cookie: ownerCookie },
+          payload: { workbenchPermissionMode: "supervised" },
         });
 
         const restored = await app.inject({

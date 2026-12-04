@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinueBodyPermissionMode } from './postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinueBodyPermissionMode';
 
 export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinueBody = {
   prompt?: string;
   agentProfileId?: string;
+  permissionMode?: PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinueBodyPermissionMode;
 };

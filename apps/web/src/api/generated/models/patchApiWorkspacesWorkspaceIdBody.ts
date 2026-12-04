@@ -6,6 +6,7 @@
  */
 import type { PatchApiWorkspacesWorkspaceIdBodyCapabilitiesItem } from './patchApiWorkspacesWorkspaceIdBodyCapabilitiesItem';
 import type { PatchApiWorkspacesWorkspaceIdBodyContextPublicationMode } from './patchApiWorkspacesWorkspaceIdBodyContextPublicationMode';
+import type { PatchApiWorkspacesWorkspaceIdBodyWorkbenchPermissionMode } from './patchApiWorkspacesWorkspaceIdBodyWorkbenchPermissionMode';
 
 export type PatchApiWorkspacesWorkspaceIdBody = {
   /**
@@ -15,5 +16,6 @@ export type PatchApiWorkspacesWorkspaceIdBody = {
   name?: string;
   capabilities?: PatchApiWorkspacesWorkspaceIdBodyCapabilitiesItem[];
   contextPublicationMode?: PatchApiWorkspacesWorkspaceIdBodyContextPublicationMode;
+  workbenchPermissionMode?: PatchApiWorkspacesWorkspaceIdBodyWorkbenchPermissionMode;
   archived?: boolean;
 };

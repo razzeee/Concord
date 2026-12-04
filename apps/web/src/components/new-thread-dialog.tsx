@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import type { WorkbenchPermissionMode } from "@concord/contracts";
 import { PlayIcon } from "lucide-react";
 import * as concord from "@/api/generated/concord";
+import { useWorkspace } from "@/lib/page-primitives";
+import { WorkbenchPermissionModePicker } from "@/components/workbench-permission-mode-picker";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -37,9 +40,16 @@ function NewThreadDialogForm({
   onCreated: (threadId: string) => void;
 }) {
   const client = useQueryClient();
+  const { data: workspace } = useWorkspace(workspaceId);
   const [title, setTitle] = useState(initialTitle);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [model, setModel] = useState<SelectedModel | null>(initialModel);
+  const [permissionModeOverride, setPermissionModeOverride] =
+    useState<WorkbenchPermissionMode | null>(null);
+  const permissionMode: WorkbenchPermissionMode =
+    permissionModeOverride ??
+    workspace?.workbenchPermissionMode ??
+    "supervised";
 
   const createThread = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
     mutation: {
@@ -67,6 +77,9 @@ function NewThreadDialogForm({
           data: {
             ...(trimmedTitle ? { title: trimmedTitle } : {}),
             prompt: trimmedPrompt,
+            ...(permissionModeOverride !== null
+              ? { permissionMode: permissionModeOverride }
+              : {}),
             ...(model
               ? {
                   agentProfileId: model.agentProfileId,
@@ -103,17 +116,29 @@ function NewThreadDialogForm({
             maxLength={20_000}
           />
         </Field>
-        <Field>
-          <FieldLabel>Model</FieldLabel>
-          <div>
-            <WorkspaceModelPicker
-              workspaceId={workspaceId}
-              value={model}
-              onChange={setModel}
-              disabled={createThread.isPending}
-            />
-          </div>
-        </Field>
+        <div className="flex flex-wrap items-start gap-4">
+          <Field className="w-auto">
+            <FieldLabel>Model</FieldLabel>
+            <div>
+              <WorkspaceModelPicker
+                workspaceId={workspaceId}
+                value={model}
+                onChange={setModel}
+                disabled={createThread.isPending}
+              />
+            </div>
+          </Field>
+          <Field className="w-auto">
+            <FieldLabel>Permissions</FieldLabel>
+            <div>
+              <WorkbenchPermissionModePicker
+                value={permissionMode}
+                onChange={setPermissionModeOverride}
+                disabled={createThread.isPending}
+              />
+            </div>
+          </Field>
+        </div>
         {createThread.isError ? (
           <Alert variant="destructive">
             <AlertDescription>{createThread.error.message}</AlertDescription>
