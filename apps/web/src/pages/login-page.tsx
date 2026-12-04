@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { BookOpenIcon, GitPullRequestIcon, PenToolIcon, TerminalSquareIcon } from "lucide-react";
-import type { ThemeConfig, ThemePreference } from "@concord/contracts";
+import type { ThemeApplyInput } from "@/theme";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -74,10 +74,7 @@ function WorkflowShowcase() {
 export function LoginPage({
   onApplyTheme,
 }: {
-  onApplyTheme: (next: {
-    themePreference: ThemePreference;
-    themeConfig?: ThemeConfig;
-  }) => void;
+  onApplyTheme: (next: ThemeApplyInput) => void;
 }) {
   useDocumentTitle("Sign in");
   const queryClient = useQueryClient();

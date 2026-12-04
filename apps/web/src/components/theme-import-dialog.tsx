@@ -23,12 +23,14 @@ export function ThemeImportDialog({
   onOpenChange,
   existingIds,
   isSaving,
+  saveError,
   onImport,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   existingIds: readonly string[];
   isSaving: boolean;
+  saveError?: string | null;
   onImport: (theme: CustomTheme) => Promise<boolean> | boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -157,6 +159,13 @@ export function ThemeImportDialog({
             <Alert variant="destructive">
               <AlertTitle>Could not read file</AlertTitle>
               <AlertDescription>{fileError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          {saveError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not import theme</AlertTitle>
+              <AlertDescription>{saveError}</AlertDescription>
             </Alert>
           ) : null}
 

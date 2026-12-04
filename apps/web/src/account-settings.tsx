@@ -643,8 +643,7 @@ export function AccountSettingsDialog({
                                 <Button
                                   type="button"
                                   size="icon-sm"
-                                  variant="ghost"
-                                  className="text-destructive hover:text-destructive"
+                                  variant="destructive"
                                   aria-label={`Delete ${custom.name}`}
                                   title="Delete"
                                   disabled={accountTheme.isPending}
@@ -671,6 +670,7 @@ export function AccountSettingsDialog({
         onOpenChange={setImportOpen}
         existingIds={customThemeIds}
         isSaving={accountTheme.isPending}
+        saveError={localError}
         onImport={(theme) =>
           accountTheme.saveCustomTheme(theme, { apply: true })
         }

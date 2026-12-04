@@ -355,9 +355,8 @@ export function ThemeEditorPanel({
             {hasOppositeVariant ? (
               <Button
                 type="button"
-                variant="ghost"
+                variant="destructive"
                 size="xs"
-                className="text-muted-foreground hover:text-destructive"
                 onClick={handleRemoveOppositeVariant}
               >
                 <Trash2Icon data-icon="inline-start" />

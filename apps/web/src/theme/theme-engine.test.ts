@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BUILTIN_THEME_IDS, themeColorsSchema } from "@concord/contracts";
+import {
+  BUILTIN_THEME_IDS,
+  BUILTIN_THEME_POLARITIES,
+  themeColorsSchema,
+} from "@concord/contracts";
 import {
   contrastRatio,
   deriveThemeColors,
@@ -54,6 +58,11 @@ describe("built-in programmer presets", () => {
     expect(Object.keys(THEME_CSS_VAR_MAP)).toHaveLength(30);
 
     for (const preset of BUILTIN_THEMES) {
+      const actualPolarities = [
+        ...(preset.light ? ["light"] : []),
+        ...(preset.dark ? ["dark"] : []),
+      ];
+      expect(actualPolarities).toEqual([...BUILTIN_THEME_POLARITIES[preset.id]]);
       for (const polarity of ["light", "dark"] as const) {
         const palette = preset[polarity];
         if (!palette) continue;

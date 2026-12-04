@@ -2,6 +2,7 @@ import {
   BUILTIN_THEME_IDS,
   MAX_THEME_NAME_LENGTH,
   customThemeSchema,
+  isBuiltinThemeId,
   type CustomTheme,
   type ThemeAppearance,
   type ThemeColors,
@@ -13,8 +14,6 @@ import {
   pickReadableForeground,
   relativeLuminance,
 } from "./color";
-
-const builtinSet = new Set<string>(BUILTIN_THEME_IDS);
 
 export function slugifyThemeId(
   name: string,
@@ -28,7 +27,7 @@ export function slugifyThemeId(
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "custom-theme";
 
-  const candidate = builtinSet.has(base) ? `${base}-custom` : base;
+  const candidate = isBuiltinThemeId(base) ? `${base}-custom` : base;
   if (!used.has(candidate)) return candidate;
 
   for (let suffix = 2; suffix < 1000; suffix += 1) {
@@ -142,7 +141,7 @@ function parseConcordTheme(
   const rawId =
     typeof rest.id === "string" ? rest.id : slugifyThemeId(rawName, existingIds);
   const id =
-    existingIds.includes(rawId) || builtinSet.has(rawId)
+    existingIds.includes(rawId) || isBuiltinThemeId(rawId)
       ? slugifyThemeId(rawName, existingIds)
       : rawId;
 
@@ -179,16 +178,19 @@ function parseVsCodeTheme(
     };
   }
 
+  const rawType = typeof parsed.type === "string" ? parsed.type : "";
+  const typeIsLight = rawType === "light" || rawType === "hcLight";
+  const typeIsDark = rawType === "dark" || rawType === "hcDark";
+  const initialBackdrop = typeIsLight ? "#f8f9fb" : "#1e1e2e";
   const rawBg = firstColor(
     colorsMap,
     ["editor.background", "workbench.colorCustomizations.editor.background"],
-    "#1e1e2e",
+    initialBackdrop,
   );
-  const rawType = typeof parsed.type === "string" ? parsed.type : "";
   let appearance: ThemeAppearance;
-  if (rawType === "light" || rawType === "hcLight") {
+  if (typeIsLight) {
     appearance = "light";
-  } else if (rawType === "dark" || rawType === "hcDark") {
+  } else if (typeIsDark) {
     appearance = "dark";
   } else if (rawBg) {
     appearance = relativeLuminance(rawBg) > 0.35 ? "light" : "dark";
