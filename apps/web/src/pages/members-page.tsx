@@ -6,11 +6,13 @@ import {
   SearchIcon,
   ShieldIcon,
   Trash2Icon,
+  UserCheckIcon,
   UserPlusIcon,
   UsersIcon,
 } from "lucide-react";
-import type { WorkspaceRole } from "@concord/contracts";
+import type { ImpersonationActor, WorkspaceRole } from "@concord/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -103,6 +105,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
+  const [impersonateTarget, setImpersonateTarget] =
+    useState<ImpersonationActor | null>(null);
+  const canImpersonate =
+    Boolean(session.data?.user.isAdministrator) && !session.data?.impersonation;
+  const memberGridColumns = canImpersonate
+    ? "md:grid-cols-[minmax(0,1fr)_200px_210px]"
+    : "md:grid-cols-[minmax(0,1fr)_200px_88px]";
 
   const refreshMembers = () =>
     client.invalidateQueries({
@@ -421,7 +430,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
               <div className="member-list overflow-hidden rounded-lg border border-border bg-card">
                 {/* Column Header */}
-                <div className="hidden grid-cols-[minmax(0,1fr)_200px_88px] items-center gap-4 border-b border-border/80 bg-muted/25 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid">
+                <div
+                  className={`hidden items-center gap-4 border-b border-border/80 bg-muted/25 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid ${memberGridColumns}`}
+                >
                   <span>Member</span>
                   <span>Role</span>
                   <span className="text-right">Action</span>
@@ -444,10 +455,12 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       const isSelf = member.id === currentUserId;
                       const isLastAdmin =
                         member.role === "admin" && adminCount <= 1;
+                      const showImpersonate =
+                        canImpersonate && !isSelf && !member.isAdministrator;
                       return (
                         <article
                           key={member.id}
-                          className="grid grid-cols-1 items-center gap-3.5 px-5 py-3.5 md:grid-cols-[minmax(0,1fr)_200px_88px] md:gap-4"
+                          className={`grid grid-cols-1 items-center gap-3.5 px-5 py-3.5 md:gap-4 ${memberGridColumns}`}
                         >
                           <div className="flex min-w-0 items-center gap-3">
                             <Avatar className="size-8 shrink-0">
@@ -507,7 +520,18 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                             </NativeSelect>
                           </div>
 
-                          <div className="flex md:justify-end">
+                          <div className="flex flex-wrap items-center gap-1.5 md:justify-end">
+                            {showImpersonate ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setImpersonateTarget(member)}
+                              >
+                                <UserCheckIcon className="size-3.5" />
+                                Impersonate
+                              </Button>
+                            ) : null}
                             <Button
                               size="sm"
                               variant="ghost-destructive"
@@ -578,6 +602,12 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
           }}
         />
       </section>
+      <ImpersonateUserDialog
+        user={impersonateTarget}
+        onOpenChange={(open) => {
+          if (!open) setImpersonateTarget(null);
+        }}
+      />
     </WorkspaceShell>
   );
 }

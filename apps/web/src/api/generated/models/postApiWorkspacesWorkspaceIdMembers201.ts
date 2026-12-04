@@ -17,4 +17,5 @@ export type PostApiWorkspacesWorkspaceIdMembers201 = {
   avatarUrl?: string | null;
   role: PostApiWorkspacesWorkspaceIdMembers201Role;
   aiValidationEnabled: boolean;
+  isAdministrator?: boolean;
 };

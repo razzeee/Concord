@@ -467,6 +467,11 @@ function UserPenpotCounterpartCard({
     },
   });
 
+  const session = concord.useGetApiSession();
+  const isImpersonating = Boolean(session.data?.impersonation);
+  const impersonationDisabledTitle = isImpersonating
+    ? "Disabled while impersonating another user"
+    : undefined;
   const account = accountQuery.data?.account ?? null;
   const teamAccessPending =
     Boolean(workspacePenpotUrl) && provision.data?.teamAccess === false;
@@ -511,7 +516,10 @@ function UserPenpotCounterpartCard({
           {!account || account.status === "error" || workspacePenpotUrl ? (
             <Button
               size="sm"
-              disabled={provision.isPending || !effectiveBaseUrl}
+              disabled={
+                isImpersonating || provision.isPending || !effectiveBaseUrl
+              }
+              title={impersonationDisabledTitle}
               onClick={() =>
                 provision.mutate({
                   data: effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {},
@@ -533,7 +541,8 @@ function UserPenpotCounterpartCard({
             <Button
               size="sm"
               variant="outline"
-              disabled={revealCredentials.isPending}
+              disabled={isImpersonating || revealCredentials.isPending}
+              title={impersonationDisabledTitle}
               onClick={() => {
                 if (showCredentials) setShowCredentials(false);
                 else if (credentials) setShowCredentials(true);
@@ -546,6 +555,8 @@ function UserPenpotCounterpartCard({
           <Button
             size="sm"
             variant="ghost"
+            disabled={isImpersonating}
+            title={impersonationDisabledTitle}
             onClick={() => setShowManual((v) => !v)}
           >
             {showManual ? "Cancel" : "Use existing token"}

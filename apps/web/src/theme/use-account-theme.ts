@@ -93,6 +93,7 @@ export function useAccountTheme(
           (session) =>
             session
               ? {
+                  ...session,
                   user: {
                     ...session.user,
                     themePreference,

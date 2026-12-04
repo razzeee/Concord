@@ -64,7 +64,11 @@ import {
   or,
   sql,
 } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
+import {
+  recordAudit,
+  runWithAuditContext,
+  setAuditImpersonatorId,
+} from "@concord/audit";
 import {
   auditEvents,
   oidcIdentities,
@@ -73,6 +77,7 @@ import {
 import {
   authenticatePassword,
   createSession,
+  getSessionContext,
   getSessionUser,
   hashPassword,
   loadWorkspaceAccess,
@@ -124,6 +129,7 @@ import {
   retryAnalysisSessionRequestSchema,
   saveGitForgeConnectionSchema,
   saveRepositoryConnectionSchema,
+  sessionSchema,
   testGitForgeConnectionSchema,
   updateAvatarSchema,
   updateContextDraftSchema,
@@ -175,6 +181,7 @@ import {
   repositoryConnections,
   repositoryRevisions,
   sessionEvents,
+  sessions,
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
@@ -434,6 +441,23 @@ async function createOwnedApp(options: AppOptions) {
     });
     registerCommandVerification(app, db, options.runnerVerificationToken);
 
+    function isBlockedWhileImpersonating(method: string, routeUrl: string) {
+      const isRead = method === "GET" || method === "HEAD";
+      return (
+        (!isRead && routeUrl.startsWith("/api/account/")) ||
+        (!isRead &&
+          (routeUrl.startsWith("/api/workspaces/:workspaceId/mcp/tokens") ||
+            /^\/api\/workspaces\/[^/]+\/mcp\/tokens(?:\/|$)/.test(routeUrl))) ||
+        routeUrl === "/api/auth/oidc/start" ||
+        routeUrl === "/api/auth/oidc/callback" ||
+        routeUrl.startsWith("/api/admin/")
+      );
+    }
+
+    app.addHook("onRequest", (_request, _reply, done) => {
+      runWithAuditContext(() => done());
+    });
+
     app.addHook("onRequest", async (request, reply) => {
       const origin = request.headers.origin;
       if (origin && origin !== options.webOrigin) {
@@ -441,6 +465,27 @@ async function createOwnedApp(options: AppOptions) {
           error: {
             code: "invalid_origin",
             message: "Request origin is not allowed",
+            requestId: request.id,
+          },
+        });
+      }
+    });
+
+    app.addHook("onRequest", async (request, reply) => {
+      const token = request.cookies[sessionCookieName];
+      if (!token) return;
+      const sessionContext = await getSessionContext(db, token);
+      if (!sessionContext?.impersonation) return;
+
+      setAuditImpersonatorId(sessionContext.impersonation.impersonator.id);
+
+      const routeUrl =
+        request.routeOptions.url ?? request.url.split("?")[0] ?? "";
+      if (isBlockedWhileImpersonating(request.method.toUpperCase(), routeUrl)) {
+        return reply.code(403).send({
+          error: {
+            code: "impersonation_forbidden",
+            message: "This action is disabled while impersonating another user",
             requestId: request.id,
           },
         });
@@ -2023,6 +2068,7 @@ async function createOwnedApp(options: AppOptions) {
           themeConfig: normalizeThemeConfig(user.themeConfig),
           avatarUrl: user.avatarDataUrl ?? null,
         },
+        impersonation: null,
       };
     });
 
@@ -2033,9 +2079,139 @@ async function createOwnedApp(options: AppOptions) {
       return reply.code(204).send();
     });
 
+    async function requireSessionContext(
+      request: FastifyRequest,
+      reply: FastifyReply,
+    ) {
+      const context = await getSessionContext(
+        db,
+        request.cookies[sessionCookieName],
+      );
+      if (!context) {
+        await reply.code(401).send({
+          error: {
+            code: "unauthorized",
+            message: "Sign in to continue",
+            requestId: request.id,
+          },
+        });
+        return null;
+      }
+      return context;
+    }
+
     app.get("/api/session", async (request, reply) => {
-      const user = await requireUser(request, reply);
-      return user ? { user } : undefined;
+      const context = await requireSessionContext(request, reply);
+      if (!context) return;
+      return sessionSchema.parse({
+        user: context.user,
+        impersonation: context.impersonation
+          ? {
+              impersonator: context.impersonation.impersonator,
+              expiresAt: context.impersonation.expiresAt.toISOString(),
+            }
+          : null,
+      });
+    });
+
+    app.post("/api/session/impersonation/stop", async (request, reply) => {
+      const context = await requireSessionContext(request, reply);
+      if (!context) return;
+      if (!context.impersonation) {
+        throw new HttpError(
+          400,
+          "not_impersonating",
+          "This session is not impersonating another user",
+        );
+      }
+
+      const { impersonator, originalSessionId } = context.impersonation;
+      const restored = await db.transaction(async (tx) => {
+        const [adminUser] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            name: users.name,
+            isAdministrator: users.isAdministrator,
+            deactivatedAt: users.deactivatedAt,
+            themePreference: users.themePreference,
+            themeConfig: users.themeConfig,
+            avatarUrl: users.avatarDataUrl,
+          })
+          .from(users)
+          .where(eq(users.id, impersonator.id))
+          .limit(1);
+        if (
+          !adminUser ||
+          !adminUser.isAdministrator ||
+          adminUser.deactivatedAt !== null
+        ) {
+          throw new HttpError(
+            401,
+            "unauthorized",
+            "Administrator session is no longer valid",
+          );
+        }
+
+        const [deletedOriginal] = await tx
+          .delete(sessions)
+          .where(
+            and(
+              eq(sessions.id, originalSessionId),
+              eq(sessions.userId, impersonator.id),
+              isNull(sessions.impersonatorId),
+              gt(sessions.expiresAt, new Date()),
+            ),
+          )
+          .returning({ id: sessions.id });
+        if (!deletedOriginal) {
+          throw new HttpError(
+            401,
+            "unauthorized",
+            "Administrator session is no longer valid",
+          );
+        }
+
+        const nextSession = await createSession(tx, adminUser.id);
+
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: adminUser.id,
+          impersonatorId: adminUser.id,
+          action: "admin.impersonation_stopped",
+          targetType: "user",
+          targetId: context.user.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            targetEmail: context.user.email,
+            targetName: context.user.name,
+          },
+        });
+
+        return { adminUser, nextSession };
+      });
+
+      reply.setCookie(sessionCookieName, restored.nextSession.token, {
+        httpOnly: true,
+        secure: options.cookieSecure,
+        sameSite: "lax",
+        path: "/",
+        expires: restored.nextSession.expiresAt,
+      });
+
+      return sessionSchema.parse({
+        user: {
+          id: restored.adminUser.id,
+          email: restored.adminUser.email,
+          name: restored.adminUser.name,
+          isAdministrator: restored.adminUser.isAdministrator,
+          themePreference: restored.adminUser.themePreference,
+          themeConfig: normalizeThemeConfig(restored.adminUser.themeConfig),
+          avatarUrl: restored.adminUser.avatarUrl ?? null,
+        },
+        impersonation: null,
+      });
     });
 
     app.get("/api/account/theme", async (request, reply) => {
@@ -2663,7 +2839,7 @@ async function createOwnedApp(options: AppOptions) {
       await authorizeWorkspace(db, user.id, workspaceId, "members.manage", {
         allowArchived: true,
       });
-      return db
+      const rows = await db
         .select({
           id: users.id,
           email: users.email,
@@ -2671,11 +2847,15 @@ async function createOwnedApp(options: AppOptions) {
           avatarUrl: users.avatarDataUrl,
           role: workspaceMemberships.role,
           aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
+          isAdministrator: users.isAdministrator,
         })
         .from(workspaceMemberships)
         .innerJoin(users, eq(users.id, workspaceMemberships.userId))
         .where(eq(workspaceMemberships.workspaceId, workspaceId))
         .orderBy(asc(users.name), asc(users.email));
+      return rows.map(({ isAdministrator, ...member }) =>
+        user.isAdministrator ? { ...member, isAdministrator } : member,
+      );
     });
 
     app.post("/api/workspaces/:workspaceId/members", async (request, reply) => {

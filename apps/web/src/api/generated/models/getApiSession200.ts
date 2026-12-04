@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiSession200Impersonation } from './getApiSession200Impersonation';
 import type { GetApiSession200User } from './getApiSession200User';
 
 export type GetApiSession200 = {
   user: GetApiSession200User;
+  impersonation: GetApiSession200Impersonation;
 };

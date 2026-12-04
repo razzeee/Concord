@@ -60,10 +60,14 @@ export function CommandPalette({
   openSettings,
   isAdministrator = false,
   user,
+  isImpersonating = false,
+  onStopImpersonating,
 }: {
   openSettings: () => void;
   isAdministrator?: boolean;
   user?: Session["user"];
+  isImpersonating?: boolean;
+  onStopImpersonating?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const accountTheme = useAccountTheme(user, {
@@ -189,6 +193,17 @@ export function CommandPalette({
               >
                 Account settings
               </CommandItem>
+              {isImpersonating && onStopImpersonating ? (
+                <CommandItem
+                  value="Stop impersonating exit impersonation return admin"
+                  onSelect={() => {
+                    setOpen(false);
+                    onStopImpersonating();
+                  }}
+                >
+                  Stop impersonating
+                </CommandItem>
+              ) : null}
             </CommandGroup>
             {user ? (
               <CommandGroup heading="Themes">

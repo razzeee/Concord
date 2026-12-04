@@ -1,9 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "argon2";
-import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, ne, sql } from "drizzle-orm";
 import {
   normalizeThemeConfig,
   type Capability,
+  type ImpersonationActor,
+  type User,
   type WorkspaceRole,
 } from "@concord/contracts";
 import {
@@ -19,9 +21,26 @@ export { bootstrapAdministrator } from "./bootstrap-administrator.js";
 type Database = ReturnType<typeof createDatabase>["db"];
 type SqlExecutor = Pick<Database, "execute">;
 const sessionLifetimeMs = 1000 * 60 * 60 * 24 * 14;
+export const impersonationLifetimeMs = 1000 * 60 * 60;
 export const sessionCookieName = "concord_session";
 export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
+
+export type SessionUser = Omit<User, "avatarUrl"> & {
+  avatarUrl: string | null;
+};
+
+export type SessionImpersonation = {
+  impersonator: ImpersonationActor;
+  originalSessionId: string;
+  expiresAt: Date;
+};
+
+export type SessionContext = {
+  sessionId: string;
+  user: SessionUser;
+  impersonation: SessionImpersonation | null;
+};
 
 export async function hashPassword(password: string) {
   return hash(password);
@@ -57,16 +76,48 @@ export async function createSession(
 ) {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + sessionLifetimeMs);
-  await db
+  const [created] = await db
     .insert(sessions)
-    .values({ userId, tokenHash: hashToken(token), expiresAt });
-  return { token, expiresAt };
+    .values({ userId, tokenHash: hashToken(token), expiresAt })
+    .returning({ id: sessions.id });
+  return { id: created!.id, token, expiresAt };
 }
 
-export async function getSessionUser(db: Database, token: string | undefined) {
+export async function createImpersonationSession(
+  db: Pick<Database, "insert">,
+  input: {
+    originalSessionId: string;
+    impersonatorId: string;
+    targetUserId: string;
+  },
+) {
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + impersonationLifetimeMs);
+  const [created] = await db
+    .insert(sessions)
+    .values({
+      userId: input.targetUserId,
+      tokenHash: hashToken(token),
+      impersonatorId: input.impersonatorId,
+      originalSessionId: input.originalSessionId,
+      expiresAt,
+    })
+    .returning({ id: sessions.id });
+  return { id: created!.id, token, expiresAt };
+}
+
+export async function getSessionContext(
+  db: Pick<Database, "select">,
+  token: string | undefined,
+): Promise<SessionContext | null> {
   if (!token) return null;
+  const now = new Date();
   const [result] = await db
     .select({
+      sessionId: sessions.id,
+      impersonatorId: sessions.impersonatorId,
+      originalSessionId: sessions.originalSessionId,
+      expiresAt: sessions.expiresAt,
       id: users.id,
       email: users.email,
       name: users.name,
@@ -80,13 +131,74 @@ export async function getSessionUser(db: Database, token: string | undefined) {
     .where(
       and(
         eq(sessions.tokenHash, hashToken(token)),
-        gt(sessions.expiresAt, new Date()),
+        gt(sessions.expiresAt, now),
         isNull(users.deactivatedAt),
       ),
     )
     .limit(1);
   if (!result) return null;
-  return { ...result, themeConfig: normalizeThemeConfig(result.themeConfig) };
+
+  const user: SessionUser = {
+    id: result.id,
+    email: result.email,
+    name: result.name,
+    isAdministrator: result.isAdministrator,
+    themePreference: result.themePreference,
+    themeConfig: normalizeThemeConfig(result.themeConfig),
+    avatarUrl: result.avatarUrl ?? null,
+  };
+
+  if (result.impersonatorId || result.originalSessionId) {
+    if (
+      !result.impersonatorId ||
+      !result.originalSessionId ||
+      user.isAdministrator
+    ) {
+      return null;
+    }
+    const [original] = await db
+      .select({
+        sessionId: sessions.id,
+        id: users.id,
+        email: users.email,
+        name: users.name,
+        isAdministrator: users.isAdministrator,
+      })
+      .from(sessions)
+      .innerJoin(users, eq(users.id, sessions.userId))
+      .where(
+        and(
+          eq(sessions.id, result.originalSessionId),
+          eq(sessions.userId, result.impersonatorId),
+          isNull(sessions.impersonatorId),
+          gt(sessions.expiresAt, now),
+          isNull(users.deactivatedAt),
+        ),
+      )
+      .limit(1);
+    if (!original || !original.isAdministrator) return null;
+
+    return {
+      sessionId: result.sessionId,
+      user,
+      impersonation: {
+        impersonator: {
+          id: original.id,
+          email: original.email,
+          name: original.name,
+        },
+        originalSessionId: original.sessionId,
+        expiresAt: result.expiresAt,
+      },
+    };
+  }
+
+  return { sessionId: result.sessionId, user, impersonation: null };
+}
+
+export async function getSessionUser(db: Database, token: string | undefined) {
+  const context = await getSessionContext(db, token);
+  return context?.user ?? null;
 }
 
 export async function loadWorkspaceAccess(
@@ -122,11 +234,24 @@ export async function loadWorkspaceAccess(
 }
 
 export async function revokeSession(
-  db: Pick<Database, "delete">,
+  db: Pick<Database, "select" | "delete">,
   token: string | undefined,
 ) {
-  if (token)
-    await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
+  if (!token) return;
+  const tokenHash = hashToken(token);
+  const [session] = await db
+    .select({
+      id: sessions.id,
+      originalSessionId: sessions.originalSessionId,
+    })
+    .from(sessions)
+    .where(eq(sessions.tokenHash, tokenHash))
+    .limit(1);
+  if (!session) return;
+  const ids = session.originalSessionId
+    ? [session.id, session.originalSessionId]
+    : [session.id];
+  await db.delete(sessions).where(inArray(sessions.id, ids));
 }
 
 export async function revokeUserSessions(

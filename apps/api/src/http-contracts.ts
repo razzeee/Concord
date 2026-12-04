@@ -178,6 +178,7 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /api/auth/oidc/callback": response(302, z.null()),
   "POST /api/auth/logout": noContent,
   "GET /api/session": read(c.sessionSchema),
+  "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
   "PATCH /api/account/theme": response(
     200,
@@ -254,6 +255,11 @@ export const publicContracts: Record<string, HttpContract> = {
     ...noContent,
     body: c.unlinkOidcIdentitySchema,
   },
+  "POST /api/admin/users/:userId/impersonate": response(
+    200,
+    c.sessionSchema,
+    c.startImpersonationSchema.optional(),
+  ),
   "POST /api/system/workspaces/:workspaceId/provisioning/retry": response(
     202,
     object({ workspaceId: string, operationId: string, status: string }),

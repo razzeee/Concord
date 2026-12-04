@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiAuthLogin200Impersonation } from './postApiAuthLogin200Impersonation';
 import type { PostApiAuthLogin200User } from './postApiAuthLogin200User';
 
 export type PostApiAuthLogin200 = {
   user: PostApiAuthLogin200User;
+  impersonation: PostApiAuthLogin200Impersonation;
 };

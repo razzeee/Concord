@@ -252,9 +252,11 @@ import {
   SparklesIcon,
   TerminalSquareIcon,
   Trash2Icon,
+  UserCheckIcon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
+import { consumeImpersonationReturnPath } from "@/lib/impersonation";
 import { ApiError } from "@/lib/api-client";
 import {
   cardHeaderBorder,
@@ -1133,6 +1135,23 @@ function AppLayout() {
   }>({ open: false, theme: null });
   const [pendingTheme, setPendingTheme] =
     useState<UpdateThemePreference | null>(null);
+  const impersonation = data?.impersonation ?? null;
+  const stopImpersonation = concord.usePostApiSessionImpersonationStop({
+    mutation: {
+      onSuccess: () => {
+        const destination = consumeImpersonationReturnPath();
+        queryClient.clear();
+        window.location.assign(destination);
+      },
+      onError: (err) => {
+        toast.add({
+          title: "Could not stop impersonating",
+          description: err.message,
+          type: "error",
+        });
+      },
+    },
+  });
   const accountTheme = useAccountTheme(data?.user, {
     onOptimisticApply: setPendingTheme,
     onError: (msg) =>
@@ -1162,115 +1181,164 @@ function AppLayout() {
       });
     }
   }, [data?.user.themePreference, data?.user.themeConfig, pendingTheme]);
+  function handleStopImpersonation() {
+    if (!stopImpersonation.isPending) {
+      stopImpersonation.mutate();
+    }
+  }
   return (
     <div className="min-h-dvh overflow-x-hidden">
-      <header className="sticky top-0 z-20 flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
-        <Link
-          to="/"
-          className="mr-auto flex items-center rounded-sm no-underline"
-        >
-          <Wordmark />
-        </Link>
-        <div className="flex items-center gap-2 text-sm">
-          {data ? (
-            <>
-              <CommandPalette
-                openSettings={() => setSettingsOpen(true)}
-                isAdministrator={data.user.isAdministrator}
-                user={data.user}
-              />
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label="Account menu"
-                    />
-                  }
-                >
-                  <Avatar className="size-7">
-                    <AvatarImage
-                      src={data.user.avatarUrl ?? undefined}
-                      alt=""
-                    />
-                    <AvatarFallback>{initials}</AvatarFallback>
-                  </Avatar>
-                  <span className="hidden sm:inline">{data.user.name}</span>
-                  <ChevronDownIcon />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel>
-                      {data.user.name}
-                      <br />
-                      {data.user.email}
-                    </DropdownMenuLabel>
-                  </DropdownMenuGroup>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
-                      Account settings
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                  {data.user.isAdministrator ? (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuGroup>
-                        <DropdownMenuLabel>Admin</DropdownMenuLabel>
+      <div className="sticky top-0 z-20">
+        {data && impersonation ? (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400 bg-amber-100 px-4 py-1.5 text-xs text-amber-950 sm:px-6 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-50"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <UserCheckIcon className="size-3.5 shrink-0" />
+              <span className="truncate">
+                Impersonating{" "}
+                <strong className="font-semibold">{data.user.name}</strong> (
+                {data.user.email})
+                <span className="hidden md:inline">
+                  {" "}
+                  · signed in as {impersonation.impersonator.name}
+                </span>
+              </span>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={stopImpersonation.isPending}
+              onClick={handleStopImpersonation}
+            >
+              {stopImpersonation.isPending
+                ? "Returning..."
+                : "Stop impersonating"}
+            </Button>
+          </div>
+        ) : null}
+        <header className="flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
+          <Link
+            to="/"
+            className="mr-auto flex items-center rounded-sm no-underline"
+          >
+            <Wordmark />
+          </Link>
+          <div className="flex items-center gap-2 text-sm">
+            {data ? (
+              <>
+                <CommandPalette
+                  openSettings={() => setSettingsOpen(true)}
+                  isAdministrator={data.user.isAdministrator}
+                  user={data.user}
+                  isImpersonating={Boolean(impersonation)}
+                  onStopImpersonating={handleStopImpersonation}
+                />
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label="Account menu"
+                      />
+                    }
+                  >
+                    <Avatar className="size-7">
+                      <AvatarImage
+                        src={data.user.avatarUrl ?? undefined}
+                        alt=""
+                      />
+                      <AvatarFallback>{initials}</AvatarFallback>
+                    </Avatar>
+                    <span className="hidden sm:inline">{data.user.name}</span>
+                    <ChevronDownIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>
+                        {data.user.name}
+                        <br />
+                        {data.user.email}
+                      </DropdownMenuLabel>
+                    </DropdownMenuGroup>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+                        Account settings
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                    {data.user.isAdministrator ? (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuGroup>
+                          <DropdownMenuLabel>Admin</DropdownMenuLabel>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              void router.navigate({ to: "/admin/users" })
+                            }
+                          >
+                            <UsersIcon />
+                            Users
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              void router.navigate({ to: "/admin/auth" })
+                            }
+                          >
+                            <ShieldCheckIcon />
+                            Authentication
+                          </DropdownMenuItem>
+                        </DropdownMenuGroup>
+                      </>
+                    ) : null}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuGroup>
+                      {impersonation ? (
                         <DropdownMenuItem
-                          onClick={() =>
-                            void router.navigate({ to: "/admin/users" })
-                          }
+                          disabled={stopImpersonation.isPending}
+                          onClick={handleStopImpersonation}
                         >
-                          <UsersIcon />
-                          Users
+                          <UserCheckIcon />
+                          Stop impersonating
                         </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={() =>
-                            void router.navigate({ to: "/admin/auth" })
-                          }
-                        >
-                          <ShieldCheckIcon />
-                          Authentication
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                    </>
-                  ) : null}
-                  <DropdownMenuSeparator />
-                  <DropdownMenuGroup>
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={async () => {
-                        await concord.postApiAuthLogout();
-                        themeController.clearBootCache();
-                        themeController.apply(
-                          {
-                            themePreference: "system",
-                            themeConfig: DEFAULT_THEME_CONFIG,
-                          },
-                          { persistBootCache: false },
-                        );
-                        queryClient.clear();
-                        window.location.assign("/login");
-                      }}
-                    >
-                      <LogOutIcon />
-                      Sign out
-                    </DropdownMenuItem>
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </>
-          ) : null}
-        </div>
-      </header>
+                      ) : null}
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={async () => {
+                          await concord.postApiAuthLogout();
+                          themeController.clearBootCache();
+                          themeController.apply(
+                            {
+                              themePreference: "system",
+                              themeConfig: DEFAULT_THEME_CONFIG,
+                            },
+                            { persistBootCache: false },
+                          );
+                          queryClient.clear();
+                          window.location.assign("/login");
+                        }}
+                      >
+                        <LogOutIcon />
+                        Sign out
+                      </DropdownMenuItem>
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            ) : null}
+          </div>
+        </header>
+      </div>
       {data && settingsOpen ? (
         <Suspense fallback={null}>
           <AccountSettingsDialog
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             user={data.user}
+            isImpersonating={Boolean(impersonation)}
             onPreviewTheme={setPendingTheme}
             onOpenThemeEditor={(theme) => setEditorState({ open: true, theme })}
           />

@@ -40,6 +40,7 @@ import {
   saveAdminOidcProviderSchema,
   saveGitForgeConnectionSchema,
   sessionSchema,
+  startImpersonationSchema,
   testGitForgeConnectionSchema,
   themePreferenceSchema,
   updateAdminUserSchema,
@@ -71,8 +72,19 @@ describe("workspace contract", () => {
           isAdministrator: false,
           themePreference: "system",
         },
-      }).user.themePreference,
-    ).toBe("system");
+        impersonation: {
+          impersonator: {
+            id: crypto.randomUUID(),
+            email: "admin@example.com",
+            name: "Admin",
+          },
+          expiresAt: new Date().toISOString(),
+        },
+      }).impersonation?.impersonator.email,
+    ).toBe("admin@example.com");
+    expect(
+      startImpersonationSchema.parse({ reason: "  Debugging permissions  " }),
+    ).toEqual({ reason: "Debugging permissions" });
   });
 
   it("requires the core capability", () => {

@@ -53,7 +53,21 @@ export const userSchema = z.object({
   avatarUrl: z.string().nullable().optional(),
 });
 
-export const sessionSchema = z.object({ user: userSchema });
+export const impersonationActorSchema = z.object({
+  id: idSchema,
+  email: z.string().email(),
+  name: z.string().min(1),
+});
+
+export const sessionImpersonationSchema = z.object({
+  impersonator: impersonationActorSchema,
+  expiresAt: z.string().datetime(),
+});
+
+export const sessionSchema = z.object({
+  user: userSchema,
+  impersonation: sessionImpersonationSchema.nullable(),
+});
 export const loginOptionsSchema = z.object({ oidcEnabled: z.boolean() });
 export const updateAvatarSchema = z
   .object({
@@ -208,7 +222,11 @@ export const updateWorkspaceSchema = z
 
 export const workspaceMemberSchema = userSchema
   .pick({ id: true, email: true, name: true, avatarUrl: true })
-  .extend({ role: workspaceRoleSchema, aiValidationEnabled: z.boolean() });
+  .extend({
+    role: workspaceRoleSchema,
+    aiValidationEnabled: z.boolean(),
+    isAdministrator: z.boolean().optional(),
+  });
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   role: workspaceRoleSchema,
@@ -1558,6 +1576,8 @@ export const eventSchema = z.object({
 });
 
 export type Login = z.infer<typeof loginSchema>;
+export type User = z.infer<typeof userSchema>;
+export type ImpersonationActor = z.infer<typeof impersonationActorSchema>;
 export type Session = z.infer<typeof sessionSchema>;
 export type Capability = z.infer<typeof capabilitySchema>;
 export type ContextPublicationMode = z.infer<

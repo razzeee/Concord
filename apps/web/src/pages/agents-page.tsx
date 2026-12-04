@@ -2852,6 +2852,8 @@ function McpServerTab({
     state: "idle",
     message: "",
   });
+  const session = concord.useGetApiSession();
+  const isImpersonating = Boolean(session.data?.impersonation);
   const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
   const [showSnippet, setShowSnippet] = useState(false);
 
@@ -3054,6 +3056,11 @@ function McpServerTab({
               MCP tokens cannot be created or revoked while this workspace is
               archived.
             </p>
+          ) : isImpersonating ? (
+            <p className="text-xs text-muted-foreground">
+              Personal MCP token management is disabled while impersonating
+              another user.
+            </p>
           ) : (
             <form
               className="flex gap-2"
@@ -3159,7 +3166,7 @@ function McpServerTab({
                       {tok.tokenPrefix}…
                     </p>
                   </div>
-                  {!isArchived && !tok.revokedAt ? (
+                  {!isArchived && !tok.revokedAt && !isImpersonating ? (
                     <Button
                       size="sm"
                       variant="ghost"

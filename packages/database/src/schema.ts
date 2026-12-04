@@ -293,12 +293,22 @@ export const sessions = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    impersonatorId: uuid("impersonator_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    originalSessionId: uuid("original_session_id").references(
+      (): AnyPgColumn => sessions.id,
+      { onDelete: "cascade" },
+    ),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
-  (table) => [index("sessions_user_idx").on(table.userId)],
+  (table) => [
+    index("sessions_user_idx").on(table.userId),
+    index("sessions_original_session_idx").on(table.originalSessionId),
+  ],
 );
 
 export const workspaces = pgTable(
@@ -382,6 +392,9 @@ export const auditEvents = pgTable(
       onDelete: "set null",
     }),
     actorId: uuid("actor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    impersonatorId: uuid("impersonator_id").references(() => users.id, {
       onDelete: "set null",
     }),
     action: text("action").notNull(),

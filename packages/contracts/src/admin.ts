@@ -84,6 +84,12 @@ export const updateAdminUserSchema = z
     { message: "Provide at least one account update" },
   );
 
+export const startImpersonationSchema = z
+  .object({
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
 export const linkOidcIdentitySchema = z
   .object({
     issuer: oidcIssuerSchema,
@@ -144,6 +150,7 @@ export type AdminUser = z.infer<typeof adminUserSchema>;
 export type AdminUsersResponse = z.infer<typeof adminUsersResponseSchema>;
 export type CreateAdminUser = z.infer<typeof createAdminUserSchema>;
 export type UpdateAdminUser = z.infer<typeof updateAdminUserSchema>;
+export type StartImpersonation = z.infer<typeof startImpersonationSchema>;
 export type LinkOidcIdentity = z.infer<typeof linkOidcIdentitySchema>;
 export type UnlinkOidcIdentity = z.infer<typeof unlinkOidcIdentitySchema>;
 export type AdminOidcProvider = z.infer<typeof adminOidcProviderSchema>;
