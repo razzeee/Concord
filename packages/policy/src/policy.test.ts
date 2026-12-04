@@ -1,13 +1,37 @@
 import { describe, expect, test } from "vitest";
-import type { Capability, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
-import { decideContextPublication, decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "./index.js";
+import type {
+  Capability,
+  WorkspaceAction,
+  WorkspaceRole,
+} from "@concord/contracts";
+import {
+  decideContextPublication,
+  decideSystemAction,
+  decideWorkspaceAction,
+  getRolesAllowingAction,
+  getWorkspaceActions,
+} from "./index.js";
 
 const expectedActions: Record<WorkspaceRole, WorkspaceAction[]> = {
-  owner: ["workspace.view", "workspace.setup", "members.manage", "repositories.manage", "product.use", "design.use", "delivery.use", "engineering.use", "reviews.manage"],
-  product_contributor: ["workspace.view", "product.use"],
+  admin: [
+    "workspace.view",
+    "workspace.setup",
+    "members.manage",
+    "repositories.manage",
+    "product.use",
+    "design.use",
+    "delivery.use",
+    "engineering.use",
+    "reviews.manage",
+  ],
+  product_owner: ["workspace.view", "product.use"],
   designer: ["workspace.view", "design.use"],
-  engineer: ["workspace.view", "delivery.use", "engineering.use"],
-  reviewer: ["workspace.view", "reviews.manage"],
+  engineer: [
+    "workspace.view",
+    "delivery.use",
+    "engineering.use",
+    "reviews.manage",
+  ],
   viewer: ["workspace.view"],
 };
 
@@ -25,33 +49,66 @@ const requiredCapabilities: Partial<Record<WorkspaceAction, Capability>> = {
 };
 
 describe("workspace policy", () => {
-  test.each(Object.entries(expectedActions) as [WorkspaceRole, WorkspaceAction[]][])("grants the documented actions to %s", (role, actions) => {
-    const capabilities: Capability[] = ["core", "product", "design", "delivery"];
+  test.each(
+    Object.entries(expectedActions) as [WorkspaceRole, WorkspaceAction[]][],
+  )("grants the documented actions to %s", (role, actions) => {
+    const capabilities: Capability[] = [
+      "core",
+      "product",
+      "design",
+      "delivery",
+    ];
     expect(getWorkspaceActions(role, capabilities)).toEqual(actions);
   });
 
   test("requires the action capability after the role grant", () => {
-    expect(decideWorkspaceAction("owner", ["core"], "product.use")).toEqual({ outcome: "deny", reason: "capability_disabled" });
-    expect(decideWorkspaceAction("viewer", ["core"], "product.use")).toEqual({ outcome: "deny", reason: "role_forbidden" });
+    expect(decideWorkspaceAction("admin", ["core"], "product.use")).toEqual({
+      outcome: "deny",
+      reason: "capability_disabled",
+    });
+    expect(decideWorkspaceAction("viewer", ["core"], "product.use")).toEqual({
+      outcome: "deny",
+      reason: "role_forbidden",
+    });
   });
 
-  test.each(profiles)("applies every role grant to capability profile %j", (capabilities) => {
-    for (const [role, roleActions] of Object.entries(expectedActions) as [WorkspaceRole, WorkspaceAction[]][]) {
-      const expected = roleActions.filter((action) => {
-        const required = requiredCapabilities[action];
-        return !required || capabilities.includes(required);
-      });
-      expect(getWorkspaceActions(role, capabilities), role).toEqual(expected);
-    }
-  });
+  test.each(profiles)(
+    "applies every role grant to capability profile %j",
+    (capabilities) => {
+      for (const [role, roleActions] of Object.entries(expectedActions) as [
+        WorkspaceRole,
+        WorkspaceAction[],
+      ][]) {
+        const expected = roleActions.filter((action) => {
+          const required = requiredCapabilities[action];
+          return !required || capabilities.includes(required);
+        });
+        expect(getWorkspaceActions(role, capabilities), role).toEqual(expected);
+      }
+    },
+  );
 
   test("grants system operation only to administrators", () => {
-    expect(decideSystemAction(true, "system.operate")).toEqual({ outcome: "allow" });
-    expect(decideSystemAction(false, "system.operate")).toEqual({ outcome: "deny", reason: "role_forbidden" });
+    expect(decideSystemAction(true, "system.operate")).toEqual({
+      outcome: "allow",
+    });
+    expect(decideSystemAction(false, "system.operate")).toEqual({
+      outcome: "deny",
+      reason: "role_forbidden",
+    });
+  });
+
+  test("derives reviewer roles from the policy action map", () => {
+    expect(getRolesAllowingAction("reviews.manage")).toEqual([
+      "admin",
+      "engineer",
+    ]);
   });
 
   test("routes context publication through Forgejo review when workspace policy requires it", () => {
     expect(decideContextPublication("direct")).toEqual({ outcome: "allow" });
-    expect(decideContextPublication("forgejo_review")).toEqual({ outcome: "approval_required" });
+    expect(decideContextPublication("forgejo_review")).toEqual({
+      outcome: "approval_required",
+    });
   });
 });

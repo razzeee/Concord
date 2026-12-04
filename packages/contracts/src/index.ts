@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { commandDestinationSchema, commandSecretNameSchema } from "./commands.js";
+import {
+  commandDestinationSchema,
+  commandSecretNameSchema,
+} from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 
 export * from "./commands.js";
@@ -37,41 +40,93 @@ export const userSchema = z.object({
 
 export const sessionSchema = z.object({ user: userSchema });
 export const loginOptionsSchema = z.object({ oidcEnabled: z.boolean() });
-export const updateThemePreferenceSchema = z.object({ themePreference: themePreferenceSchema }).strict();
-export const updateAvatarSchema = z.object({
-  avatarDataUrl: z.string().max(400_000).refine(
-    (value) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value),
-    "Avatar must be a base64-encoded PNG, JPEG, or WebP image",
-  ).nullable(),
-}).strict();
+export const updateThemePreferenceSchema = z
+  .object({ themePreference: themePreferenceSchema })
+  .strict();
+export const updateAvatarSchema = z
+  .object({
+    avatarDataUrl: z
+      .string()
+      .max(400_000)
+      .refine(
+        (value) =>
+          /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value),
+        "Avatar must be a base64-encoded PNG, JPEG, or WebP image",
+      )
+      .nullable(),
+  })
+  .strict();
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(12).max(256),
 });
 
-export const capabilitySchema = z.enum(["core", "product", "design", "delivery"]);
-export const contextPublicationModeSchema = z.enum(["direct", "forgejo_review"]);
-export const commandAccessPolicySchema = z.object({
-  destinations: z.array(commandDestinationSchema).max(64),
-  secretNames: z.array(commandSecretNameSchema).max(64),
-}).strict().refine(policy => [policy.destinations, policy.secretNames].every(list => list.length === new Set(list).size), {
-  message: "Policy entries must be unique.",
-});
+export const capabilitySchema = z.enum([
+  "core",
+  "product",
+  "design",
+  "delivery",
+]);
+export const contextPublicationModeSchema = z.enum([
+  "direct",
+  "forgejo_review",
+]);
+export const commandAccessPolicySchema = z
+  .object({
+    destinations: z.array(commandDestinationSchema).max(64),
+    secretNames: z.array(commandSecretNameSchema).max(64),
+  })
+  .strict()
+  .refine(
+    (policy) =>
+      [policy.destinations, policy.secretNames].every(
+        (list) => list.length === new Set(list).size,
+      ),
+    {
+      message: "Policy entries must be unique.",
+    },
+  );
 export type CommandAccessPolicy = z.infer<typeof commandAccessPolicySchema>;
-export const workspaceRoleSchema = z.enum(["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
-export const workspaceActionSchema = z.enum(["workspace.view", "workspace.setup", "members.manage", "repositories.manage", "product.use", "design.use", "delivery.use", "engineering.use", "reviews.manage"]);
+export const workspaceRoleSchema = z.enum([
+  "admin",
+  "product_owner",
+  "designer",
+  "engineer",
+  "viewer",
+]);
+export const workspaceActionSchema = z.enum([
+  "workspace.view",
+  "workspace.setup",
+  "members.manage",
+  "repositories.manage",
+  "product.use",
+  "design.use",
+  "delivery.use",
+  "engineering.use",
+  "reviews.manage",
+]);
 export const workspaceModuleSchema = z.enum(["product", "design", "delivery"]);
 export const systemActionSchema = z.literal("system.operate");
 export const policyDecisionSchema = z.discriminatedUnion("outcome", [
   z.object({ outcome: z.literal("allow") }),
-  z.object({ outcome: z.literal("deny"), reason: z.enum(["membership_required", "role_forbidden", "capability_disabled"]) }),
+  z.object({
+    outcome: z.literal("deny"),
+    reason: z.enum([
+      "membership_required",
+      "role_forbidden",
+      "capability_disabled",
+    ]),
+  }),
   z.object({ outcome: z.literal("approval_required") }),
 ]);
-const capabilitiesSchema = z.array(capabilitySchema).refine((value) => value.includes("core"), {
-  message: "Core capability is required",
-}).refine((value) => new Set(value).size === value.length, {
-  message: "Capabilities must be unique",
-});
+const capabilitiesSchema = z
+  .array(capabilitySchema)
+  .refine((value) => value.includes("core"), {
+    message: "Core capability is required",
+  })
+  .refine((value) => new Set(value).size === value.length, {
+    message: "Capabilities must be unique",
+  });
 export const workspaceSchema = z.object({
   id: idSchema,
   name: z.string().min(2).max(100),
@@ -87,16 +142,28 @@ export const createWorkspaceSchema = workspaceSchema.pick({
   slug: true,
   capabilities: true,
 });
-export const updateWorkspaceSchema = z.object({ contextPublicationMode: contextPublicationModeSchema }).strict();
+export const updateWorkspaceSchema = z
+  .object({ contextPublicationMode: contextPublicationModeSchema })
+  .strict();
 
-export const workspaceMemberSchema = userSchema.pick({ id: true, email: true, name: true }).extend({ role: workspaceRoleSchema, aiValidationEnabled: z.boolean() });
+export const workspaceMemberSchema = userSchema
+  .pick({ id: true, email: true, name: true })
+  .extend({ role: workspaceRoleSchema, aiValidationEnabled: z.boolean() });
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   role: workspaceRoleSchema,
 });
-export const changeWorkspaceMemberRoleSchema = z.object({ role: workspaceRoleSchema });
-export const updateWorkspaceMemberSchema = z.union([changeWorkspaceMemberRoleSchema.strict(), z.object({ aiValidationEnabled: z.boolean() }).strict()]);
-export const workspaceModuleResponseSchema = z.object({ module: workspaceModuleSchema, status: z.literal("available") });
+export const changeWorkspaceMemberRoleSchema = z.object({
+  role: workspaceRoleSchema,
+});
+export const updateWorkspaceMemberSchema = z.union([
+  changeWorkspaceMemberRoleSchema.strict(),
+  z.object({ aiValidationEnabled: z.boolean() }).strict(),
+]);
+export const workspaceModuleResponseSchema = z.object({
+  module: workspaceModuleSchema,
+  status: z.literal("available"),
+});
 export const workspaceJobSchema = z.object({
   workspaceId: idSchema,
   operationId: idSchema,
@@ -106,7 +173,12 @@ export const workspaceJobSchema = z.object({
 });
 
 export const repositoryKindSchema = z.enum(["context", "primary_application"]);
-export const repositoryStatusSchema = z.enum(["current", "stale", "unavailable", "never_synchronized"]);
+export const repositoryStatusSchema = z.enum([
+  "current",
+  "stale",
+  "unavailable",
+  "never_synchronized",
+]);
 export const forgejoConnectionStatusSchema = z.enum(["current", "unavailable"]);
 export const forgejoErrorCodeSchema = z.enum([
   "forgejo_credential_revoked",
@@ -115,525 +187,989 @@ export const forgejoErrorCodeSchema = z.enum([
   "forgejo_invalid_webhook_signature",
   "forgejo_invalid_webhook_payload",
 ]);
-const forgejoBaseUrlSchema = z.string().trim().max(2048).transform((value, context) => {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    context.addIssue({ code: "custom", message: "Forgejo base URL must be a valid URL" });
-    return z.NEVER;
-  }
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    context.addIssue({ code: "custom", message: "Forgejo base URL must be an HTTP(S) URL without credentials, query, or fragment" });
-    return z.NEVER;
-  }
-  url.pathname = url.pathname.replace(/\/+$/, "");
-  return url.toString().replace(/\/$/, "");
-});
-export const saveForgejoConnectionSchema = z.object({
-  baseUrl: forgejoBaseUrlSchema,
-  token: z.string().min(1).max(4096),
-}).strict();
+const forgejoBaseUrlSchema = z
+  .string()
+  .trim()
+  .max(2048)
+  .transform((value, context) => {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      context.addIssue({
+        code: "custom",
+        message: "Forgejo base URL must be a valid URL",
+      });
+      return z.NEVER;
+    }
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    ) {
+      context.addIssue({
+        code: "custom",
+        message:
+          "Forgejo base URL must be an HTTP(S) URL without credentials, query, or fragment",
+      });
+      return z.NEVER;
+    }
+    url.pathname = url.pathname.replace(/\/+$/, "");
+    return url.toString().replace(/\/$/, "");
+  });
+export const saveForgejoConnectionSchema = z
+  .object({
+    baseUrl: forgejoBaseUrlSchema,
+    token: z.string().min(1).max(4096),
+  })
+  .strict();
 export const testForgejoConnectionSchema = saveForgejoConnectionSchema;
-export const forgejoAccountSchema = z.object({
-  id: z.number().int().positive().safe(),
-  username: z.string().trim().min(1).max(255),
-}).strict();
-export const forgejoConnectionSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  baseUrl: forgejoBaseUrlSchema,
-  account: forgejoAccountSchema,
-  status: forgejoConnectionStatusSchema,
-  errorCode: forgejoErrorCodeSchema.nullable(),
-  credentialConfigured: z.boolean(),
-  generation: z.number().int().positive(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-}).strict();
-export const forgejoWebhookDeliveryStatusSchema = z.enum(["pending", "processed", "ignored", "failed"]);
-export const forgejoWebhookDeliveryKeySchema = z.object({
-  connectionId: idSchema,
-  deliveryId: z.string().trim().min(1).max(255),
-}).strict();
+export const forgejoAccountSchema = z
+  .object({
+    id: z.number().int().positive().safe(),
+    username: z.string().trim().min(1).max(255),
+  })
+  .strict();
+export const forgejoConnectionSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    baseUrl: forgejoBaseUrlSchema,
+    account: forgejoAccountSchema,
+    status: forgejoConnectionStatusSchema,
+    errorCode: forgejoErrorCodeSchema.nullable(),
+    credentialConfigured: z.boolean(),
+    generation: z.number().int().positive(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export const forgejoWebhookDeliveryStatusSchema = z.enum([
+  "pending",
+  "processed",
+  "ignored",
+  "failed",
+]);
+export const forgejoWebhookDeliveryKeySchema = z
+  .object({
+    connectionId: idSchema,
+    deliveryId: z.string().trim().min(1).max(255),
+  })
+  .strict();
 export const forgejoWebhookJobSchema = forgejoWebhookDeliveryKeySchema;
-export function forgejoWebhookDeliveryDedupeKey(value: z.input<typeof forgejoWebhookDeliveryKeySchema>): string {
+export function forgejoWebhookDeliveryDedupeKey(
+  value: z.input<typeof forgejoWebhookDeliveryKeySchema>,
+): string {
   const delivery = forgejoWebhookDeliveryKeySchema.parse(value);
   return `${delivery.connectionId}:${delivery.deliveryId}`;
 }
-export const saveRepositoryConnectionSchema = z.object({
-  url: z.string().trim().min(1).max(2048).refine((value) => !/^[a-z][a-z\d+.-]*:\/\/[^/]*@/i.test(value), "Repository URL must not contain credentials"),
-  ref: z.string().trim().min(1).max(255).default("HEAD"),
-  credential: repositoryCredentialSchema.optional(),
-  clearCredential: z.boolean().optional(),
-}).strict();
+export const saveRepositoryConnectionSchema = z
+  .object({
+    url: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2048)
+      .refine(
+        (value) => !/^[a-z][a-z\d+.-]*:\/\/[^/]*@/i.test(value),
+        "Repository URL must not contain credentials",
+      ),
+    ref: z.string().trim().min(1).max(255).default("HEAD"),
+    credential: repositoryCredentialSchema.optional(),
+    clearCredential: z.boolean().optional(),
+  })
+  .strict();
 const forgejoRepositoryIdSchema = z.number().int().positive().safe();
-export const forgejoRepositorySummarySchema = z.object({
-  externalRepositoryId: forgejoRepositoryIdSchema,
-  fullName: z.string().trim().min(3).max(512).regex(/^[^/\s]+\/[^/\s]+$/),
-  defaultBranch: z.string().trim().min(1).max(255),
-}).strict();
-export const forgejoRepositorySelectionSchema = z.object({
-  kind: repositoryKindSchema,
-  externalRepositoryId: forgejoRepositoryIdSchema,
-}).strict();
-export const repositoryProviderSchema = forgejoRepositorySummarySchema.extend({
-  type: z.literal("forgejo"),
-  connectionId: idSchema,
-}).strict();
-export const repositoryConnectionSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  kind: repositoryKindSchema,
-  url: z.string(),
-  ref: z.string(),
-  status: repositoryStatusSchema,
-  revision: z.string().nullable(),
-  sourceTimestamp: z.string().datetime().nullable(),
-  synchronizedAt: z.string().datetime().nullable(),
-  errorCode: z.string().nullable(),
-  provider: repositoryProviderSchema.nullable(),
-}).strict();
-export const repositorySynchronizationJobSchema = z.object({
-  workspaceId: idSchema,
-  connectionId: idSchema,
-  generation: z.number().int().positive(),
-  operationId: idSchema,
-  requestedByUserId: idSchema,
-  action: z.literal("repositories.manage"),
-}).strict();
-export const repositoryRevisionSchema = z.object({
-  id: idSchema,
-  connectionId: idSchema,
-  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  url: z.string(),
-  ref: z.string(),
-  sourceTimestamp: z.string().datetime(),
-  synchronizedAt: z.string().datetime(),
-}).strict();
-export const runnerRepositorySchema = saveRepositoryConnectionSchema.pick({ url: true, ref: true, credential: true }).strict();
-export const runnerResolveResponseSchema = z.object({
-  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  sourceTimestamp: z.string().datetime(),
-}).strict();
-export const runnerCheckoutSchema = z.object({
-  url: saveRepositoryConnectionSchema.shape.url,
-  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  credential: repositoryCredentialSchema.optional(),
-}).strict();
-export const runnerCheckoutResponseSchema = z.object({ checkoutId: idSchema, revision: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict();
+export const forgejoRepositorySummarySchema = z
+  .object({
+    externalRepositoryId: forgejoRepositoryIdSchema,
+    fullName: z
+      .string()
+      .trim()
+      .min(3)
+      .max(512)
+      .regex(/^[^/\s]+\/[^/\s]+$/),
+    defaultBranch: z.string().trim().min(1).max(255),
+  })
+  .strict();
+export const forgejoRepositorySelectionSchema = z
+  .object({
+    kind: repositoryKindSchema,
+    externalRepositoryId: forgejoRepositoryIdSchema,
+  })
+  .strict();
+export const repositoryProviderSchema = forgejoRepositorySummarySchema
+  .extend({
+    type: z.literal("forgejo"),
+    connectionId: idSchema,
+  })
+  .strict();
+export const repositoryConnectionSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    kind: repositoryKindSchema,
+    url: z.string(),
+    ref: z.string(),
+    status: repositoryStatusSchema,
+    revision: z.string().nullable(),
+    sourceTimestamp: z.string().datetime().nullable(),
+    synchronizedAt: z.string().datetime().nullable(),
+    errorCode: z.string().nullable(),
+    provider: repositoryProviderSchema.nullable(),
+  })
+  .strict();
+export const repositorySynchronizationJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    connectionId: idSchema,
+    generation: z.number().int().positive(),
+    operationId: idSchema,
+    requestedByUserId: idSchema,
+    action: z.literal("repositories.manage"),
+  })
+  .strict();
+export const repositoryRevisionSchema = z
+  .object({
+    id: idSchema,
+    connectionId: idSchema,
+    revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    url: z.string(),
+    ref: z.string(),
+    sourceTimestamp: z.string().datetime(),
+    synchronizedAt: z.string().datetime(),
+  })
+  .strict();
+export const runnerRepositorySchema = saveRepositoryConnectionSchema
+  .pick({ url: true, ref: true, credential: true })
+  .strict();
+export const runnerResolveResponseSchema = z
+  .object({
+    revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    sourceTimestamp: z.string().datetime(),
+  })
+  .strict();
+export const runnerCheckoutSchema = z
+  .object({
+    url: saveRepositoryConnectionSchema.shape.url,
+    revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    credential: repositoryCredentialSchema.optional(),
+  })
+  .strict();
+export const runnerCheckoutResponseSchema = z
+  .object({
+    checkoutId: idSchema,
+    revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  })
+  .strict();
 export const runnerSnapshotSchema = runnerCheckoutSchema;
-export const repositorySnapshotFileSchema = z.object({
-  path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
-  content: z.string().max(512 * 1024),
-}).strict();
-export const runnerSnapshotResponseSchema = z.object({
-  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  files: z.array(repositorySnapshotFileSchema).max(500),
-}).strict();
+export const repositorySnapshotFileSchema = z
+  .object({
+    path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
+    content: z.string().max(512 * 1024),
+  })
+  .strict();
+export const runnerSnapshotResponseSchema = z
+  .object({
+    revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    files: z.array(repositorySnapshotFileSchema).max(500),
+  })
+  .strict();
 
-export const applicationRepositoryPathSchema = z.string().min(1).max(4096).refine(
-  (path) => !path.startsWith("/")
-    && !path.includes("\\")
-    && !/[\u0000-\u001f\u007f]/.test(path)
-    && path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".."),
-  "Application repository path must be relative and traversal-safe",
-);
-export const applicationRepositorySnapshotRequestSchema = z.object({
-  url: saveRepositoryConnectionSchema.shape.url,
-  revision: runnerCheckoutSchema.shape.revision,
-  isolationKey: idSchema,
-  credential: repositoryCredentialSchema.optional(),
-}).strict();
-export const applicationRepositorySnapshotFileSchema = z.object({
-  path: applicationRepositoryPathSchema,
-  content: z.string().max(1024 * 1024),
-  byteCount: z.number().int().nonnegative().max(1024 * 1024),
-  language: z.string().trim().min(1).max(100).nullable(),
-}).strict().superRefine((file, context) => {
-  if (new TextEncoder().encode(file.content).byteLength > 1024 * 1024) {
-    context.addIssue({ code: "custom", path: ["content"], message: "Snapshot file content must not exceed 1 MiB" });
-  }
-});
-export const coverageExclusionReasonSchema = z.enum(["binary", "oversized", "generated", "ignored", "policyDenied", "symlink"]);
-export const applicationCoverageExclusionSchema = z.object({
-  path: applicationRepositoryPathSchema,
-  reason: coverageExclusionReasonSchema,
-}).strict();
-export const applicationCoverageExclusionCountsSchema = z.object({
-  binary: z.number().int().nonnegative(),
-  oversized: z.number().int().nonnegative(),
-  generated: z.number().int().nonnegative(),
-  ignored: z.number().int().nonnegative(),
-  policyDenied: z.number().int().nonnegative(),
-  symlink: z.number().int().nonnegative(),
-}).strict();
-export const applicationIndexCoverageSchema = z.object({
-  totalFileCount: z.number().int().nonnegative(),
-  indexedFileCount: z.number().int().nonnegative(),
-  excludedFileCount: z.number().int().nonnegative(),
-  exclusionCounts: applicationCoverageExclusionCountsSchema,
-}).strict().superRefine((coverage, context) => {
-  const countedExclusions = Object.values(coverage.exclusionCounts).reduce((total, count) => total + count, 0);
-  if (countedExclusions !== coverage.excludedFileCount) {
-    context.addIssue({ code: "custom", path: ["excludedFileCount"], message: "Excluded file count must match exclusion counts" });
-  }
-  if (coverage.indexedFileCount + coverage.excludedFileCount !== coverage.totalFileCount) {
-    context.addIssue({ code: "custom", path: ["totalFileCount"], message: "Total file count must equal indexed and excluded files" });
-  }
-});
-export const applicationRepositorySnapshotResponseSchema = z.object({
-  revision: runnerCheckoutSchema.shape.revision,
-  files: z.array(applicationRepositorySnapshotFileSchema).max(10_000),
-  coverage: applicationIndexCoverageSchema,
-}).strict();
-export const applicationReindexJobSchema = z.object({
-  workspaceId: idSchema,
-  connectionId: idSchema,
-  generation: z.number().int().positive(),
-  revision: runnerCheckoutSchema.shape.revision,
-  operationId: idSchema,
-}).strict();
+export const applicationRepositoryPathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(
+    (path) =>
+      !path.startsWith("/") &&
+      !path.includes("\\") &&
+      [...path].every((char) => {
+        const code = char.charCodeAt(0);
+        return code >= 0x20 && code !== 0x7f;
+      }) &&
+      path
+        .split("/")
+        .every(
+          (segment) => segment !== "" && segment !== "." && segment !== "..",
+        ),
+    "Application repository path must be relative and traversal-safe",
+  );
+export const applicationRepositorySnapshotRequestSchema = z
+  .object({
+    url: saveRepositoryConnectionSchema.shape.url,
+    revision: runnerCheckoutSchema.shape.revision,
+    isolationKey: idSchema,
+    credential: repositoryCredentialSchema.optional(),
+  })
+  .strict();
+export const applicationRepositorySnapshotFileSchema = z
+  .object({
+    path: applicationRepositoryPathSchema,
+    content: z.string().max(1024 * 1024),
+    byteCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1024 * 1024),
+    language: z.string().trim().min(1).max(100).nullable(),
+  })
+  .strict()
+  .superRefine((file, context) => {
+    if (new TextEncoder().encode(file.content).byteLength > 1024 * 1024) {
+      context.addIssue({
+        code: "custom",
+        path: ["content"],
+        message: "Snapshot file content must not exceed 1 MiB",
+      });
+    }
+  });
+export const coverageExclusionReasonSchema = z.enum([
+  "binary",
+  "oversized",
+  "generated",
+  "ignored",
+  "policyDenied",
+  "symlink",
+]);
+export const applicationCoverageExclusionSchema = z
+  .object({
+    path: applicationRepositoryPathSchema,
+    reason: coverageExclusionReasonSchema,
+  })
+  .strict();
+export const applicationCoverageExclusionCountsSchema = z
+  .object({
+    binary: z.number().int().nonnegative(),
+    oversized: z.number().int().nonnegative(),
+    generated: z.number().int().nonnegative(),
+    ignored: z.number().int().nonnegative(),
+    policyDenied: z.number().int().nonnegative(),
+    symlink: z.number().int().nonnegative(),
+  })
+  .strict();
+export const applicationIndexCoverageSchema = z
+  .object({
+    totalFileCount: z.number().int().nonnegative(),
+    indexedFileCount: z.number().int().nonnegative(),
+    excludedFileCount: z.number().int().nonnegative(),
+    exclusionCounts: applicationCoverageExclusionCountsSchema,
+  })
+  .strict()
+  .superRefine((coverage, context) => {
+    const countedExclusions = Object.values(coverage.exclusionCounts).reduce(
+      (total, count) => total + count,
+      0,
+    );
+    if (countedExclusions !== coverage.excludedFileCount) {
+      context.addIssue({
+        code: "custom",
+        path: ["excludedFileCount"],
+        message: "Excluded file count must match exclusion counts",
+      });
+    }
+    if (
+      coverage.indexedFileCount + coverage.excludedFileCount !==
+      coverage.totalFileCount
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["totalFileCount"],
+        message: "Total file count must equal indexed and excluded files",
+      });
+    }
+  });
+export const applicationRepositorySnapshotResponseSchema = z
+  .object({
+    revision: runnerCheckoutSchema.shape.revision,
+    files: z.array(applicationRepositorySnapshotFileSchema).max(10_000),
+    coverage: applicationIndexCoverageSchema,
+  })
+  .strict();
+export const applicationReindexJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    connectionId: idSchema,
+    generation: z.number().int().positive(),
+    revision: runnerCheckoutSchema.shape.revision,
+    operationId: idSchema,
+  })
+  .strict();
 export const codeSearchScopeSchema = z.enum(["all", "files", "symbols"]);
-export const applicationSymbolKindSchema = z.enum(["function", "class", "interface", "type_alias", "enum", "variable", "method"]);
-export const codeSearchFiltersSchema = z.object({
-  q: z.string().max(200),
-  scope: codeSearchScopeSchema,
-  symbolKinds: z.array(applicationSymbolKindSchema).max(applicationSymbolKindSchema.options.length),
-}).strict();
-export const repositoryProvenanceSchema = z.object({
-  connectionId: idSchema,
-  kind: z.literal("primary_application"),
-  url: saveRepositoryConnectionSchema.shape.url,
-  ref: z.string().trim().min(1).max(255),
-  fullName: z.string().trim().min(3).max(512).regex(/^[^/\s]+\/[^/\s]+$/).nullable(),
-}).strict();
-const revisionPinnedPathSchema = z.object({
-  connectionId: idSchema,
-  sourceGeneration: z.number().int().positive(),
-  revision: runnerCheckoutSchema.shape.revision,
-  path: applicationRepositoryPathSchema,
-}).strict();
-export const fileSearchResultSchema = revisionPinnedPathSchema.extend({
-  checksum: z.string().regex(/^[0-9a-f]{64}$/),
-  byteCount: z.number().int().nonnegative().max(1024 * 1024),
-  language: z.string().trim().min(1).max(100).nullable(),
-}).strict();
-export const symbolSearchResultSchema = revisionPinnedPathSchema.extend({
-  name: z.string().min(1).max(512),
-  kind: applicationSymbolKindSchema,
-  startLine: z.number().int().positive(),
-  startColumn: z.number().int().positive(),
-  endLine: z.number().int().positive(),
-  endColumn: z.number().int().positive(),
-}).strict().superRefine((symbol, context) => {
-  if (symbol.endLine < symbol.startLine || (symbol.endLine === symbol.startLine && symbol.endColumn < symbol.startColumn)) {
-    context.addIssue({ code: "custom", path: ["endLine"], message: "Symbol end must not precede its start" });
-  }
-});
-export const applicationIndexStatusSchema = z.enum(["current", "stale", "failed"]);
-const applicationIndexMetadataSchema = z.object({
-  repository: repositoryProvenanceSchema,
-  indexedRevision: runnerCheckoutSchema.shape.revision,
-  sourceRevision: runnerCheckoutSchema.shape.revision.nullable(),
-  sourceStatus: repositoryStatusSchema,
-  sourceErrorCode: z.string().nullable(),
-  indexStatus: applicationIndexStatusSchema,
-  coverage: applicationIndexCoverageSchema,
-}).strict();
-export const codeSearchCollectionSchema = z.object({
-  ...applicationIndexMetadataSchema.shape,
-  filters: codeSearchFiltersSchema,
-  fileMatchCount: z.number().int().nonnegative(),
-  symbolMatchCount: z.number().int().nonnegative(),
-  files: z.array(fileSearchResultSchema).max(500),
-  symbols: z.array(symbolSearchResultSchema).max(1_000),
-}).strict().superRefine((collection, context) => {
-  if (collection.fileMatchCount < collection.files.length) context.addIssue({ code: "custom", path: ["fileMatchCount"], message: "File match count must include every returned file" });
-  if (collection.symbolMatchCount < collection.symbols.length) context.addIssue({ code: "custom", path: ["symbolMatchCount"], message: "Symbol match count must include every returned symbol" });
-});
-export const applicationFileDetailSchema = applicationIndexMetadataSchema.extend({
-  ...fileSearchResultSchema.shape,
-  content: z.string().max(1024 * 1024),
-  symbols: z.array(symbolSearchResultSchema),
-}).strict();
+export const applicationSymbolKindSchema = z.enum([
+  "function",
+  "class",
+  "interface",
+  "type_alias",
+  "enum",
+  "variable",
+  "method",
+]);
+export const codeSearchFiltersSchema = z
+  .object({
+    q: z.string().max(200),
+    scope: codeSearchScopeSchema,
+    symbolKinds: z
+      .array(applicationSymbolKindSchema)
+      .max(applicationSymbolKindSchema.options.length),
+  })
+  .strict();
+export const repositoryProvenanceSchema = z
+  .object({
+    connectionId: idSchema,
+    kind: z.literal("primary_application"),
+    url: saveRepositoryConnectionSchema.shape.url,
+    ref: z.string().trim().min(1).max(255),
+    fullName: z
+      .string()
+      .trim()
+      .min(3)
+      .max(512)
+      .regex(/^[^/\s]+\/[^/\s]+$/)
+      .nullable(),
+  })
+  .strict();
+const revisionPinnedPathSchema = z
+  .object({
+    connectionId: idSchema,
+    sourceGeneration: z.number().int().positive(),
+    revision: runnerCheckoutSchema.shape.revision,
+    path: applicationRepositoryPathSchema,
+  })
+  .strict();
+export const fileSearchResultSchema = revisionPinnedPathSchema
+  .extend({
+    checksum: z.string().regex(/^[0-9a-f]{64}$/),
+    byteCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(1024 * 1024),
+    language: z.string().trim().min(1).max(100).nullable(),
+  })
+  .strict();
+export const symbolSearchResultSchema = revisionPinnedPathSchema
+  .extend({
+    name: z.string().min(1).max(512),
+    kind: applicationSymbolKindSchema,
+    startLine: z.number().int().positive(),
+    startColumn: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    endColumn: z.number().int().positive(),
+  })
+  .strict()
+  .superRefine((symbol, context) => {
+    if (
+      symbol.endLine < symbol.startLine ||
+      (symbol.endLine === symbol.startLine &&
+        symbol.endColumn < symbol.startColumn)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["endLine"],
+        message: "Symbol end must not precede its start",
+      });
+    }
+  });
+export const applicationIndexStatusSchema = z.enum([
+  "current",
+  "stale",
+  "failed",
+]);
+const applicationIndexMetadataSchema = z
+  .object({
+    repository: repositoryProvenanceSchema,
+    indexedRevision: runnerCheckoutSchema.shape.revision,
+    sourceRevision: runnerCheckoutSchema.shape.revision.nullable(),
+    sourceStatus: repositoryStatusSchema,
+    sourceErrorCode: z.string().nullable(),
+    indexStatus: applicationIndexStatusSchema,
+    coverage: applicationIndexCoverageSchema,
+  })
+  .strict();
+export const codeSearchCollectionSchema = z
+  .object({
+    ...applicationIndexMetadataSchema.shape,
+    filters: codeSearchFiltersSchema,
+    fileMatchCount: z.number().int().nonnegative(),
+    symbolMatchCount: z.number().int().nonnegative(),
+    files: z.array(fileSearchResultSchema).max(500),
+    symbols: z.array(symbolSearchResultSchema).max(1_000),
+  })
+  .strict()
+  .superRefine((collection, context) => {
+    if (collection.fileMatchCount < collection.files.length)
+      context.addIssue({
+        code: "custom",
+        path: ["fileMatchCount"],
+        message: "File match count must include every returned file",
+      });
+    if (collection.symbolMatchCount < collection.symbols.length)
+      context.addIssue({
+        code: "custom",
+        path: ["symbolMatchCount"],
+        message: "Symbol match count must include every returned symbol",
+      });
+  });
+export const applicationFileDetailSchema = applicationIndexMetadataSchema
+  .extend({
+    ...fileSearchResultSchema.shape,
+    content: z.string().max(1024 * 1024),
+    symbols: z.array(symbolSearchResultSchema),
+  })
+  .strict();
 
-export const artifactTypeSchema = z.enum(["initiative", "feature", "story", "requirement", "decision", "persona", "journey", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
-export const artifactStatusSchema = z.enum(["proposed", "active", "approved", "deprecated", "superseded", "archived"]);
-export const artifactRelationshipTypeSchema = z.enum(["implements", "verified-by", "represented-by", "depends-on", "supersedes", "part-of"]);
-export const artifactValidationErrorSchema = z.object({ code: z.string(), field: z.string().optional(), message: z.string() }).strict();
-export const artifactLinkSchema = z.object({
-  kind: z.enum(["markdown", "markdown-image", "wikilink", "embed"]),
-  label: z.string(),
-  target: z.string(),
-  targetPath: z.string().nullable(),
-  start: z.number().int().nonnegative(),
-  end: z.number().int().positive(),
-}).strict();
-export const artifactRelationshipSchema = z.object({ type: artifactRelationshipTypeSchema, target: z.string(), targetPath: z.string().nullable() }).strict();
-export const contextArtifactSchema = z.object({
-  path: z.string(),
-  id: z.string().nullable(),
-  type: artifactTypeSchema.nullable(),
-  title: z.string().nullable(),
-  status: artifactStatusSchema.nullable(),
-  owners: z.array(z.string()),
-  capabilities: z.array(capabilitySchema),
-  properties: z.record(z.string(), z.unknown()),
-  markdown: z.string(),
-  links: z.array(artifactLinkSchema),
-  relationships: z.array(artifactRelationshipSchema),
-  errors: z.array(artifactValidationErrorSchema),
-  authoritative: z.boolean(),
-}).strict();
+export const artifactTypeSchema = z.enum([
+  "initiative",
+  "feature",
+  "story",
+  "requirement",
+  "decision",
+  "persona",
+  "journey",
+  "flow",
+  "screen",
+  "component",
+  "research",
+  "plan",
+  "impact-review",
+  "acceptance-evidence",
+]);
+export const artifactStatusSchema = z.enum([
+  "proposed",
+  "active",
+  "approved",
+  "deprecated",
+  "superseded",
+  "archived",
+]);
+export const artifactRelationshipTypeSchema = z.enum([
+  "implements",
+  "verified-by",
+  "represented-by",
+  "depends-on",
+  "supersedes",
+  "part-of",
+]);
+export const artifactValidationErrorSchema = z
+  .object({
+    code: z.string(),
+    field: z.string().optional(),
+    message: z.string(),
+  })
+  .strict();
+export const artifactLinkSchema = z
+  .object({
+    kind: z.enum(["markdown", "markdown-image", "wikilink", "embed"]),
+    label: z.string(),
+    target: z.string(),
+    targetPath: z.string().nullable(),
+    start: z.number().int().nonnegative(),
+    end: z.number().int().positive(),
+  })
+  .strict();
+export const artifactRelationshipSchema = z
+  .object({
+    type: artifactRelationshipTypeSchema,
+    target: z.string(),
+    targetPath: z.string().nullable(),
+  })
+  .strict();
+export const contextArtifactSchema = z
+  .object({
+    path: z.string(),
+    id: z.string().nullable(),
+    type: artifactTypeSchema.nullable(),
+    title: z.string().nullable(),
+    status: artifactStatusSchema.nullable(),
+    owners: z.array(z.string()),
+    capabilities: z.array(capabilitySchema),
+    properties: z.record(z.string(), z.unknown()),
+    markdown: z.string(),
+    links: z.array(artifactLinkSchema),
+    relationships: z.array(artifactRelationshipSchema),
+    errors: z.array(artifactValidationErrorSchema),
+    authoritative: z.boolean(),
+  })
+  .strict();
 export const artifactIndexStatusSchema = z.enum(["current", "stale", "failed"]);
-export const indexedArtifactLinkSchema = artifactLinkSchema.extend({ resolvedTargetArtifactId: idSchema.nullable() }).strict();
-export const indexedArtifactReferenceSchema = artifactRelationshipSchema.extend({ resolvedTargetArtifactId: idSchema.nullable() }).strict();
-export const indexedContextArtifactSchema = contextArtifactSchema.extend({
-  artifactId: idSchema,
-  links: z.array(indexedArtifactLinkSchema),
-  relationships: z.array(indexedArtifactReferenceSchema),
-}).strict();
-export const artifactSearchFiltersSchema = z.object({
-  feature: z.string().max(200).regex(/^(?:@unlinked|[a-z0-9]+(?:-[a-z0-9]+)*)$/).optional(),
-  q: z.string().max(200),
-  types: z.array(artifactTypeSchema).max(20),
-  statuses: z.array(artifactStatusSchema).max(20),
-  owners: z.array(z.string()).max(20),
-  capabilities: z.array(capabilitySchema).max(20),
-}).strict();
-const artifactIndexMetadataSchema = z.object({
-  revision: runnerCheckoutSchema.shape.revision,
-  indexedRevision: runnerCheckoutSchema.shape.revision,
-  sourceRevision: runnerCheckoutSchema.shape.revision.nullable(),
-  sourceStatus: repositoryStatusSchema,
-  sourceErrorCode: z.string().nullable(),
-  indexStatus: artifactIndexStatusSchema,
-}).strict();
-export const artifactCollectionSchema = z.object({
-  ...artifactIndexMetadataSchema.shape,
-  filters: artifactSearchFiltersSchema,
-  artifacts: z.array(indexedContextArtifactSchema),
-}).strict();
-export const artifactBacklinkSchema = artifactLinkSchema.extend({
-  sourceArtifactId: idSchema,
-  sourcePath: z.string(),
-}).strict();
-export const indexedArtifactRelationshipSchema = artifactRelationshipSchema.extend({
-  sourceArtifactId: idSchema,
-  sourcePath: z.string(),
-  resolvedTargetArtifactId: idSchema.nullable(),
-}).strict();
-export const artifactDetailSchema = artifactIndexMetadataSchema.extend({
-  connectionId: idSchema,
-  artifact: indexedContextArtifactSchema,
-  backlinks: z.array(artifactBacklinkSchema),
-  incomingRelationships: z.array(indexedArtifactRelationshipSchema),
-  outgoingRelationships: z.array(indexedArtifactRelationshipSchema),
-}).strict();
-export const artifactNeighborhoodNodeSchema = z.object({ artifact: indexedContextArtifactSchema, distance: z.number().int().min(0).max(3) }).strict();
-export const artifactNeighborhoodEdgeSchema = indexedArtifactRelationshipSchema.extend({ key: z.string() }).strict();
-export const artifactNeighborhoodSchema = artifactIndexMetadataSchema.extend({
-  rootArtifactId: idSchema,
-  depth: z.number().int().min(1).max(3),
-  relationshipTypes: z.array(artifactRelationshipTypeSchema).max(20),
-  nodes: z.array(artifactNeighborhoodNodeSchema).max(500),
-  edges: z.array(artifactNeighborhoodEdgeSchema).max(1_000),
-}).strict();
+export const indexedArtifactLinkSchema = artifactLinkSchema
+  .extend({ resolvedTargetArtifactId: idSchema.nullable() })
+  .strict();
+export const indexedArtifactReferenceSchema = artifactRelationshipSchema
+  .extend({ resolvedTargetArtifactId: idSchema.nullable() })
+  .strict();
+export const indexedContextArtifactSchema = contextArtifactSchema
+  .extend({
+    artifactId: idSchema,
+    links: z.array(indexedArtifactLinkSchema),
+    relationships: z.array(indexedArtifactReferenceSchema),
+  })
+  .strict();
+export const artifactSearchFiltersSchema = z
+  .object({
+    feature: z
+      .string()
+      .max(200)
+      .regex(/^(?:@unlinked|[a-z0-9]+(?:-[a-z0-9]+)*)$/)
+      .optional(),
+    q: z.string().max(200),
+    types: z.array(artifactTypeSchema).max(20),
+    statuses: z.array(artifactStatusSchema).max(20),
+    owners: z.array(z.string()).max(20),
+    capabilities: z.array(capabilitySchema).max(20),
+  })
+  .strict();
+const artifactIndexMetadataSchema = z
+  .object({
+    revision: runnerCheckoutSchema.shape.revision,
+    indexedRevision: runnerCheckoutSchema.shape.revision,
+    sourceRevision: runnerCheckoutSchema.shape.revision.nullable(),
+    sourceStatus: repositoryStatusSchema,
+    sourceErrorCode: z.string().nullable(),
+    indexStatus: artifactIndexStatusSchema,
+  })
+  .strict();
+export const artifactCollectionSchema = z
+  .object({
+    ...artifactIndexMetadataSchema.shape,
+    filters: artifactSearchFiltersSchema,
+    artifacts: z.array(indexedContextArtifactSchema),
+  })
+  .strict();
+export const artifactBacklinkSchema = artifactLinkSchema
+  .extend({
+    sourceArtifactId: idSchema,
+    sourcePath: z.string(),
+  })
+  .strict();
+export const indexedArtifactRelationshipSchema = artifactRelationshipSchema
+  .extend({
+    sourceArtifactId: idSchema,
+    sourcePath: z.string(),
+    resolvedTargetArtifactId: idSchema.nullable(),
+  })
+  .strict();
+export const artifactDetailSchema = artifactIndexMetadataSchema
+  .extend({
+    connectionId: idSchema,
+    artifact: indexedContextArtifactSchema,
+    backlinks: z.array(artifactBacklinkSchema),
+    incomingRelationships: z.array(indexedArtifactRelationshipSchema),
+    outgoingRelationships: z.array(indexedArtifactRelationshipSchema),
+  })
+  .strict();
+export const artifactNeighborhoodNodeSchema = z
+  .object({
+    artifact: indexedContextArtifactSchema,
+    distance: z.number().int().min(0).max(3),
+  })
+  .strict();
+export const artifactNeighborhoodEdgeSchema = indexedArtifactRelationshipSchema
+  .extend({ key: z.string() })
+  .strict();
+export const artifactNeighborhoodSchema = artifactIndexMetadataSchema
+  .extend({
+    rootArtifactId: idSchema,
+    depth: z.number().int().min(1).max(3),
+    relationshipTypes: z.array(artifactRelationshipTypeSchema).max(20),
+    nodes: z.array(artifactNeighborhoodNodeSchema).max(500),
+    edges: z.array(artifactNeighborhoodEdgeSchema).max(1_000),
+  })
+  .strict();
 
-export const draftStatusSchema = z.enum(["draft", "publishing", "reviewing", "published", "stale", "conflicted", "abandoned"]);
-export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
-export const draftArtifactInputSchema = z.object({
-  id: z.string(),
-  type: artifactTypeSchema,
-  title: z.string(),
-  status: artifactStatusSchema,
-  owners: z.array(z.string()),
-  capabilities: z.array(capabilitySchema),
-  relationships: z.array(artifactRelationshipSchema.pick({ type: true, target: true })),
-  markdown: z.string().max(512 * 1024),
-}).strict();
-export const createContextDraftSchema = z.object({
-  path: contextDraftPathSchema,
-  baseRevision: runnerCheckoutSchema.shape.revision.optional(),
-  sourceDraftId: idSchema.optional(),
-  restoreDeleted: z.boolean().optional(),
-  artifact: draftArtifactInputSchema.optional(),
-}).strict();
+export const draftStatusSchema = z.enum([
+  "draft",
+  "publishing",
+  "reviewing",
+  "published",
+  "stale",
+  "conflicted",
+  "abandoned",
+]);
+export const contextDraftPathSchema = z
+  .string()
+  .regex(
+    /^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/,
+  );
+export const draftArtifactInputSchema = z
+  .object({
+    id: z.string(),
+    type: artifactTypeSchema,
+    title: z.string(),
+    status: artifactStatusSchema,
+    owners: z.array(z.string()),
+    capabilities: z.array(capabilitySchema),
+    relationships: z.array(
+      artifactRelationshipSchema.pick({ type: true, target: true }),
+    ),
+    markdown: z.string().max(512 * 1024),
+  })
+  .strict();
+export const createContextDraftSchema = z
+  .object({
+    path: contextDraftPathSchema,
+    baseRevision: runnerCheckoutSchema.shape.revision.optional(),
+    sourceDraftId: idSchema.optional(),
+    restoreDeleted: z.boolean().optional(),
+    artifact: draftArtifactInputSchema.optional(),
+  })
+  .strict();
 export const updateContextDraftSchema = draftArtifactInputSchema;
-export const startImplementationPlanSchema = z.object({
-  requirementPath: contextDraftPathSchema,
-  designPath: contextDraftPathSchema.optional(),
-  baseRevision: runnerCheckoutSchema.shape.revision,
-}).strict();
-export const createStoryDraftSchema = z.object({
-  requestId: idSchema,
-  artifact: draftArtifactInputSchema.omit({ id: true, type: true, capabilities: true }),
-}).strict();
-export const contextDraftConflictSchema = z.object({
-  field: z.enum(["artifact", "id", "type", "title", "status", "owners", "capabilities", "relationships", "markdown"]),
-  base: z.unknown(),
-  draft: z.unknown(),
-  current: z.unknown(),
-}).strict();
-export const contextReviewStateSchema = z.enum(["open", "approved", "merged", "closed", "stale", "unavailable"]);
+export const startImplementationPlanSchema = z
+  .object({
+    requirementPath: contextDraftPathSchema,
+    designPath: contextDraftPathSchema.optional(),
+    baseRevision: runnerCheckoutSchema.shape.revision,
+  })
+  .strict();
+export const createStoryDraftSchema = z
+  .object({
+    requestId: idSchema,
+    artifact: draftArtifactInputSchema.omit({
+      id: true,
+      type: true,
+      capabilities: true,
+    }),
+  })
+  .strict();
+export const contextDraftConflictSchema = z
+  .object({
+    field: z.enum([
+      "artifact",
+      "id",
+      "type",
+      "title",
+      "status",
+      "owners",
+      "capabilities",
+      "relationships",
+      "markdown",
+    ]),
+    base: z.unknown(),
+    draft: z.unknown(),
+    current: z.unknown(),
+  })
+  .strict();
+export const contextReviewStateSchema = z.enum([
+  "open",
+  "approved",
+  "merged",
+  "closed",
+  "stale",
+  "unavailable",
+]);
 const contextReviewRevisionSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
-export const contextReviewSchema = z.object({
-  id: idSchema,
-  state: contextReviewStateSchema,
-  generation: z.number().int().positive(),
-  target: z.object({ branch: z.string().min(1).max(255), revision: contextReviewRevisionSchema }).strict(),
-  head: z.object({ branch: z.string().min(1).max(255), revision: contextReviewRevisionSchema.nullable() }).strict(),
-  pullRequest: z.object({
-    id: z.number().int().positive().safe(),
-    number: z.number().int().positive().safe(),
-    url: z.string().url(),
-  }).strict().nullable(),
-  approval: z.object({ approvedAt: z.string().datetime(), approvedBy: z.string().min(1).max(255) }).strict().nullable(),
-  merge: z.object({ revision: contextReviewRevisionSchema, mergedAt: z.string().datetime() }).strict().nullable(),
-  closedAt: z.string().datetime().nullable(),
-  error: z.object({ code: z.string().min(1), message: z.string().min(1), details: z.record(z.string(), z.unknown()).nullable() }).strict().nullable(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-}).strict();
-export const contextDraftSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  path: contextDraftPathSchema,
-  baseRevision: runnerCheckoutSchema.shape.revision,
-  status: draftStatusSchema,
-  artifact: draftArtifactInputSchema,
-  markdown: z.string(),
-  conflictRevision: runnerCheckoutSchema.shape.revision.nullable(),
-  conflicts: z.array(contextDraftConflictSchema),
-  publicationOperationId: idSchema.nullable(),
-  branch: z.string().nullable(),
-  publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
-  publishedMarkdown: z.string().nullable(),
-  review: contextReviewSchema.nullable().default(null),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-}).strict();
-export const contextDraftPreviewSchema = z.object({
-  contentHash: z.string().regex(/^[0-9a-f]{64}$/),
-  markdown: z.string(),
-  diff: z.string(),
-  errors: z.array(artifactValidationErrorSchema),
-}).strict();
-export const contextDraftCollectionSchema = z.object({ drafts: z.array(contextDraftSchema) }).strict();
+export const contextReviewSchema = z
+  .object({
+    id: idSchema,
+    state: contextReviewStateSchema,
+    generation: z.number().int().positive(),
+    target: z
+      .object({
+        branch: z.string().min(1).max(255),
+        revision: contextReviewRevisionSchema,
+      })
+      .strict(),
+    head: z
+      .object({
+        branch: z.string().min(1).max(255),
+        revision: contextReviewRevisionSchema.nullable(),
+      })
+      .strict(),
+    pullRequest: z
+      .object({
+        id: z.number().int().positive().safe(),
+        number: z.number().int().positive().safe(),
+        url: z.string().url(),
+      })
+      .strict()
+      .nullable(),
+    approval: z
+      .object({
+        approvedAt: z.string().datetime(),
+        approvedBy: z.string().min(1).max(255),
+      })
+      .strict()
+      .nullable(),
+    merge: z
+      .object({
+        revision: contextReviewRevisionSchema,
+        mergedAt: z.string().datetime(),
+      })
+      .strict()
+      .nullable(),
+    closedAt: z.string().datetime().nullable(),
+    error: z
+      .object({
+        code: z.string().min(1),
+        message: z.string().min(1),
+        details: z.record(z.string(), z.unknown()).nullable(),
+      })
+      .strict()
+      .nullable(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export const contextDraftSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    path: contextDraftPathSchema,
+    baseRevision: runnerCheckoutSchema.shape.revision,
+    status: draftStatusSchema,
+    artifact: draftArtifactInputSchema,
+    markdown: z.string(),
+    conflictRevision: runnerCheckoutSchema.shape.revision.nullable(),
+    conflicts: z.array(contextDraftConflictSchema),
+    publicationOperationId: idSchema.nullable(),
+    branch: z.string().nullable(),
+    publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
+    publishedMarkdown: z.string().nullable(),
+    review: contextReviewSchema.nullable().default(null),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export const contextDraftPreviewSchema = z
+  .object({
+    contentHash: z.string().regex(/^[0-9a-f]{64}$/),
+    markdown: z.string(),
+    diff: z.string(),
+    errors: z.array(artifactValidationErrorSchema),
+  })
+  .strict();
+export const contextDraftCollectionSchema = z
+  .object({ drafts: z.array(contextDraftSchema) })
+  .strict();
 export const storyDraftCollectionSchema = contextDraftCollectionSchema;
-export const publishContextDraftSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
-export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema, restoreDeleted: z.boolean().optional() }).strict();
-export const contextDraftPublicationJobSchema = z.object({
-  workspaceId: idSchema,
-  draftId: idSchema,
-  operationId: idSchema,
-  requestedByUserId: idSchema,
-  action: z.enum(["product.use", "design.use", "delivery.use"]),
-}).strict();
-export const contextReviewOpeningJobSchema = z.object({
-  workspaceId: idSchema,
-  draftId: idSchema,
-  reviewId: idSchema,
-  generation: z.number().int().positive(),
-  operationId: idSchema,
-  requestedByUserId: idSchema,
-  action: z.enum(["product.use", "design.use", "delivery.use"]),
-}).strict();
-export const contextReindexJobSchema = z.object({
-  workspaceId: idSchema,
-  connectionId: idSchema,
-  generation: z.number().int().positive(),
-  revision: contextReviewRevisionSchema,
-  operationId: idSchema,
-}).strict();
-export const runnerDraftPreviewSchema = z.object({ path: contextDraftPathSchema, baseContent: z.string().max(512 * 1024).nullable(), content: z.string().max(512 * 1024) }).strict();
-export const runnerDraftPreviewResponseSchema = z.object({ diff: z.string() }).strict();
-export const runnerDraftPublicationSchema = runnerCheckoutSchema.extend({
-  advanceSource: z.boolean().optional(),
-  ref: z.string().min(1),
-  draftId: idSchema,
-  operationId: idSchema,
-  path: contextDraftPathSchema,
-  content: z.string().max(512 * 1024),
-  authoredAt: z.string().datetime(),
-  authorName: z.string().min(1),
-  authorEmail: z.string().email(),
-}).strict();
-export const runnerDraftPublicationResponseSchema = z.object({
-  branch: z.string(),
-  revision: runnerCheckoutSchema.shape.revision,
-  path: contextDraftPathSchema,
-  content: z.string(),
-}).strict();
+export const publishContextDraftSchema = z
+  .object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) })
+  .strict();
+export const resolveContextDraftSchema = z
+  .object({
+    targetRevision: runnerCheckoutSchema.shape.revision,
+    artifact: draftArtifactInputSchema,
+    restoreDeleted: z.boolean().optional(),
+  })
+  .strict();
+export const contextDraftPublicationJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    draftId: idSchema,
+    operationId: idSchema,
+    requestedByUserId: idSchema,
+    action: z.enum(["product.use", "design.use", "delivery.use"]),
+  })
+  .strict();
+export const contextReviewOpeningJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    draftId: idSchema,
+    reviewId: idSchema,
+    generation: z.number().int().positive(),
+    operationId: idSchema,
+    requestedByUserId: idSchema,
+    action: z.enum(["product.use", "design.use", "delivery.use"]),
+  })
+  .strict();
+export const contextReindexJobSchema = z
+  .object({
+    workspaceId: idSchema,
+    connectionId: idSchema,
+    generation: z.number().int().positive(),
+    revision: contextReviewRevisionSchema,
+    operationId: idSchema,
+  })
+  .strict();
+export const runnerDraftPreviewSchema = z
+  .object({
+    path: contextDraftPathSchema,
+    baseContent: z
+      .string()
+      .max(512 * 1024)
+      .nullable(),
+    content: z.string().max(512 * 1024),
+  })
+  .strict();
+export const runnerDraftPreviewResponseSchema = z
+  .object({ diff: z.string() })
+  .strict();
+export const runnerDraftPublicationSchema = runnerCheckoutSchema
+  .extend({
+    advanceSource: z.boolean().optional(),
+    ref: z.string().min(1),
+    draftId: idSchema,
+    operationId: idSchema,
+    path: contextDraftPathSchema,
+    content: z.string().max(512 * 1024),
+    authoredAt: z.string().datetime(),
+    authorName: z.string().min(1),
+    authorEmail: z.string().email(),
+  })
+  .strict();
+export const runnerDraftPublicationResponseSchema = z
+  .object({
+    branch: z.string(),
+    revision: runnerCheckoutSchema.shape.revision,
+    path: contextDraftPathSchema,
+    content: z.string(),
+  })
+  .strict();
 
-export const analysisSessionLifecycleSchema = z.enum(["queued", "running", "completed", "failed", "cancelled", "waiting_for_approval"]);
+export const analysisSessionLifecycleSchema = z.enum([
+  "queued",
+  "running",
+  "completed",
+  "failed",
+  "cancelled",
+  "waiting_for_approval",
+]);
 export const sessionDiagnosticsSchema = z.object({
-  attempts: z.array(z.object({
-    attemptNumber: z.number().int().positive(), operationId: idSchema, jobId: z.string().nullable(), status: analysisSessionLifecycleSchema,
-    errorCode: z.string().nullable(), errorMessage: z.string().nullable(),
-    checkpoint: z.object({ version: z.number().int().nonnegative(), phase: z.string(), requestHash: z.string() }).nullable(),
-  })),
-  audit: z.array(z.object({ action: z.string(), outcome: z.string(), actorId: idSchema.nullable(), at: z.string().datetime(), requestId: z.string(), reason: z.string().nullable(), attemptNumber: z.number().int().positive().nullable() })),
+  attempts: z.array(
+    z.object({
+      attemptNumber: z.number().int().positive(),
+      operationId: idSchema,
+      jobId: z.string().nullable(),
+      status: analysisSessionLifecycleSchema,
+      errorCode: z.string().nullable(),
+      errorMessage: z.string().nullable(),
+      checkpoint: z
+        .object({
+          version: z.number().int().nonnegative(),
+          phase: z.string(),
+          requestHash: z.string(),
+        })
+        .nullable(),
+    }),
+  ),
+  audit: z.array(
+    z.object({
+      action: z.string(),
+      outcome: z.string(),
+      actorId: idSchema.nullable(),
+      at: z.string().datetime(),
+      requestId: z.string(),
+      reason: z.string().nullable(),
+      attemptNumber: z.number().int().positive().nullable(),
+    }),
+  ),
 });
 export type SessionDiagnostics = z.infer<typeof sessionDiagnosticsSchema>;
 export const analysisSessionSourceKindSchema = z.enum(["context", "code"]);
-export const analysisSessionUncertaintySchema = z.enum(["low", "medium", "high"]);
-export const analysisSessionRelationshipProvenanceSchema = z.enum(["human_confirmed", "agent_discovered"]);
-export const analysisExecutionProvenanceSchema = z.object({
-  agent: z.string().trim().min(1).max(255),
-  adapter: z.string().trim().min(1).max(255),
-  model: z.string().trim().min(1).max(255),
-  provider: z.string().trim().min(1).max(255),
-}).strict();
+export const analysisSessionUncertaintySchema = z.enum([
+  "low",
+  "medium",
+  "high",
+]);
+export const analysisSessionRelationshipProvenanceSchema = z.enum([
+  "human_confirmed",
+  "agent_discovered",
+]);
+export const analysisExecutionProvenanceSchema = z
+  .object({
+    agent: z.string().trim().min(1).max(255),
+    adapter: z.string().trim().min(1).max(255),
+    model: z.string().trim().min(1).max(255),
+    provider: z.string().trim().min(1).max(255),
+  })
+  .strict();
 export const analysisSessionOriginSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("artifact"), artifactId: z.string().trim().min(1).max(255) }).strict(),
-  z.object({ kind: z.literal("task"), taskId: z.string().trim().min(1).max(255) }).strict(),
+  z
+    .object({
+      kind: z.literal("artifact"),
+      artifactId: z.string().trim().min(1).max(255),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("task"),
+      taskId: z.string().trim().min(1).max(255),
+    })
+    .strict(),
 ]);
-const analysisSessionAvailableSourceSchema = z.object({
-  kind: analysisSessionSourceKindSchema,
-  availability: z.literal("available"),
-  snapshotId: idSchema,
-  connectionId: idSchema,
-  sourceGeneration: z.number().int().positive(),
-  revision: runnerCheckoutSchema.shape.revision,
-}).strict();
-const analysisSessionUnavailableSourceSchema = z.object({
-  kind: analysisSessionSourceKindSchema,
-  availability: z.literal("unavailable"),
-  connectionId: idSchema.nullable(),
-  sourceGeneration: z.number().int().positive().nullable(),
-  revision: runnerCheckoutSchema.shape.revision.nullable(),
-  reason: z.string().trim().min(1).max(1_000),
-}).strict().superRefine((source, context) => {
-  const provenance = [source.connectionId, source.sourceGeneration, source.revision];
-  if (provenance.some((value) => value === null) && provenance.some((value) => value !== null)) {
-    context.addIssue({ code: "custom", path: ["revision"], message: "Unavailable source provenance must be complete or absent" });
-  }
-});
-export const analysisSessionPinnedSourceSchema = z.discriminatedUnion("availability", [
-  analysisSessionAvailableSourceSchema,
-  analysisSessionUnavailableSourceSchema,
-]);
-export const analysisSessionEvidenceReferenceSchema = z.object({
-  source: analysisSessionSourceKindSchema,
-  revision: runnerCheckoutSchema.shape.revision,
-  reference: z.string().trim().min(1).max(4_096),
-}).strict();
-export const analysisSessionEvidenceQuerySchema = analysisSessionEvidenceReferenceSchema.pick({
-  source: true,
-  reference: true,
-}).strict();
-const analysisSessionEvidenceLocationSchema = z.object({
-  startLine: z.number().int().positive(),
-  startColumn: z.number().int().positive(),
-  endLine: z.number().int().positive(),
-  endColumn: z.number().int().positive(),
-}).strict().superRefine((location, context) => {
-  if (location.endLine < location.startLine || (location.endLine === location.startLine && location.endColumn < location.startColumn)) {
-    context.addIssue({ code: "custom", path: ["endLine"], message: "Evidence location end must not precede its start" });
-  }
-});
+const analysisSessionAvailableSourceSchema = z
+  .object({
+    kind: analysisSessionSourceKindSchema,
+    availability: z.literal("available"),
+    snapshotId: idSchema,
+    connectionId: idSchema,
+    sourceGeneration: z.number().int().positive(),
+    revision: runnerCheckoutSchema.shape.revision,
+  })
+  .strict();
+const analysisSessionUnavailableSourceSchema = z
+  .object({
+    kind: analysisSessionSourceKindSchema,
+    availability: z.literal("unavailable"),
+    connectionId: idSchema.nullable(),
+    sourceGeneration: z.number().int().positive().nullable(),
+    revision: runnerCheckoutSchema.shape.revision.nullable(),
+    reason: z.string().trim().min(1).max(1_000),
+  })
+  .strict()
+  .superRefine((source, context) => {
+    const provenance = [
+      source.connectionId,
+      source.sourceGeneration,
+      source.revision,
+    ];
+    if (
+      provenance.some((value) => value === null) &&
+      provenance.some((value) => value !== null)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["revision"],
+        message: "Unavailable source provenance must be complete or absent",
+      });
+    }
+  });
+export const analysisSessionPinnedSourceSchema = z.discriminatedUnion(
+  "availability",
+  [
+    analysisSessionAvailableSourceSchema,
+    analysisSessionUnavailableSourceSchema,
+  ],
+);
+export const analysisSessionEvidenceReferenceSchema = z
+  .object({
+    source: analysisSessionSourceKindSchema,
+    revision: runnerCheckoutSchema.shape.revision,
+    reference: z.string().trim().min(1).max(4_096),
+  })
+  .strict();
+export const analysisSessionEvidenceQuerySchema =
+  analysisSessionEvidenceReferenceSchema
+    .pick({
+      source: true,
+      reference: true,
+    })
+    .strict();
+const analysisSessionEvidenceLocationSchema = z
+  .object({
+    startLine: z.number().int().positive(),
+    startColumn: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    endColumn: z.number().int().positive(),
+  })
+  .strict()
+  .superRefine((location, context) => {
+    if (
+      location.endLine < location.startLine ||
+      (location.endLine === location.startLine &&
+        location.endColumn < location.startColumn)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["endLine"],
+        message: "Evidence location end must not precede its start",
+      });
+    }
+  });
 const analysisSessionEvidenceDetailShape = {
   revision: runnerCheckoutSchema.shape.revision,
   reference: analysisSessionEvidenceReferenceSchema.shape.reference,
@@ -644,139 +1180,235 @@ const analysisSessionEvidenceProvenanceShape = {
   connectionId: idSchema,
   sourceGeneration: z.number().int().positive(),
 };
-const analysisSessionContextEvidenceDetailSchema = z.object({
-  source: z.literal("context"),
-  ...analysisSessionEvidenceDetailShape,
-  metadata: z.object({
-    ...analysisSessionEvidenceProvenanceShape,
-    path: repositorySnapshotFileSchema.shape.path,
-    artifactId: z.string().nullable(),
-    type: artifactTypeSchema.nullable(),
-    title: z.string().nullable(),
-    status: artifactStatusSchema.nullable(),
-    authoritative: z.boolean(),
-  }).strict(),
-}).strict();
-const analysisSessionCodeEvidenceDetailSchema = z.object({
-  source: z.literal("code"),
-  ...analysisSessionEvidenceDetailShape,
-  metadata: z.object({
-    ...analysisSessionEvidenceProvenanceShape,
-    path: applicationRepositoryPathSchema,
-    language: z.string().trim().min(1).max(100).nullable(),
-    byteCount: z.number().int().nonnegative().max(1024 * 1024),
-    checksum: z.string().regex(/^[0-9a-f]{64}$/),
-    location: analysisSessionEvidenceLocationSchema.nullable(),
-  }).strict(),
-}).strict();
-export const analysisSessionEvidenceDetailSchema = z.discriminatedUnion("source", [
-  analysisSessionContextEvidenceDetailSchema,
-  analysisSessionCodeEvidenceDetailSchema,
+const analysisSessionContextEvidenceDetailSchema = z
+  .object({
+    source: z.literal("context"),
+    ...analysisSessionEvidenceDetailShape,
+    metadata: z
+      .object({
+        ...analysisSessionEvidenceProvenanceShape,
+        path: repositorySnapshotFileSchema.shape.path,
+        artifactId: z.string().nullable(),
+        type: artifactTypeSchema.nullable(),
+        title: z.string().nullable(),
+        status: artifactStatusSchema.nullable(),
+        authoritative: z.boolean(),
+      })
+      .strict(),
+  })
+  .strict();
+const analysisSessionCodeEvidenceDetailSchema = z
+  .object({
+    source: z.literal("code"),
+    ...analysisSessionEvidenceDetailShape,
+    metadata: z
+      .object({
+        ...analysisSessionEvidenceProvenanceShape,
+        path: applicationRepositoryPathSchema,
+        language: z.string().trim().min(1).max(100).nullable(),
+        byteCount: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(1024 * 1024),
+        checksum: z.string().regex(/^[0-9a-f]{64}$/),
+        location: analysisSessionEvidenceLocationSchema.nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+export const analysisSessionEvidenceDetailSchema = z.discriminatedUnion(
+  "source",
+  [
+    analysisSessionContextEvidenceDetailSchema,
+    analysisSessionCodeEvidenceDetailSchema,
+  ],
+);
+const unavailableAnalysisSessionSourceSchema = z
+  .object({
+    source: analysisSessionSourceKindSchema,
+    reason: z.string().trim().min(1).max(1_000),
+  })
+  .strict();
+export const analysisSessionEvidenceCoverageSchema = z
+  .object({
+    level: z.enum(["complete", "partial", "none"]),
+    availableSources: z
+      .array(analysisSessionSourceKindSchema)
+      .max(analysisSessionSourceKindSchema.options.length),
+    unavailableSources: z
+      .array(unavailableAnalysisSessionSourceSchema)
+      .max(analysisSessionSourceKindSchema.options.length),
+    evidenceCount: z.number().int().nonnegative(),
+  })
+  .strict()
+  .superRefine((coverage, context) => {
+    const sources = [
+      ...coverage.availableSources,
+      ...coverage.unavailableSources.map(({ source }) => source),
+    ];
+    if (new Set(sources).size !== sources.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["availableSources"],
+        message: "Coverage sources must be unique",
+      });
+    }
+    if (sources.length !== analysisSessionSourceKindSchema.options.length) {
+      context.addIssue({
+        code: "custom",
+        path: ["unavailableSources"],
+        message: "Coverage must account for context and code sources",
+      });
+    }
+    // Available sources do not imply every relevant item was examined.
+    const validLevel =
+      coverage.evidenceCount === 0
+        ? coverage.level === "none"
+        : coverage.availableSources.length > 0 &&
+          (coverage.level === "partial" ||
+            (coverage.level === "complete" &&
+              coverage.availableSources.length ===
+                analysisSessionSourceKindSchema.options.length));
+    if (!validLevel) {
+      context.addIssue({
+        code: "custom",
+        path: ["level"],
+        message:
+          "Coverage level must match evidence count and source availability",
+      });
+    }
+  });
+export const analysisSessionFindingRelationshipSchema = z
+  .object({
+    type: artifactRelationshipTypeSchema,
+    source: z.string().trim().min(1).max(512),
+    target: z.string().trim().min(1).max(512),
+    provenance: analysisSessionRelationshipProvenanceSchema,
+  })
+  .strict();
+export const analysisSessionFindingSchema = z
+  .object({
+    id: idSchema,
+    title: z.string().trim().min(1).max(500),
+    summary: z.string().trim().min(1).max(20_000),
+    evidenceReferences: z
+      .array(analysisSessionEvidenceReferenceSchema)
+      .max(1_000),
+    evidenceCoverage: analysisSessionEvidenceCoverageSchema,
+    uncertainty: analysisSessionUncertaintySchema,
+    relationships: z.array(analysisSessionFindingRelationshipSchema).max(1_000),
+    executionProvenance: analysisExecutionProvenanceSchema,
+  })
+  .strict()
+  .superRefine((finding, context) => {
+    if (
+      finding.evidenceCoverage.evidenceCount !==
+      finding.evidenceReferences.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["evidenceCoverage", "evidenceCount"],
+        message: "Evidence count must match evidence references",
+      });
+    }
+  });
+export const createAnalysisSessionRequestSchema = z
+  .object({
+    origin: analysisSessionOriginSchema,
+    instruction: z.string().trim().min(1).max(20_000),
+    capabilities: capabilitiesSchema,
+    agentProfileId: idSchema.optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+  })
+  .strict();
+export const cancelAnalysisSessionRequestSchema = z
+  .object({
+    reason: z.string().trim().min(1).max(1_000).optional(),
+  })
+  .strict();
+export const retryAnalysisSessionRequestSchema = z.union([
+  z.object({}).strict(),
+  z
+    .object({
+      reason: z.string().trim().min(1).max(1000),
+      expectedAttemptNumber: z.number().int().positive(),
+    })
+    .strict(),
 ]);
-const unavailableAnalysisSessionSourceSchema = z.object({
-  source: analysisSessionSourceKindSchema,
-  reason: z.string().trim().min(1).max(1_000),
-}).strict();
-export const analysisSessionEvidenceCoverageSchema = z.object({
-  level: z.enum(["complete", "partial", "none"]),
-  availableSources: z.array(analysisSessionSourceKindSchema).max(analysisSessionSourceKindSchema.options.length),
-  unavailableSources: z.array(unavailableAnalysisSessionSourceSchema).max(analysisSessionSourceKindSchema.options.length),
-  evidenceCount: z.number().int().nonnegative(),
-}).strict().superRefine((coverage, context) => {
-  const sources = [...coverage.availableSources, ...coverage.unavailableSources.map(({ source }) => source)];
-  if (new Set(sources).size !== sources.length) {
-    context.addIssue({ code: "custom", path: ["availableSources"], message: "Coverage sources must be unique" });
-  }
-  if (sources.length !== analysisSessionSourceKindSchema.options.length) {
-    context.addIssue({ code: "custom", path: ["unavailableSources"], message: "Coverage must account for context and code sources" });
-  }
-  // Available sources do not imply every relevant item was examined.
-  const validLevel = coverage.evidenceCount === 0 ? coverage.level === "none"
-    : coverage.availableSources.length > 0 && (coverage.level === "partial"
-      || (coverage.level === "complete" && coverage.availableSources.length === analysisSessionSourceKindSchema.options.length));
-  if (!validLevel) {
-    context.addIssue({ code: "custom", path: ["level"], message: "Coverage level must match evidence count and source availability" });
-  }
-});
-export const analysisSessionFindingRelationshipSchema = z.object({
-  type: artifactRelationshipTypeSchema,
-  source: z.string().trim().min(1).max(512),
-  target: z.string().trim().min(1).max(512),
-  provenance: analysisSessionRelationshipProvenanceSchema,
-}).strict();
-export const analysisSessionFindingSchema = z.object({
-  id: idSchema,
-  title: z.string().trim().min(1).max(500),
-  summary: z.string().trim().min(1).max(20_000),
-  evidenceReferences: z.array(analysisSessionEvidenceReferenceSchema).max(1_000),
-  evidenceCoverage: analysisSessionEvidenceCoverageSchema,
-  uncertainty: analysisSessionUncertaintySchema,
-  relationships: z.array(analysisSessionFindingRelationshipSchema).max(1_000),
-  executionProvenance: analysisExecutionProvenanceSchema,
-}).strict().superRefine((finding, context) => {
-  if (finding.evidenceCoverage.evidenceCount !== finding.evidenceReferences.length) {
-    context.addIssue({ code: "custom", path: ["evidenceCoverage", "evidenceCount"], message: "Evidence count must match evidence references" });
-  }
-});
-export const createAnalysisSessionRequestSchema = z.object({
-  origin: analysisSessionOriginSchema,
-  instruction: z.string().trim().min(1).max(20_000),
-  capabilities: capabilitiesSchema,
-  agentProfileId: idSchema.optional(),
-  model: z.string().trim().min(1).max(160).optional(),
-}).strict();
-export const cancelAnalysisSessionRequestSchema = z.object({
-  reason: z.string().trim().min(1).max(1_000).optional(),
-}).strict();
-export const retryAnalysisSessionRequestSchema = z.union([z.object({}).strict(), z.object({
-  reason: z.string().trim().min(1).max(1000), expectedAttemptNumber: z.number().int().positive(),
-}).strict()]);
-export const analysisSessionErrorSchema = z.object({
-  code: z.string().trim().min(1).max(255),
-  message: z.string().trim().min(1).max(2_000),
-  retryable: z.boolean(),
-}).strict();
-const analysisSessionCancellationSchema = z.object({
-  requestedAt: z.string().datetime(),
-  requestedByUserId: idSchema,
-  reason: z.string().max(1_000).nullable(),
-}).strict();
-export const analysisSessionSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  requestedByUserId: idSchema,
-  origin: analysisSessionOriginSchema,
-  instruction: z.string().min(1).max(20_000),
-  capabilities: capabilitiesSchema,
-  status: analysisSessionLifecycleSchema,
-  sources: z.array(analysisSessionPinnedSourceSchema).length(analysisSessionSourceKindSchema.options.length),
-  stale: z.boolean(),
-  attemptCount: z.number().int().nonnegative(),
-  cancellation: analysisSessionCancellationSchema.nullable(),
-  error: analysisSessionErrorSchema.nullable(),
-  executionProvenance: analysisExecutionProvenanceSchema,
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-  startedAt: z.string().datetime().nullable(),
-  completedAt: z.string().datetime().nullable(),
-}).strict().superRefine((session, context) => {
-  const kinds = session.sources.map(({ kind }) => kind);
-  if (new Set(kinds).size !== analysisSessionSourceKindSchema.options.length) {
-    context.addIssue({ code: "custom", path: ["sources"], message: "Context and code source states are required" });
-  }
-});
-export const analysisSessionResponseSchema = z.object({ session: analysisSessionSchema }).strict();
-export const analysisSessionJobSchema = z.object({
-  restartedFrom: z.object({ sessionId: idSchema, operationId: idSchema }).strict().optional(),
-  workspaceId: idSchema,
-  analysisSessionId: idSchema,
-  attemptId: idSchema,
-  attemptNumber: z.number().int().positive(),
-  operationId: idSchema,
-  requestedByUserId: idSchema,
-  action: z.enum(["product.use", "design.use", "delivery.use", "engineering.use"]),
-  agentProfileId: idSchema.optional(),
-}).strict();
+export const analysisSessionErrorSchema = z
+  .object({
+    code: z.string().trim().min(1).max(255),
+    message: z.string().trim().min(1).max(2_000),
+    retryable: z.boolean(),
+  })
+  .strict();
+const analysisSessionCancellationSchema = z
+  .object({
+    requestedAt: z.string().datetime(),
+    requestedByUserId: idSchema,
+    reason: z.string().max(1_000).nullable(),
+  })
+  .strict();
+export const analysisSessionSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    requestedByUserId: idSchema,
+    origin: analysisSessionOriginSchema,
+    instruction: z.string().min(1).max(20_000),
+    capabilities: capabilitiesSchema,
+    status: analysisSessionLifecycleSchema,
+    sources: z
+      .array(analysisSessionPinnedSourceSchema)
+      .length(analysisSessionSourceKindSchema.options.length),
+    stale: z.boolean(),
+    attemptCount: z.number().int().nonnegative(),
+    cancellation: analysisSessionCancellationSchema.nullable(),
+    error: analysisSessionErrorSchema.nullable(),
+    executionProvenance: analysisExecutionProvenanceSchema,
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+    startedAt: z.string().datetime().nullable(),
+    completedAt: z.string().datetime().nullable(),
+  })
+  .strict()
+  .superRefine((session, context) => {
+    const kinds = session.sources.map(({ kind }) => kind);
+    if (
+      new Set(kinds).size !== analysisSessionSourceKindSchema.options.length
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["sources"],
+        message: "Context and code source states are required",
+      });
+    }
+  });
+export const analysisSessionResponseSchema = z
+  .object({ session: analysisSessionSchema })
+  .strict();
+export const analysisSessionJobSchema = z
+  .object({
+    restartedFrom: z
+      .object({ sessionId: idSchema, operationId: idSchema })
+      .strict()
+      .optional(),
+    workspaceId: idSchema,
+    analysisSessionId: idSchema,
+    attemptId: idSchema,
+    attemptNumber: z.number().int().positive(),
+    operationId: idSchema,
+    requestedByUserId: idSchema,
+    action: z.enum([
+      "product.use",
+      "design.use",
+      "delivery.use",
+      "engineering.use",
+    ]),
+    agentProfileId: idSchema.optional(),
+  })
+  .strict();
 const analysisSessionEventEnvelopeShape = {
   id: z.coerce.number().int().positive(),
   workspaceId: idSchema,
@@ -785,28 +1417,38 @@ const analysisSessionEventEnvelopeShape = {
   attemptNumber: z.number().int().positive().nullable(),
   createdAt: z.string().datetime(),
 };
-const analysisSessionLifecycleEventPayloadSchema = z.object({
-  type: z.literal("lifecycle"),
-  status: analysisSessionLifecycleSchema,
-  message: z.string().trim().min(1).max(2_000),
-}).strict();
-const analysisSessionProgressEventPayloadSchema = z.object({
-  type: z.literal("progress"),
-  message: z.string().trim().min(1).max(2_000),
-}).strict();
-const analysisSessionConversationEventPayloadSchema = z.object({
-  type: z.literal("conversation"),
-  role: z.enum(["system", "user", "assistant"]),
-  message: z.string().min(1).max(100_000),
-}).strict();
-const analysisSessionFindingEventPayloadSchema = z.object({
-  type: z.literal("finding"),
-  finding: analysisSessionFindingSchema,
-}).strict();
-const analysisSessionFailureEventPayloadSchema = z.object({
-  type: z.literal("failure"),
-  ...analysisSessionErrorSchema.shape,
-}).strict();
+const analysisSessionLifecycleEventPayloadSchema = z
+  .object({
+    type: z.literal("lifecycle"),
+    status: analysisSessionLifecycleSchema,
+    message: z.string().trim().min(1).max(2_000),
+  })
+  .strict();
+const analysisSessionProgressEventPayloadSchema = z
+  .object({
+    type: z.literal("progress"),
+    message: z.string().trim().min(1).max(2_000),
+  })
+  .strict();
+const analysisSessionConversationEventPayloadSchema = z
+  .object({
+    type: z.literal("conversation"),
+    role: z.enum(["system", "user", "assistant"]),
+    message: z.string().min(1).max(100_000),
+  })
+  .strict();
+const analysisSessionFindingEventPayloadSchema = z
+  .object({
+    type: z.literal("finding"),
+    finding: analysisSessionFindingSchema,
+  })
+  .strict();
+const analysisSessionFailureEventPayloadSchema = z
+  .object({
+    type: z.literal("failure"),
+    ...analysisSessionErrorSchema.shape,
+  })
+  .strict();
 export const analysisSessionEventPayloadSchema = z.discriminatedUnion("type", [
   analysisSessionLifecycleEventPayloadSchema,
   analysisSessionProgressEventPayloadSchema,
@@ -814,11 +1456,36 @@ export const analysisSessionEventPayloadSchema = z.discriminatedUnion("type", [
   analysisSessionFindingEventPayloadSchema,
   analysisSessionFailureEventPayloadSchema,
 ]);
-const analysisSessionLifecycleEventSchema = z.object({ ...analysisSessionEventEnvelopeShape, ...analysisSessionLifecycleEventPayloadSchema.shape }).strict();
-const analysisSessionProgressEventSchema = z.object({ ...analysisSessionEventEnvelopeShape, ...analysisSessionProgressEventPayloadSchema.shape }).strict();
-const analysisSessionConversationEventSchema = z.object({ ...analysisSessionEventEnvelopeShape, ...analysisSessionConversationEventPayloadSchema.shape }).strict();
-const analysisSessionFindingEventSchema = z.object({ ...analysisSessionEventEnvelopeShape, ...analysisSessionFindingEventPayloadSchema.shape }).strict();
-const analysisSessionFailureEventSchema = z.object({ ...analysisSessionEventEnvelopeShape, ...analysisSessionFailureEventPayloadSchema.shape }).strict();
+const analysisSessionLifecycleEventSchema = z
+  .object({
+    ...analysisSessionEventEnvelopeShape,
+    ...analysisSessionLifecycleEventPayloadSchema.shape,
+  })
+  .strict();
+const analysisSessionProgressEventSchema = z
+  .object({
+    ...analysisSessionEventEnvelopeShape,
+    ...analysisSessionProgressEventPayloadSchema.shape,
+  })
+  .strict();
+const analysisSessionConversationEventSchema = z
+  .object({
+    ...analysisSessionEventEnvelopeShape,
+    ...analysisSessionConversationEventPayloadSchema.shape,
+  })
+  .strict();
+const analysisSessionFindingEventSchema = z
+  .object({
+    ...analysisSessionEventEnvelopeShape,
+    ...analysisSessionFindingEventPayloadSchema.shape,
+  })
+  .strict();
+const analysisSessionFailureEventSchema = z
+  .object({
+    ...analysisSessionEventEnvelopeShape,
+    ...analysisSessionFailureEventPayloadSchema.shape,
+  })
+  .strict();
 export const analysisSessionEventSchema = z.discriminatedUnion("type", [
   analysisSessionLifecycleEventSchema,
   analysisSessionProgressEventSchema,
@@ -840,7 +1507,9 @@ export type Session = z.infer<typeof sessionSchema>;
 export type ThemePreference = z.infer<typeof themePreferenceSchema>;
 export type UpdateThemePreference = z.infer<typeof updateThemePreferenceSchema>;
 export type Capability = z.infer<typeof capabilitySchema>;
-export type ContextPublicationMode = z.infer<typeof contextPublicationModeSchema>;
+export type ContextPublicationMode = z.infer<
+  typeof contextPublicationModeSchema
+>;
 export type WorkspaceRole = z.infer<typeof workspaceRoleSchema>;
 export type WorkspaceAction = z.infer<typeof workspaceActionSchema>;
 export type SystemAction = z.infer<typeof systemActionSchema>;
@@ -852,35 +1521,67 @@ export type UpdateWorkspace = z.infer<typeof updateWorkspaceSchema>;
 export type WorkspaceJob = z.infer<typeof workspaceJobSchema>;
 export type RepositoryKind = z.infer<typeof repositoryKindSchema>;
 export type RepositoryStatus = z.infer<typeof repositoryStatusSchema>;
-export type ForgejoConnectionStatus = z.infer<typeof forgejoConnectionStatusSchema>;
+export type ForgejoConnectionStatus = z.infer<
+  typeof forgejoConnectionStatusSchema
+>;
 export type ForgejoErrorCode = z.infer<typeof forgejoErrorCodeSchema>;
 export type SaveForgejoConnection = z.infer<typeof saveForgejoConnectionSchema>;
 export type TestForgejoConnection = z.infer<typeof testForgejoConnectionSchema>;
 export type ForgejoAccount = z.infer<typeof forgejoAccountSchema>;
 export type ForgejoConnection = z.infer<typeof forgejoConnectionSchema>;
-export type ForgejoWebhookDeliveryStatus = z.infer<typeof forgejoWebhookDeliveryStatusSchema>;
-export type ForgejoWebhookDeliveryKey = z.infer<typeof forgejoWebhookDeliveryKeySchema>;
+export type ForgejoWebhookDeliveryStatus = z.infer<
+  typeof forgejoWebhookDeliveryStatusSchema
+>;
+export type ForgejoWebhookDeliveryKey = z.infer<
+  typeof forgejoWebhookDeliveryKeySchema
+>;
 export type ForgejoWebhookJob = z.infer<typeof forgejoWebhookJobSchema>;
 export type RepositoryCredential = z.infer<typeof repositoryCredentialSchema>;
-export type ForgejoRepositorySummary = z.infer<typeof forgejoRepositorySummarySchema>;
-export type ForgejoRepositorySelection = z.infer<typeof forgejoRepositorySelectionSchema>;
+export type ForgejoRepositorySummary = z.infer<
+  typeof forgejoRepositorySummarySchema
+>;
+export type ForgejoRepositorySelection = z.infer<
+  typeof forgejoRepositorySelectionSchema
+>;
 export type RepositoryProvider = z.infer<typeof repositoryProviderSchema>;
-export type SaveRepositoryConnection = z.infer<typeof saveRepositoryConnectionSchema>;
+export type SaveRepositoryConnection = z.infer<
+  typeof saveRepositoryConnectionSchema
+>;
 export type RepositoryConnection = z.infer<typeof repositoryConnectionSchema>;
-export type RepositorySynchronizationJob = z.infer<typeof repositorySynchronizationJobSchema>;
+export type RepositorySynchronizationJob = z.infer<
+  typeof repositorySynchronizationJobSchema
+>;
 export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
-export type RepositorySnapshotFile = z.infer<typeof repositorySnapshotFileSchema>;
-export type ApplicationRepositorySnapshotRequest = z.infer<typeof applicationRepositorySnapshotRequestSchema>;
-export type ApplicationRepositorySnapshotFile = z.infer<typeof applicationRepositorySnapshotFileSchema>;
-export type ApplicationRepositorySnapshotResponse = z.infer<typeof applicationRepositorySnapshotResponseSchema>;
-export type CoverageExclusionReason = z.infer<typeof coverageExclusionReasonSchema>;
-export type ApplicationCoverageExclusion = z.infer<typeof applicationCoverageExclusionSchema>;
-export type ApplicationCoverageExclusionCounts = z.infer<typeof applicationCoverageExclusionCountsSchema>;
-export type ApplicationIndexCoverage = z.infer<typeof applicationIndexCoverageSchema>;
+export type RepositorySnapshotFile = z.infer<
+  typeof repositorySnapshotFileSchema
+>;
+export type ApplicationRepositorySnapshotRequest = z.infer<
+  typeof applicationRepositorySnapshotRequestSchema
+>;
+export type ApplicationRepositorySnapshotFile = z.infer<
+  typeof applicationRepositorySnapshotFileSchema
+>;
+export type ApplicationRepositorySnapshotResponse = z.infer<
+  typeof applicationRepositorySnapshotResponseSchema
+>;
+export type CoverageExclusionReason = z.infer<
+  typeof coverageExclusionReasonSchema
+>;
+export type ApplicationCoverageExclusion = z.infer<
+  typeof applicationCoverageExclusionSchema
+>;
+export type ApplicationCoverageExclusionCounts = z.infer<
+  typeof applicationCoverageExclusionCountsSchema
+>;
+export type ApplicationIndexCoverage = z.infer<
+  typeof applicationIndexCoverageSchema
+>;
 export type ApplicationReindexJob = z.infer<typeof applicationReindexJobSchema>;
 export type CodeSearchScope = z.infer<typeof codeSearchScopeSchema>;
 export type ApplicationSymbolKind = z.infer<typeof applicationSymbolKindSchema>;
-export type ApplicationIndexStatus = z.infer<typeof applicationIndexStatusSchema>;
+export type ApplicationIndexStatus = z.infer<
+  typeof applicationIndexStatusSchema
+>;
 export type CodeSearchFilters = z.infer<typeof codeSearchFiltersSchema>;
 export type RepositoryProvenance = z.infer<typeof repositoryProvenanceSchema>;
 export type FileSearchResult = z.infer<typeof fileSearchResultSchema>;
@@ -889,19 +1590,29 @@ export type CodeSearchCollection = z.infer<typeof codeSearchCollectionSchema>;
 export type ApplicationFileDetail = z.infer<typeof applicationFileDetailSchema>;
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 export type ArtifactStatus = z.infer<typeof artifactStatusSchema>;
-export type ArtifactRelationshipType = z.infer<typeof artifactRelationshipTypeSchema>;
-export type ArtifactValidationError = z.infer<typeof artifactValidationErrorSchema>;
+export type ArtifactRelationshipType = z.infer<
+  typeof artifactRelationshipTypeSchema
+>;
+export type ArtifactValidationError = z.infer<
+  typeof artifactValidationErrorSchema
+>;
 export type ArtifactLink = z.infer<typeof artifactLinkSchema>;
 export type ArtifactRelationship = z.infer<typeof artifactRelationshipSchema>;
 export type ContextArtifact = z.infer<typeof contextArtifactSchema>;
 export type ArtifactIndexStatus = z.infer<typeof artifactIndexStatusSchema>;
 export type IndexedArtifactLink = z.infer<typeof indexedArtifactLinkSchema>;
-export type IndexedArtifactReference = z.infer<typeof indexedArtifactReferenceSchema>;
-export type IndexedContextArtifact = z.infer<typeof indexedContextArtifactSchema>;
+export type IndexedArtifactReference = z.infer<
+  typeof indexedArtifactReferenceSchema
+>;
+export type IndexedContextArtifact = z.infer<
+  typeof indexedContextArtifactSchema
+>;
 export type ArtifactSearchFilters = z.infer<typeof artifactSearchFiltersSchema>;
 export type ArtifactCollection = z.infer<typeof artifactCollectionSchema>;
 export type ArtifactBacklink = z.infer<typeof artifactBacklinkSchema>;
-export type IndexedArtifactRelationship = z.infer<typeof indexedArtifactRelationshipSchema>;
+export type IndexedArtifactRelationship = z.infer<
+  typeof indexedArtifactRelationshipSchema
+>;
 export type ArtifactDetail = z.infer<typeof artifactDetailSchema>;
 export type ArtifactNeighborhood = z.infer<typeof artifactNeighborhoodSchema>;
 export type DraftArtifactInput = z.infer<typeof draftArtifactInputSchema>;
@@ -909,40 +1620,91 @@ export type ContextDraftConflict = z.infer<typeof contextDraftConflictSchema>;
 export type ContextReviewState = z.infer<typeof contextReviewStateSchema>;
 export type ContextReview = z.infer<typeof contextReviewSchema>;
 export type ContextDraft = z.infer<typeof contextDraftSchema>;
-export type ContextDraftCollection = z.infer<typeof contextDraftCollectionSchema>;
+export type ContextDraftCollection = z.infer<
+  typeof contextDraftCollectionSchema
+>;
 export type ContextDraftPreview = z.infer<typeof contextDraftPreviewSchema>;
-export type ContextDraftPublicationJob = z.infer<typeof contextDraftPublicationJobSchema>;
-export type ContextReviewOpeningJob = z.infer<typeof contextReviewOpeningJobSchema>;
+export type ContextDraftPublicationJob = z.infer<
+  typeof contextDraftPublicationJobSchema
+>;
+export type ContextReviewOpeningJob = z.infer<
+  typeof contextReviewOpeningJobSchema
+>;
 export type ContextReindexJob = z.infer<typeof contextReindexJobSchema>;
-export type RunnerDraftPublication = z.infer<typeof runnerDraftPublicationSchema>;
-export type AnalysisSessionLifecycle = z.infer<typeof analysisSessionLifecycleSchema>;
-export type AnalysisSessionSourceKind = z.infer<typeof analysisSessionSourceKindSchema>;
-export type AnalysisSessionUncertainty = z.infer<typeof analysisSessionUncertaintySchema>;
-export type AnalysisSessionRelationshipProvenance = z.infer<typeof analysisSessionRelationshipProvenanceSchema>;
-export type AnalysisExecutionProvenance = z.infer<typeof analysisExecutionProvenanceSchema>;
+export type RunnerDraftPublication = z.infer<
+  typeof runnerDraftPublicationSchema
+>;
+export type AnalysisSessionLifecycle = z.infer<
+  typeof analysisSessionLifecycleSchema
+>;
+export type AnalysisSessionSourceKind = z.infer<
+  typeof analysisSessionSourceKindSchema
+>;
+export type AnalysisSessionUncertainty = z.infer<
+  typeof analysisSessionUncertaintySchema
+>;
+export type AnalysisSessionRelationshipProvenance = z.infer<
+  typeof analysisSessionRelationshipProvenanceSchema
+>;
+export type AnalysisExecutionProvenance = z.infer<
+  typeof analysisExecutionProvenanceSchema
+>;
 export type AnalysisSessionOrigin = z.infer<typeof analysisSessionOriginSchema>;
-export type AnalysisSessionPinnedSource = z.infer<typeof analysisSessionPinnedSourceSchema>;
-export type AnalysisSessionEvidenceReference = z.infer<typeof analysisSessionEvidenceReferenceSchema>;
-export type AnalysisSessionEvidenceQuery = z.infer<typeof analysisSessionEvidenceQuerySchema>;
-export type AnalysisSessionEvidenceDetail = z.infer<typeof analysisSessionEvidenceDetailSchema>;
-export type AnalysisSessionEvidenceCoverage = z.infer<typeof analysisSessionEvidenceCoverageSchema>;
-export type AnalysisSessionFindingRelationship = z.infer<typeof analysisSessionFindingRelationshipSchema>;
-export type AnalysisSessionFinding = z.infer<typeof analysisSessionFindingSchema>;
-export type CreateAnalysisSessionRequest = z.infer<typeof createAnalysisSessionRequestSchema>;
-export type CancelAnalysisSessionRequest = z.infer<typeof cancelAnalysisSessionRequestSchema>;
-export type RetryAnalysisSessionRequest = z.infer<typeof retryAnalysisSessionRequestSchema>;
+export type AnalysisSessionPinnedSource = z.infer<
+  typeof analysisSessionPinnedSourceSchema
+>;
+export type AnalysisSessionEvidenceReference = z.infer<
+  typeof analysisSessionEvidenceReferenceSchema
+>;
+export type AnalysisSessionEvidenceQuery = z.infer<
+  typeof analysisSessionEvidenceQuerySchema
+>;
+export type AnalysisSessionEvidenceDetail = z.infer<
+  typeof analysisSessionEvidenceDetailSchema
+>;
+export type AnalysisSessionEvidenceCoverage = z.infer<
+  typeof analysisSessionEvidenceCoverageSchema
+>;
+export type AnalysisSessionFindingRelationship = z.infer<
+  typeof analysisSessionFindingRelationshipSchema
+>;
+export type AnalysisSessionFinding = z.infer<
+  typeof analysisSessionFindingSchema
+>;
+export type CreateAnalysisSessionRequest = z.infer<
+  typeof createAnalysisSessionRequestSchema
+>;
+export type CancelAnalysisSessionRequest = z.infer<
+  typeof cancelAnalysisSessionRequestSchema
+>;
+export type RetryAnalysisSessionRequest = z.infer<
+  typeof retryAnalysisSessionRequestSchema
+>;
 export type AnalysisSessionError = z.infer<typeof analysisSessionErrorSchema>;
 export type AnalysisSession = z.infer<typeof analysisSessionSchema>;
-export type AnalysisSessionResponse = z.infer<typeof analysisSessionResponseSchema>;
+export type AnalysisSessionResponse = z.infer<
+  typeof analysisSessionResponseSchema
+>;
 export type AnalysisSessionJob = z.infer<typeof analysisSessionJobSchema>;
-export type AnalysisSessionEventPayload = z.infer<typeof analysisSessionEventPayloadSchema>;
+export type AnalysisSessionEventPayload = z.infer<
+  typeof analysisSessionEventPayloadSchema
+>;
 export type AnalysisSessionEvent = z.infer<typeof analysisSessionEventSchema>;
 export type Event = z.infer<typeof eventSchema>;
 
 // Workspace Bot & User-Specific Agent Profiles (Issue 27)
 export const agentProfileScopeSchema = z.enum(["workspace_bot", "user_agent"]);
-export const aiUsageKindSchema = z.enum(["analysis", "workbench", "code_review", "implementation", "mockup"]);
-export const aiUsageQuerySchema = z.object({ scope: agentProfileScopeSchema, runId: idSchema.optional() });
+export const aiUsageKindSchema = z.enum([
+  "analysis",
+  "workbench",
+  "code_review",
+  "implementation",
+  "mockup",
+]);
+export const aiUsageQuerySchema = z.object({
+  scope: agentProfileScopeSchema,
+  runId: idSchema.optional(),
+});
 const aiUsageTotalsSchema = z.object({
   calls: z.number().int(),
   inputTokens: z.number().int().nullable(),
@@ -954,205 +1716,289 @@ const aiUsageTotalsSchema = z.object({
 });
 export const aiUsageResponseSchema = z.object({
   totals: aiUsageTotalsSchema,
-  runs: z.array(aiUsageTotalsSchema.extend({
-    runId: idSchema, kind: aiUsageKindSchema, lastCallAt: z.string().datetime(), models: z.array(z.string()),
-  })),
+  runs: z.array(
+    aiUsageTotalsSchema.extend({
+      runId: idSchema,
+      kind: aiUsageKindSchema,
+      lastCallAt: z.string().datetime(),
+      models: z.array(z.string()),
+    }),
+  ),
 });
 export type AiUsageResponse = z.infer<typeof aiUsageResponseSchema>;
 export type AiUsageKind = z.infer<typeof aiUsageKindSchema>;
 export type ProviderUsageReport = {
-  callId: string; provider: string; model: string;
-  inputTokens: number | null; outputTokens: number | null; costUsd: number | null;
+  callId: string;
+  provider: string;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  costUsd: number | null;
 };
-export const agentProfileSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  scope: agentProfileScopeSchema,
-  ownerUserId: idSchema.nullable(),
-  name: z.string().trim().min(1).max(120),
-  provider: z.string().trim().min(1).max(80),
-  model: z.string().trim().min(1).max(160),
-  baseUrl: z.string().url().max(500).nullable(),
-  enabled: z.boolean(),
-  allowedCapabilities: z.array(capabilitySchema).min(1),
-  hasCredential: z.boolean(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-}).strict();
-export const createAgentProfileSchema = z.object({
-  scope: agentProfileScopeSchema,
-  name: z.string().trim().min(1).max(120),
-  provider: z.string().trim().min(1).max(80),
-  model: z.string().trim().min(1).max(160),
-  baseUrl: z.string().url().max(500).nullable().optional(),
-  credential: z.string().min(1).max(4096).optional(),
-  enabled: z.boolean().optional().default(true),
-  allowedCapabilities: z.array(capabilitySchema).min(1).optional().default(["core"]),
-}).strict();
-export const updateAgentProfileSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  provider: z.string().trim().min(1).max(80).optional(),
-  model: z.string().trim().min(1).max(160).optional(),
-  baseUrl: z.string().url().max(500).nullable().optional(),
-  credential: z.string().min(1).max(4096).nullable().optional(),
-  enabled: z.boolean().optional(),
-  allowedCapabilities: z.array(capabilitySchema).min(1).optional(),
-}).strict();
+export const agentProfileSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    scope: agentProfileScopeSchema,
+    ownerUserId: idSchema.nullable(),
+    name: z.string().trim().min(1).max(120),
+    provider: z.string().trim().min(1).max(80),
+    model: z.string().trim().min(1).max(160),
+    baseUrl: z.string().url().max(500).nullable(),
+    enabled: z.boolean(),
+    allowedCapabilities: z.array(capabilitySchema).min(1),
+    hasCredential: z.boolean(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export const createAgentProfileSchema = z
+  .object({
+    scope: agentProfileScopeSchema,
+    name: z.string().trim().min(1).max(120),
+    provider: z.string().trim().min(1).max(80),
+    model: z.string().trim().min(1).max(160),
+    baseUrl: z.string().url().max(500).nullable().optional(),
+    credential: z.string().min(1).max(4096).optional(),
+    enabled: z.boolean().optional().default(true),
+    allowedCapabilities: z
+      .array(capabilitySchema)
+      .min(1)
+      .optional()
+      .default(["core"]),
+  })
+  .strict();
+export const updateAgentProfileSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    provider: z.string().trim().min(1).max(80).optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+    baseUrl: z.string().url().max(500).nullable().optional(),
+    credential: z.string().min(1).max(4096).nullable().optional(),
+    enabled: z.boolean().optional(),
+    allowedCapabilities: z.array(capabilitySchema).min(1).optional(),
+  })
+  .strict();
 
 // RevEngine Automated Code Reviews & Inline Comments (Issue 29)
 export const revEngineModeSchema = z.enum(["human", "agent"]);
-export const revEngineSeveritySchema = z.enum(["low", "medium", "high", "critical"]);
-export const revEngineFindingDecisionSchema = z.enum(["open", "fixed", "dismissed"]);
-export const revEngineFindingSchema = z.object({
-  id: idSchema,
-  reviewId: idSchema,
-  filePath: z.string().trim().min(1).max(1000),
-  startLine: z.number().int().positive(),
-  endLine: z.number().int().positive(),
-  severity: revEngineSeveritySchema,
-  verifiersConfirmed: z.number().int().nonnegative(),
-  title: z.string().trim().min(1).max(300),
-  body: z.string().trim().min(1).max(10_000),
-  decision: revEngineFindingDecisionSchema,
-  decisionNote: z.string().max(2_000).nullable(),
-  decidedByUserId: idSchema.nullable(),
-  decidedAt: z.string().datetime().nullable(),
-  createdAt: z.string().datetime(),
-}).strict();
-export const revEngineReviewSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  analysisSessionId: idSchema.nullable(),
-  mode: revEngineModeSchema,
-  baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  pullRequestNumber: z.number().int().positive().nullable(),
-  mergeAdvice: z.string().trim().min(1).max(500),
-  summary: z.string().trim().min(1).max(20_000),
-  model: z.string().trim().min(1).max(160),
-  verifierModel: z.string().trim().min(1).max(160).nullable(),
-  status: z.enum(["completed", "failed"]),
-  findings: z.array(revEngineFindingSchema),
-  createdAt: z.string().datetime(),
-}).strict();
-export const createRevEngineReviewSchema = z.object({
-  analysisSessionId: idSchema.nullable().optional(),
-  mode: revEngineModeSchema.optional().default("human"),
-  baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
-  pullRequestNumber: z.number().int().positive().nullable().optional(),
-  mergeAdvice: z.string().trim().min(1).max(500),
-  summary: z.string().trim().min(1).max(20_000),
-  model: z.string().trim().min(1).max(160),
-  verifierModel: z.string().trim().min(1).max(160).nullable().optional(),
-  findings: z.array(z.object({
+export const revEngineSeveritySchema = z.enum([
+  "low",
+  "medium",
+  "high",
+  "critical",
+]);
+export const revEngineFindingDecisionSchema = z.enum([
+  "open",
+  "fixed",
+  "dismissed",
+]);
+export const revEngineFindingSchema = z
+  .object({
+    id: idSchema,
+    reviewId: idSchema,
     filePath: z.string().trim().min(1).max(1000),
     startLine: z.number().int().positive(),
     endLine: z.number().int().positive(),
     severity: revEngineSeveritySchema,
-    verifiersConfirmed: z.number().int().nonnegative().optional().default(1),
+    verifiersConfirmed: z.number().int().nonnegative(),
     title: z.string().trim().min(1).max(300),
     body: z.string().trim().min(1).max(10_000),
-  }).strict()).max(80).default([]),
-}).strict();
-export const decideRevEngineFindingSchema = z.object({
-  decision: revEngineFindingDecisionSchema,
-  note: z.string().trim().max(2_000).nullable().optional(),
-}).strict();
+    decision: revEngineFindingDecisionSchema,
+    decisionNote: z.string().max(2_000).nullable(),
+    decidedByUserId: idSchema.nullable(),
+    decidedAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+export const revEngineReviewSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    analysisSessionId: idSchema.nullable(),
+    mode: revEngineModeSchema,
+    baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    pullRequestNumber: z.number().int().positive().nullable(),
+    mergeAdvice: z.string().trim().min(1).max(500),
+    summary: z.string().trim().min(1).max(20_000),
+    model: z.string().trim().min(1).max(160),
+    verifierModel: z.string().trim().min(1).max(160).nullable(),
+    status: z.enum(["completed", "failed"]),
+    findings: z.array(revEngineFindingSchema),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+export const createRevEngineReviewSchema = z
+  .object({
+    analysisSessionId: idSchema.nullable().optional(),
+    mode: revEngineModeSchema.optional().default("human"),
+    baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+    pullRequestNumber: z.number().int().positive().nullable().optional(),
+    mergeAdvice: z.string().trim().min(1).max(500),
+    summary: z.string().trim().min(1).max(20_000),
+    model: z.string().trim().min(1).max(160),
+    verifierModel: z.string().trim().min(1).max(160).nullable().optional(),
+    findings: z
+      .array(
+        z
+          .object({
+            filePath: z.string().trim().min(1).max(1000),
+            startLine: z.number().int().positive(),
+            endLine: z.number().int().positive(),
+            severity: revEngineSeveritySchema,
+            verifiersConfirmed: z
+              .number()
+              .int()
+              .nonnegative()
+              .optional()
+              .default(1),
+            title: z.string().trim().min(1).max(300),
+            body: z.string().trim().min(1).max(10_000),
+          })
+          .strict(),
+      )
+      .max(80)
+      .default([]),
+  })
+  .strict();
+export const decideRevEngineFindingSchema = z
+  .object({
+    decision: revEngineFindingDecisionSchema,
+    note: z.string().trim().max(2_000).nullable().optional(),
+  })
+  .strict();
 
 // AgentsView Session Intelligence & Sanitized Archive Export (Issue 30)
-export const agentsViewAnalyticsSchema = z.object({
-  workspaceId: idSchema,
-  generatedAt: z.string().datetime(),
-  totals: z.object({
-    sessions: z.number().int().nonnegative(),
-    completed: z.number().int().nonnegative(),
-    failed: z.number().int().nonnegative(),
-    cancelled: z.number().int().nonnegative(),
-    active: z.number().int().nonnegative(),
-    findings: z.number().int().nonnegative(),
-    commandsApproved: z.number().int().nonnegative(),
-    commandsDenied: z.number().int().nonnegative(),
-    revEngineReviews: z.number().int().nonnegative(),
-    revEngineOpenFindings: z.number().int().nonnegative(),
-    revEngineFixedFindings: z.number().int().nonnegative(),
-    revEngineDismissedFindings: z.number().int().nonnegative(),
-  }).strict(),
-  byModel: z.array(z.object({
-    agent: z.string(),
-    provider: z.string(),
-    model: z.string(),
-    sessions: z.number().int().nonnegative(),
-    completed: z.number().int().nonnegative(),
-    failed: z.number().int().nonnegative(),
-  }).strict()),
-  hotspots: z.array(z.object({
-    kind: z.enum(["session_failure", "command_denied", "rev_engine_high"]),
-    label: z.string(),
-    count: z.number().int().positive(),
-    sessionIds: z.array(idSchema),
-  }).strict()),
-}).strict();
+export const agentsViewAnalyticsSchema = z
+  .object({
+    workspaceId: idSchema,
+    generatedAt: z.string().datetime(),
+    totals: z
+      .object({
+        sessions: z.number().int().nonnegative(),
+        completed: z.number().int().nonnegative(),
+        failed: z.number().int().nonnegative(),
+        cancelled: z.number().int().nonnegative(),
+        active: z.number().int().nonnegative(),
+        findings: z.number().int().nonnegative(),
+        commandsApproved: z.number().int().nonnegative(),
+        commandsDenied: z.number().int().nonnegative(),
+        revEngineReviews: z.number().int().nonnegative(),
+        revEngineOpenFindings: z.number().int().nonnegative(),
+        revEngineFixedFindings: z.number().int().nonnegative(),
+        revEngineDismissedFindings: z.number().int().nonnegative(),
+      })
+      .strict(),
+    byModel: z.array(
+      z
+        .object({
+          agent: z.string(),
+          provider: z.string(),
+          model: z.string(),
+          sessions: z.number().int().nonnegative(),
+          completed: z.number().int().nonnegative(),
+          failed: z.number().int().nonnegative(),
+        })
+        .strict(),
+    ),
+    hotspots: z.array(
+      z
+        .object({
+          kind: z.enum([
+            "session_failure",
+            "command_denied",
+            "rev_engine_high",
+          ]),
+          label: z.string(),
+          count: z.number().int().positive(),
+          sessionIds: z.array(idSchema),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 
 export type AgentProfileScope = z.infer<typeof agentProfileScopeSchema>;
 export type AgentProfile = z.infer<typeof agentProfileSchema>;
 export type CreateAgentProfile = z.infer<typeof createAgentProfileSchema>;
 export type UpdateAgentProfile = z.infer<typeof updateAgentProfileSchema>;
 
-export const discoverAgentModelsSchema = z.object({
-  baseUrl: z.string().url().max(500).nullable().optional(),
-  provider: z.string().trim().min(1).max(80).nullable().optional(),
-  credential: z.string().min(1).max(4096).nullable().optional(),
-}).strict();
-export const discoveredAgentModelsSchema = z.object({
-  provider: z.string().trim().min(1).max(80),
-  baseUrl: z.string().url().max(500),
-  models: z.array(z.object({
-    id: z.string().min(1).max(200),
-    name: z.string().min(1).max(200),
-  }).strict()),
-}).strict();
+export const discoverAgentModelsSchema = z
+  .object({
+    baseUrl: z.string().url().max(500).nullable().optional(),
+    provider: z.string().trim().min(1).max(80).nullable().optional(),
+    credential: z.string().min(1).max(4096).nullable().optional(),
+  })
+  .strict();
+export const discoveredAgentModelsSchema = z
+  .object({
+    provider: z.string().trim().min(1).max(80),
+    baseUrl: z.string().url().max(500),
+    models: z.array(
+      z
+        .object({
+          id: z.string().min(1).max(200),
+          name: z.string().min(1).max(200),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
 export type DiscoverAgentModels = z.infer<typeof discoverAgentModelsSchema>;
 export type DiscoveredAgentModels = z.infer<typeof discoveredAgentModelsSchema>;
 export type RevEngineMode = z.infer<typeof revEngineModeSchema>;
 export type RevEngineSeverity = z.infer<typeof revEngineSeveritySchema>;
-export type RevEngineFindingDecision = z.infer<typeof revEngineFindingDecisionSchema>;
+export type RevEngineFindingDecision = z.infer<
+  typeof revEngineFindingDecisionSchema
+>;
 export type RevEngineFinding = z.infer<typeof revEngineFindingSchema>;
 export type RevEngineReview = z.infer<typeof revEngineReviewSchema>;
 export type CreateRevEngineReview = z.infer<typeof createRevEngineReviewSchema>;
-export type DecideRevEngineFinding = z.infer<typeof decideRevEngineFindingSchema>;
+export type DecideRevEngineFinding = z.infer<
+  typeof decideRevEngineFindingSchema
+>;
 export type AgentsViewAnalytics = z.infer<typeof agentsViewAnalyticsSchema>;
 
 // Workspace-scoped MCP Personal Access Tokens (Issue 26)
-export const mcpTokenSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  userId: idSchema,
-  name: z.string().trim().min(1).max(120),
-  tokenPrefix: z.string().min(8).max(24),
-  lastUsedAt: z.string().datetime().nullable(),
-  revokedAt: z.string().datetime().nullable(),
-  createdAt: z.string().datetime(),
-}).strict();
-export const createMcpTokenSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-}).strict();
-export const createdMcpTokenSchema = z.object({
-  token: mcpTokenSchema,
-  secret: z.string().min(20),
-}).strict();
+export const mcpTokenSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    userId: idSchema,
+    name: z.string().trim().min(1).max(120),
+    tokenPrefix: z.string().min(8).max(24),
+    lastUsedAt: z.string().datetime().nullable(),
+    revokedAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+export const createMcpTokenSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+  })
+  .strict();
+export const createdMcpTokenSchema = z
+  .object({
+    token: mcpTokenSchema,
+    secret: z.string().min(20),
+  })
+  .strict();
 
 // AgentsView Transcript Search (Issue 30)
-export const agentsViewSearchHitSchema = z.object({
-  sessionId: idSchema,
-  status: analysisSessionLifecycleSchema,
-  source: z.enum(["instruction", "event", "finding"]),
-  sequence: z.number().int().positive().nullable(),
-  snippet: z.string(),
-  agent: z.string(),
-  model: z.string(),
-  createdAt: z.string().datetime(),
-}).strict();
+export const agentsViewSearchHitSchema = z
+  .object({
+    sessionId: idSchema,
+    status: analysisSessionLifecycleSchema,
+    source: z.enum(["instruction", "event", "finding"]),
+    sequence: z.number().int().positive().nullable(),
+    snippet: z.string(),
+    agent: z.string(),
+    model: z.string(),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
 
 export type McpToken = z.infer<typeof mcpTokenSchema>;
 export type CreateMcpToken = z.infer<typeof createMcpTokenSchema>;
@@ -1160,244 +2006,535 @@ export type CreatedMcpToken = z.infer<typeof createdMcpTokenSchema>;
 export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;
 
 // Story Draft AI Review with Repo Context
-export const draftAiReviewRequestSchema = z.object({
-  reviewKind: z.enum(["validation", "impact"]).optional(),
-  agentProfileId: idSchema.optional(),
-  model: z.string().trim().min(1).max(160).optional(),
-  preflightDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
-}).strict();
-const reviewSourcePreview = z.object({
-  revision: z.string().nullable(), excerpts: z.number().int().nonnegative(), note: z.string().nullable(),
-}).strict();
-export const featureReviewPreflightSchema = z.object({
-  digest: z.string().regex(/^[0-9a-f]{64}$/), baseRevision: z.string(), contentHash: z.string(),
-  provider: z.string(), model: z.string(), context: reviewSourcePreview, code: reviewSourcePreview,
-  designs: z.array(z.object({ name: z.string(), revision: z.string(), snapshotId: idSchema }).strict()),
-  designNotes: z.array(z.string()),
-}).strict();
-export type FeatureReviewPreflight = z.infer<typeof featureReviewPreflightSchema>;
-export const requirementImpactSelectionSchema = z.object({
-  before: runnerCheckoutSchema.shape.revision, after: runnerCheckoutSchema.shape.revision,
-}).strict().refine(selection => selection.before !== selection.after, "Select two different revisions");
-const impactExcerptSchema = z.object({ path: z.string(), revision: runnerCheckoutSchema.shape.revision, text: z.string() }).strict();
-const impactEdgeSchema = z.object({ source: z.string(), relationship: artifactRelationshipTypeSchema, target: z.string() }).strict();
-export const requirementImpactSchema = z.object({
-  contextConnectionId: idSchema,
-  codeSource: z.object({ connectionId: idSchema, sourceGeneration: z.number().int().positive() }).nullable(),
-  change: z.object({ explanation: z.string(), beforeExcerpt: z.string(), afterExcerpt: z.string() }).strict(),
-  before: impactExcerptSchema, after: impactExcerptSchema, codeRevision: runnerCheckoutSchema.shape.revision.nullable(),
-  features: z.array(impactExcerptSchema.extend({
+export const draftAiReviewRequestSchema = z
+  .object({
+    reviewKind: z.enum(["validation", "impact"]).optional(),
+    agentProfileId: idSchema.optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+    preflightDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+  })
+  .strict();
+const reviewSourcePreview = z
+  .object({
+    revision: z.string().nullable(),
+    excerpts: z.number().int().nonnegative(),
+    note: z.string().nullable(),
+  })
+  .strict();
+export const featureReviewPreflightSchema = z
+  .object({
+    digest: z.string().regex(/^[0-9a-f]{64}$/),
+    baseRevision: z.string(),
+    contentHash: z.string(),
+    provider: z.string(),
+    model: z.string(),
+    context: reviewSourcePreview,
+    code: reviewSourcePreview,
+    designs: z.array(
+      z
+        .object({
+          name: z.string(),
+          revision: z.string(),
+          snapshotId: idSchema,
+        })
+        .strict(),
+    ),
+    designNotes: z.array(z.string()),
+  })
+  .strict();
+export type FeatureReviewPreflight = z.infer<
+  typeof featureReviewPreflightSchema
+>;
+export const requirementImpactSelectionSchema = z
+  .object({
+    before: runnerCheckoutSchema.shape.revision,
+    after: runnerCheckoutSchema.shape.revision,
+  })
+  .strict()
+  .refine(
+    (selection) => selection.before !== selection.after,
+    "Select two different revisions",
+  );
+const impactExcerptSchema = z
+  .object({
+    path: z.string(),
+    revision: runnerCheckoutSchema.shape.revision,
+    text: z.string(),
+  })
+  .strict();
+const impactEdgeSchema = z
+  .object({
+    source: z.string(),
     relationship: artifactRelationshipTypeSchema,
-    edge: impactEdgeSchema,
-    references: z.array(impactExcerptSchema.extend({ symbol: z.string().nullable(), line: z.number().int().positive(), testFile: z.boolean() })),
-  })),
-  relatedArtifacts: z.array(impactExcerptSchema.extend({ type: z.enum(["decision", "plan", "acceptance-evidence"]), edge: impactEdgeSchema })),
-  deletedArtifacts: z.array(z.object({ stableId: z.string(), path: z.string(), before: runnerCheckoutSchema.shape.revision,
-    after: runnerCheckoutSchema.shape.revision, edge: impactEdgeSchema }).strict()),
-  notes: z.array(z.string()),
-}).strict();
+    target: z.string(),
+  })
+  .strict();
+export const requirementImpactSchema = z
+  .object({
+    contextConnectionId: idSchema,
+    codeSource: z
+      .object({
+        connectionId: idSchema,
+        sourceGeneration: z.number().int().positive(),
+      })
+      .nullable(),
+    change: z
+      .object({
+        explanation: z.string(),
+        beforeExcerpt: z.string(),
+        afterExcerpt: z.string(),
+      })
+      .strict(),
+    before: impactExcerptSchema,
+    after: impactExcerptSchema,
+    codeRevision: runnerCheckoutSchema.shape.revision.nullable(),
+    features: z.array(
+      impactExcerptSchema.extend({
+        relationship: artifactRelationshipTypeSchema,
+        edge: impactEdgeSchema,
+        references: z.array(
+          impactExcerptSchema.extend({
+            symbol: z.string().nullable(),
+            line: z.number().int().positive(),
+            testFile: z.boolean(),
+          }),
+        ),
+      }),
+    ),
+    relatedArtifacts: z.array(
+      impactExcerptSchema.extend({
+        type: z.enum(["decision", "plan", "acceptance-evidence"]),
+        edge: impactEdgeSchema,
+      }),
+    ),
+    deletedArtifacts: z.array(
+      z
+        .object({
+          stableId: z.string(),
+          path: z.string(),
+          before: runnerCheckoutSchema.shape.revision,
+          after: runnerCheckoutSchema.shape.revision,
+          edge: impactEdgeSchema,
+        })
+        .strict(),
+    ),
+    notes: z.array(z.string()),
+  })
+  .strict();
 export type RequirementImpact = z.infer<typeof requirementImpactSchema>;
-export const penpotReviewObjectSchema = z.object({
-  snapshotId: idSchema, objectId: z.string().min(1).max(512), name: z.string(), kind: z.enum(["file", "board", "flow", "component"]),
-  revision: z.string(), sourceId: idSchema,
-}).strict();
+export const penpotReviewObjectSchema = z
+  .object({
+    snapshotId: idSchema,
+    objectId: z.string().min(1).max(512),
+    name: z.string(),
+    kind: z.enum(["file", "board", "flow", "component"]),
+    revision: z.string(),
+    sourceId: idSchema,
+  })
+  .strict();
 export type PenpotReviewObject = z.infer<typeof penpotReviewObjectSchema>;
-export function penpotReviewTarget(sessionId: string, object: Pick<PenpotReviewObject, "snapshotId" | "objectId">) {
+export function penpotReviewTarget(
+  sessionId: string,
+  object: Pick<PenpotReviewObject, "snapshotId" | "objectId">,
+) {
   return `penpot:${sessionId}/${object.snapshotId}/${encodeURIComponent(object.objectId)}`;
 }
 export function parsePenpotReviewTarget(target: string) {
   const match = /^penpot:([^/]+)\/([^/]+)\/([^/]+)$/.exec(target);
-  if (!match || !idSchema.safeParse(match[1]).success || !idSchema.safeParse(match[2]).success) return null;
+  if (
+    !match ||
+    !idSchema.safeParse(match[1]).success ||
+    !idSchema.safeParse(match[2]).success
+  )
+    return null;
   try {
     const objectId = decodeURIComponent(match[3]!);
-    if (objectId.length > 512 || penpotReviewTarget(match[1]!, { snapshotId: match[2]!, objectId }) !== target) return null;
+    if (
+      objectId.length > 512 ||
+      penpotReviewTarget(match[1]!, { snapshotId: match[2]!, objectId }) !==
+        target
+    )
+      return null;
     return { sessionId: match[1]!, snapshotId: match[2]!, objectId };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
-const featureFindingSchema = z.object({
-  detail: z.string().trim().min(1).max(2000),
-  sources: z.array(z.string().min(1)).min(1).max(25),
-}).strict();
-const featureAssessmentSchema = z.object({
-  affectedSymbols: z.array(z.object({ path: applicationRepositoryPathSchema, name: z.string().min(1), line: z.number().int().positive() }).strict()).max(100),
-  gaps: z.array(featureFindingSchema).max(25),
-  risks: z.array(featureFindingSchema).max(25),
-  uncertainty: featureFindingSchema,
-}).strict();
-const storyFindingSchema = z.object({
-  kind: z.enum(["acceptance_gap", "requirement_conflict"]),
-  detail: z.string().trim().min(1).max(2000),
-  draftQuote: z.string().trim().min(1).max(1200),
-  requirement: z.object({ path: z.string().min(1), quote: z.string().trim().min(1).max(1200) }).nullable(),
-}).strict();
-export const draftAiReviewResponseSchema = z.object({
-  storyRisks: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true })).max(25).optional(),
-  storyUnknowns: z.array(z.object({ question: z.string().trim().min(1).max(2000), coverageNote: z.string() })).max(25).optional(),
-  storyCodeImpact: z.object({
-    connectionId: idSchema, sourceGeneration: z.number().int().positive(),
-    symbols: z.array(featureAssessmentSchema.shape.affectedSymbols.element.extend({ reason: z.string().trim().min(1).max(2000) })).max(100),
-  }).optional(),
-  storyDesignConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
-    object: penpotReviewObjectSchema.extend({ artifactRevision: z.string().nullable() }),
-  })).max(25).optional(),
-  storyFindings: z.array(storyFindingSchema).max(50).optional(),
-  reviewKind: z.enum(["validation", "impact"]).optional(),
-  suggestedPenpotObjects: z.array(penpotReviewObjectSchema.extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional(),
-  assessment: featureAssessmentSchema.optional(),
-  suggestedDesignLinks: z.array(z.object({ target: applicationRepositoryPathSchema, reason: z.string().trim().min(1).max(2000) }).strict()).max(25).optional(),
-  draftId: idSchema,
-  sessionId: idSchema,
-  completedAt: z.string().datetime(),
-  draftContentHash: z.string().regex(/^[0-9a-f]{64}$/),
-  baseRevision: z.string(),
-  draftUpdatedAt: z.string().datetime(),
-  provider: z.string(),
-  model: z.string(),
-  contextRevision: z.string().nullable(),
-  codeRevision: z.string().nullable(),
-  evidence: z.object({
-    adapter: z.string(),
-    codeFilesSupplied: z.number().int().nonnegative(),
-    contextArtifactsSupplied: z.number().int().nonnegative(),
-    parentFeature: z.object({ target: z.string(), path: z.string().nullable(), excerpt: z.string().max(1200).nullable() }).optional(),
-    contextExcerpts: z.array(z.object({ path: z.string(), content: z.string().max(2400) })).optional(),
-    citedExcerpts: z.array(z.object({ path: applicationRepositoryPathSchema, content: z.string().max(3500) }).strict()),
-    designSnapshotIds: z.array(idSchema),
-    coverageNotes: z.array(z.string()).optional(),
-  }).strict().optional(),
-  feasibility: z.enum(["ready", "needs_clarification", "high_risk"]),
-  summary: z.string(),
-  affectedFiles: z.array(z.object({
-    path: z.string(),
-    reason: z.string(),
-  }).strict()),
-  recommendations: z.array(z.object({
-    area: z.string(),
-    title: z.string(),
-    detail: z.string(),
-  }).strict()),
-  questions: z.array(z.string()),
-}).strict();
+const featureFindingSchema = z
+  .object({
+    detail: z.string().trim().min(1).max(2000),
+    sources: z.array(z.string().min(1)).min(1).max(25),
+  })
+  .strict();
+const featureAssessmentSchema = z
+  .object({
+    affectedSymbols: z
+      .array(
+        z
+          .object({
+            path: applicationRepositoryPathSchema,
+            name: z.string().min(1),
+            line: z.number().int().positive(),
+          })
+          .strict(),
+      )
+      .max(100),
+    gaps: z.array(featureFindingSchema).max(25),
+    risks: z.array(featureFindingSchema).max(25),
+    uncertainty: featureFindingSchema,
+  })
+  .strict();
+const storyFindingSchema = z
+  .object({
+    kind: z.enum(["acceptance_gap", "requirement_conflict"]),
+    detail: z.string().trim().min(1).max(2000),
+    draftQuote: z.string().trim().min(1).max(1200),
+    requirement: z
+      .object({
+        path: z.string().min(1),
+        quote: z.string().trim().min(1).max(1200),
+      })
+      .nullable(),
+  })
+  .strict();
+export const draftAiReviewResponseSchema = z
+  .object({
+    storyRisks: z
+      .array(storyFindingSchema.pick({ detail: true, draftQuote: true }))
+      .max(25)
+      .optional(),
+    storyUnknowns: z
+      .array(
+        z.object({
+          question: z.string().trim().min(1).max(2000),
+          coverageNote: z.string(),
+        }),
+      )
+      .max(25)
+      .optional(),
+    storyCodeImpact: z
+      .object({
+        connectionId: idSchema,
+        sourceGeneration: z.number().int().positive(),
+        symbols: z
+          .array(
+            featureAssessmentSchema.shape.affectedSymbols.element.extend({
+              reason: z.string().trim().min(1).max(2000),
+            }),
+          )
+          .max(100),
+      })
+      .optional(),
+    storyDesignConflicts: z
+      .array(
+        storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
+          object: penpotReviewObjectSchema.extend({
+            artifactRevision: z.string().nullable(),
+          }),
+        }),
+      )
+      .max(25)
+      .optional(),
+    storyFindings: z.array(storyFindingSchema).max(50).optional(),
+    reviewKind: z.enum(["validation", "impact"]).optional(),
+    suggestedPenpotObjects: z
+      .array(
+        penpotReviewObjectSchema.extend({
+          reason: z.string().trim().min(1).max(2000),
+        }),
+      )
+      .max(25)
+      .optional(),
+    assessment: featureAssessmentSchema.optional(),
+    suggestedDesignLinks: z
+      .array(
+        z
+          .object({
+            target: applicationRepositoryPathSchema,
+            reason: z.string().trim().min(1).max(2000),
+          })
+          .strict(),
+      )
+      .max(25)
+      .optional(),
+    draftId: idSchema,
+    sessionId: idSchema,
+    completedAt: z.string().datetime(),
+    draftContentHash: z.string().regex(/^[0-9a-f]{64}$/),
+    baseRevision: z.string(),
+    draftUpdatedAt: z.string().datetime(),
+    provider: z.string(),
+    model: z.string(),
+    contextRevision: z.string().nullable(),
+    codeRevision: z.string().nullable(),
+    evidence: z
+      .object({
+        adapter: z.string(),
+        codeFilesSupplied: z.number().int().nonnegative(),
+        contextArtifactsSupplied: z.number().int().nonnegative(),
+        parentFeature: z
+          .object({
+            target: z.string(),
+            path: z.string().nullable(),
+            excerpt: z.string().max(1200).nullable(),
+          })
+          .optional(),
+        contextExcerpts: z
+          .array(z.object({ path: z.string(), content: z.string().max(2400) }))
+          .optional(),
+        citedExcerpts: z.array(
+          z
+            .object({
+              path: applicationRepositoryPathSchema,
+              content: z.string().max(3500),
+            })
+            .strict(),
+        ),
+        designSnapshotIds: z.array(idSchema),
+        coverageNotes: z.array(z.string()).optional(),
+      })
+      .strict()
+      .optional(),
+    feasibility: z.enum(["ready", "needs_clarification", "high_risk"]),
+    summary: z.string(),
+    affectedFiles: z.array(
+      z
+        .object({
+          path: z.string(),
+          reason: z.string(),
+        })
+        .strict(),
+    ),
+    recommendations: z.array(
+      z
+        .object({
+          area: z.string(),
+          title: z.string(),
+          detail: z.string(),
+        })
+        .strict(),
+    ),
+    questions: z.array(z.string()),
+  })
+  .strict();
 export type DraftAiReviewRequest = z.infer<typeof draftAiReviewRequestSchema>;
 export type DraftAiReviewResponse = z.infer<typeof draftAiReviewResponseSchema>;
-export const queuedDraftReviewSchema = z.object({ draftId: idSchema, sessionId: idSchema }).strict();
-export const retainedDraftReviewSchema = z.object({
-  report: draftAiReviewResponseSchema.nullable(),
-  sourcesChanged: z.boolean(),
-  session: z.object({
-    id: idSchema, status: analysisSessionLifecycleSchema, error: z.string().nullable(), retryable: z.boolean().nullable(),
-  }).nullable(),
-}).strict();
+export const queuedDraftReviewSchema = z
+  .object({ draftId: idSchema, sessionId: idSchema })
+  .strict();
+export const retainedDraftReviewSchema = z
+  .object({
+    report: draftAiReviewResponseSchema.nullable(),
+    sourcesChanged: z.boolean(),
+    session: z
+      .object({
+        id: idSchema,
+        status: analysisSessionLifecycleSchema,
+        error: z.string().nullable(),
+        retryable: z.boolean().nullable(),
+      })
+      .nullable(),
+  })
+  .strict();
 export type RetainedDraftReview = z.infer<typeof retainedDraftReviewSchema>;
 export type QueuedDraftReview = z.infer<typeof queuedDraftReviewSchema>;
 
-export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
-  assessment: true,
-  suggestedDesignLinks: true,
-  feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
-}).extend({ storyAssessment: z.object({
-  risks: draftAiReviewResponseSchema.shape.storyRisks,
-  unknowns: z.array(z.object({ question: z.string().trim().min(1).max(2000), coverageIndex: z.number().int().nonnegative() }).strict()).max(25).optional(),
-  affectedSymbols: z.array(z.object({ symbolIndex: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(2000) }).strict()).max(100).optional(),
-  designConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
-    designIndex: z.number().int().nonnegative(),
-  })).max(25).optional(),
-  acceptanceGaps: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true })).max(25),
-  requirementConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
-    requirementQuote: z.string().trim().min(1).max(1200),
-  })).max(25),
-}).strict().optional(), suggestedPenpotObjects: z.array(penpotReviewObjectSchema.pick({ snapshotId: true, objectId: true })
-  .extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional() });
+export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema
+  .pick({
+    assessment: true,
+    suggestedDesignLinks: true,
+    feasibility: true,
+    summary: true,
+    affectedFiles: true,
+    recommendations: true,
+    questions: true,
+  })
+  .extend({
+    storyAssessment: z
+      .object({
+        risks: draftAiReviewResponseSchema.shape.storyRisks,
+        unknowns: z
+          .array(
+            z
+              .object({
+                question: z.string().trim().min(1).max(2000),
+                coverageIndex: z.number().int().nonnegative(),
+              })
+              .strict(),
+          )
+          .max(25)
+          .optional(),
+        affectedSymbols: z
+          .array(
+            z
+              .object({
+                symbolIndex: z.number().int().nonnegative(),
+                reason: z.string().trim().min(1).max(2000),
+              })
+              .strict(),
+          )
+          .max(100)
+          .optional(),
+        designConflicts: z
+          .array(
+            storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
+              designIndex: z.number().int().nonnegative(),
+            }),
+          )
+          .max(25)
+          .optional(),
+        acceptanceGaps: z
+          .array(storyFindingSchema.pick({ detail: true, draftQuote: true }))
+          .max(25),
+        requirementConflicts: z
+          .array(
+            storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
+              requirementQuote: z.string().trim().min(1).max(1200),
+            }),
+          )
+          .max(25),
+      })
+      .strict()
+      .optional(),
+    suggestedPenpotObjects: z
+      .array(
+        penpotReviewObjectSchema
+          .pick({ snapshotId: true, objectId: true })
+          .extend({ reason: z.string().trim().min(1).max(2000) }),
+      )
+      .max(25)
+      .optional(),
+  });
 
 // In-App Story Implementation (Branch + Commits + Forgejo PR)
-export const implementStoryRequestSchema = z.object({
-  artifactId: z.string().trim().min(1).max(255).optional(),
-  path: z.string().trim().min(1).max(1000).optional(),
-  instruction: z.string().trim().max(10_000).optional(),
-  agentProfileId: idSchema.optional(),
-  model: z.string().trim().min(1).max(160).optional(),
-}).strict();
-export const implementStoryResponseSchema = z.object({
-  branch: z.string(),
-  baseBranch: z.string(),
-  pullRequestNumber: z.number().int().positive(),
-  pullRequestUrl: z.string().url(),
-  summary: z.string(),
-  commitMessage: z.string(),
-  changedFiles: z.array(z.object({
-    path: z.string(),
-    action: z.enum(["create", "update", "delete"]),
-  }).strict()),
-  provider: z.string(),
-  model: z.string(),
-  contextRevision: z.string().nullable(),
-  codeRevision: z.string().nullable(),
-}).strict();
+export const implementStoryRequestSchema = z
+  .object({
+    artifactId: z.string().trim().min(1).max(255).optional(),
+    path: z.string().trim().min(1).max(1000).optional(),
+    instruction: z.string().trim().max(10_000).optional(),
+    agentProfileId: idSchema.optional(),
+    model: z.string().trim().min(1).max(160).optional(),
+  })
+  .strict();
+export const implementStoryResponseSchema = z
+  .object({
+    branch: z.string(),
+    baseBranch: z.string(),
+    pullRequestNumber: z.number().int().positive(),
+    pullRequestUrl: z.string().url(),
+    summary: z.string(),
+    commitMessage: z.string(),
+    changedFiles: z.array(
+      z
+        .object({
+          path: z.string(),
+          action: z.enum(["create", "update", "delete"]),
+        })
+        .strict(),
+    ),
+    provider: z.string(),
+    model: z.string(),
+    contextRevision: z.string().nullable(),
+    codeRevision: z.string().nullable(),
+  })
+  .strict();
 export type ImplementStoryRequest = z.infer<typeof implementStoryRequestSchema>;
-export type ImplementStoryResponse = z.infer<typeof implementStoryResponseSchema>;
+export type ImplementStoryResponse = z.infer<
+  typeof implementStoryResponseSchema
+>;
 
 // Workspace Agent Skills (multi-use-case: PO, Implementation, Review, Analysis, Design)
-export const agentSkillUseCaseSchema = z.enum(["po", "implementation", "review", "analysis", "design"]);
-export const agentSkillSchema = z.object({
-  id: idSchema,
-  workspaceId: idSchema,
-  name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(500),
-  instructions: z.string().trim().min(1).max(40_000),
-  useCases: z.array(agentSkillUseCaseSchema).min(1),
-  enabled: z.boolean(),
-  source: z.string().trim().max(500).nullable(),
-  sourceType: z.enum(["manual", "github", "url"]).nullable(),
-  skillPath: z.string().trim().max(500).nullable(),
-  computedHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
-  syncedAt: z.string().datetime().nullable(),
-  createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime(),
-}).strict();
-export const importAgentSkillSchema = z.object({
-  reference: z.string().trim().min(1).max(500),
-  skillPath: z.string().trim().max(500).optional(),
-  useCases: z.array(agentSkillUseCaseSchema).min(1),
-  enabled: z.boolean().optional().default(true),
-}).strict();
+export const agentSkillUseCaseSchema = z.enum([
+  "po",
+  "implementation",
+  "review",
+  "analysis",
+  "design",
+]);
+export const agentSkillSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(500),
+    instructions: z.string().trim().min(1).max(40_000),
+    useCases: z.array(agentSkillUseCaseSchema).min(1),
+    enabled: z.boolean(),
+    source: z.string().trim().max(500).nullable(),
+    sourceType: z.enum(["manual", "github", "url"]).nullable(),
+    skillPath: z.string().trim().max(500).nullable(),
+    computedHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
+    syncedAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+  })
+  .strict();
+export const importAgentSkillSchema = z
+  .object({
+    reference: z.string().trim().min(1).max(500),
+    skillPath: z.string().trim().max(500).optional(),
+    useCases: z.array(agentSkillUseCaseSchema).min(1),
+    enabled: z.boolean().optional().default(true),
+  })
+  .strict();
 export const skillsLockEntrySchema = z.object({
   source: z.string().trim().min(1).max(500),
   sourceType: z.string().trim().min(1).max(40).default("github"),
   skillPath: z.string().trim().min(1).max(500),
   computedHash: z.string().trim().optional(),
 });
-export const syncSkillsLockSchema = z.object({
-  lockfile: z.object({
-    version: z.literal(1),
-    skills: z.record(z.string(), skillsLockEntrySchema),
-  }).optional(),
-  useCases: z.array(agentSkillUseCaseSchema).min(1).optional().default(["implementation", "review"]),
-}).strict();
-export const createAgentSkillSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(500).optional().default(""),
-  instructions: z.string().trim().min(1).max(40_000),
-  useCases: z.array(agentSkillUseCaseSchema).min(1),
-  enabled: z.boolean().optional().default(true),
-}).strict();
-export const updateAgentSkillSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  description: z.string().trim().max(500).optional(),
-  instructions: z.string().trim().min(1).max(40_000).optional(),
-  useCases: z.array(agentSkillUseCaseSchema).min(1).optional(),
-  enabled: z.boolean().optional(),
-}).strict();
+export const syncSkillsLockSchema = z
+  .object({
+    lockfile: z
+      .object({
+        version: z.literal(1),
+        skills: z.record(z.string(), skillsLockEntrySchema),
+      })
+      .optional(),
+    useCases: z
+      .array(agentSkillUseCaseSchema)
+      .min(1)
+      .optional()
+      .default(["implementation", "review"]),
+  })
+  .strict();
+export const createAgentSkillSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(500).optional().default(""),
+    instructions: z.string().trim().min(1).max(40_000),
+    useCases: z.array(agentSkillUseCaseSchema).min(1),
+    enabled: z.boolean().optional().default(true),
+  })
+  .strict();
+export const updateAgentSkillSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    description: z.string().trim().max(500).optional(),
+    instructions: z.string().trim().min(1).max(40_000).optional(),
+    useCases: z.array(agentSkillUseCaseSchema).min(1).optional(),
+    enabled: z.boolean().optional(),
+  })
+  .strict();
 export type AgentSkillUseCase = z.infer<typeof agentSkillUseCaseSchema>;
 export type AgentSkill = z.infer<typeof agentSkillSchema>;
 export type CreateAgentSkill = z.infer<typeof createAgentSkillSchema>;
 export type UpdateAgentSkill = z.infer<typeof updateAgentSkillSchema>;
-export const workbenchSkillSummarySchema = z.object({
-  id: z.string().trim().min(1).max(120),
-  name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(500),
-  source: z.enum(["workspace", "repo"]),
-  path: z.string().trim().max(500).nullable(),
-}).strict();
+export const workbenchSkillSummarySchema = z
+  .object({
+    id: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(500),
+    source: z.enum(["workspace", "repo"]),
+    path: z.string().trim().max(500).nullable(),
+  })
+  .strict();
 export type WorkbenchSkillSummary = z.infer<typeof workbenchSkillSummarySchema>;
 export * from "./prompts.js";
 export * from "./workbench-question.js";

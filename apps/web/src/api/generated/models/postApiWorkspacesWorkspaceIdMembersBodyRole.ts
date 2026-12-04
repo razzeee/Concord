@@ -9,10 +9,9 @@ export type PostApiWorkspacesWorkspaceIdMembersBodyRole = typeof PostApiWorkspac
 
 
 export const PostApiWorkspacesWorkspaceIdMembersBodyRole = {
-  owner: 'owner',
-  product_contributor: 'product_contributor',
+  admin: 'admin',
+  product_owner: 'product_owner',
   designer: 'designer',
   engineer: 'engineer',
-  reviewer: 'reviewer',
   viewer: 'viewer',
 } as const;

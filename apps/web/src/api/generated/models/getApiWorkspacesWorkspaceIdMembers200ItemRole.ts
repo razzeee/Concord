@@ -9,10 +9,9 @@ export type GetApiWorkspacesWorkspaceIdMembers200ItemRole = typeof GetApiWorkspa
 
 
 export const GetApiWorkspacesWorkspaceIdMembers200ItemRole = {
-  owner: 'owner',
-  product_contributor: 'product_contributor',
+  admin: 'admin',
+  product_owner: 'product_owner',
   designer: 'designer',
   engineer: 'engineer',
-  reviewer: 'reviewer',
   viewer: 'viewer',
 } as const;

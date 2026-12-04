@@ -1,9 +1,21 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
-import { commandLimits, commandRequestSchema, type DraftArtifactInput } from "@concord/contracts";
+import {
+  commandLimits,
+  commandRequestSchema,
+  type DraftArtifactInput,
+} from "@concord/contracts";
 import { recordCommandRequest } from "@concord/commands";
 import { prepareCommandExecution } from "@concord/commands/execution";
 import { recordCommandSourceDelivery } from "@concord/commands/source-preparation";
@@ -37,7 +49,13 @@ import {
   workspaceProvisioning,
   workspaces,
 } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, type ForgejoProvider, type ForgejoRepository } from "@concord/git";
+import {
+  decryptRepositoryCredential,
+  encryptRepositoryCredential,
+  ForgejoError,
+  type ForgejoProvider,
+  type ForgejoRepository,
+} from "@concord/git";
 import { createApp } from "./app.js";
 import { updateStoryMarkdown } from "@concord/context";
 
@@ -47,16 +65,27 @@ const integration = databaseUrl ? describe : describe.skip;
 integration("walking-skeleton API", () => {
   const origin = "http://localhost:4180";
   const password = "acceptance-password";
-  const database = createDatabase(databaseUrl ?? "postgres://unused:unused@127.0.0.1:1/unused");
+  const database = createDatabase(
+    databaseUrl ?? "postgres://unused:unused@127.0.0.1:1/unused",
+  );
   const pinnedRevision = "a".repeat(40);
-  const fakeExecutionProvenance = { agent: "concord-analysis-agent", adapter: "deterministic-fake", model: "deterministic-v1", provider: "concord" };
+  const fakeExecutionProvenance = {
+    agent: "concord-analysis-agent",
+    adapter: "deterministic-fake",
+    model: "deterministic-v1",
+    provider: "concord",
+  };
   let repositoryFiles: { path: string; content: string }[] = [];
   let forgejoAccount = { id: 42, username: "acceptance" };
   let forgejoRepositories: ForgejoRepository[] = [];
   let forgejoFailure: Error | undefined;
   let forgejoWebhookFailure: Error | undefined;
   let duringForgejoWebhook: (() => Promise<void>) | undefined;
-  let forgejoWebhookCalls: { fullName: string; callbackUrl: string; secret: string }[] = [];
+  let forgejoWebhookCalls: {
+    fullName: string;
+    callbackUrl: string;
+    secret: string;
+  }[] = [];
   let app: Awaited<ReturnType<typeof createApp>>;
 
   beforeAll(async () => {
@@ -68,7 +97,10 @@ integration("walking-skeleton API", () => {
       publicApiUrl: "https://api.example.test/base/",
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
-      repositorySnapshotReader: async (input) => ({ revision: input.revision, files: repositoryFiles }),
+      repositorySnapshotReader: async (input) => ({
+        revision: input.revision,
+        files: repositoryFiles,
+      }),
       repositoryDraftPreviewer: async () => ({ diff: "exact preview" }),
       forgejoProviderFactory: (_baseUrl, _token): ForgejoProvider => ({
         testConnection: async () => {
@@ -79,14 +111,18 @@ integration("walking-skeleton API", () => {
           if (forgejoFailure) throw forgejoFailure;
           return forgejoRepositories;
         },
-        ensureWorkspaceRepository: async () => { throw new Error("not used by API tests"); },
+        ensureWorkspaceRepository: async () => {
+          throw new Error("not used by API tests");
+        },
         ensureRepositoryWebhook: async (input) => {
           if (forgejoWebhookFailure) throw forgejoWebhookFailure;
           forgejoWebhookCalls.push(input);
           await duringForgejoWebhook?.();
           return { id: 77 };
         },
-        ensurePullRequest: async () => { throw new Error("not used by API tests"); },
+        ensurePullRequest: async () => {
+          throw new Error("not used by API tests");
+        },
       }),
       logger: false,
     });
@@ -100,7 +136,9 @@ integration("walking-skeleton API", () => {
     forgejoWebhookFailure = undefined;
     duringForgejoWebhook = undefined;
     forgejoWebhookCalls = [];
-    await database.db.execute(sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(
+      sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`,
+    );
   });
 
   afterAll(async () => {
@@ -118,13 +156,22 @@ integration("walking-skeleton API", () => {
     });
     expect(response.statusCode).toBe(200);
     const setCookie = response.headers["set-cookie"];
-    return (Array.isArray(setCookie) ? setCookie[0] : setCookie)!.split(";", 1)[0]!;
+    return (Array.isArray(setCookie) ? setCookie[0] : setCookie)!.split(
+      ";",
+      1,
+    )[0]!;
   }
 
   test("bootstrap is idempotent and its administrator can sign in", async () => {
-    expect(await bootstrapAdministrator(database.db, "Admin@example.com", password)).toBe(true);
-    expect(await bootstrapAdministrator(database.db, "admin@example.com", password)).toBe(false);
-    expect(await database.db.select().from(users)).toMatchObject([{ email: "admin@example.com", isAdministrator: true }]);
+    expect(
+      await bootstrapAdministrator(database.db, "Admin@example.com", password),
+    ).toBe(true);
+    expect(
+      await bootstrapAdministrator(database.db, "admin@example.com", password),
+    ).toBe(false);
+    expect(await database.db.select().from(users)).toMatchObject([
+      { email: "admin@example.com", isAdministrator: true },
+    ]);
 
     const response = await app.inject({
       method: "POST",
@@ -134,54 +181,190 @@ integration("walking-skeleton API", () => {
     });
     expect(response.statusCode).toBe(200);
     expect(String(response.headers["set-cookie"])).toContain("HttpOnly");
-    expect(response.json()).toMatchObject({ user: { themePreference: "system" } });
+    expect(response.json()).toMatchObject({
+      user: { themePreference: "system" },
+    });
   });
 
   test("a signed-in user persists only their own theme preference", async () => {
-    const unauthorized = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { origin }, payload: { themePreference: "dark" } });
+    const unauthorized = await app.inject({
+      method: "PATCH",
+      url: "/api/account/theme",
+      headers: { origin },
+      payload: { themePreference: "dark" },
+    });
     expect(unauthorized.statusCode).toBe(401);
 
     const cookie = await signIn();
     const otherCookie = await signIn("other@example.com");
-    await database.db.update(users).set({ isAdministrator: false }).where(eq(users.email, "other@example.com"));
-    const otherSession = (await app.inject({ method: "GET", url: "/api/session", headers: { cookie: otherCookie } })).json();
-    expect(otherSession).toMatchObject({ user: { themePreference: "system", isAdministrator: false } });
-    expect((await app.inject({ method: "GET", url: "/api/account/theme" })).statusCode).toBe(401);
-    const updated = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "dark" } });
+    await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "other@example.com"));
+    const otherSession = (
+      await app.inject({
+        method: "GET",
+        url: "/api/session",
+        headers: { cookie: otherCookie },
+      })
+    ).json();
+    expect(otherSession).toMatchObject({
+      user: { themePreference: "system", isAdministrator: false },
+    });
+    expect(
+      (await app.inject({ method: "GET", url: "/api/account/theme" }))
+        .statusCode,
+    ).toBe(401);
+    const updated = await app.inject({
+      method: "PATCH",
+      url: "/api/account/theme",
+      headers: { cookie, origin },
+      payload: { themePreference: "dark" },
+    });
     expect(updated.statusCode).toBe(200);
     expect(updated.json()).toEqual({ themePreference: "dark" });
-    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).json()).toEqual({ themePreference: "dark" });
-    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie } })).json()).toMatchObject({ user: { themePreference: "dark" } });
-    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie: otherCookie } })).json()).toEqual({ themePreference: "system" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/account/theme",
+          headers: { cookie },
+        })
+      ).json(),
+    ).toEqual({ themePreference: "dark" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/session",
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({ user: { themePreference: "dark" } });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/account/theme",
+          headers: { cookie: otherCookie },
+        })
+      ).json(),
+    ).toEqual({ themePreference: "system" });
 
-    const targeted = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "light", userId: otherSession.user.id } });
+    const targeted = await app.inject({
+      method: "PATCH",
+      url: "/api/account/theme",
+      headers: { cookie, origin },
+      payload: { themePreference: "light", userId: otherSession.user.id },
+    });
     expect(targeted.statusCode).toBe(400);
-    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie: otherCookie } })).json()).toEqual({ themePreference: "system" });
-    expect((await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "sepia" } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin: "https://attacker.example" }, payload: { themePreference: "light" } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/account/theme",
+          headers: { cookie: otherCookie },
+        })
+      ).json(),
+    ).toEqual({ themePreference: "system" });
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: "/api/account/theme",
+          headers: { cookie, origin },
+          payload: { themePreference: "sepia" },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: "/api/account/theme",
+          headers: { cookie, origin: "https://attacker.example" },
+          payload: { themePreference: "light" },
+        })
+      ).statusCode,
+    ).toBe(403);
     for (const themePreference of ["light", "dark", "system"]) {
-      const response = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie: otherCookie, origin }, payload: { themePreference } });
+      const response = await app.inject({
+        method: "PATCH",
+        url: "/api/account/theme",
+        headers: { cookie: otherCookie, origin },
+        payload: { themePreference },
+      });
       expect(response.statusCode).toBe(200);
       expect(response.json()).toEqual({ themePreference });
-      expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie: otherCookie } })).json()).toMatchObject({ user: { themePreference } });
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: "/api/session",
+            headers: { cookie: otherCookie },
+          })
+        ).json(),
+      ).toMatchObject({ user: { themePreference } });
     }
-    await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie, origin } });
-    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).statusCode).toBe(401);
+    await app.inject({
+      method: "POST",
+      url: "/api/auth/logout",
+      headers: { cookie, origin },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/account/theme",
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(401);
     const freshCookie = await signIn();
-    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie: freshCookie } })).json()).toMatchObject({ user: { themePreference: "dark" } });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/session",
+          headers: { cookie: freshCookie },
+        })
+      ).json(),
+    ).toMatchObject({ user: { themePreference: "dark" } });
   });
 
   test("the theme migration gives an existing account a system preference", async () => {
     const cookie = await signIn();
-    const migration = await readFile(new URL("../../../packages/database/drizzle/0012_tricky_violations.sql", import.meta.url), "utf8");
+    const migration = await readFile(
+      new URL(
+        "../../../packages/database/drizzle/0012_tricky_violations.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
     // Recreate the pre-theme schema inside a transaction on the disposable test database.
     await database.db.transaction(async (tx) => {
       await tx.execute(sql`alter table users drop column theme_preference`);
       await tx.execute(sql`drop type theme_preference`);
       await tx.execute(sql.raw(migration));
     });
-    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie } })).json()).toMatchObject({ user: { themePreference: "system" } });
-    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).json()).toEqual({ themePreference: "system" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/session",
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({ user: { themePreference: "system" } });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/account/theme",
+          headers: { cookie },
+        })
+      ).json(),
+    ).toEqual({ themePreference: "system" });
   });
 
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {
@@ -190,51 +373,170 @@ integration("walking-skeleton API", () => {
       method: "POST",
       url: "/api/workspaces",
       headers: { cookie, origin },
-      payload: { name: "Acceptance", slug: "acceptance", capabilities: ["core"] },
+      payload: {
+        name: "Acceptance",
+        slug: "acceptance",
+        capabilities: ["core"],
+      },
     });
     expect(response.statusCode).toBe(201);
     expect(response.json()).toMatchObject({ contextPublicationMode: "direct" });
     const workspaceId = response.json<{ id: string }>().id;
 
-    const listed = await app.inject({ method: "GET", url: "/api/workspaces", headers: { cookie } });
-    expect(listed.json()).toMatchObject([{ id: workspaceId, contextPublicationMode: "direct" }]);
+    const listed = await app.inject({
+      method: "GET",
+      url: "/api/workspaces",
+      headers: { cookie },
+    });
+    expect(listed.json()).toMatchObject([
+      { id: workspaceId, contextPublicationMode: "direct" },
+    ]);
 
-    expect(await database.db.select().from(workspaces).where(eq(workspaces.id, workspaceId))).toHaveLength(1);
-    expect(await database.db.select().from(workspaceMemberships).where(eq(workspaceMemberships.workspaceId, workspaceId))).toMatchObject([{ role: "owner" }]);
-    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))).toMatchObject([{ action: "workspace.created", outcome: "succeeded" }]);
-    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.workspaceId, workspaceId))).toMatchObject([{ type: "workspace.created" }]);
+    expect(
+      await database.db
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId)),
+    ).toHaveLength(1);
+    expect(
+      await database.db
+        .select()
+        .from(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, workspaceId)),
+    ).toMatchObject([{ role: "admin" }]);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.workspaceId, workspaceId)),
+    ).toMatchObject([{ action: "workspace.created", outcome: "succeeded" }]);
+    expect(
+      await database.db
+        .select()
+        .from(sessionEvents)
+        .where(eq(sessionEvents.workspaceId, workspaceId)),
+    ).toMatchObject([{ type: "workspace.created" }]);
     const outbox = await database.db.select().from(jobOutbox);
     expect(outbox).toHaveLength(1);
-    expect(outbox[0]?.payload).toMatchObject({ workspaceId, operationId: outbox[0]?.id });
+    expect(outbox[0]?.payload).toMatchObject({
+      workspaceId,
+      operationId: outbox[0]?.id,
+    });
   });
 
   test("only owners enable Forgejo review for the synchronized context repository and can return to direct publication", async () => {
     const ownerCookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Review policy", slug: "review-policy", capabilities: ["core"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        name: "Review policy",
+        slug: "review-policy",
+        capabilities: ["core"],
+      },
+    });
     const workspaceId = created.json<{ id: string }>().id;
     await signIn("viewer@example.com");
-    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const [viewer] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
     const viewerCookie = await signIn("viewer@example.com");
 
-    const unavailable = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}`, headers: { cookie: ownerCookie, origin }, payload: { contextPublicationMode: "forgejo_review" } });
+    const unavailable = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { contextPublicationMode: "forgejo_review" },
+    });
     expect(unavailable.statusCode).toBe(409);
-    expect(unavailable.json()).toMatchObject({ error: { code: "forgejo_review_unavailable" } });
-    expect((await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}`, headers: { cookie: viewerCookie, origin }, payload: { contextPublicationMode: "direct" } })).statusCode).toBe(403);
+    expect(unavailable.json()).toMatchObject({
+      error: { code: "forgejo_review_unavailable" },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}`,
+          headers: { cookie: viewerCookie, origin },
+          payload: { contextPublicationMode: "direct" },
+        })
+      ).statusCode,
+    ).toBe(403);
 
-    const [forgejo] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://forge.example.test", apiTokenEncrypted: "encrypted-token", webhookSecretEncrypted: "encrypted-secret", accountId: 42, accountUsername: "acceptance", status: "current" }).returning();
-    await database.db.insert(repositoryConnections).values({ workspaceId, forgejoConnectionId: forgejo!.id, externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", kind: "context", url: "https://forge.example.test/team/context.git", ref: "main", credentialEncrypted: "encrypted-token", status: "current", currentRevision: pinnedRevision, synchronizedAt: new Date() });
+    const [forgejo] = await database.db
+      .insert(forgejoConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://forge.example.test",
+        apiTokenEncrypted: "encrypted-token",
+        webhookSecretEncrypted: "encrypted-secret",
+        accountId: 42,
+        accountUsername: "acceptance",
+        status: "current",
+      })
+      .returning();
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      forgejoConnectionId: forgejo!.id,
+      externalRepositoryId: 101,
+      fullName: "team/context",
+      defaultBranch: "main",
+      kind: "context",
+      url: "https://forge.example.test/team/context.git",
+      ref: "main",
+      credentialEncrypted: "encrypted-token",
+      status: "current",
+      currentRevision: pinnedRevision,
+      synchronizedAt: new Date(),
+    });
 
-    const enabled = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}`, headers: { cookie: ownerCookie, origin }, payload: { contextPublicationMode: "forgejo_review" } });
+    const enabled = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { contextPublicationMode: "forgejo_review" },
+    });
     expect(enabled.statusCode, enabled.body).toBe(200);
-    expect(enabled.json()).toMatchObject({ id: workspaceId, role: "owner", contextPublicationMode: "forgejo_review" });
-    await database.db.update(repositoryConnections).set({ status: "stale" }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const direct = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}`, headers: { cookie: ownerCookie, origin }, payload: { contextPublicationMode: "direct" } });
+    expect(enabled.json()).toMatchObject({
+      id: workspaceId,
+      role: "admin",
+      contextPublicationMode: "forgejo_review",
+    });
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "stale" })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const direct = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { contextPublicationMode: "direct" },
+    });
     expect(direct.statusCode, direct.body).toBe(200);
     expect(direct.json()).toMatchObject({ contextPublicationMode: "direct" });
-    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.context_publication_mode_changed"))).toMatchObject([
-      { workspaceId, outcome: "succeeded", metadata: { oldMode: "direct", newMode: "forgejo_review" } },
-      { workspaceId, outcome: "succeeded", metadata: { oldMode: "forgejo_review", newMode: "direct" } },
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(
+          eq(auditEvents.action, "workspace.context_publication_mode_changed"),
+        ),
+    ).toMatchObject([
+      {
+        workspaceId,
+        outcome: "succeeded",
+        metadata: { oldMode: "direct", newMode: "forgejo_review" },
+      },
+      {
+        workspaceId,
+        outcome: "succeeded",
+        metadata: { oldMode: "forgejo_review", newMode: "direct" },
+      },
     ]);
   });
 
@@ -244,7 +546,9 @@ integration("walking-skeleton API", () => {
       create function reject_acceptance_outbox() returns trigger language plpgsql as $$
       begin raise exception 'forced outbox failure'; end $$;
     `);
-    await database.db.execute(sql`create trigger reject_acceptance_outbox before insert on job_outbox for each row execute function reject_acceptance_outbox()`);
+    await database.db.execute(
+      sql`create trigger reject_acceptance_outbox before insert on job_outbox for each row execute function reject_acceptance_outbox()`,
+    );
     try {
       const response = await app.inject({
         method: "POST",
@@ -254,59 +558,154 @@ integration("walking-skeleton API", () => {
       });
       expect(response.statusCode).toBe(500);
       expect(await database.db.select().from(workspaces)).toHaveLength(0);
-      expect(await database.db.select().from(workspaceMemberships)).toHaveLength(0);
+      expect(
+        await database.db.select().from(workspaceMemberships),
+      ).toHaveLength(0);
       expect(await database.db.select().from(auditEvents)).toHaveLength(0);
       expect(await database.db.select().from(sessionEvents)).toHaveLength(0);
       expect(await database.db.select().from(jobOutbox)).toHaveLength(0);
     } finally {
-      await database.db.execute(sql`drop trigger if exists reject_acceptance_outbox on job_outbox`);
-      await database.db.execute(sql`drop function if exists reject_acceptance_outbox()`);
+      await database.db.execute(
+        sql`drop trigger if exists reject_acceptance_outbox on job_outbox`,
+      );
+      await database.db.execute(
+        sql`drop function if exists reject_acceptance_outbox()`,
+      );
     }
   });
 
   test("workspace creation records provisioning eligibility before the worker runs", async () => {
     const cookie = await signIn();
-    const enabledApp = await createApp({ databaseUrl: databaseUrl!, webOrigin: origin, cookieSecure: false, repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"), forgejoProviderFactory: () => { throw new Error("creation must not contact Forgejo"); }, provisioningEnabled: true, logger: false });
+    const enabledApp = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: origin,
+      cookieSecure: false,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      forgejoProviderFactory: () => {
+        throw new Error("creation must not contact Forgejo");
+      },
+      provisioningEnabled: true,
+      logger: false,
+    });
     try {
-      const disabled = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Before", slug: "before", capabilities: ["core"] } });
-      const enabled = await enabledApp.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "After", slug: "after", capabilities: ["core"] } });
+      const disabled = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Before", slug: "before", capabilities: ["core"] },
+      });
+      const enabled = await enabledApp.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "After", slug: "after", capabilities: ["core"] },
+      });
       expect(disabled.statusCode).toBe(201);
       expect(enabled.statusCode).toBe(201);
       const jobs = await database.db.select().from(jobOutbox);
-      const job = jobs.find(({ payload }) => payload.workspaceId === enabled.json().id)!;
-      expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ workspaceId: enabled.json().id, operationId: job.id, status: "provisioning", attempts: 0 }]);
+      const job = jobs.find(
+        ({ payload }) => payload.workspaceId === enabled.json().id,
+      )!;
+      expect(
+        await database.db.select().from(workspaceProvisioning),
+      ).toMatchObject([
+        {
+          workspaceId: enabled.json().id,
+          operationId: job.id,
+          status: "provisioning",
+          attempts: 0,
+        },
+      ]);
     } finally {
       await enabledApp.close();
     }
   });
 
-  test.each(["forgejo_credential_revoked", "workspace_setup_denied"])("only administrators redrive failed provisioning: %s", async (errorCode) => {
-    const cookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Retry", slug: "retry", capabilities: ["core"] } });
-    const workspaceId = created.json<{ id: string }>().id;
-    const [initialJob] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "workspace-created"));
-    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId: initialJob!.id, requestedByUserId: initialJob!.payload.requestedByUserId as string, status: "failed", attempts: 3, errorCode });
+  test.each(["forgejo_credential_revoked", "workspace_setup_denied"])(
+    "only administrators redrive failed provisioning: %s",
+    async (errorCode) => {
+      const cookie = await signIn();
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Retry", slug: "retry", capabilities: ["core"] },
+      });
+      const workspaceId = created.json<{ id: string }>().id;
+      const [initialJob] = await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "workspace-created"));
+      await database.db.insert(workspaceProvisioning).values({
+        workspaceId,
+        operationId: initialJob!.id,
+        requestedByUserId: initialJob!.payload.requestedByUserId as string,
+        status: "failed",
+        attempts: 3,
+        errorCode,
+      });
 
-    const retried = await app.inject({ method: "POST", url: `/api/system/workspaces/${workspaceId}/provisioning/retry`, headers: { cookie, origin } });
+      const retried = await app.inject({
+        method: "POST",
+        url: `/api/system/workspaces/${workspaceId}/provisioning/retry`,
+        headers: { cookie, origin },
+      });
 
-    expect(retried.statusCode, retried.body).toBe(202);
-    expect(retried.json()).toMatchObject({ workspaceId, operationId: initialJob!.id, status: "provisioning" });
-    const jobs = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "workspace-created"));
-    expect(jobs).toHaveLength(2);
-    expect(jobs[1]?.payload).toMatchObject({ workspaceId, operationId: initialJob!.id, requestedByUserId: expect.any(String), action: "workspace.setup", systemOperation: true });
-    expect(JSON.stringify(jobs)).not.toContain("forgejo_credential_revoked");
-    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.provisioning_retry_requested"))).toHaveLength(1);
+      expect(retried.statusCode, retried.body).toBe(202);
+      expect(retried.json()).toMatchObject({
+        workspaceId,
+        operationId: initialJob!.id,
+        status: "provisioning",
+      });
+      const jobs = await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "workspace-created"));
+      expect(jobs).toHaveLength(2);
+      expect(jobs[1]?.payload).toMatchObject({
+        workspaceId,
+        operationId: initialJob!.id,
+        requestedByUserId: expect.any(String),
+        action: "workspace.setup",
+        systemOperation: true,
+      });
+      expect(JSON.stringify(jobs)).not.toContain("forgejo_credential_revoked");
+      expect(
+        await database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            eq(auditEvents.action, "workspace.provisioning_retry_requested"),
+          ),
+      ).toHaveLength(1);
 
-    const [administrator] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    await database.db.update(users).set({ isAdministrator: false }).where(eq(users.id, administrator!.id));
-    await database.db.update(workspaceProvisioning).set({ status: "failed" }).where(eq(workspaceProvisioning.workspaceId, workspaceId));
-    const forbidden = await app.inject({ method: "POST", url: `/api/system/workspaces/${workspaceId}/provisioning/retry`, headers: { cookie, origin } });
-    expect(forbidden.statusCode).toBe(403);
-  });
+      const [administrator] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "admin@example.com"));
+      await database.db
+        .update(users)
+        .set({ isAdministrator: false })
+        .where(eq(users.id, administrator!.id));
+      await database.db
+        .update(workspaceProvisioning)
+        .set({ status: "failed" })
+        .where(eq(workspaceProvisioning.workspaceId, workspaceId));
+      const forbidden = await app.inject({
+        method: "POST",
+        url: `/api/system/workspaces/${workspaceId}/provisioning/retry`,
+        headers: { cookie, origin },
+      });
+      expect(forbidden.statusCode).toBe(403);
+    },
+  );
 
   test("event streams reject unauthorized and invalid-origin requests", async () => {
     const cookie = await signIn();
-    const unauthorized = await app.inject({ method: "GET", url: `/api/workspaces/${crypto.randomUUID()}/events` });
+    const unauthorized = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${crypto.randomUUID()}/events`,
+    });
     expect(unauthorized.statusCode).toBe(401);
 
     const invalidOrigin = await app.inject({
@@ -315,7 +714,9 @@ integration("walking-skeleton API", () => {
       headers: { cookie, origin: "https://invalid.example" },
     });
     expect(invalidOrigin.statusCode).toBe(403);
-    expect(invalidOrigin.json()).toMatchObject({ error: { code: "invalid_origin" } });
+    expect(invalidOrigin.json()).toMatchObject({
+      error: { code: "invalid_origin" },
+    });
   });
 
   test("event streams replay only events after Last-Event-ID", async () => {
@@ -327,19 +728,29 @@ integration("walking-skeleton API", () => {
       payload: { name: "Replay", slug: "replay", capabilities: ["core"] },
     });
     const workspaceId = created.json<{ id: string }>().id;
-    const [first] = await database.db.select().from(sessionEvents).where(eq(sessionEvents.workspaceId, workspaceId));
-    const [second] = await database.db.insert(sessionEvents).values({ workspaceId, type: "workspace.ready", payload: {} }).returning();
+    const [first] = await database.db
+      .select()
+      .from(sessionEvents)
+      .where(eq(sessionEvents.workspaceId, workspaceId));
+    const [second] = await database.db
+      .insert(sessionEvents)
+      .values({ workspaceId, type: "workspace.ready", payload: {} })
+      .returning();
     expect(first).toBeDefined();
     expect(second).toBeDefined();
 
     await app.listen({ host: "127.0.0.1", port: 0 });
     const address = app.server.address();
-    if (!address || typeof address === "string") throw new Error("API test server did not bind a TCP port");
+    if (!address || typeof address === "string")
+      throw new Error("API test server did not bind a TCP port");
     const controller = new AbortController();
-    const response = await fetch(`http://127.0.0.1:${address.port}/api/workspaces/${workspaceId}/events`, {
-      headers: { cookie, origin, "Last-Event-ID": String(first!.id) },
-      signal: controller.signal,
-    });
+    const response = await fetch(
+      `http://127.0.0.1:${address.port}/api/workspaces/${workspaceId}/events`,
+      {
+        headers: { cookie, origin, "Last-Event-ID": String(first!.id) },
+        signal: controller.signal,
+      },
+    );
     const reader = response.body!.getReader();
     const chunk = new TextDecoder().decode((await reader.read()).value);
     controller.abort();
@@ -354,197 +765,922 @@ integration("walking-skeleton API", () => {
     ["approve", "requester"],
     ["deny", "requester"],
     ["cancel", "requester"],
-  ])("command %s by the %s enforces the session authorization and lifecycle", async (action, actor) => {
-    const cookie = await signIn();
-    const reviewerCookie = await signIn("reviewer@example.com");
-    const outsiderCookie = await signIn("outsider@example.com");
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Commands", slug: "commands", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [reviewer] = await database.db.select().from(users).where(eq(users.email, "reviewer@example.com"));
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: reviewer!.id, role: "reviewer" });
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "issue-14" }, instruction: "Analyze", capabilities: ["core"] } });
-    const sessionId = created.json<{ session: { id: string } }>().session.id;
-    await database.db.update(analysisSessions).set({ status: "running" }).where(eq(analysisSessions.id, sessionId));
-    const [attempt] = await database.db.update(analysisSessionAttempts).set({ status: "running" }).where(eq(analysisSessionAttempts.analysisSessionId, sessionId)).returning();
-    const command = await recordCommandRequest(database.db, commandRequestSchema.parse({ version: "command-request-v1", workspaceId, analysisSessionId: sessionId, attemptId: attempt!.id, commandRequestId: crypto.randomUUID(), generation: 1, command: { executable: "node", arguments: ["-e", "console.log('reviewed')"], workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" }), "agent-event-1");
-    const url = `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${command.id}/${action}`;
-    const detail = await app.inject({ url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`, headers: { cookie: reviewerCookie } });
-    expect(detail.statusCode, detail.body).toBe(200);
-    expect(detail.json()).toMatchObject({ commands: [{ id: command.id, status: "waiting_for_approval", request: { command: { executable: "node" } }, decision: { policy: { outcome: "approval_required" } } }] });
-    expect(detail.body).not.toContain("signedBodyDigest");
-    if (action === "cancel") {
-      const response = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`, headers: { cookie, origin }, payload: {} });
+  ])(
+    "command %s by the %s enforces the session authorization and lifecycle",
+    async (action, actor) => {
+      const cookie = await signIn();
+      const reviewerCookie = await signIn("reviewer@example.com");
+      const outsiderCookie = await signIn("outsider@example.com");
+      const workspaceId = (
+        await app.inject({
+          method: "POST",
+          url: "/api/workspaces",
+          headers: { cookie, origin },
+          payload: {
+            name: "Commands",
+            slug: "commands",
+            capabilities: ["core"],
+          },
+        })
+      ).json<{ id: string }>().id;
+      const [reviewer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "reviewer@example.com"));
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: reviewer!.id, role: "engineer" });
+      const created = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+        headers: { cookie, origin },
+        payload: {
+          origin: { kind: "task", taskId: "issue-14" },
+          instruction: "Analyze",
+          capabilities: ["core"],
+        },
+      });
+      const sessionId = created.json<{ session: { id: string } }>().session.id;
+      await database.db
+        .update(analysisSessions)
+        .set({ status: "running" })
+        .where(eq(analysisSessions.id, sessionId));
+      const [attempt] = await database.db
+        .update(analysisSessionAttempts)
+        .set({ status: "running" })
+        .where(eq(analysisSessionAttempts.analysisSessionId, sessionId))
+        .returning();
+      const command = await recordCommandRequest(
+        database.db,
+        commandRequestSchema.parse({
+          version: "command-request-v1",
+          workspaceId,
+          analysisSessionId: sessionId,
+          attemptId: attempt!.id,
+          commandRequestId: crypto.randomUUID(),
+          generation: 1,
+          command: {
+            executable: "node",
+            arguments: ["-e", "console.log('reviewed')"],
+            workingDirectory: ".",
+          },
+          sources: ["context", "code"].map((kind) => ({
+            kind,
+            availability: "unavailable",
+            connectionId: null,
+            sourceGeneration: null,
+            snapshotId: null,
+            revision: null,
+          })),
+          network: "none",
+          secrets: [],
+          limits: commandLimits,
+          resultContractVersion: "command-result-v1",
+        }),
+        "agent-event-1",
+      );
+      const url = `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${command.id}/${action}`;
+      const detail = await app.inject({
+        url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`,
+        headers: { cookie: reviewerCookie },
+      });
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json()).toMatchObject({
+        commands: [
+          {
+            id: command.id,
+            status: "waiting_for_approval",
+            request: { command: { executable: "node" } },
+            decision: { policy: { outcome: "approval_required" } },
+          },
+        ],
+      });
+      expect(detail.body).not.toContain("signedBodyDigest");
+      if (action === "cancel") {
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`,
+          headers: { cookie, origin },
+          payload: {},
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json()).toMatchObject({
+          session: { status: "cancelled" },
+        });
+        const approval = await app.inject({
+          method: "POST",
+          url: url.replace(/cancel$/, "approve"),
+          headers: { cookie: reviewerCookie, origin },
+          payload: {},
+        });
+        expect(approval.statusCode).toBe(409);
+        expect(approval.json()).toMatchObject({
+          error: { code: "command_cancelled" },
+        });
+        return;
+      }
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers: { origin },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(401);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers: { cookie: reviewerCookie, origin: "https://evil.example" },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers: { cookie: reviewerCookie },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(403);
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers: { cookie: outsiderCookie, origin },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(404);
+      const reviewCookie = actor === "requester" ? cookie : reviewerCookie;
+      const reviewerUserId =
+        actor === "requester" ? command.requestedByUserId : reviewer!.id;
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers: { cookie: reviewCookie, origin },
+            payload: { commandDigest: command.digest },
+          })
+        ).statusCode,
+      ).toBe(400);
+      const response = await app.inject({
+        method: "POST",
+        url,
+        headers: { cookie: reviewCookie, origin },
+        payload: { note: "Reviewed exact argv" },
+      });
       expect(response.statusCode, response.body).toBe(200);
-      expect(response.json()).toMatchObject({ session: { status: "cancelled" } });
-      const approval = await app.inject({ method: "POST", url: url.replace(/cancel$/, "approve"), headers: { cookie: reviewerCookie, origin }, payload: {} });
-      expect(approval.statusCode).toBe(409);
-      expect(approval.json()).toMatchObject({ error: { code: "command_cancelled" } });
-      return;
-    }
-    expect((await app.inject({ method: "POST", url, headers: { origin }, payload: {} })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin: "https://evil.example" }, payload: {} })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie }, payload: {} })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url, headers: { cookie: outsiderCookie, origin }, payload: {} })).statusCode).toBe(404);
-    const reviewCookie = actor === "requester" ? cookie : reviewerCookie;
-    const reviewerUserId = actor === "requester" ? command.requestedByUserId : reviewer!.id;
-    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewCookie, origin }, payload: { commandDigest: command.digest } })).statusCode).toBe(400);
-    const response = await app.inject({ method: "POST", url, headers: { cookie: reviewCookie, origin }, payload: { note: "Reviewed exact argv" } });
-    expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({ review: { commandId: command.id, reviewerUserId, outcome: action === "approve" ? "approved" : "denied", note: "Reviewed exact argv" } });
-    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: {} })).statusCode).toBe(409);
-    if (action === "approve") {
-      const [operation] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"));
-      const job = commandJobSchema.parse(operation!.payload);
-      const body = await prepareCommandExecution(database.db, job);
-      const verificationUrl = `/api/internal/command-policy-decisions/${job.policyDecisionId}/verify`;
-      const payload = { operationId: job.operationId, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) };
-      expect((await app.inject({ method: "POST", url: verificationUrl, headers: { cookie, origin }, payload })).statusCode).toBe(403);
-      const headers = { authorization: "Bearer verification-test-token-123456789012345" };
-      expect((await app.inject({ method: "POST", url: verificationUrl, headers, payload })).json()).toMatchObject({ verified: true, verificationDigest: expect.any(String) });
-      expect((await app.inject({ method: "POST", url: verificationUrl, headers, payload: { ...payload, signedBodyDigest: "a".repeat(64) } })).json()).toEqual({ verified: false });
-      const delivery = await recordCommandSourceDelivery(database.db, job, []);
-      const preparation = { requestOperationId: delivery!.requestOperationId, executionOperationId: job.operationId, policyDecisionId: job.policyDecisionId, commandDigest: delivery!.commandDigest, executionBodyDigest: delivery!.executionBodyDigest, descriptorDigest: delivery!.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(delivery)) };
-      const prepareUrl = verificationUrl.replace(/verify$/, "verify-preparation");
-      expect((await app.inject({ method: "POST", url: prepareUrl, headers, payload: preparation })).json()).toMatchObject({ verified: true });
-      for (const rejectedHeaders of [{ cookie, origin }, { ...headers, cookie }, { ...headers, origin }]) expect((await app.inject({ method: "POST", url: prepareUrl, headers: rejectedHeaders, payload: preparation })).json()).toEqual({ verified: false });
-      expect((await app.inject({ method: "POST", url: prepareUrl, headers, payload: { ...preparation, descriptorDigest: "a".repeat(64) } })).json()).toEqual({ verified: false });
-    }
-  });
+      expect(response.json()).toMatchObject({
+        review: {
+          commandId: command.id,
+          reviewerUserId,
+          outcome: action === "approve" ? "approved" : "denied",
+          note: "Reviewed exact argv",
+        },
+      });
+      expect(
+        (
+          await app.inject({
+            method: "POST",
+            url,
+            headers: { cookie: reviewerCookie, origin },
+            payload: {},
+          })
+        ).statusCode,
+      ).toBe(409);
+      if (action === "approve") {
+        const [operation] = await database.db
+          .select()
+          .from(jobOutbox)
+          .where(eq(jobOutbox.queue, "command-execute"));
+        const job = commandJobSchema.parse(operation!.payload);
+        const body = await prepareCommandExecution(database.db, job);
+        const verificationUrl = `/api/internal/command-policy-decisions/${job.policyDecisionId}/verify`;
+        const payload = {
+          operationId: job.operationId,
+          signedBodyDigest: commandBodyDigest(JSON.stringify(body)),
+        };
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: verificationUrl,
+              headers: { cookie, origin },
+              payload,
+            })
+          ).statusCode,
+        ).toBe(403);
+        const headers = {
+          authorization: "Bearer verification-test-token-123456789012345",
+        };
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: verificationUrl,
+              headers,
+              payload,
+            })
+          ).json(),
+        ).toMatchObject({
+          verified: true,
+          verificationDigest: expect.any(String),
+        });
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: verificationUrl,
+              headers,
+              payload: { ...payload, signedBodyDigest: "a".repeat(64) },
+            })
+          ).json(),
+        ).toEqual({ verified: false });
+        const delivery = await recordCommandSourceDelivery(
+          database.db,
+          job,
+          [],
+        );
+        const preparation = {
+          requestOperationId: delivery!.requestOperationId,
+          executionOperationId: job.operationId,
+          policyDecisionId: job.policyDecisionId,
+          commandDigest: delivery!.commandDigest,
+          executionBodyDigest: delivery!.executionBodyDigest,
+          descriptorDigest: delivery!.descriptorDigest,
+          preparationBodyDigest: commandBodyDigest(JSON.stringify(delivery)),
+        };
+        const prepareUrl = verificationUrl.replace(
+          /verify$/,
+          "verify-preparation",
+        );
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: prepareUrl,
+              headers,
+              payload: preparation,
+            })
+          ).json(),
+        ).toMatchObject({ verified: true });
+        for (const rejectedHeaders of [
+          { cookie, origin },
+          { ...headers, cookie },
+          { ...headers, origin },
+        ])
+          expect(
+            (
+              await app.inject({
+                method: "POST",
+                url: prepareUrl,
+                headers: rejectedHeaders,
+                payload: preparation,
+              })
+            ).json(),
+          ).toEqual({ verified: false });
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: prepareUrl,
+              headers,
+              payload: { ...preparation, descriptorDigest: "a".repeat(64) },
+            })
+          ).json(),
+        ).toEqual({ verified: false });
+      }
+    },
+  );
 
   test("starting an analysis session pins current indexes and creates one durable attempt", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Analysis", slug: "analysis", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const [user] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    const [contextConnection, codeConnection] = await database.db.insert(repositoryConnections).values([
-      { workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision },
-      { workspaceId, kind: "primary_application", url: "https://git.example/application.git", ref: "main", status: "current", currentRevision: pinnedRevision },
-    ]).returning();
-    const [contextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: pinnedRevision, jobId: "analysis-context-index", status: "completed", current: true, completedAt: new Date() }).returning();
-    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    const [codeRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: codeConnection!.id, revision: pinnedRevision, sourceUrl: codeConnection!.url!, sourceRef: codeConnection!.ref!, sourceGeneration: codeConnection!.sourceGeneration, jobId: "analysis-code-index", status: "completed", current: true, coverage, completedAt: new Date() }).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Analysis",
+          slug: "analysis",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    const [contextConnection, codeConnection] = await database.db
+      .insert(repositoryConnections)
+      .values([
+        {
+          workspaceId,
+          kind: "context",
+          url: "https://git.example/context.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        },
+        {
+          workspaceId,
+          kind: "primary_application",
+          url: "https://git.example/application.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        },
+      ])
+      .returning();
+    const [contextRun] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: contextConnection!.id,
+        revision: pinnedRevision,
+        jobId: "analysis-context-index",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 0,
+      indexedFileCount: 0,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const [codeRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: codeConnection!.id,
+        revision: pinnedRevision,
+        sourceUrl: codeConnection!.url!,
+        sourceRef: codeConnection!.ref!,
+        sourceGeneration: codeConnection!.sourceGeneration,
+        jobId: "analysis-code-index",
+        status: "completed",
+        current: true,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
 
     const response = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/analysis-sessions`,
       headers: { cookie, origin },
-      payload: { origin: { kind: "artifact", artifactId: "feature-checkout" }, instruction: "Assess checkout readiness", capabilities: ["core", "product"] },
+      payload: {
+        origin: { kind: "artifact", artifactId: "feature-checkout" },
+        instruction: "Assess checkout readiness",
+        capabilities: ["core", "product"],
+      },
     });
 
     expect(response.statusCode, response.body).toBe(202);
-    expect(response.json()).toMatchObject({ session: {
-      workspaceId,
-      requestedByUserId: user!.id,
-      status: "queued",
-      attemptCount: 1,
-      stale: false,
-      executionProvenance: fakeExecutionProvenance,
-      sources: [
-        { kind: "context", availability: "available", snapshotId: contextRun!.id, connectionId: contextConnection!.id, sourceGeneration: 1, revision: pinnedRevision },
-        { kind: "code", availability: "available", snapshotId: codeRun!.id, connectionId: codeConnection!.id, sourceGeneration: 1, revision: pinnedRevision },
-      ],
-    } });
+    expect(response.json()).toMatchObject({
+      session: {
+        workspaceId,
+        requestedByUserId: user!.id,
+        status: "queued",
+        attemptCount: 1,
+        stale: false,
+        executionProvenance: fakeExecutionProvenance,
+        sources: [
+          {
+            kind: "context",
+            availability: "available",
+            snapshotId: contextRun!.id,
+            connectionId: contextConnection!.id,
+            sourceGeneration: 1,
+            revision: pinnedRevision,
+          },
+          {
+            kind: "code",
+            availability: "available",
+            snapshotId: codeRun!.id,
+            connectionId: codeConnection!.id,
+            sourceGeneration: 1,
+            revision: pinnedRevision,
+          },
+        ],
+      },
+    });
     const sessionId = response.json<{ session: { id: string } }>().session.id;
-    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ id: sessionId, requestedByUserId: user!.id, attemptCount: 1, executionProvenance: fakeExecutionProvenance }]);
-    expect(await database.db.select().from(analysisSessionSources)).toHaveLength(2);
-    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ analysisSessionId: sessionId, attemptNumber: 1, status: "queued" }]);
-    expect(await database.db.select().from(analysisSessionEvents)).toMatchObject([{ analysisSessionId: sessionId, sequence: 1, type: "lifecycle", payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } }]);
-    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(0);
-    const [job] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-session"));
-    expect(job!.payload).toEqual({ workspaceId, analysisSessionId: sessionId, attemptId: expect.any(String), attemptNumber: 1, operationId: job!.id, requestedByUserId: user!.id, action: "engineering.use" });
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([
+      {
+        id: sessionId,
+        requestedByUserId: user!.id,
+        attemptCount: 1,
+        executionProvenance: fakeExecutionProvenance,
+      },
+    ]);
+    expect(
+      await database.db.select().from(analysisSessionSources),
+    ).toHaveLength(2);
+    expect(
+      await database.db.select().from(analysisSessionAttempts),
+    ).toMatchObject([
+      { analysisSessionId: sessionId, attemptNumber: 1, status: "queued" },
+    ]);
+    expect(
+      await database.db.select().from(analysisSessionEvents),
+    ).toMatchObject([
+      {
+        analysisSessionId: sessionId,
+        sequence: 1,
+        type: "lifecycle",
+        payload: {
+          type: "lifecycle",
+          status: "queued",
+          message: "Analysis queued",
+        },
+      },
+    ]);
+    expect(
+      await database.db.select().from(analysisSessionFindings),
+    ).toHaveLength(0);
+    const [job] = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.queue, "analysis-session"));
+    expect(job!.payload).toEqual({
+      workspaceId,
+      analysisSessionId: sessionId,
+      attemptId: expect.any(String),
+      attemptNumber: 1,
+      operationId: job!.id,
+      requestedByUserId: user!.id,
+      action: "engineering.use",
+    });
     expect(JSON.stringify(job)).not.toContain("Assess checkout readiness");
-    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.created"))).toMatchObject([{ workspaceId, actorId: user!.id, targetId: sessionId, outcome: "succeeded" }]);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "analysis_session.created")),
+    ).toMatchObject([
+      {
+        workspaceId,
+        actorId: user!.id,
+        targetId: sessionId,
+        outcome: "succeeded",
+      },
+    ]);
   });
 
   test("analysis sessions do not pin a completed index from an unavailable connection", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Unavailable source", slug: "unavailable-source", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "unavailable", currentRevision: pinnedRevision }).returning();
-    await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "old-current-index", status: "completed", current: true, completedAt: new Date() });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Unavailable source",
+          slug: "unavailable-source",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "unavailable",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    await database.db.insert(contextIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: pinnedRevision,
+      jobId: "old-current-index",
+      status: "completed",
+      current: true,
+      completedAt: new Date(),
+    });
 
-    const response = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Do not use unavailable evidence", capabilities: ["core"] } });
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        origin: { kind: "task", taskId: "task-13" },
+        instruction: "Do not use unavailable evidence",
+        capabilities: ["core"],
+      },
+    });
 
     expect(response.statusCode, response.body).toBe(202);
-    expect(response.json()).toMatchObject({ session: { stale: false, sources: [
-      { kind: "context", availability: "unavailable", connectionId: connection!.id, sourceGeneration: 1, revision: pinnedRevision, reason: "context repository is unavailable" },
-      { kind: "code", availability: "unavailable" },
-    ] } });
+    expect(response.json()).toMatchObject({
+      session: {
+        stale: false,
+        sources: [
+          {
+            kind: "context",
+            availability: "unavailable",
+            connectionId: connection!.id,
+            sourceGeneration: 1,
+            revision: pinnedRevision,
+            reason: "context repository is unavailable",
+          },
+          { kind: "code", availability: "unavailable" },
+        ],
+      },
+    });
   });
 
   test("source changes make only pinned sessions stale before any later session read", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Monotonic stale", slug: "monotonic-stale", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const otherWorkspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Unrelated stale", slug: "unrelated-stale", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection, otherConnection] = await database.db.insert(repositoryConnections).values([
-      { workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision },
-      { workspaceId: otherWorkspaceId, kind: "context", url: "https://git.example/other-context.git", ref: "main", status: "current", currentRevision: pinnedRevision },
-    ]).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Monotonic stale",
+          slug: "monotonic-stale",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const otherWorkspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Unrelated stale",
+          slug: "unrelated-stale",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection, otherConnection] = await database.db
+      .insert(repositoryConnections)
+      .values([
+        {
+          workspaceId,
+          kind: "context",
+          url: "https://git.example/context.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        },
+        {
+          workspaceId: otherWorkspaceId,
+          kind: "context",
+          url: "https://git.example/other-context.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        },
+      ])
+      .returning();
     await database.db.insert(contextIndexRuns).values([
-      { workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "monotonic-context", status: "completed", current: true, completedAt: new Date() },
-      { workspaceId: otherWorkspaceId, connectionId: otherConnection!.id, revision: pinnedRevision, jobId: "unrelated-context", status: "completed", current: true, completedAt: new Date() },
+      {
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "monotonic-context",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      },
+      {
+        workspaceId: otherWorkspaceId,
+        connectionId: otherConnection!.id,
+        revision: pinnedRevision,
+        jobId: "unrelated-context",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      },
     ]);
-    const create = (targetWorkspaceId: string) => app.inject({ method: "POST", url: `/api/workspaces/${targetWorkspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Track source changes", capabilities: ["core"] } });
-    const sessionId = (await create(workspaceId)).json<{ session: { id: string } }>().session.id;
-    const otherSessionId = (await create(otherWorkspaceId)).json<{ session: { id: string } }>().session.id;
+    const create = (targetWorkspaceId: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${targetWorkspaceId}/analysis-sessions`,
+        headers: { cookie, origin },
+        payload: {
+          origin: { kind: "task", taskId: "task-13" },
+          instruction: "Track source changes",
+          capabilities: ["core"],
+        },
+      });
+    const sessionId = (await create(workspaceId)).json<{
+      session: { id: string };
+    }>().session.id;
+    const otherSessionId = (await create(otherWorkspaceId)).json<{
+      session: { id: string };
+    }>().session.id;
 
-    await database.db.update(repositoryConnections).set({ currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.id, connection!.id));
-    await database.db.update(repositoryConnections).set({ currentRevision: pinnedRevision }).where(eq(repositoryConnections.id, connection!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: "b".repeat(40) })
+      .where(eq(repositoryConnections.id, connection!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: pinnedRevision })
+      .where(eq(repositoryConnections.id, connection!.id));
 
-    const [session] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId));
-    const [otherSession] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, otherSessionId));
+    const [session] = await database.db
+      .select()
+      .from(analysisSessions)
+      .where(eq(analysisSessions.id, sessionId));
+    const [otherSession] = await database.db
+      .select()
+      .from(analysisSessions)
+      .where(eq(analysisSessions.id, otherSessionId));
     expect(session!.staleAt).toBeInstanceOf(Date);
     expect(otherSession!.staleAt).toBeNull();
   });
 
   test("configuring a previously unavailable source makes only matching workspace sessions monotonically stale", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Late source", slug: "late-source", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const otherWorkspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Other late source", slug: "other-late-source", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const create = (targetWorkspaceId: string) => app.inject({ method: "POST", url: `/api/workspaces/${targetWorkspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Track newly configured sources", capabilities: ["core"] } });
-    const sessionId = (await create(workspaceId)).json<{ session: { id: string } }>().session.id;
-    const otherSessionId = (await create(otherWorkspaceId)).json<{ session: { id: string } }>().session.id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Late source",
+          slug: "late-source",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const otherWorkspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Other late source",
+          slug: "other-late-source",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const create = (targetWorkspaceId: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${targetWorkspaceId}/analysis-sessions`,
+        headers: { cookie, origin },
+        payload: {
+          origin: { kind: "task", taskId: "task-13" },
+          instruction: "Track newly configured sources",
+          capabilities: ["core"],
+        },
+      });
+    const sessionId = (await create(workspaceId)).json<{
+      session: { id: string };
+    }>().session.id;
+    const otherSessionId = (await create(otherWorkspaceId)).json<{
+      session: { id: string };
+    }>().session.id;
 
-    await database.db.insert(repositoryConnections).values({ workspaceId: otherWorkspaceId, kind: "context", url: "https://git.example/other-context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId)))[0]!.staleAt).toBeNull();
+    await database.db.insert(repositoryConnections).values({
+      workspaceId: otherWorkspaceId,
+      kind: "context",
+      url: "https://git.example/other-context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, sessionId))
+      )[0]!.staleAt,
+    ).toBeNull();
 
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const staleAt = (await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId)))[0]!.staleAt;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const staleAt = (
+      await database.db
+        .select()
+        .from(analysisSessions)
+        .where(eq(analysisSessions.id, sessionId))
+    )[0]!.staleAt;
     expect(staleAt).toBeInstanceOf(Date);
-    await database.db.delete(repositoryConnections).where(eq(repositoryConnections.id, connection!.id));
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context-restored.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId)))[0]!.staleAt).toEqual(staleAt);
+    await database.db
+      .delete(repositoryConnections)
+      .where(eq(repositoryConnections.id, connection!.id));
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context-restored.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, sessionId))
+      )[0]!.staleAt,
+    ).toEqual(staleAt);
 
-    const restored = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`, headers: { cookie } });
+    const restored = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`,
+      headers: { cookie },
+    });
     expect(restored.statusCode, restored.body).toBe(200);
     expect(restored.json()).toMatchObject({ session: { stale: true } });
-    expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, otherSessionId)))[0]!.staleAt).toBeInstanceOf(Date);
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, otherSessionId))
+      )[0]!.staleAt,
+    ).toBeInstanceOf(Date);
   });
 
   test("completing a previously unavailable index durably marks the pinned session stale", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Late index", slug: "late-index", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Track index availability", capabilities: ["core"] } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Late index",
+          slug: "late-index",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        origin: { kind: "task", taskId: "task-13" },
+        instruction: "Track index availability",
+        capabilities: ["core"],
+      },
+    });
     const sessionId = created.json<{ session: { id: string } }>().session.id;
-    expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId)))[0]!.staleAt).toBeNull();
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, sessionId))
+      )[0]!.staleAt,
+    ).toBeNull();
 
-    await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "late-context-index", status: "completed", current: true, completedAt: new Date() });
+    await database.db.insert(contextIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: pinnedRevision,
+      jobId: "late-context-index",
+      status: "completed",
+      current: true,
+      completedAt: new Date(),
+    });
 
-    expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId)))[0]!.staleAt).toBeInstanceOf(Date);
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, sessionId))
+      )[0]!.staleAt,
+    ).toBeInstanceOf(Date);
   });
 
   test("analysis reads expose unavailable inputs and immutable stale findings only inside their workspace", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Partial analysis", slug: "partial-analysis", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const otherWorkspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Other analysis", slug: "other-analysis", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [contextConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const [contextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: pinnedRevision, jobId: "partial-context-index", status: "completed", current: true, completedAt: new Date() }).returning();
-    const payload = { origin: { kind: "task", taskId: "task-13" }, instruction: "Inspect available evidence", capabilities: ["core", "product"] };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Partial analysis",
+          slug: "partial-analysis",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const otherWorkspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Other analysis",
+          slug: "other-analysis",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [contextConnection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const [contextRun] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: contextConnection!.id,
+        revision: pinnedRevision,
+        jobId: "partial-context-index",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      })
+      .returning();
+    const payload = {
+      origin: { kind: "task", taskId: "task-13" },
+      instruction: "Inspect available evidence",
+      capabilities: ["core", "product"],
+    };
 
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload });
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload,
+    });
     expect(created.statusCode, created.body).toBe(202);
-    expect(created.json()).toMatchObject({ session: { stale: false, sources: [
-      { kind: "context", availability: "available", snapshotId: contextRun!.id, revision: pinnedRevision },
-      { kind: "code", availability: "unavailable", connectionId: null, sourceGeneration: null, revision: null, reason: "code repository is not configured" },
-    ] } });
+    expect(created.json()).toMatchObject({
+      session: {
+        stale: false,
+        sources: [
+          {
+            kind: "context",
+            availability: "available",
+            snapshotId: contextRun!.id,
+            revision: pinnedRevision,
+          },
+          {
+            kind: "code",
+            availability: "unavailable",
+            connectionId: null,
+            sourceGeneration: null,
+            revision: null,
+            reason: "code repository is not configured",
+          },
+        ],
+      },
+    });
     const sessionId = created.json<{ session: { id: string } }>().session.id;
     const findingId = crypto.randomUUID();
     await database.db.insert(analysisSessionFindings).values({
@@ -554,102 +1690,460 @@ integration("walking-skeleton API", () => {
       ordinal: 1,
       title: "Checkout evidence is partial",
       summary: "Only context evidence was available.",
-      evidenceReferences: [{ source: "context", revision: pinnedRevision, reference: "context/product/features/checkout.md" }],
-      evidenceCoverage: { level: "partial", availableSources: ["context"], unavailableSources: [{ source: "code", reason: "code repository is not configured" }], evidenceCount: 1 },
+      evidenceReferences: [
+        {
+          source: "context",
+          revision: pinnedRevision,
+          reference: "context/product/features/checkout.md",
+        },
+      ],
+      evidenceCoverage: {
+        level: "partial",
+        availableSources: ["context"],
+        unavailableSources: [
+          { source: "code", reason: "code repository is not configured" },
+        ],
+        evidenceCount: 1,
+      },
       uncertainty: "medium",
-      relationships: [{ type: "verified-by", source: "feature-checkout", target: "context/product/features/checkout.md", provenance: "human_confirmed" }],
+      relationships: [
+        {
+          type: "verified-by",
+          source: "feature-checkout",
+          target: "context/product/features/checkout.md",
+          provenance: "human_confirmed",
+        },
+      ],
       executionProvenance: fakeExecutionProvenance,
     });
 
-    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie } });
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie },
+    });
     expect(listed.statusCode, listed.body).toBe(200);
-    expect(listed.json()).toMatchObject({ sessions: [{ id: sessionId, stale: false }] });
-    const detail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`, headers: { cookie } });
+    expect(listed.json()).toMatchObject({
+      sessions: [{ id: sessionId, stale: false }],
+    });
+    const detail = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`,
+      headers: { cookie },
+    });
     expect(detail.statusCode, detail.body).toBe(200);
-    expect(detail.json()).toMatchObject({ session: { id: sessionId, executionProvenance: fakeExecutionProvenance }, findings: [{ id: findingId, uncertainty: "medium", executionProvenance: fakeExecutionProvenance }], events: [{ sequence: 1, attemptNumber: 1, status: "queued" }] });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}`, headers: { cookie } })).statusCode).toBe(404);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/events`, headers: { cookie } })).statusCode).toBe(404);
+    expect(detail.json()).toMatchObject({
+      session: { id: sessionId, executionProvenance: fakeExecutionProvenance },
+      findings: [
+        {
+          id: findingId,
+          uncertainty: "medium",
+          executionProvenance: fakeExecutionProvenance,
+        },
+      ],
+      events: [{ sequence: 1, attemptNumber: 1, status: "queued" }],
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/events`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
 
-    await database.db.update(repositoryConnections).set({ sourceGeneration: 2, currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.id, contextConnection!.id));
-    const stale = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`, headers: { cookie } });
-    expect(stale.json()).toMatchObject({ session: { stale: true, sources: [
-      { kind: "context", snapshotId: contextRun!.id, sourceGeneration: 1, revision: pinnedRevision },
-      { kind: "code", availability: "unavailable" },
-    ] }, findings: [{ id: findingId, summary: "Only context evidence was available." }] });
-    expect(await database.db.select().from(analysisSessionSources).where(eq(analysisSessionSources.analysisSessionId, sessionId))).toEqual(expect.arrayContaining([expect.objectContaining({ contextIndexRunId: contextRun!.id, sourceGeneration: 1, revision: pinnedRevision })]));
-    const [persistedStaleSession] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId));
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2, currentRevision: "b".repeat(40) })
+      .where(eq(repositoryConnections.id, contextConnection!.id));
+    const stale = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`,
+      headers: { cookie },
+    });
+    expect(stale.json()).toMatchObject({
+      session: {
+        stale: true,
+        sources: [
+          {
+            kind: "context",
+            snapshotId: contextRun!.id,
+            sourceGeneration: 1,
+            revision: pinnedRevision,
+          },
+          { kind: "code", availability: "unavailable" },
+        ],
+      },
+      findings: [
+        { id: findingId, summary: "Only context evidence was available." },
+      ],
+    });
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessionSources)
+        .where(eq(analysisSessionSources.analysisSessionId, sessionId)),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          contextIndexRunId: contextRun!.id,
+          sourceGeneration: 1,
+          revision: pinnedRevision,
+        }),
+      ]),
+    );
+    const [persistedStaleSession] = await database.db
+      .select()
+      .from(analysisSessions)
+      .where(eq(analysisSessions.id, sessionId));
     expect(persistedStaleSession!.staleAt).toBeInstanceOf(Date);
 
-    await database.db.update(repositoryConnections).set({ sourceGeneration: 1, currentRevision: pinnedRevision }).where(eq(repositoryConnections.id, contextConnection!.id));
-    const restored = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`, headers: { cookie } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 1, currentRevision: pinnedRevision })
+      .where(eq(repositoryConnections.id, contextConnection!.id));
+    const restored = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`,
+      headers: { cookie },
+    });
     expect(restored.json()).toMatchObject({ session: { stale: true } });
-    expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId)))[0]!.staleAt).toEqual(persistedStaleSession!.staleAt);
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, sessionId))
+      )[0]!.staleAt,
+    ).toEqual(persistedStaleSession!.staleAt);
 
-    const disabled = await app.inject({ method: "POST", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions`, headers: { cookie, origin }, payload });
+    const disabled = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload,
+    });
     expect(disabled.statusCode).toBe(400);
-    expect(disabled.json()).toMatchObject({ error: { code: "capability_disabled" } });
-    const targeted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { ...payload, requestedByUserId: crypto.randomUUID(), revision: pinnedRevision, snapshotId: contextRun!.id, job: {}, fail: true } });
+    expect(disabled.json()).toMatchObject({
+      error: { code: "capability_disabled" },
+    });
+    const targeted = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        ...payload,
+        requestedByUserId: crypto.randomUUID(),
+        revision: pinnedRevision,
+        snapshotId: contextRun!.id,
+        job: {},
+        fail: true,
+      },
+    });
     expect(targeted.statusCode).toBe(400);
-    expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId))).toHaveLength(1);
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessions)
+        .where(eq(analysisSessions.workspaceId, workspaceId)),
+    ).toHaveLength(1);
   });
 
   test("analysis evidence reads content only from the session's pinned indexes after sources move", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Pinned evidence", slug: "pinned-evidence", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const otherWorkspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Other evidence", slug: "other-evidence", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const [contextConnection, codeConnection] = await database.db.insert(repositoryConnections).values([
-      { workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision },
-      { workspaceId, kind: "primary_application", url: "https://git.example/application.git", ref: "main", status: "current", currentRevision: pinnedRevision },
-    ]).returning();
-    const coverage = { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    const [contextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: pinnedRevision, jobId: "evidence-context-old", status: "completed", current: true, artifactCount: 1, completedAt: new Date() }).returning();
-    const [codeRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: codeConnection!.id, revision: pinnedRevision, sourceUrl: codeConnection!.url!, sourceRef: codeConnection!.ref!, sourceGeneration: 1, jobId: "evidence-code-old", status: "completed", current: true, fileCount: 1, coverage, completedAt: new Date() }).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Pinned evidence",
+          slug: "pinned-evidence",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const otherWorkspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Other evidence",
+          slug: "other-evidence",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [contextConnection, codeConnection] = await database.db
+      .insert(repositoryConnections)
+      .values([
+        {
+          workspaceId,
+          kind: "context",
+          url: "https://git.example/context.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        },
+        {
+          workspaceId,
+          kind: "primary_application",
+          url: "https://git.example/application.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        },
+      ])
+      .returning();
+    const coverage = {
+      totalFileCount: 1,
+      indexedFileCount: 1,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const [contextRun] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: contextConnection!.id,
+        revision: pinnedRevision,
+        jobId: "evidence-context-old",
+        status: "completed",
+        current: true,
+        artifactCount: 1,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [codeRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: codeConnection!.id,
+        revision: pinnedRevision,
+        sourceUrl: codeConnection!.url!,
+        sourceRef: codeConnection!.ref!,
+        sourceGeneration: 1,
+        jobId: "evidence-code-old",
+        status: "completed",
+        current: true,
+        fileCount: 1,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
     const contextPath = "context/product/features/checkout.md";
-    await database.db.insert(indexedContextArtifacts).values({ runId: contextRun!.id, path: contextPath, stableId: "feature-checkout", type: "feature", title: "Checkout", status: "active", capabilities: ["product"], markdown: "# Old checkout\n", authoritative: true, searchDocument: "Old checkout" });
-    await database.db.insert(indexedApplicationFiles).values({ runId: codeRun!.id, path: "src/checkout.ts", language: "typescript", content: "export function oldCheckout() {}\n", byteCount: 33, checksum: "6".repeat(64), searchDocument: "oldCheckout" });
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Read pinned evidence", capabilities: ["core", "product"] } });
+    await database.db.insert(indexedContextArtifacts).values({
+      runId: contextRun!.id,
+      path: contextPath,
+      stableId: "feature-checkout",
+      type: "feature",
+      title: "Checkout",
+      status: "active",
+      capabilities: ["product"],
+      markdown: "# Old checkout\n",
+      authoritative: true,
+      searchDocument: "Old checkout",
+    });
+    await database.db.insert(indexedApplicationFiles).values({
+      runId: codeRun!.id,
+      path: "src/checkout.ts",
+      language: "typescript",
+      content: "export function oldCheckout() {}\n",
+      byteCount: 33,
+      checksum: "6".repeat(64),
+      searchDocument: "oldCheckout",
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        origin: { kind: "task", taskId: "task-13" },
+        instruction: "Read pinned evidence",
+        capabilities: ["core", "product"],
+      },
+    });
     const sessionId = created.json<{ session: { id: string } }>().session.id;
 
     const movedRevision = "b".repeat(40);
-    await database.db.update(contextIndexRuns).set({ current: false }).where(eq(contextIndexRuns.id, contextRun!.id));
-    await database.db.update(applicationIndexRuns).set({ current: false }).where(eq(applicationIndexRuns.id, codeRun!.id));
-    await database.db.update(repositoryConnections).set({ currentRevision: movedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const [newContextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: movedRevision, jobId: "evidence-context-new", status: "completed", current: true, artifactCount: 1, completedAt: new Date() }).returning();
-    const [newCodeRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: codeConnection!.id, revision: movedRevision, sourceUrl: codeConnection!.url!, sourceRef: codeConnection!.ref!, sourceGeneration: 1, jobId: "evidence-code-new", status: "completed", current: true, fileCount: 1, coverage, completedAt: new Date() }).returning();
-    await database.db.insert(indexedContextArtifacts).values({ runId: newContextRun!.id, path: contextPath, stableId: "feature-checkout", type: "feature", title: "Checkout", status: "active", capabilities: ["product"], markdown: "# New checkout\n", authoritative: true, searchDocument: "New checkout" });
-    await database.db.insert(indexedApplicationFiles).values({ runId: newCodeRun!.id, path: "src/checkout.ts", language: "typescript", content: "export function newCheckout() {}\n", byteCount: 33, checksum: "7".repeat(64), searchDocument: "newCheckout" });
+    await database.db
+      .update(contextIndexRuns)
+      .set({ current: false })
+      .where(eq(contextIndexRuns.id, contextRun!.id));
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.id, codeRun!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: movedRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const [newContextRun] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: contextConnection!.id,
+        revision: movedRevision,
+        jobId: "evidence-context-new",
+        status: "completed",
+        current: true,
+        artifactCount: 1,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [newCodeRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: codeConnection!.id,
+        revision: movedRevision,
+        sourceUrl: codeConnection!.url!,
+        sourceRef: codeConnection!.ref!,
+        sourceGeneration: 1,
+        jobId: "evidence-code-new",
+        status: "completed",
+        current: true,
+        fileCount: 1,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
+    await database.db.insert(indexedContextArtifacts).values({
+      runId: newContextRun!.id,
+      path: contextPath,
+      stableId: "feature-checkout",
+      type: "feature",
+      title: "Checkout",
+      status: "active",
+      capabilities: ["product"],
+      markdown: "# New checkout\n",
+      authoritative: true,
+      searchDocument: "New checkout",
+    });
+    await database.db.insert(indexedApplicationFiles).values({
+      runId: newCodeRun!.id,
+      path: "src/checkout.ts",
+      language: "typescript",
+      content: "export function newCheckout() {}\n",
+      byteCount: 33,
+      checksum: "7".repeat(64),
+      searchDocument: "newCheckout",
+    });
 
     const evidenceUrl = `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/evidence`;
-    const contextEvidence = await app.inject({ method: "GET", url: `${evidenceUrl}?source=context&reference=${encodeURIComponent(contextPath)}`, headers: { cookie } });
+    const contextEvidence = await app.inject({
+      method: "GET",
+      url: `${evidenceUrl}?source=context&reference=${encodeURIComponent(contextPath)}`,
+      headers: { cookie },
+    });
     expect(contextEvidence.statusCode, contextEvidence.body).toBe(200);
-    expect(contextEvidence.json()).toEqual({ source: "context", revision: pinnedRevision, reference: contextPath, content: "# Old checkout\n", metadata: { snapshotId: contextRun!.id, connectionId: contextConnection!.id, sourceGeneration: 1, path: contextPath, artifactId: "feature-checkout", type: "feature", title: "Checkout", status: "active", authoritative: true } });
+    expect(contextEvidence.json()).toEqual({
+      source: "context",
+      revision: pinnedRevision,
+      reference: contextPath,
+      content: "# Old checkout\n",
+      metadata: {
+        snapshotId: contextRun!.id,
+        connectionId: contextConnection!.id,
+        sourceGeneration: 1,
+        path: contextPath,
+        artifactId: "feature-checkout",
+        type: "feature",
+        title: "Checkout",
+        status: "active",
+        authoritative: true,
+      },
+    });
 
     const codeReference = "src/checkout.ts:1:1-1:32";
-    const codeEvidence = await app.inject({ method: "GET", url: `${evidenceUrl}?source=code&reference=${encodeURIComponent(codeReference)}`, headers: { cookie } });
+    const codeEvidence = await app.inject({
+      method: "GET",
+      url: `${evidenceUrl}?source=code&reference=${encodeURIComponent(codeReference)}`,
+      headers: { cookie },
+    });
     expect(codeEvidence.statusCode, codeEvidence.body).toBe(200);
-    expect(codeEvidence.json()).toEqual({ source: "code", revision: pinnedRevision, reference: codeReference, content: "export function oldCheckout() {}\n", metadata: { snapshotId: codeRun!.id, connectionId: codeConnection!.id, sourceGeneration: 1, path: "src/checkout.ts", language: "typescript", byteCount: 33, checksum: "6".repeat(64), location: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 32 } } });
+    expect(codeEvidence.json()).toEqual({
+      source: "code",
+      revision: pinnedRevision,
+      reference: codeReference,
+      content: "export function oldCheckout() {}\n",
+      metadata: {
+        snapshotId: codeRun!.id,
+        connectionId: codeConnection!.id,
+        sourceGeneration: 1,
+        path: "src/checkout.ts",
+        language: "typescript",
+        byteCount: 33,
+        checksum: "6".repeat(64),
+        location: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 32 },
+      },
+    });
 
     const reviewerCookie = await signIn("reviewer@example.com");
-    const [reviewer] = await database.db.update(users).set({ isAdministrator: false }).where(eq(users.email, "reviewer@example.com")).returning();
+    const [reviewer] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "reviewer@example.com"))
+      .returning();
     await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: reviewer!.id, role: "reviewer" },
-      { workspaceId: otherWorkspaceId, userId: reviewer!.id, role: "reviewer" },
+      { workspaceId, userId: reviewer!.id, role: "engineer" },
+      { workspaceId: otherWorkspaceId, userId: reviewer!.id, role: "engineer" },
     ]);
-    for (const [source, reference, expected] of [["context", contextPath, contextEvidence.json()], ["code", codeReference, codeEvidence.json()]] as const) {
-      const response = await app.inject({ method: "GET", url: `${evidenceUrl}?source=${source}&reference=${encodeURIComponent(reference)}`, headers: { cookie: reviewerCookie } });
+    for (const [source, reference, expected] of [
+      ["context", contextPath, contextEvidence.json()],
+      ["code", codeReference, codeEvidence.json()],
+    ] as const) {
+      const response = await app.inject({
+        method: "GET",
+        url: `${evidenceUrl}?source=${source}&reference=${encodeURIComponent(reference)}`,
+        headers: { cookie: reviewerCookie },
+      });
       expect(response.statusCode, response.body).toBe(200);
       expect(response.json()).toEqual(expected);
     }
-    const crossWorkspace = await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/evidence?source=code&reference=${encodeURIComponent(codeReference)}`, headers: { cookie: reviewerCookie } });
+    const crossWorkspace = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/evidence?source=code&reference=${encodeURIComponent(codeReference)}`,
+      headers: { cookie: reviewerCookie },
+    });
     expect(crossWorkspace.statusCode).toBe(404);
     expect(crossWorkspace.json().error.code).toBe("analysis_session_not_found");
 
     for (const role of ["viewer", null] as const) {
-      if (role) await database.db.update(workspaceMemberships).set({ role }).where(eq(workspaceMemberships.userId, reviewer!.id));
-      else await database.db.delete(workspaceMemberships).where(eq(workspaceMemberships.userId, reviewer!.id));
+      if (role)
+        await database.db
+          .update(workspaceMemberships)
+          .set({ role })
+          .where(eq(workspaceMemberships.userId, reviewer!.id));
+      else
+        await database.db
+          .delete(workspaceMemberships)
+          .where(eq(workspaceMemberships.userId, reviewer!.id));
       const denied = [];
       for (const id of [sessionId, crypto.randomUUID()]) {
-        const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/evidence?source=code&reference=${encodeURIComponent(codeReference)}`, headers: { cookie: reviewerCookie } });
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/evidence?source=code&reference=${encodeURIComponent(codeReference)}`,
+          headers: { cookie: reviewerCookie },
+        });
         expect(response.statusCode).toBe(role ? 403 : 404);
         expect(response.json()).not.toHaveProperty("content");
         const { requestId: _requestId, ...error } = response.json().error;
@@ -658,85 +2152,410 @@ integration("walking-skeleton API", () => {
       expect(denied[0]).toEqual(denied[1]);
     }
 
-    expect((await app.inject({ method: "GET", url: `${evidenceUrl}?source=context&reference=${encodeURIComponent(`${contextPath}:1-2`)}`, headers: { cookie } })).statusCode).toBe(404);
-    expect((await app.inject({ method: "GET", url: `${evidenceUrl}?source=code&reference=src%2Fmissing.ts`, headers: { cookie } })).statusCode).toBe(404);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/evidence?source=context&reference=${encodeURIComponent(contextPath)}`, headers: { cookie } })).statusCode).toBe(404);
-    expect((await app.inject({ method: "GET", url: `${evidenceUrl}?source=other&reference=${encodeURIComponent(contextPath)}`, headers: { cookie } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "GET", url: `${evidenceUrl}?source=context&reference=`, headers: { cookie } })).statusCode).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `${evidenceUrl}?source=context&reference=${encodeURIComponent(`${contextPath}:1-2`)}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `${evidenceUrl}?source=code&reference=src%2Fmissing.ts`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/evidence?source=context&reference=${encodeURIComponent(contextPath)}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `${evidenceUrl}?source=other&reference=${encodeURIComponent(contextPath)}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `${evidenceUrl}?source=context&reference=`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(400);
   });
 
   test("analysis evidence reads enforce the session's selected capabilities", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Scoped evidence", slug: "scoped-evidence", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "scoped-context-index", status: "completed", current: true, completedAt: new Date() }).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Scoped evidence",
+          slug: "scoped-evidence",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "scoped-context-index",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      })
+      .returning();
     const path = "context/product/features/secret.md";
-    await database.db.insert(indexedContextArtifacts).values({ runId: run!.id, path, stableId: "product-secret", type: "feature", title: "Product secret", status: "active", capabilities: ["product"], markdown: "Secret product context", authoritative: true, searchDocument: "Product secret" });
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Use core evidence only", capabilities: ["core"] } });
+    await database.db.insert(indexedContextArtifacts).values({
+      runId: run!.id,
+      path,
+      stableId: "product-secret",
+      type: "feature",
+      title: "Product secret",
+      status: "active",
+      capabilities: ["product"],
+      markdown: "Secret product context",
+      authoritative: true,
+      searchDocument: "Product secret",
+    });
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        origin: { kind: "task", taskId: "task-13" },
+        instruction: "Use core evidence only",
+        capabilities: ["core"],
+      },
+    });
     const sessionId = created.json<{ session: { id: string } }>().session.id;
 
-    const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/evidence?source=context&reference=${encodeURIComponent(path)}`, headers: { cookie } });
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/evidence?source=context&reference=${encodeURIComponent(path)}`,
+      headers: { cookie },
+    });
 
     expect(response.statusCode).toBe(404);
-    expect(response.json()).toMatchObject({ error: { code: "analysis_evidence_not_found" } });
+    expect(response.json()).toMatchObject({
+      error: { code: "analysis_evidence_not_found" },
+    });
   });
 
   test("analysis cancellation and retry append ordered lifecycle events and reject reused transitions", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Analysis lifecycle", slug: "analysis-lifecycle", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [user] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    const create = (instruction: string) => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction, capabilities: ["core"] } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Analysis lifecycle",
+          slug: "analysis-lifecycle",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    const create = (instruction: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+        headers: { cookie, origin },
+        payload: {
+          origin: { kind: "task", taskId: "task-13" },
+          instruction,
+          capabilities: ["core"],
+        },
+      });
 
     const cancellable = await create("Cancel this analysis");
-    const cancelledId = cancellable.json<{ session: { id: string } }>().session.id;
-    const cancelled = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${cancelledId}/cancel`, headers: { cookie, origin }, payload: { reason: "No longer needed" } });
+    const cancelledId = cancellable.json<{ session: { id: string } }>().session
+      .id;
+    const cancelled = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${cancelledId}/cancel`,
+      headers: { cookie, origin },
+      payload: { reason: "No longer needed" },
+    });
     expect(cancelled.statusCode, cancelled.body).toBe(200);
-    expect(cancelled.json()).toMatchObject({ session: { status: "cancelled", cancellation: { requestedByUserId: user!.id, reason: "No longer needed" }, completedAt: expect.any(String) } });
-    expect(await database.db.select().from(analysisSessionAttempts).where(eq(analysisSessionAttempts.analysisSessionId, cancelledId))).toMatchObject([{ status: "cancelled", completedAt: expect.any(Date) }]);
-    expect((await database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, cancelledId)).orderBy(asc(analysisSessionEvents.sequence))).map(({ sequence, payload }) => ({ sequence, payload }))).toEqual([
-      { sequence: 1, payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } },
-      { sequence: 2, payload: { type: "lifecycle", status: "cancelled", message: "Analysis cancelled" } },
+    expect(cancelled.json()).toMatchObject({
+      session: {
+        status: "cancelled",
+        cancellation: {
+          requestedByUserId: user!.id,
+          reason: "No longer needed",
+        },
+        completedAt: expect.any(String),
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessionAttempts)
+        .where(eq(analysisSessionAttempts.analysisSessionId, cancelledId)),
+    ).toMatchObject([{ status: "cancelled", completedAt: expect.any(Date) }]);
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessionEvents)
+          .where(eq(analysisSessionEvents.analysisSessionId, cancelledId))
+          .orderBy(asc(analysisSessionEvents.sequence))
+      ).map(({ sequence, payload }) => ({ sequence, payload })),
+    ).toEqual([
+      {
+        sequence: 1,
+        payload: {
+          type: "lifecycle",
+          status: "queued",
+          message: "Analysis queued",
+        },
+      },
+      {
+        sequence: 2,
+        payload: {
+          type: "lifecycle",
+          status: "cancelled",
+          message: "Analysis cancelled",
+        },
+      },
     ]);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${cancelledId}/cancel`, headers: { cookie, origin }, payload: {} })).statusCode).toBe(409);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${cancelledId}/retry`, headers: { cookie, origin }, payload: {} })).statusCode).toBe(409);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${cancelledId}/cancel`,
+          headers: { cookie, origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${cancelledId}/retry`,
+          headers: { cookie, origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(409);
 
     const failed = await create("Retry this analysis");
     const failedId = failed.json<{ session: { id: string } }>().session.id;
     const completedAt = new Date();
-    await database.db.update(analysisSessions).set({ status: "failed", errorCode: "agent_unavailable", errorMessage: "Agent unavailable", errorRetryable: false, completedAt, updatedAt: completedAt }).where(eq(analysisSessions.id, failedId));
-    await database.db.update(analysisSessionAttempts).set({ status: "failed", errorCode: "agent_unavailable", errorMessage: "Agent unavailable", errorRetryable: false, completedAt, updatedAt: completedAt }).where(eq(analysisSessionAttempts.analysisSessionId, failedId));
-    await database.db.insert(analysisSessionFindings).values({ id: crypto.randomUUID(), workspaceId, analysisSessionId: failedId, ordinal: 1, title: "Preserved finding", summary: "This finding survives retries.", evidenceReferences: [], evidenceCoverage: { level: "none", availableSources: [], unavailableSources: [{ source: "context", reason: "context repository is not configured" }, { source: "code", reason: "code repository is not configured" }], evidenceCount: 0 }, uncertainty: "high", relationships: [], executionProvenance: fakeExecutionProvenance });
-    const failedDetail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}`, headers: { cookie } });
-    expect(failedDetail.json()).toMatchObject({ session: { status: "failed", error: { code: "agent_unavailable", message: "Agent unavailable", retryable: false } }, findings: [{ title: "Preserved finding" }] });
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/retry`, headers: { cookie, origin }, payload: {} })).statusCode).toBe(409);
-    await database.db.update(analysisSessions).set({ errorRetryable: true }).where(eq(analysisSessions.id, failedId));
-    await database.db.update(analysisSessionAttempts).set({ errorRetryable: true }).where(eq(analysisSessionAttempts.analysisSessionId, failedId));
-    const retried = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/retry`, headers: { cookie, origin }, payload: {} });
+    await database.db
+      .update(analysisSessions)
+      .set({
+        status: "failed",
+        errorCode: "agent_unavailable",
+        errorMessage: "Agent unavailable",
+        errorRetryable: false,
+        completedAt,
+        updatedAt: completedAt,
+      })
+      .where(eq(analysisSessions.id, failedId));
+    await database.db
+      .update(analysisSessionAttempts)
+      .set({
+        status: "failed",
+        errorCode: "agent_unavailable",
+        errorMessage: "Agent unavailable",
+        errorRetryable: false,
+        completedAt,
+        updatedAt: completedAt,
+      })
+      .where(eq(analysisSessionAttempts.analysisSessionId, failedId));
+    await database.db.insert(analysisSessionFindings).values({
+      id: crypto.randomUUID(),
+      workspaceId,
+      analysisSessionId: failedId,
+      ordinal: 1,
+      title: "Preserved finding",
+      summary: "This finding survives retries.",
+      evidenceReferences: [],
+      evidenceCoverage: {
+        level: "none",
+        availableSources: [],
+        unavailableSources: [
+          { source: "context", reason: "context repository is not configured" },
+          { source: "code", reason: "code repository is not configured" },
+        ],
+        evidenceCount: 0,
+      },
+      uncertainty: "high",
+      relationships: [],
+      executionProvenance: fakeExecutionProvenance,
+    });
+    const failedDetail = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}`,
+      headers: { cookie },
+    });
+    expect(failedDetail.json()).toMatchObject({
+      session: {
+        status: "failed",
+        error: {
+          code: "agent_unavailable",
+          message: "Agent unavailable",
+          retryable: false,
+        },
+      },
+      findings: [{ title: "Preserved finding" }],
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/retry`,
+          headers: { cookie, origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(409);
+    await database.db
+      .update(analysisSessions)
+      .set({ errorRetryable: true })
+      .where(eq(analysisSessions.id, failedId));
+    await database.db
+      .update(analysisSessionAttempts)
+      .set({ errorRetryable: true })
+      .where(eq(analysisSessionAttempts.analysisSessionId, failedId));
+    const retried = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/retry`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(retried.statusCode, retried.body).toBe(202);
-    expect(retried.json()).toMatchObject({ session: { id: failedId, status: "queued", attemptCount: 2, error: null, completedAt: null } });
-    expect(await database.db.select().from(analysisSessionAttempts).where(eq(analysisSessionAttempts.analysisSessionId, failedId)).orderBy(asc(analysisSessionAttempts.attemptNumber))).toMatchObject([
+    expect(retried.json()).toMatchObject({
+      session: {
+        id: failedId,
+        status: "queued",
+        attemptCount: 2,
+        error: null,
+        completedAt: null,
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessionAttempts)
+        .where(eq(analysisSessionAttempts.analysisSessionId, failedId))
+        .orderBy(asc(analysisSessionAttempts.attemptNumber)),
+    ).toMatchObject([
       { attemptNumber: 1, status: "failed", errorCode: "agent_unavailable" },
       { attemptNumber: 2, status: "queued", errorCode: null },
     ]);
-    expect(await database.db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.analysisSessionId, failedId))).toMatchObject([{ title: "Preserved finding" }]);
-    const retryEvents = await database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, failedId)).orderBy(asc(analysisSessionEvents.sequence));
-    expect(retryEvents.map(({ sequence, payload }) => ({ sequence, payload }))).toEqual([
-      { sequence: 1, payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } },
-      { sequence: 2, payload: { type: "lifecycle", status: "queued", message: "Analysis retry queued" } },
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessionFindings)
+        .where(eq(analysisSessionFindings.analysisSessionId, failedId)),
+    ).toMatchObject([{ title: "Preserved finding" }]);
+    const retryEvents = await database.db
+      .select()
+      .from(analysisSessionEvents)
+      .where(eq(analysisSessionEvents.analysisSessionId, failedId))
+      .orderBy(asc(analysisSessionEvents.sequence));
+    expect(
+      retryEvents.map(({ sequence, payload }) => ({ sequence, payload })),
+    ).toEqual([
+      {
+        sequence: 1,
+        payload: {
+          type: "lifecycle",
+          status: "queued",
+          message: "Analysis queued",
+        },
+      },
+      {
+        sequence: 2,
+        payload: {
+          type: "lifecycle",
+          status: "queued",
+          message: "Analysis retry queued",
+        },
+      },
     ]);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/retry`, headers: { cookie, origin }, payload: {} })).statusCode).toBe(409);
-    const jobs = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-session")).orderBy(asc(jobOutbox.createdAt));
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/retry`,
+          headers: { cookie, origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(409);
+    const jobs = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.queue, "analysis-session"))
+      .orderBy(asc(jobOutbox.createdAt));
     expect(jobs).toHaveLength(3);
-    expect(jobs.at(-1)?.payload).toMatchObject({ analysisSessionId: failedId, attemptNumber: 2, action: "engineering.use" });
+    expect(jobs.at(-1)?.payload).toMatchObject({
+      analysisSessionId: failedId,
+      attemptNumber: 2,
+      action: "engineering.use",
+    });
     expect(JSON.stringify(jobs)).not.toContain("Retry this analysis");
 
     const existingAddress = app.server.address();
     if (!existingAddress) await app.listen({ host: "127.0.0.1", port: 0 });
     const address = app.server.address();
-    if (!address || typeof address === "string") throw new Error("API test server did not bind a TCP port");
+    if (!address || typeof address === "string")
+      throw new Error("API test server did not bind a TCP port");
     const controller = new AbortController();
-    const stream = await fetch(`http://127.0.0.1:${address.port}/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/events`, { headers: { cookie, origin, "Last-Event-ID": String(retryEvents[0]!.id) }, signal: controller.signal });
-    const chunk = new TextDecoder().decode((await stream.body!.getReader().read()).value);
+    const stream = await fetch(
+      `http://127.0.0.1:${address.port}/api/workspaces/${workspaceId}/analysis-sessions/${failedId}/events`,
+      {
+        headers: {
+          cookie,
+          origin,
+          "Last-Event-ID": String(retryEvents[0]!.id),
+        },
+        signal: controller.signal,
+      },
+    );
+    const chunk = new TextDecoder().decode(
+      (await stream.body!.getReader().read()).value,
+    );
     controller.abort();
     expect(stream.status).toBe(200);
     expect(chunk).toContain(`id: ${retryEvents[1]!.id}`);
@@ -746,37 +2565,152 @@ integration("walking-skeleton API", () => {
 
   test("cancelling a running analysis records one request without terminating buffered work", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Running cancellation", slug: "running-cancellation", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [user] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "task-13" }, instruction: "Preserve partial output", capabilities: ["core"] } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Running cancellation",
+          slug: "running-cancellation",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        origin: { kind: "task", taskId: "task-13" },
+        instruction: "Preserve partial output",
+        capabilities: ["core"],
+      },
+    });
     const sessionId = created.json<{ session: { id: string } }>().session.id;
     const startedAt = new Date();
-    await database.db.update(analysisSessions).set({ status: "running", startedAt, updatedAt: startedAt }).where(eq(analysisSessions.id, sessionId));
-    await database.db.update(analysisSessionAttempts).set({ status: "running", startedAt, updatedAt: startedAt }).where(eq(analysisSessionAttempts.analysisSessionId, sessionId));
+    await database.db
+      .update(analysisSessions)
+      .set({ status: "running", startedAt, updatedAt: startedAt })
+      .where(eq(analysisSessions.id, sessionId));
+    await database.db
+      .update(analysisSessionAttempts)
+      .set({ status: "running", startedAt, updatedAt: startedAt })
+      .where(eq(analysisSessionAttempts.analysisSessionId, sessionId));
 
-    const cancelled = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`, headers: { cookie, origin }, payload: { reason: "Stop after buffered output" } });
+    const cancelled = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`,
+      headers: { cookie, origin },
+      payload: { reason: "Stop after buffered output" },
+    });
 
     expect(cancelled.statusCode, cancelled.body).toBe(200);
-    expect(cancelled.json()).toMatchObject({ session: { status: "running", cancellation: { requestedAt: expect.any(String), requestedByUserId: user!.id, reason: "Stop after buffered output" }, completedAt: null } });
-    expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId))).toMatchObject([{ status: "running", cancellationRequestedAt: expect.any(Date), cancellationRequestedByUserId: user!.id, cancellationReason: "Stop after buffered output", completedAt: null }]);
-    expect(await database.db.select().from(analysisSessionAttempts).where(eq(analysisSessionAttempts.analysisSessionId, sessionId))).toMatchObject([{ status: "running", completedAt: null }]);
-    expect((await database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, sessionId)).orderBy(asc(analysisSessionEvents.sequence))).map(({ sequence, type, payload }) => ({ sequence, type, payload }))).toEqual([
-      { sequence: 1, type: "lifecycle", payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } },
-      { sequence: 2, type: "progress", payload: { type: "progress", message: "Cancellation requested" } },
+    expect(cancelled.json()).toMatchObject({
+      session: {
+        status: "running",
+        cancellation: {
+          requestedAt: expect.any(String),
+          requestedByUserId: user!.id,
+          reason: "Stop after buffered output",
+        },
+        completedAt: null,
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessions)
+        .where(eq(analysisSessions.id, sessionId)),
+    ).toMatchObject([
+      {
+        status: "running",
+        cancellationRequestedAt: expect.any(Date),
+        cancellationRequestedByUserId: user!.id,
+        cancellationReason: "Stop after buffered output",
+        completedAt: null,
+      },
     ]);
-    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.cancellation_requested"))).toMatchObject([{ workspaceId, actorId: user!.id, targetId: sessionId, outcome: "succeeded", metadata: { reason: "Stop after buffered output" } }]);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`, headers: { cookie, origin }, payload: {} })).statusCode).toBe(409);
+    expect(
+      await database.db
+        .select()
+        .from(analysisSessionAttempts)
+        .where(eq(analysisSessionAttempts.analysisSessionId, sessionId)),
+    ).toMatchObject([{ status: "running", completedAt: null }]);
+    expect(
+      (
+        await database.db
+          .select()
+          .from(analysisSessionEvents)
+          .where(eq(analysisSessionEvents.analysisSessionId, sessionId))
+          .orderBy(asc(analysisSessionEvents.sequence))
+      ).map(({ sequence, type, payload }) => ({ sequence, type, payload })),
+    ).toEqual([
+      {
+        sequence: 1,
+        type: "lifecycle",
+        payload: {
+          type: "lifecycle",
+          status: "queued",
+          message: "Analysis queued",
+        },
+      },
+      {
+        sequence: 2,
+        type: "progress",
+        payload: { type: "progress", message: "Cancellation requested" },
+      },
+    ]);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(
+          eq(auditEvents.action, "analysis_session.cancellation_requested"),
+        ),
+    ).toMatchObject([
+      {
+        workspaceId,
+        actorId: user!.id,
+        targetId: sessionId,
+        outcome: "succeeded",
+        metadata: { reason: "Stop after buffered output" },
+      },
+    ]);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`,
+          headers: { cookie, origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(409);
   });
 
   test("owners manage members while role and capability policy remains authoritative", async () => {
     const ownerCookie = await signIn();
     await signIn("member@example.com");
-    const member = (await database.db.select().from(users).where(eq(users.email, "member@example.com")))[0]!;
+    const member = (
+      await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "member@example.com"))
+    )[0]!;
     const created = await app.inject({
       method: "POST",
       url: "/api/workspaces",
       headers: { cookie: ownerCookie, origin },
-      payload: { name: "Policy", slug: "policy", capabilities: ["core", "product", "design", "delivery"] },
+      payload: {
+        name: "Policy",
+        slug: "policy",
+        capabilities: ["core", "product", "design", "delivery"],
+      },
     });
     const workspaceId = created.json<{ id: string }>().id;
 
@@ -797,45 +2731,145 @@ integration("walking-skeleton API", () => {
     expect(duplicate.statusCode).toBe(409);
 
     const memberCookie = await signIn("member@example.com");
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/modules/product`, headers: { cookie: memberCookie } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/modules/product`,
+          headers: { cookie: memberCookie },
+        })
+      ).statusCode,
+    ).toBe(403);
 
     const changed = await app.inject({
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/members/${member.id}`,
       headers: { cookie: ownerCookie, origin },
-      payload: { role: "product_contributor" },
+      payload: { role: "product_owner" },
     });
     expect(changed.statusCode).toBe(200);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/modules/product`, headers: { cookie: memberCookie } })).statusCode).toBe(200);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/modules/design`, headers: { cookie: memberCookie } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/modules/product`,
+          headers: { cookie: memberCookie },
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/modules/design`,
+          headers: { cookie: memberCookie },
+        })
+      ).statusCode,
+    ).toBe(403);
     const outsiderCookie = await signIn("outsider@example.com");
-    const outsiderWorkspace = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: outsiderCookie, origin }, payload: { name: "Other", slug: "other", capabilities: ["core"] } });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${outsiderWorkspace.json<{ id: string }>().id}/members`, headers: { cookie: memberCookie } })).statusCode).toBe(404);
+    const outsiderWorkspace = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: outsiderCookie, origin },
+      payload: { name: "Other", slug: "other", capabilities: ["core"] },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${outsiderWorkspace.json<{ id: string }>().id}/members`,
+          headers: { cookie: memberCookie },
+        })
+      ).statusCode,
+    ).toBe(404);
 
-    const removed = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/members/${member.id}`, headers: { cookie: ownerCookie, origin } });
+    const removed = await app.inject({
+      method: "DELETE",
+      url: `/api/workspaces/${workspaceId}/members/${member.id}`,
+      headers: { cookie: ownerCookie, origin },
+    });
     expect(removed.statusCode).toBe(204);
-    const audits = await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId));
-    expect(audits.map((event) => event.action)).toEqual(["workspace.created", "workspace.member_added", "workspace.member_role_changed", "workspace.member_removed"]);
+    const audits = await database.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.workspaceId, workspaceId));
+    expect(audits.map((event) => event.action)).toEqual([
+      "workspace.created",
+      "workspace.member_added",
+      "workspace.member_role_changed",
+      "workspace.member_removed",
+    ]);
   });
 
-  test("a workspace cannot lose its final owner", async () => {
+  test("a workspace cannot lose its final admin", async () => {
     const cookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Owned", slug: "owned", capabilities: ["core"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie, origin },
+      payload: { name: "Owned", slug: "owned", capabilities: ["core"] },
+    });
     const workspaceId = created.json<{ id: string }>().id;
-    const owner = (await database.db.select().from(users).where(eq(users.email, "admin@example.com")))[0]!;
+    const admin = (
+      await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "admin@example.com"))
+    )[0]!;
 
-    const response = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/members/${owner.id}`, headers: { cookie, origin } });
+    const demoted = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/members/${admin.id}`,
+      headers: { cookie, origin },
+      payload: { role: "engineer" },
+    });
+    expect(demoted.statusCode).toBe(409);
+    expect(demoted.json()).toMatchObject({
+      error: {
+        code: "last_admin",
+        message: "A workspace must retain at least one admin",
+      },
+    });
+
+    const response = await app.inject({
+      method: "DELETE",
+      url: `/api/workspaces/${workspaceId}/members/${admin.id}`,
+      headers: { cookie, origin },
+    });
     expect(response.statusCode).toBe(409);
-    expect(await database.db.select().from(workspaceMemberships).where(eq(workspaceMemberships.workspaceId, workspaceId))).toMatchObject([{ role: "owner" }]);
+    expect(response.json()).toMatchObject({
+      error: {
+        code: "last_admin",
+        message: "A workspace must retain at least one admin",
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, workspaceId)),
+    ).toMatchObject([{ role: "admin" }]);
   });
 
   test("owners manage repository connections without exposing credentials", async () => {
     const ownerCookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Sources", slug: "sources", capabilities: ["core"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: ownerCookie, origin },
+      payload: { name: "Sources", slug: "sources", capabilities: ["core"] },
+    });
     const workspaceId = created.json<{ id: string }>().id;
     await signIn("viewer@example.com");
-    const viewer = (await database.db.select().from(users).where(eq(users.email, "viewer@example.com")))[0]!;
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer.id, role: "viewer" });
+    const viewer = (
+      await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, "viewer@example.com"))
+    )[0]!;
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer.id, role: "viewer" });
     const viewerCookie = await signIn("viewer@example.com");
     const secret = "repository-token-that-must-not-leak";
 
@@ -843,95 +2877,266 @@ integration("walking-skeleton API", () => {
       method: "PUT",
       url: `/api/workspaces/${workspaceId}/repositories/context`,
       headers: { cookie: ownerCookie, origin },
-      payload: { url: "https://git.example/context.git", ref: "main", credential: { username: "git", token: secret } },
+      payload: {
+        url: "https://git.example/context.git",
+        ref: "main",
+        credential: { username: "git", token: secret },
+      },
     });
     expect(saved.statusCode).toBe(202);
     expect(saved.body).not.toContain(secret);
-    expect(saved.json()).toMatchObject({ workspaceId, kind: "context", status: "never_synchronized", revision: null });
+    expect(saved.json()).toMatchObject({
+      workspaceId,
+      kind: "context",
+      status: "never_synchronized",
+      revision: null,
+    });
 
-    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/repositories`, headers: { cookie: viewerCookie } });
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/repositories`,
+      headers: { cookie: viewerCookie },
+    });
     expect(listed.statusCode).toBe(200);
     expect(listed.body).not.toContain(secret);
-    expect(listed.json()).toMatchObject([{ kind: "context", url: "https://git.example/context.git" }]);
-    expect((await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/primary_application`, headers: { cookie: viewerCookie, origin }, payload: { url: "https://git.example/app.git", ref: "main" } })).statusCode).toBe(403);
+    expect(listed.json()).toMatchObject([
+      { kind: "context", url: "https://git.example/context.git" },
+    ]);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/api/workspaces/${workspaceId}/repositories/primary_application`,
+          headers: { cookie: viewerCookie, origin },
+          payload: { url: "https://git.example/app.git", ref: "main" },
+        })
+      ).statusCode,
+    ).toBe(403);
 
     const [stored] = await database.db.select().from(repositoryConnections);
     expect(stored?.pendingCredentialEncrypted).toBeTruthy();
-    expect(stored).toMatchObject({ url: null, ref: null, pendingUrl: "https://git.example/context.git", pendingRef: "main" });
+    expect(stored).toMatchObject({
+      url: null,
+      ref: null,
+      pendingUrl: "https://git.example/context.git",
+      pendingRef: "main",
+    });
     expect(JSON.stringify(stored)).not.toContain(secret);
-    const audits = await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId));
-    const outbox = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "repository-synchronize"));
+    const audits = await database.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.workspaceId, workspaceId));
+    const outbox = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.queue, "repository-synchronize"));
     expect(JSON.stringify(audits)).not.toContain(secret);
     expect(JSON.stringify(outbox)).not.toContain(secret);
     expect(outbox).toHaveLength(1);
 
-    const updated = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie: ownerCookie, origin }, payload: { url: "https://git.example/context.git", ref: "stable" } });
+    const updated = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/repositories/context`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { url: "https://git.example/context.git", ref: "stable" },
+    });
     expect(updated.statusCode).toBe(202);
     expect(updated.json()).toMatchObject({ ref: "stable" });
-    expect((await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie: ownerCookie, origin } })).statusCode).toBe(204);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/repositories`, headers: { cookie: ownerCookie } })).json()).toEqual([]);
-    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ credentialEncrypted: null, pendingCredentialEncrypted: null, deletedAt: expect.any(Date) }]);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/workspaces/${workspaceId}/repositories/context`,
+          headers: { cookie: ownerCookie, origin },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/repositories`,
+          headers: { cookie: ownerCookie },
+        })
+      ).json(),
+    ).toEqual([]);
+    expect(
+      await database.db.select().from(repositoryConnections),
+    ).toMatchObject([
+      {
+        credentialEncrypted: null,
+        pendingCredentialEncrypted: null,
+        deletedAt: expect.any(Date),
+      },
+    ]);
   });
 
   test("only owners test and save Forgejo credentials while viewers can read the public connection", async () => {
     const ownerCookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Forgejo", slug: "forgejo", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: ownerCookie, origin },
+        payload: { name: "Forgejo", slug: "forgejo", capabilities: ["core"] },
+      })
+    ).json<{ id: string }>().id;
     await signIn("viewer@example.com");
-    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const [viewer] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
     const viewerCookie = await signIn("viewer@example.com");
     const token = "forgejo-token-that-must-not-leak";
 
-    const tested = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/test`, headers: { cookie: ownerCookie, origin }, payload: { baseUrl: "https://forge.example.test/", token } });
+    const tested = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/forgejo/test`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { baseUrl: "https://forge.example.test/", token },
+    });
     expect(tested.statusCode, tested.body).toBe(200);
     expect(tested.json()).toEqual({ id: 42, username: "acceptance" });
     expect(await database.db.select().from(forgejoConnections)).toHaveLength(0);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/test`, headers: { cookie: viewerCookie, origin }, payload: { baseUrl: "https://forge.example.test", token } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/forgejo/test`,
+          headers: { cookie: viewerCookie, origin },
+          payload: { baseUrl: "https://forge.example.test", token },
+        })
+      ).statusCode,
+    ).toBe(403);
 
-    const saved = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie: ownerCookie, origin }, payload: { baseUrl: "https://forge.example.test/", token } });
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { baseUrl: "https://forge.example.test/", token },
+    });
     expect(saved.statusCode, saved.body).toBe(200);
     expect(saved.body).not.toContain(token);
-    expect(saved.json()).toMatchObject({ workspaceId, baseUrl: "https://forge.example.test", account: forgejoAccount, status: "current", errorCode: null, credentialConfigured: true, generation: 1 });
-    expect(Object.keys(saved.json()).sort()).toEqual(["account", "baseUrl", "createdAt", "credentialConfigured", "errorCode", "generation", "id", "status", "updatedAt", "workspaceId"].sort());
+    expect(saved.json()).toMatchObject({
+      workspaceId,
+      baseUrl: "https://forge.example.test",
+      account: forgejoAccount,
+      status: "current",
+      errorCode: null,
+      credentialConfigured: true,
+      generation: 1,
+    });
+    expect(Object.keys(saved.json()).sort()).toEqual(
+      [
+        "account",
+        "baseUrl",
+        "createdAt",
+        "credentialConfigured",
+        "errorCode",
+        "generation",
+        "id",
+        "status",
+        "updatedAt",
+        "workspaceId",
+      ].sort(),
+    );
 
-    const viewed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie: viewerCookie } });
+    const viewed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie: viewerCookie },
+    });
     expect(viewed.statusCode, viewed.body).toBe(200);
     expect(viewed.body).not.toContain(token);
     expect(viewed.json()).toEqual(saved.json());
-    expect((await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie: viewerCookie, origin }, payload: { baseUrl: "https://forge.example.test", token } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/api/workspaces/${workspaceId}/forgejo`,
+          headers: { cookie: viewerCookie, origin },
+          payload: { baseUrl: "https://forge.example.test", token },
+        })
+      ).statusCode,
+    ).toBe(403);
 
     const [stored] = await database.db.select().from(forgejoConnections);
     expect(stored?.apiTokenEncrypted).toBeTruthy();
     expect(stored?.webhookSecretEncrypted).toBeTruthy();
     expect(JSON.stringify(stored)).not.toContain(token);
-    expect(Buffer.from(decryptRepositoryCredential(stored!.webhookSecretEncrypted, Buffer.alloc(32, 7).toString("base64")).token, "base64url")).toHaveLength(32);
+    expect(
+      Buffer.from(
+        decryptRepositoryCredential(
+          stored!.webhookSecretEncrypted,
+          Buffer.alloc(32, 7).toString("base64"),
+        ).token,
+        "base64url",
+      ),
+    ).toHaveLength(32);
     const originalWebhookSecretEncrypted = stored!.webhookSecretEncrypted;
-    const updated = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie: ownerCookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "replacement-token" } });
+    const updated = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        baseUrl: "https://forge.example.test",
+        token: "replacement-token",
+      },
+    });
     expect(updated.statusCode, updated.body).toBe(200);
-    expect(updated.json()).toMatchObject({ id: saved.json<{ id: string }>().id, generation: 1 });
+    expect(updated.json()).toMatchObject({
+      id: saved.json<{ id: string }>().id,
+      generation: 1,
+    });
     const connections = await database.db.select().from(forgejoConnections);
     expect(connections).toHaveLength(1);
-    expect(connections[0]?.webhookSecretEncrypted).toBe(originalWebhookSecretEncrypted);
-    expect(await database.db.select().from(forgejoWebhookDeliveries)).toHaveLength(0);
+    expect(connections[0]?.webhookSecretEncrypted).toBe(
+      originalWebhookSecretEncrypted,
+    );
+    expect(
+      await database.db.select().from(forgejoWebhookDeliveries),
+    ).toHaveLength(0);
   });
 
   test("managed Forgejo service credentials are not exposed as workspace connections", async () => {
     const cookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Managed", slug: "managed", capabilities: ["core"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie, origin },
+      payload: { name: "Managed", slug: "managed", capabilities: ["core"] },
+    });
     const workspaceId = created.json<{ id: string }>().id;
     const secret = "platform-service-secret";
     await database.db.insert(forgejoConnections).values({
       workspaceId,
       baseUrl: "https://forge.example.test",
-      apiTokenEncrypted: encryptRepositoryCredential({ token: secret }, Buffer.alloc(32, 7).toString("base64")),
-      webhookSecretEncrypted: encryptRepositoryCredential({ token: "webhook-secret" }, Buffer.alloc(32, 7).toString("base64")),
+      apiTokenEncrypted: encryptRepositoryCredential(
+        { token: secret },
+        Buffer.alloc(32, 7).toString("base64"),
+      ),
+      webhookSecretEncrypted: encryptRepositoryCredential(
+        { token: "webhook-secret" },
+        Buffer.alloc(32, 7).toString("base64"),
+      ),
       accountId: 42,
       accountUsername: "platform",
       managed: true,
     });
 
-    const connection = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie } });
-    const repositories = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie } });
+    const connection = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie },
+    });
+    const repositories = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie },
+    });
 
     expect(connection.statusCode).toBe(404);
     expect(repositories.statusCode).toBe(404);
@@ -939,73 +3144,318 @@ integration("walking-skeleton API", () => {
     expect(forgejoWebhookCalls).toHaveLength(0);
   });
 
-  test.each(["same_url", "different_url"])("direct replacement never inherits a managed credential and preserves the active source until sync: %s", async (scenario) => {
-    const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Managed", slug: "managed", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [provider] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://forge.example.test", apiTokenEncrypted: "encrypted", webhookSecretEncrypted: "encrypted", accountId: 42, accountUsername: "platform", managed: true }).returning();
-    const url = "https://forge.example.test/platform/context.git";
-    const credentialEncrypted = encryptRepositoryCredential({ token: "platform-secret" }, Buffer.alloc(32, 7).toString("base64"));
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", managed: true, forgejoConnectionId: provider!.id, externalRepositoryId: 101, fullName: "platform/context", defaultBranch: "main", url, ref: "main", credentialEncrypted, status: "current", currentRevision: "a".repeat(40) });
+  test.each(["same_url", "different_url"])(
+    "direct replacement never inherits a managed credential and preserves the active source until sync: %s",
+    async (scenario) => {
+      const cookie = await signIn();
+      const workspaceId = (
+        await app.inject({
+          method: "POST",
+          url: "/api/workspaces",
+          headers: { cookie, origin },
+          payload: { name: "Managed", slug: "managed", capabilities: ["core"] },
+        })
+      ).json<{ id: string }>().id;
+      const [provider] = await database.db
+        .insert(forgejoConnections)
+        .values({
+          workspaceId,
+          baseUrl: "https://forge.example.test",
+          apiTokenEncrypted: "encrypted",
+          webhookSecretEncrypted: "encrypted",
+          accountId: 42,
+          accountUsername: "platform",
+          managed: true,
+        })
+        .returning();
+      const url = "https://forge.example.test/platform/context.git";
+      const credentialEncrypted = encryptRepositoryCredential(
+        { token: "platform-secret" },
+        Buffer.alloc(32, 7).toString("base64"),
+      );
+      await database.db.insert(repositoryConnections).values({
+        workspaceId,
+        kind: "context",
+        managed: true,
+        forgejoConnectionId: provider!.id,
+        externalRepositoryId: 101,
+        fullName: "platform/context",
+        defaultBranch: "main",
+        url,
+        ref: "main",
+        credentialEncrypted,
+        status: "current",
+        currentRevision: "a".repeat(40),
+      });
 
-    const response = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie, origin }, payload: { url: scenario === "different_url" ? "https://git.example.test/team/context.git" : url, ref: "main" } });
+      const response = await app.inject({
+        method: "PUT",
+        url: `/api/workspaces/${workspaceId}/repositories/context`,
+        headers: { cookie, origin },
+        payload: {
+          url:
+            scenario === "different_url"
+              ? "https://git.example.test/team/context.git"
+              : url,
+          ref: "main",
+        },
+      });
 
-    expect(response.statusCode).toBe(202);
-    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ managed: true, forgejoConnectionId: provider!.id, fullName: "platform/context", externalRepositoryId: 101, defaultBranch: "main", credentialEncrypted, pendingCredentialEncrypted: null }]);
-    expect(response.json()).toMatchObject({ provider: null });
-    expect(response.body).not.toContain("platform-secret");
-  });
+      expect(response.statusCode).toBe(202);
+      expect(
+        await database.db.select().from(repositoryConnections),
+      ).toMatchObject([
+        {
+          managed: true,
+          forgejoConnectionId: provider!.id,
+          fullName: "platform/context",
+          externalRepositoryId: 101,
+          defaultBranch: "main",
+          credentialEncrypted,
+          pendingCredentialEncrypted: null,
+        },
+      ]);
+      expect(response.json()).toMatchObject({ provider: null });
+      expect(response.body).not.toContain("platform-secret");
+    },
+  );
 
   test("an owner connection preserves both managed sources and their authenticated callback", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Managed", slug: "managed", capabilities: ["core"] } })).json().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Managed", slug: "managed", capabilities: ["core"] },
+      })
+    ).json().id;
     const key = Buffer.alloc(32, 7).toString("base64");
-    const [managed] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://platform.example.test", apiTokenEncrypted: encryptRepositoryCredential({ token: "platform-secret" }, key), webhookSecretEncrypted: encryptRepositoryCredential({ token: "platform-webhook" }, key), accountId: 7, accountUsername: "platform", managed: true }).returning();
-    const sources = await database.db.insert(repositoryConnections).values(["context", "primary_application"].map((kind, index) => ({ workspaceId, kind: kind as "context" | "primary_application", managed: true, forgejoConnectionId: managed!.id, externalRepositoryId: 100 + index, fullName: `platform/${kind}`, defaultBranch: "main", url: `https://platform.example.test/platform/${kind}.git`, ref: "main", credentialEncrypted: encryptRepositoryCredential({ token: "platform-secret" }, key), status: "current" as const, currentRevision: "a".repeat(40) }))).returning();
+    const [managed] = await database.db
+      .insert(forgejoConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://platform.example.test",
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: "platform-secret" },
+          key,
+        ),
+        webhookSecretEncrypted: encryptRepositoryCredential(
+          { token: "platform-webhook" },
+          key,
+        ),
+        accountId: 7,
+        accountUsername: "platform",
+        managed: true,
+      })
+      .returning();
+    const sources = await database.db
+      .insert(repositoryConnections)
+      .values(
+        ["context", "primary_application"].map((kind, index) => ({
+          workspaceId,
+          kind: kind as "context" | "primary_application",
+          managed: true,
+          forgejoConnectionId: managed!.id,
+          externalRepositoryId: 100 + index,
+          fullName: `platform/${kind}`,
+          defaultBranch: "main",
+          url: `https://platform.example.test/platform/${kind}.git`,
+          ref: "main",
+          credentialEncrypted: encryptRepositoryCredential(
+            { token: "platform-secret" },
+            key,
+          ),
+          status: "current" as const,
+          currentRevision: "a".repeat(40),
+        })),
+      )
+      .returning();
 
-    const saved = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://owner.example.test", token: "owner-secret" } });
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: { baseUrl: "https://owner.example.test", token: "owner-secret" },
+    });
     expect(saved.statusCode).toBe(200);
     expect(saved.json().id).not.toBe(managed!.id);
-    expect(await database.db.select().from(repositoryConnections)).toEqual(sources);
-    expect(await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.id, managed!.id))).toEqual([managed]);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie } })).json().id).toBe(saved.json().id);
+    expect(await database.db.select().from(repositoryConnections)).toEqual(
+      sources,
+    );
+    expect(
+      await database.db
+        .select()
+        .from(forgejoConnections)
+        .where(eq(forgejoConnections.id, managed!.id)),
+    ).toEqual([managed]);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/forgejo`,
+          headers: { cookie },
+        })
+      ).json().id,
+    ).toBe(saved.json().id);
 
-    forgejoRepositories = [{ id: 500, fullName: "owner/replacement", cloneUrl: "https://owner.example.test/owner/replacement.git", defaultBranch: "main", permissions: { push: true, admin: true } }];
-    const selected = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie, origin }, payload: { kind: "context", externalRepositoryId: 500 } });
+    forgejoRepositories = [
+      {
+        id: 500,
+        fullName: "owner/replacement",
+        cloneUrl: "https://owner.example.test/owner/replacement.git",
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+      },
+    ];
+    const selected = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie, origin },
+      payload: { kind: "context", externalRepositoryId: 500 },
+    });
     expect(selected.statusCode).toBe(202);
-    const [candidate] = await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[0]!.id));
-    expect(candidate).toMatchObject({ managed: true, forgejoConnectionId: managed!.id, credentialEncrypted: sources[0]!.credentialEncrypted, pendingForgejoConnectionId: saved.json().id });
-    expect(decryptRepositoryCredential(candidate!.pendingCredentialEncrypted!, key).token).toBe("owner-secret");
-    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[1]!.id))).toEqual([sources[1]]);
+    const [candidate] = await database.db
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.id, sources[0]!.id));
+    expect(candidate).toMatchObject({
+      managed: true,
+      forgejoConnectionId: managed!.id,
+      credentialEncrypted: sources[0]!.credentialEncrypted,
+      pendingForgejoConnectionId: saved.json().id,
+    });
+    expect(
+      decryptRepositoryCredential(candidate!.pendingCredentialEncrypted!, key)
+        .token,
+    ).toBe("owner-secret");
+    expect(
+      await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, sources[1]!.id)),
+    ).toEqual([sources[1]]);
     const payload = JSON.stringify({ zen: "still connected" });
-    const callback = await app.inject({ method: "POST", url: `/api/webhooks/forgejo/${managed!.webhookId}`, headers: { "content-type": "application/json", "x-forgejo-delivery": "managed-ping", "x-forgejo-event": "ping", "x-forgejo-signature": createHmac("sha256", "platform-webhook").update(payload).digest("hex") }, payload });
+    const callback = await app.inject({
+      method: "POST",
+      url: `/api/webhooks/forgejo/${managed!.webhookId}`,
+      headers: {
+        "content-type": "application/json",
+        "x-forgejo-delivery": "managed-ping",
+        "x-forgejo-event": "ping",
+        "x-forgejo-signature": createHmac("sha256", "platform-webhook")
+          .update(payload)
+          .digest("hex"),
+      },
+      payload,
+    });
     expect(callback.statusCode).toBe(202);
-    const changedOwner = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://other-owner.example.test", token: "other-owner-secret" } });
+    const changedOwner = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: {
+        baseUrl: "https://other-owner.example.test",
+        token: "other-owner-secret",
+      },
+    });
     expect(changedOwner.statusCode).toBe(200);
-    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[0]!.id))).toMatchObject([{ managed: true, forgejoConnectionId: managed!.id, fullName: sources[0]!.fullName, credentialEncrypted: sources[0]!.credentialEncrypted, pendingUrl: null, status: "current" }]);
-    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[1]!.id))).toEqual([sources[1]]);
+    expect(
+      await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, sources[0]!.id)),
+    ).toMatchObject([
+      {
+        managed: true,
+        forgejoConnectionId: managed!.id,
+        fullName: sources[0]!.fullName,
+        credentialEncrypted: sources[0]!.credentialEncrypted,
+        pendingUrl: null,
+        status: "current",
+      },
+    ]);
+    expect(
+      await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, sources[1]!.id)),
+    ).toEqual([sources[1]]);
     forgejoFailure = new ForgejoError("forgejo_credential_revoked");
-    await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie } });
-    expect(await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.id, managed!.id))).toEqual([managed]);
+    await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(forgejoConnections)
+        .where(eq(forgejoConnections.id, managed!.id)),
+    ).toEqual([managed]);
   });
 
   test("repository PUT observes a synchronization committing while the request is in flight", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Race", slug: "race", capabilities: ["core"] } })).json().id;
-    const [source] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", managed: true, url: "https://platform.example/context.git", ref: "main", credentialEncrypted: "old-platform-credential", status: "stale", currentRevision: "a".repeat(40), pendingUrl: "https://owner.example/first.git", pendingRef: "main", generation: 2 }).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Race", slug: "race", capabilities: ["core"] },
+      })
+    ).json().id;
+    const [source] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        managed: true,
+        url: "https://platform.example/context.git",
+        ref: "main",
+        credentialEncrypted: "old-platform-credential",
+        status: "stale",
+        currentRevision: "a".repeat(40),
+        pendingUrl: "https://owner.example/first.git",
+        pendingRef: "main",
+        generation: 2,
+      })
+      .returning();
     const synchronizing = await database.pool.connect();
     let request: Promise<{ statusCode: number }> | undefined;
     try {
       await synchronizing.query("begin");
-      await synchronizing.query("update repository_connections set managed = false, url = 'https://owner.example/first.git', credential_encrypted = null, pending_url = null, pending_ref = null, current_revision = $1, status = 'current' where id = $2", ["b".repeat(40), source!.id]);
-      request = app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie, origin }, payload: { url: "https://owner.example/next.git", ref: "main" } });
+      await synchronizing.query(
+        "update repository_connections set managed = false, url = 'https://owner.example/first.git', credential_encrypted = null, pending_url = null, pending_ref = null, current_revision = $1, status = 'current' where id = $2",
+        ["b".repeat(40), source!.id],
+      );
+      request = app.inject({
+        method: "PUT",
+        url: `/api/workspaces/${workspaceId}/repositories/context`,
+        headers: { cookie, origin },
+        payload: { url: "https://owner.example/next.git", ref: "main" },
+      });
       // Wait for the request's read or write to reach the locked source row.
       await vi.waitFor(async () => {
-        const waiting = await database.pool.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%repository_connections%'");
+        const waiting = await database.pool.query(
+          "select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%repository_connections%'",
+        );
         expect(waiting.rowCount).toBeGreaterThan(0);
       });
       await synchronizing.query("commit");
       expect((await request).statusCode).toBe(202);
-      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ managed: false, url: "https://owner.example/first.git", credentialEncrypted: null, currentRevision: "b".repeat(40), pendingUrl: "https://owner.example/next.git", generation: 3 }]);
+      expect(
+        await database.db.select().from(repositoryConnections),
+      ).toMatchObject([
+        {
+          managed: false,
+          url: "https://owner.example/first.git",
+          credentialEncrypted: null,
+          currentRevision: "b".repeat(40),
+          pendingUrl: "https://owner.example/next.git",
+          generation: 3,
+        },
+      ]);
     } finally {
       await synchronizing.query("rollback");
       synchronizing.release();
@@ -1015,101 +3465,391 @@ integration("walking-skeleton API", () => {
 
   test("owner selection uses the credential rotated during webhook registration", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Rotation", slug: "rotation", capabilities: ["core"] } })).json().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Rotation", slug: "rotation", capabilities: ["core"] },
+      })
+    ).json().id;
     const url = `/api/workspaces/${workspaceId}/forgejo`;
-    await app.inject({ method: "PUT", url, headers: { cookie, origin }, payload: { baseUrl: "https://owner.example.test", token: "old-owner-token" } });
-    forgejoRepositories = [{ id: 500, fullName: "owner/context", cloneUrl: "https://owner.example.test/owner/context.git", defaultBranch: "main", permissions: { push: true, admin: true } }];
+    await app.inject({
+      method: "PUT",
+      url,
+      headers: { cookie, origin },
+      payload: {
+        baseUrl: "https://owner.example.test",
+        token: "old-owner-token",
+      },
+    });
+    forgejoRepositories = [
+      {
+        id: 500,
+        fullName: "owner/context",
+        cloneUrl: "https://owner.example.test/owner/context.git",
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+      },
+    ];
     duringForgejoWebhook = async () => {
-      const rotated = await app.inject({ method: "PUT", url, headers: { cookie, origin }, payload: { baseUrl: "https://owner.example.test", token: "rotated-owner-token" } });
+      const rotated = await app.inject({
+        method: "PUT",
+        url,
+        headers: { cookie, origin },
+        payload: {
+          baseUrl: "https://owner.example.test",
+          token: "rotated-owner-token",
+        },
+      });
       expect(rotated.statusCode).toBe(200);
       expect(rotated.json().generation).toBe(1);
     };
 
-    const selected = await app.inject({ method: "POST", url: `${url}/repositories`, headers: { cookie, origin }, payload: { kind: "context", externalRepositoryId: 500 } });
+    const selected = await app.inject({
+      method: "POST",
+      url: `${url}/repositories`,
+      headers: { cookie, origin },
+      payload: { kind: "context", externalRepositoryId: 500 },
+    });
 
     expect(selected.statusCode).toBe(202);
     const [candidate] = await database.db.select().from(repositoryConnections);
-    expect(decryptRepositoryCredential(candidate!.pendingCredentialEncrypted!, Buffer.alloc(32, 7).toString("base64"))).toEqual({ username: "acceptance", token: "rotated-owner-token" });
+    expect(
+      decryptRepositoryCredential(
+        candidate!.pendingCredentialEncrypted!,
+        Buffer.alloc(32, 7).toString("base64"),
+      ),
+    ).toEqual({ username: "acceptance", token: "rotated-owner-token" });
     expect(selected.body).not.toContain("owner-token");
   });
 
   test("testing replacement credentials does not damage the saved Forgejo status", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Candidate", slug: "candidate", capabilities: ["core"] } })).json<{ id: string }>().id;
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "saved-token" } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Candidate",
+          slug: "candidate",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: { baseUrl: "https://forge.example.test", token: "saved-token" },
+    });
     forgejoFailure = new ForgejoError("forgejo_credential_revoked");
 
-    const tested = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/test`, headers: { cookie, origin }, payload: { baseUrl: "https://replacement.example.test", token: "bad-candidate" } });
+    const tested = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/forgejo/test`,
+      headers: { cookie, origin },
+      payload: {
+        baseUrl: "https://replacement.example.test",
+        token: "bad-candidate",
+      },
+    });
 
     expect(tested.statusCode).toBe(502);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ status: "current", errorCode: null }]);
-    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "forgejo.provider_failed"))).toHaveLength(1);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+      { status: "current", errorCode: null },
+    ]);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "forgejo.provider_failed")),
+    ).toHaveLength(1);
   });
 
   test("changing Forgejo providers invalidates the old webhook endpoint and stales selected repositories", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Replacement", slug: "replacement", capabilities: ["core"] } })).json<{ id: string }>().id;
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://old.example.test", token: "old-token" } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Replacement",
+          slug: "replacement",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: { baseUrl: "https://old.example.test", token: "old-token" },
+    });
     const [original] = await database.db.select().from(forgejoConnections);
-    await database.db.insert(repositoryConnections).values({ workspaceId, forgejoConnectionId: original!.id, externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", kind: "context", url: "https://old.example.test/team/context.git", ref: "main", credentialEncrypted: encryptRepositoryCredential({ username: "acceptance", token: "old-token" }, Buffer.alloc(32, 7).toString("base64")), status: "current", currentRevision: "a".repeat(40) });
-    await database.db.insert(forgejoWebhookDeliveries).values({ connectionId: original!.id, deliveryId: "accepted-before-replacement", event: "push", rawBody: "{}", checksum: "a".repeat(64) });
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      forgejoConnectionId: original!.id,
+      externalRepositoryId: 101,
+      fullName: "team/context",
+      defaultBranch: "main",
+      kind: "context",
+      url: "https://old.example.test/team/context.git",
+      ref: "main",
+      credentialEncrypted: encryptRepositoryCredential(
+        { username: "acceptance", token: "old-token" },
+        Buffer.alloc(32, 7).toString("base64"),
+      ),
+      status: "current",
+      currentRevision: "a".repeat(40),
+    });
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: original!.id,
+      deliveryId: "accepted-before-replacement",
+      event: "push",
+      rawBody: "{}",
+      checksum: "a".repeat(64),
+    });
 
-    const updated = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://new.example.test", token: "new-token" } });
+    const updated = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: { baseUrl: "https://new.example.test", token: "new-token" },
+    });
 
     expect(updated.statusCode).toBe(200);
     const [replacement] = await database.db.select().from(forgejoConnections);
     expect(replacement).toMatchObject({ id: original!.id, generation: 2 });
     expect(replacement!.webhookId).not.toBe(original!.webhookId);
-    expect(replacement!.webhookSecretEncrypted).toBe(original!.webhookSecretEncrypted);
-    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, credentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, generation: 2, status: "stale", currentRevision: "a".repeat(40) }]);
-    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "ignored", processedAt: expect.any(Date) }]);
-    const oldCallback = await app.inject({ method: "POST", url: `/api/webhooks/forgejo/${original!.webhookId}`, headers: { "content-type": "application/json", "x-forgejo-delivery": "old-delivery", "x-forgejo-event": "push", "x-forgejo-signature": "0".repeat(64) }, payload: "{}" });
+    expect(replacement!.webhookSecretEncrypted).toBe(
+      original!.webhookSecretEncrypted,
+    );
+    expect(
+      await database.db.select().from(repositoryConnections),
+    ).toMatchObject([
+      {
+        forgejoConnectionId: null,
+        externalRepositoryId: null,
+        fullName: null,
+        defaultBranch: null,
+        credentialEncrypted: null,
+        pendingUrl: null,
+        pendingRef: null,
+        pendingCredentialEncrypted: null,
+        generation: 2,
+        status: "stale",
+        currentRevision: "a".repeat(40),
+      },
+    ]);
+    expect(
+      await database.db.select().from(forgejoWebhookDeliveries),
+    ).toMatchObject([{ status: "ignored", processedAt: expect.any(Date) }]);
+    const oldCallback = await app.inject({
+      method: "POST",
+      url: `/api/webhooks/forgejo/${original!.webhookId}`,
+      headers: {
+        "content-type": "application/json",
+        "x-forgejo-delivery": "old-delivery",
+        "x-forgejo-event": "push",
+        "x-forgejo-signature": "0".repeat(64),
+      },
+      payload: "{}",
+    });
     expect(oldCallback.statusCode).toBe(404);
   });
 
   test("refreshing a Forgejo token updates linked Git credentials without detaching the provider", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Refresh", slug: "refresh", capabilities: ["core"] } })).json<{ id: string }>().id;
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "old-token" } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Refresh", slug: "refresh", capabilities: ["core"] },
+      })
+    ).json<{ id: string }>().id;
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: { baseUrl: "https://forge.example.test", token: "old-token" },
+    });
     const [connection] = await database.db.select().from(forgejoConnections);
-    const [application] = await database.db.insert(repositoryConnections).values({ workspaceId, forgejoConnectionId: connection!.id, externalRepositoryId: 101, fullName: "team/application", defaultBranch: "main", kind: "primary_application", url: "https://forge.example.test/team/application.git", ref: "main", credentialEncrypted: encryptRepositoryCredential({ username: "acceptance", token: "old-token" }, Buffer.alloc(32, 7).toString("base64")), status: "current", currentRevision: "a".repeat(40) }).returning();
-    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: application!.id, revision: application!.currentRevision!, sourceUrl: application!.url!, sourceRef: application!.ref!, sourceFullName: application!.fullName, sourceGeneration: application!.sourceGeneration, jobId: "credential-refresh-index", status: "completed", current: true, coverage, completedAt: new Date() });
+    const [application] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        forgejoConnectionId: connection!.id,
+        externalRepositoryId: 101,
+        fullName: "team/application",
+        defaultBranch: "main",
+        kind: "primary_application",
+        url: "https://forge.example.test/team/application.git",
+        ref: "main",
+        credentialEncrypted: encryptRepositoryCredential(
+          { username: "acceptance", token: "old-token" },
+          Buffer.alloc(32, 7).toString("base64"),
+        ),
+        status: "current",
+        currentRevision: "a".repeat(40),
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 0,
+      indexedFileCount: 0,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    await database.db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: application!.id,
+      revision: application!.currentRevision!,
+      sourceUrl: application!.url!,
+      sourceRef: application!.ref!,
+      sourceFullName: application!.fullName,
+      sourceGeneration: application!.sourceGeneration,
+      jobId: "credential-refresh-index",
+      status: "completed",
+      current: true,
+      coverage,
+      completedAt: new Date(),
+    });
 
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "new-token" } });
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: { baseUrl: "https://forge.example.test", token: "new-token" },
+    });
 
     const [repository] = await database.db.select().from(repositoryConnections);
-    expect(repository).toMatchObject({ forgejoConnectionId: connection!.id, generation: 1, sourceGeneration: 1, status: "current" });
-    expect(decryptRepositoryCredential(repository!.credentialEncrypted!, Buffer.alloc(32, 7).toString("base64"))).toEqual({ username: "acceptance", token: "new-token" });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexStatus: "current" });
+    expect(repository).toMatchObject({
+      forgejoConnectionId: connection!.id,
+      generation: 1,
+      sourceGeneration: 1,
+      status: "current",
+    });
+    expect(
+      decryptRepositoryCredential(
+        repository!.credentialEncrypted!,
+        Buffer.alloc(32, 7).toString("base64"),
+      ),
+    ).toEqual({ username: "acceptance", token: "new-token" });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({ indexStatus: "current" });
   });
 
   test("owners list only provider-visible Forgejo repositories and select one for synchronization", async () => {
     const ownerCookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Selection", slug: "selection", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: ownerCookie, origin },
+        payload: {
+          name: "Selection",
+          slug: "selection",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
     await signIn("viewer@example.com");
-    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const [viewer] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
     const viewerCookie = await signIn("viewer@example.com");
     forgejoRepositories = [
-      { id: 101, fullName: "team/context", cloneUrl: "https://forge.example.test/team/context.git", defaultBranch: "main", permissions: { push: true, admin: false } },
-      { id: 202, fullName: "team/application", cloneUrl: "https://forge.example.test/team/application.git", defaultBranch: "trunk", permissions: { push: false, admin: false } },
+      {
+        id: 101,
+        fullName: "team/context",
+        cloneUrl: "https://forge.example.test/team/context.git",
+        defaultBranch: "main",
+        permissions: { push: true, admin: false },
+      },
+      {
+        id: 202,
+        fullName: "team/application",
+        cloneUrl: "https://forge.example.test/team/application.git",
+        defaultBranch: "trunk",
+        permissions: { push: false, admin: false },
+      },
     ];
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie: ownerCookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "selection-token" } });
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        baseUrl: "https://forge.example.test",
+        token: "selection-token",
+      },
+    });
 
-    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie: ownerCookie } });
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie: ownerCookie },
+    });
     expect(listed.statusCode, listed.body).toBe(200);
     expect(listed.json()).toEqual([
-      { externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main" },
-      { externalRepositoryId: 202, fullName: "team/application", defaultBranch: "trunk" },
+      {
+        externalRepositoryId: 101,
+        fullName: "team/context",
+        defaultBranch: "main",
+      },
+      {
+        externalRepositoryId: 202,
+        fullName: "team/application",
+        defaultBranch: "trunk",
+      },
     ]);
     expect(listed.body).not.toContain("cloneUrl");
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie: viewerCookie } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+          headers: { cookie: viewerCookie },
+        })
+      ).statusCode,
+    ).toBe(403);
 
-    const missing = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie: ownerCookie, origin }, payload: { kind: "context", externalRepositoryId: 999 } });
+    const missing = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { kind: "context", externalRepositoryId: 999 },
+    });
     expect(missing.statusCode).toBe(404);
-    expect(missing.json()).toMatchObject({ error: { code: "forgejo_repository_not_found" } });
-    const selected = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie: ownerCookie, origin }, payload: { kind: "context", externalRepositoryId: 101 } });
+    expect(missing.json()).toMatchObject({
+      error: { code: "forgejo_repository_not_found" },
+    });
+    const selected = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { kind: "context", externalRepositoryId: 101 },
+    });
     expect(selected.statusCode, selected.body).toBe(202);
     expect(selected.body).not.toContain("selection-token");
     expect(selected.json()).toMatchObject({
@@ -1118,194 +3858,701 @@ integration("walking-skeleton API", () => {
       url: "https://forge.example.test/team/context.git",
       ref: "main",
       status: "never_synchronized",
-      provider: { type: "forgejo", externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", connectionId: expect.any(String) },
+      provider: {
+        type: "forgejo",
+        externalRepositoryId: 101,
+        fullName: "team/context",
+        defaultBranch: "main",
+        connectionId: expect.any(String),
+      },
     });
     const [stored] = await database.db.select().from(repositoryConnections);
-    expect(stored).toMatchObject({ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, pendingForgejoConnectionId: expect.any(String), pendingExternalRepositoryId: 101, pendingFullName: "team/context", pendingDefaultBranch: "main", pendingUrl: "https://forge.example.test/team/context.git", pendingRef: "main", generation: 1 });
+    expect(stored).toMatchObject({
+      forgejoConnectionId: null,
+      externalRepositoryId: null,
+      fullName: null,
+      defaultBranch: null,
+      pendingForgejoConnectionId: expect.any(String),
+      pendingExternalRepositoryId: 101,
+      pendingFullName: "team/context",
+      pendingDefaultBranch: "main",
+      pendingUrl: "https://forge.example.test/team/context.git",
+      pendingRef: "main",
+      generation: 1,
+    });
     expect(stored?.pendingCredentialEncrypted).toBeTruthy();
-    const [forgejoConnection] = await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId));
-    const webhookSecret = decryptRepositoryCredential(forgejoConnection!.webhookSecretEncrypted, Buffer.alloc(32, 7).toString("base64")).token;
-    expect(forgejoWebhookCalls).toEqual([{ fullName: "team/context", callbackUrl: `https://api.example.test/base/api/webhooks/forgejo/${forgejoConnection!.webhookId}`, secret: webhookSecret }]);
-    expect((await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "repository-synchronize")))).toHaveLength(1);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie: viewerCookie, origin }, payload: { kind: "primary_application", externalRepositoryId: 202 } })).statusCode).toBe(403);
+    const [forgejoConnection] = await database.db
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.workspaceId, workspaceId));
+    const webhookSecret = decryptRepositoryCredential(
+      forgejoConnection!.webhookSecretEncrypted,
+      Buffer.alloc(32, 7).toString("base64"),
+    ).token;
+    expect(forgejoWebhookCalls).toEqual([
+      {
+        fullName: "team/context",
+        callbackUrl: `https://api.example.test/base/api/webhooks/forgejo/${forgejoConnection!.webhookId}`,
+        secret: webhookSecret,
+      },
+    ]);
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "repository-synchronize")),
+    ).toHaveLength(1);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+          headers: { cookie: viewerCookie, origin },
+          payload: { kind: "primary_application", externalRepositoryId: 202 },
+        })
+      ).statusCode,
+    ).toBe(403);
 
-    const publicList = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/repositories`, headers: { cookie: viewerCookie } });
+    const publicList = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/repositories`,
+      headers: { cookie: viewerCookie },
+    });
     expect(publicList.statusCode, publicList.body).toBe(200);
     expect(publicList.json()).toEqual([selected.json()]);
     expect(selected.body).not.toContain(webhookSecret);
-    expect(JSON.stringify(await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId)))).not.toContain(webhookSecret);
-    expect(JSON.stringify(await database.db.select().from(jobOutbox))).not.toContain(webhookSecret);
+    expect(
+      JSON.stringify(
+        await database.db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.workspaceId, workspaceId)),
+      ),
+    ).not.toContain(webhookSecret);
+    expect(
+      JSON.stringify(await database.db.select().from(jobOutbox)),
+    ).not.toContain(webhookSecret);
   });
 
   test("repository selection does not commit when Forgejo webhook registration fails", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Webhook failure", slug: "webhook-failure", capabilities: ["core"] } })).json<{ id: string }>().id;
-    forgejoRepositories = [{ id: 101, fullName: "team/context", cloneUrl: "https://forge.example.test/team/context.git", defaultBranch: "main", permissions: { push: true, admin: false } }];
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "registration-token" } });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Webhook failure",
+          slug: "webhook-failure",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    forgejoRepositories = [
+      {
+        id: 101,
+        fullName: "team/context",
+        cloneUrl: "https://forge.example.test/team/context.git",
+        defaultBranch: "main",
+        permissions: { push: true, admin: false },
+      },
+    ];
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: {
+        baseUrl: "https://forge.example.test",
+        token: "registration-token",
+      },
+    });
     forgejoWebhookFailure = new ForgejoError("forgejo_unavailable");
 
-    const response = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie, origin }, payload: { kind: "context", externalRepositoryId: 101 } });
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      headers: { cookie, origin },
+      payload: { kind: "context", externalRepositoryId: 101 },
+    });
     expect(response.statusCode).toBe(502);
-    expect(response.json()).toMatchObject({ error: { code: "forgejo_unavailable" } });
-    expect(await database.db.select().from(repositoryConnections)).toHaveLength(0);
-    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "repository-synchronize"))).toHaveLength(0);
-    expect((await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)))[0]).toMatchObject({ status: "unavailable", errorCode: "forgejo_unavailable" });
+    expect(response.json()).toMatchObject({
+      error: { code: "forgejo_unavailable" },
+    });
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(
+      0,
+    );
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "repository-synchronize")),
+    ).toHaveLength(0);
+    expect(
+      (
+        await database.db
+          .select()
+          .from(forgejoConnections)
+          .where(eq(forgejoConnections.workspaceId, workspaceId))
+      )[0],
+    ).toMatchObject({
+      status: "unavailable",
+      errorCode: "forgejo_unavailable",
+    });
   });
 
   test.each([
     ["forgejo_credential_revoked", 502],
     ["forgejo_rate_limited", 429],
     ["forgejo_unavailable", 502],
-  ] as const)("provider failure %s has a stable response and sanitized visible status", async (errorCode, statusCode) => {
-    const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: `Failure ${errorCode}`, slug: `failure-${errorCode.replaceAll("_", "-")}`, capabilities: ["core"] } })).json<{ id: string }>().id;
-    const token = "provider-failure-secret";
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token } });
-    forgejoFailure = new ForgejoError(errorCode);
+  ] as const)(
+    "provider failure %s has a stable response and sanitized visible status",
+    async (errorCode, statusCode) => {
+      const cookie = await signIn();
+      const workspaceId = (
+        await app.inject({
+          method: "POST",
+          url: "/api/workspaces",
+          headers: { cookie, origin },
+          payload: {
+            name: `Failure ${errorCode}`,
+            slug: `failure-${errorCode.replaceAll("_", "-")}`,
+            capabilities: ["core"],
+          },
+        })
+      ).json<{ id: string }>().id;
+      const token = "provider-failure-secret";
+      await app.inject({
+        method: "PUT",
+        url: `/api/workspaces/${workspaceId}/forgejo`,
+        headers: { cookie, origin },
+        payload: { baseUrl: "https://forge.example.test", token },
+      });
+      forgejoFailure = new ForgejoError(errorCode);
 
-    const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie } });
-    expect(response.statusCode, response.body).toBe(statusCode);
-    expect(response.json()).toMatchObject({ error: { code: errorCode, message: "Forgejo could not complete the request", requestId: expect.any(String) } });
-    expect(response.body).not.toContain(token);
-    const visible = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie } });
-    expect(visible.json()).toMatchObject({ status: "unavailable", errorCode });
-    const audits = await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId));
-    expect(audits).toEqual(expect.arrayContaining([expect.objectContaining({ action: "forgejo.provider_failed", outcome: "failed", metadata: { errorCode } })]));
-    expect(JSON.stringify(audits)).not.toContain(token);
-  });
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+        headers: { cookie },
+      });
+      expect(response.statusCode, response.body).toBe(statusCode);
+      expect(response.json()).toMatchObject({
+        error: {
+          code: errorCode,
+          message: "Forgejo could not complete the request",
+          requestId: expect.any(String),
+        },
+      });
+      expect(response.body).not.toContain(token);
+      const visible = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/forgejo`,
+        headers: { cookie },
+      });
+      expect(visible.json()).toMatchObject({
+        status: "unavailable",
+        errorCode,
+      });
+      const audits = await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.workspaceId, workspaceId));
+      expect(audits).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            action: "forgejo.provider_failed",
+            outcome: "failed",
+            metadata: { errorCode },
+          }),
+        ]),
+      );
+      expect(JSON.stringify(audits)).not.toContain(token);
+    },
+  );
 
   test("Forgejo webhooks verify exact bytes, sanitize failures, and deduplicate durable delivery", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Webhooks", slug: "webhooks", capabilities: ["core"] } })).json<{ id: string }>().id;
-    await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "webhook-api-token" } });
-    const [connection] = await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId));
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: { name: "Webhooks", slug: "webhooks", capabilities: ["core"] },
+      })
+    ).json<{ id: string }>().id;
+    await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/forgejo`,
+      headers: { cookie, origin },
+      payload: {
+        baseUrl: "https://forge.example.test",
+        token: "webhook-api-token",
+      },
+    });
+    const [connection] = await database.db
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.workspaceId, workspaceId));
     const webhookId = connection!.webhookId;
-    const webhookSecret = decryptRepositoryCredential(connection!.webhookSecretEncrypted, Buffer.alloc(32, 7).toString("base64")).token;
-    const rawBody = '{ "ref": "refs/heads/main", "repository": { "id": 101 } }\n';
+    const webhookSecret = decryptRepositoryCredential(
+      connection!.webhookSecretEncrypted,
+      Buffer.alloc(32, 7).toString("base64"),
+    ).token;
+    const rawBody =
+      '{ "ref": "refs/heads/main", "repository": { "id": 101 } }\n';
 
     const invalid = await app.inject({
       method: "POST",
       url: `/api/webhooks/forgejo/${webhookId}`,
-      headers: { "content-type": "application/json", "x-forgejo-delivery": "delivery-invalid", "x-forgejo-event": "push", "x-forgejo-signature": "sha256=" + "0".repeat(64) },
+      headers: {
+        "content-type": "application/json",
+        "x-forgejo-delivery": "delivery-invalid",
+        "x-forgejo-event": "push",
+        "x-forgejo-signature": "sha256=" + "0".repeat(64),
+      },
       payload: rawBody,
     });
     expect(invalid.statusCode).toBe(401);
-    expect(invalid.json()).toMatchObject({ error: { code: "forgejo_invalid_webhook_signature" } });
-    expect(await database.db.select().from(forgejoWebhookDeliveries)).toHaveLength(0);
-    const invalidAudit = (await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))).find(({ action }) => action === "forgejo.webhook_rejected");
-    expect(invalidAudit).toMatchObject({ actorId: null, outcome: "failed", metadata: { errorCode: "forgejo_invalid_webhook_signature" } });
+    expect(invalid.json()).toMatchObject({
+      error: { code: "forgejo_invalid_webhook_signature" },
+    });
+    expect(
+      await database.db.select().from(forgejoWebhookDeliveries),
+    ).toHaveLength(0);
+    const invalidAudit = (
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.workspaceId, workspaceId))
+    ).find(({ action }) => action === "forgejo.webhook_rejected");
+    expect(invalidAudit).toMatchObject({
+      actorId: null,
+      outcome: "failed",
+      metadata: { errorCode: "forgejo_invalid_webhook_signature" },
+    });
     expect(JSON.stringify(invalidAudit)).not.toContain(rawBody.trim());
     expect(JSON.stringify(invalidAudit)).not.toContain("0".repeat(64));
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ status: "current", errorCode: "forgejo_invalid_webhook_signature" }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+      { status: "current", errorCode: "forgejo_invalid_webhook_signature" },
+    ]);
 
     const signature = `sha256=${createHmac("sha256", webhookSecret).update(rawBody).digest("hex")}`;
-    const request = () => app.inject({
-      method: "POST" as const,
-      url: `/api/webhooks/forgejo/${webhookId}`,
-      headers: { "content-type": "application/json", "x-forgejo-delivery": "delivery-1", "x-forgejo-event": "push", "x-forgejo-signature": signature },
-      payload: rawBody,
-    });
+    const request = () =>
+      app.inject({
+        method: "POST" as const,
+        url: `/api/webhooks/forgejo/${webhookId}`,
+        headers: {
+          "content-type": "application/json",
+          "x-forgejo-delivery": "delivery-1",
+          "x-forgejo-event": "push",
+          "x-forgejo-signature": signature,
+        },
+        payload: rawBody,
+      });
     const accepted = await request();
     expect(accepted.statusCode, accepted.body).toBe(202);
     expect(accepted.json()).toEqual({ accepted: true });
     expect((await request()).statusCode).toBe(202);
-    const deliveries = await database.db.select().from(forgejoWebhookDeliveries);
-    expect(deliveries).toMatchObject([{ connectionId: connection!.id, deliveryId: "delivery-1", event: "push", rawBody, status: "pending" }]);
-    const outbox = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "forgejo-webhook"));
+    const deliveries = await database.db
+      .select()
+      .from(forgejoWebhookDeliveries);
+    expect(deliveries).toMatchObject([
+      {
+        connectionId: connection!.id,
+        deliveryId: "delivery-1",
+        event: "push",
+        rawBody,
+        status: "pending",
+      },
+    ]);
+    const outbox = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.queue, "forgejo-webhook"));
     expect(outbox).toHaveLength(1);
-    expect(outbox[0]?.payload).toEqual({ connectionId: connection!.id, deliveryId: "delivery-1" });
+    expect(outbox[0]?.payload).toEqual({
+      connectionId: connection!.id,
+      deliveryId: "delivery-1",
+    });
 
-    await database.db.update(forgejoConnections).set({ status: "unavailable", errorCode: "forgejo_unavailable" }).where(eq(forgejoConnections.id, connection!.id));
+    await database.db
+      .update(forgejoConnections)
+      .set({ status: "unavailable", errorCode: "forgejo_unavailable" })
+      .where(eq(forgejoConnections.id, connection!.id));
     const malformedBody = '{"ref":';
     const malformed = await app.inject({
       method: "POST",
       url: `/api/webhooks/forgejo/${webhookId}`,
-      headers: { "content-type": "application/json", "x-forgejo-delivery": "delivery-malformed", "x-forgejo-event": "push", "x-forgejo-signature": createHmac("sha256", webhookSecret).update(malformedBody).digest("hex") },
+      headers: {
+        "content-type": "application/json",
+        "x-forgejo-delivery": "delivery-malformed",
+        "x-forgejo-event": "push",
+        "x-forgejo-signature": createHmac("sha256", webhookSecret)
+          .update(malformedBody)
+          .digest("hex"),
+      },
       payload: malformedBody,
     });
     expect(malformed.statusCode, malformed.body).toBe(202);
-    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, "delivery-malformed"))).toMatchObject([{ rawBody: malformedBody, status: "pending" }]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ status: "unavailable", errorCode: "forgejo_unavailable" }]);
+    expect(
+      await database.db
+        .select()
+        .from(forgejoWebhookDeliveries)
+        .where(eq(forgejoWebhookDeliveries.deliveryId, "delivery-malformed")),
+    ).toMatchObject([{ rawBody: malformedBody, status: "pending" }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+      { status: "unavailable", errorCode: "forgejo_unavailable" },
+    ]);
 
-    const oversizedHeader = await app.inject({ method: "POST", url: `/api/webhooks/forgejo/${webhookId}`, headers: { "content-type": "application/json", "x-forgejo-delivery": "x".repeat(256), "x-forgejo-event": "push", "x-forgejo-signature": signature }, payload: rawBody });
+    const oversizedHeader = await app.inject({
+      method: "POST",
+      url: `/api/webhooks/forgejo/${webhookId}`,
+      headers: {
+        "content-type": "application/json",
+        "x-forgejo-delivery": "x".repeat(256),
+        "x-forgejo-event": "push",
+        "x-forgejo-signature": signature,
+      },
+      payload: rawBody,
+    });
     expect(oversizedHeader.statusCode).toBe(400);
-    expect(oversizedHeader.json()).toMatchObject({ error: { code: "invalid_forgejo_webhook_headers" } });
+    expect(oversizedHeader.json()).toMatchObject({
+      error: { code: "invalid_forgejo_webhook_headers" },
+    });
   });
 
   test("artifact browsing requires a completed current index and hides workspaces from outsiders", async () => {
     const ownerCookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Context", slug: "context", capabilities: ["core", "product"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        name: "Context",
+        slug: "context",
+        capabilities: ["core", "product"],
+      },
+    });
     const workspaceId = created.json<{ id: string }>().id;
-    const missing = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: ownerCookie } });
+    const missing = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts`,
+      headers: { cookie: ownerCookie },
+    });
     expect(missing.statusCode).toBe(409);
-    expect(missing.json()).toMatchObject({ error: { code: "context_not_indexed" } });
+    expect(missing.json()).toMatchObject({
+      error: { code: "context_not_indexed" },
+    });
 
     const outsiderCookie = await signIn("outsider@example.com");
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts`,
+          headers: { cookie: outsiderCookie },
+        })
+      ).statusCode,
+    ).toBe(404);
   });
 
   test("code browsing requires a completed current application index and hides workspaces from outsiders", async () => {
     const ownerCookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Application", slug: "application", capabilities: ["core"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        name: "Application",
+        slug: "application",
+        capabilities: ["core"],
+      },
+    });
     const workspaceId = created.json<{ id: string }>().id;
 
-    const missing = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie: ownerCookie } });
+    const missing = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code`,
+      headers: { cookie: ownerCookie },
+    });
     expect(missing.statusCode).toBe(409);
-    expect(missing.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+    expect(missing.json()).toMatchObject({
+      error: { code: "application_not_indexed" },
+    });
 
     const outsiderCookie = await signIn("code-outsider@example.com");
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie: outsiderCookie },
+        })
+      ).statusCode,
+    ).toBe(404);
   });
 
   test("re-registering a removed application source does not expose its old index", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Removed application", slug: "removed-application", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/old.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, jobId: "removed-index", status: "completed", current: true, coverage, completedAt: new Date() });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Removed application",
+          slug: "removed-application",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        url: "https://git.example.test/old.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 0,
+      indexedFileCount: 0,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    await database.db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: pinnedRevision,
+      sourceUrl: connection!.url!,
+      sourceRef: connection!.ref!,
+      jobId: "removed-index",
+      status: "completed",
+      current: true,
+      coverage,
+      completedAt: new Date(),
+    });
 
-    expect((await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/repositories/primary_application`, headers: { cookie, origin } })).statusCode).toBe(204);
-    expect((await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/primary_application`, headers: { cookie, origin }, payload: { url: "https://git.example.test/replacement.git", ref: "main" } })).statusCode).toBe(202);
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `/api/workspaces/${workspaceId}/repositories/primary_application`,
+          headers: { cookie, origin },
+        })
+      ).statusCode,
+    ).toBe(204);
+    expect(
+      (
+        await app.inject({
+          method: "PUT",
+          url: `/api/workspaces/${workspaceId}/repositories/primary_application`,
+          headers: { cookie, origin },
+          payload: {
+            url: "https://git.example.test/replacement.git",
+            ref: "main",
+          },
+        })
+      ).statusCode,
+    ).toBe(202);
 
-    const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } });
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code`,
+      headers: { cookie },
+    });
     expect(response.statusCode).toBe(409);
-    expect(response.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+    expect(response.json()).toMatchObject({
+      error: { code: "application_not_indexed" },
+    });
   });
 
   test("code collection searches paths, source, and symbols with normalized scopes and provenance", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Code search", slug: "code-search", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/team/application.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const coverage = { totalFileCount: 3, indexedFileCount: 3, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    const [run] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "code-search-index", status: "completed", current: true, fileCount: 3, symbolCount: 3, coverage, completedAt: new Date() }).returning();
-    const [literalPath, payment, readme] = await database.db.insert(indexedApplicationFiles).values([
-      { runId: run!.id, path: "src/account_100%.ts", language: "typescript", content: "export class AccountController {}", byteCount: 33, checksum: "1".repeat(64), searchDocument: "src/account_100%.ts export class AccountController" },
-      { runId: run!.id, path: "src/payment.ts", language: "typescript", content: "export function settleInvoice() {}", byteCount: 34, checksum: "2".repeat(64), searchDocument: "src/payment.ts export function settleInvoice" },
-      { runId: run!.id, path: "README.md", language: "markdown", content: "Settlement invoice guide", byteCount: 24, checksum: "3".repeat(64), searchDocument: "README.md Settlement invoice guide" },
-    ]).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Code search",
+          slug: "code-search",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        url: "https://git.example.test/team/application.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 3,
+      indexedFileCount: 3,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const [run] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        sourceUrl: connection!.url!,
+        sourceRef: connection!.ref!,
+        sourceFullName: connection!.fullName,
+        jobId: "code-search-index",
+        status: "completed",
+        current: true,
+        fileCount: 3,
+        symbolCount: 3,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [literalPath, payment, readme] = await database.db
+      .insert(indexedApplicationFiles)
+      .values([
+        {
+          runId: run!.id,
+          path: "src/account_100%.ts",
+          language: "typescript",
+          content: "export class AccountController {}",
+          byteCount: 33,
+          checksum: "1".repeat(64),
+          searchDocument: "src/account_100%.ts export class AccountController",
+        },
+        {
+          runId: run!.id,
+          path: "src/payment.ts",
+          language: "typescript",
+          content: "export function settleInvoice() {}",
+          byteCount: 34,
+          checksum: "2".repeat(64),
+          searchDocument: "src/payment.ts export function settleInvoice",
+        },
+        {
+          runId: run!.id,
+          path: "README.md",
+          language: "markdown",
+          content: "Settlement invoice guide",
+          byteCount: 24,
+          checksum: "3".repeat(64),
+          searchDocument: "README.md Settlement invoice guide",
+        },
+      ])
+      .returning();
     await database.db.insert(indexedApplicationSymbols).values([
-      { runId: run!.id, fileId: literalPath!.id, name: "AccountController", kind: "class", startLine: 1, startColumn: 8, endLine: 1, endColumn: 34, searchDocument: "AccountController class src/account_100%.ts" },
-      { runId: run!.id, fileId: payment!.id, name: "settleInvoice", kind: "function", startLine: 1, startColumn: 8, endLine: 1, endColumn: 35, searchDocument: "settleInvoice function src/payment.ts" },
-      { runId: run!.id, fileId: payment!.id, name: "SettlementHandler", kind: "class", startLine: 3, startColumn: 1, endLine: 8, endColumn: 2, searchDocument: "SettlementHandler class src/payment.ts" },
+      {
+        runId: run!.id,
+        fileId: literalPath!.id,
+        name: "AccountController",
+        kind: "class",
+        startLine: 1,
+        startColumn: 8,
+        endLine: 1,
+        endColumn: 34,
+        searchDocument: "AccountController class src/account_100%.ts",
+      },
+      {
+        runId: run!.id,
+        fileId: payment!.id,
+        name: "settleInvoice",
+        kind: "function",
+        startLine: 1,
+        startColumn: 8,
+        endLine: 1,
+        endColumn: 35,
+        searchDocument: "settleInvoice function src/payment.ts",
+      },
+      {
+        runId: run!.id,
+        fileId: payment!.id,
+        name: "SettlementHandler",
+        kind: "class",
+        startLine: 3,
+        startColumn: 1,
+        endLine: 8,
+        endColumn: 2,
+        searchDocument: "SettlementHandler class src/payment.ts",
+      },
     ]);
 
-    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?q=%20Settlement%20&scope=all&symbolKind=function&symbolKind=class&symbolKind=function`, headers: { cookie } });
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code?q=%20Settlement%20&scope=all&symbolKind=function&symbolKind=class&symbolKind=function`,
+      headers: { cookie },
+    });
     expect(listed.statusCode, listed.body).toBe(200);
     expect(listed.json()).toMatchObject({
-      repository: { connectionId: connection!.id, kind: "primary_application", url: connection!.url, ref: "main", fullName: null },
+      repository: {
+        connectionId: connection!.id,
+        kind: "primary_application",
+        url: connection!.url,
+        ref: "main",
+        fullName: null,
+      },
       indexedRevision: pinnedRevision,
       sourceRevision: pinnedRevision,
       sourceStatus: "current",
       sourceErrorCode: null,
       indexStatus: "current",
       coverage,
-      filters: { q: "Settlement", scope: "all", symbolKinds: ["class", "function"] },
+      filters: {
+        q: "Settlement",
+        scope: "all",
+        symbolKinds: ["class", "function"],
+      },
     });
-    expect(listed.json<{ files: { connectionId: string; revision: string; path: string }[] }>().files).toEqual([
-      expect.objectContaining({ connectionId: connection!.id, revision: pinnedRevision, path: readme!.path }),
+    expect(
+      listed.json<{
+        files: { connectionId: string; revision: string; path: string }[];
+      }>().files,
+    ).toEqual([
+      expect.objectContaining({
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        path: readme!.path,
+      }),
     ]);
-    expect(listed.json<{ symbols: { connectionId: string; revision: string; path: string; name: string }[] }>().symbols).toEqual([
-      expect.objectContaining({ connectionId: connection!.id, revision: pinnedRevision, path: payment!.path, name: "SettlementHandler" }),
+    expect(
+      listed.json<{
+        symbols: {
+          connectionId: string;
+          revision: string;
+          path: string;
+          name: string;
+        }[];
+      }>().symbols,
+    ).toEqual([
+      expect.objectContaining({
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        path: payment!.path,
+        name: "SettlementHandler",
+      }),
     ]);
 
     const cases = [
@@ -1313,62 +4560,322 @@ integration("walking-skeleton API", () => {
       ["q=export%20function&scope=files", [payment!.path], []],
       ["q=Handler&scope=symbols", [], ["SettlementHandler"]],
       ["q=settleInvoice&scope=symbols", [], ["settleInvoice"]],
-      ["scope=symbols&symbolKind=class", [], ["AccountController", "SettlementHandler"]],
+      [
+        "scope=symbols&symbolKind=class",
+        [],
+        ["AccountController", "SettlementHandler"],
+      ],
     ] as const;
     for (const [query, paths, names] of cases) {
-      const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?${query}`, headers: { cookie } });
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/code?${query}`,
+        headers: { cookie },
+      });
       expect(response.statusCode, response.body).toBe(200);
-      expect(response.json<{ files: { path: string }[] }>().files.map(({ path }) => path)).toEqual(paths);
-      expect(response.json<{ symbols: { name: string }[] }>().symbols.map(({ name }) => name)).toEqual(names);
+      expect(
+        response
+          .json<{ files: { path: string }[] }>()
+          .files.map(({ path }) => path),
+      ).toEqual(paths);
+      expect(
+        response
+          .json<{ symbols: { name: string }[] }>()
+          .symbols.map(({ name }) => name),
+      ).toEqual(names);
     }
 
-    const unfiltered = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } });
-    expect(unfiltered.json<{ files: { path: string }[]; symbols: { name: string }[] }>().files.map(({ path }) => path)).toEqual(["README.md", "src/account_100%.ts", "src/payment.ts"]);
-    expect(unfiltered.json<{ symbols: { name: string }[] }>().symbols.map(({ name }) => name)).toEqual(["AccountController", "SettlementHandler", "settleInvoice"]);
+    const unfiltered = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code`,
+      headers: { cookie },
+    });
+    expect(
+      unfiltered
+        .json<{ files: { path: string }[]; symbols: { name: string }[] }>()
+        .files.map(({ path }) => path),
+    ).toEqual(["README.md", "src/account_100%.ts", "src/payment.ts"]);
+    expect(
+      unfiltered
+        .json<{ symbols: { name: string }[] }>()
+        .symbols.map(({ name }) => name),
+    ).toEqual(["AccountController", "SettlementHandler", "settleInvoice"]);
 
-    await database.db.update(repositoryConnections).set({ sourceGeneration: 2 }).where(eq(repositoryConnections.id, connection!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision: pinnedRevision, indexStatus: "stale" });
-    await database.db.update(repositoryConnections).set({ sourceGeneration: 1 }).where(eq(repositoryConnections.id, connection!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, connection!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({
+      indexedRevision: pinnedRevision,
+      sourceRevision: pinnedRevision,
+      indexStatus: "stale",
+    });
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 1 })
+      .where(eq(repositoryConnections.id, connection!.id));
 
-    for (const query of [`q=${"x".repeat(201)}`, "scope=other", "symbolKind=namespace", "q=one&q=two"]) {
-      const invalid = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?${query}`, headers: { cookie } });
+    for (const query of [
+      `q=${"x".repeat(201)}`,
+      "scope=other",
+      "symbolKind=namespace",
+      "q=one&q=two",
+    ]) {
+      const invalid = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/code?${query}`,
+        headers: { cookie },
+      });
       expect(invalid.statusCode).toBe(400);
-      expect(invalid.json()).toMatchObject({ error: { code: "invalid_code_filters" } });
+      expect(invalid.json()).toMatchObject({
+        error: { code: "invalid_code_filters" },
+      });
     }
 
-    await database.db.update(repositoryConnections).set({ status: "unavailable", errorCode: "repository_unavailable" }).where(eq(repositoryConnections.id, connection!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ sourceStatus: "unavailable", sourceErrorCode: "repository_unavailable", indexStatus: "stale" });
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "unavailable", errorCode: "repository_unavailable" })
+      .where(eq(repositoryConnections.id, connection!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({
+      sourceStatus: "unavailable",
+      sourceErrorCode: "repository_unavailable",
+      indexStatus: "stale",
+    });
 
     const sourceRevision = "b".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: sourceRevision, status: "current", errorCode: null }).where(eq(repositoryConnections.id, connection!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision, indexStatus: "stale" });
-    await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: sourceRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "failed-code-index", status: "failed", current: false, attempts: 1, errorCode: "application_index_failed", updatedAt: new Date(Date.now() + 1_000) });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision, sourceStatus: "current", sourceErrorCode: null, indexStatus: "failed" });
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        currentRevision: sourceRevision,
+        status: "current",
+        errorCode: null,
+      })
+      .where(eq(repositoryConnections.id, connection!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({
+      indexedRevision: pinnedRevision,
+      sourceRevision,
+      indexStatus: "stale",
+    });
+    await database.db.insert(applicationIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: sourceRevision,
+      sourceUrl: connection!.url!,
+      sourceRef: connection!.ref!,
+      sourceFullName: connection!.fullName,
+      jobId: "failed-code-index",
+      status: "failed",
+      current: false,
+      attempts: 1,
+      errorCode: "application_index_failed",
+      updatedAt: new Date(Date.now() + 1_000),
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({
+      indexedRevision: pinnedRevision,
+      sourceRevision,
+      sourceStatus: "current",
+      sourceErrorCode: null,
+      indexStatus: "failed",
+    });
   });
 
   test("code file detail stays revision-pinned and validates workspace-scoped identity", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Code detail", slug: "code-detail", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/team/application.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const coverage = { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    const [oldRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "old-code-index", status: "completed", current: true, fileCount: 1, symbolCount: 2, coverage, completedAt: new Date() }).returning();
-    const [oldFile] = await database.db.insert(indexedApplicationFiles).values({ runId: oldRun!.id, path: "src/main.ts", language: "typescript", content: "old source", byteCount: 10, checksum: "4".repeat(64), searchDocument: "src/main.ts old source" }).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Code detail",
+          slug: "code-detail",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        url: "https://git.example.test/team/application.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 1,
+      indexedFileCount: 1,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const [oldRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        sourceUrl: connection!.url!,
+        sourceRef: connection!.ref!,
+        sourceFullName: connection!.fullName,
+        jobId: "old-code-index",
+        status: "completed",
+        current: true,
+        fileCount: 1,
+        symbolCount: 2,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [oldFile] = await database.db
+      .insert(indexedApplicationFiles)
+      .values({
+        runId: oldRun!.id,
+        path: "src/main.ts",
+        language: "typescript",
+        content: "old source",
+        byteCount: 10,
+        checksum: "4".repeat(64),
+        searchDocument: "src/main.ts old source",
+      })
+      .returning();
     await database.db.insert(indexedApplicationSymbols).values([
-      { runId: oldRun!.id, fileId: oldFile!.id, name: "later", kind: "function", startLine: 5, startColumn: 1, endLine: 6, endColumn: 2, searchDocument: "later function src/main.ts" },
-      { runId: oldRun!.id, fileId: oldFile!.id, name: "first", kind: "class", startLine: 1, startColumn: 1, endLine: 3, endColumn: 2, searchDocument: "first class src/main.ts" },
+      {
+        runId: oldRun!.id,
+        fileId: oldFile!.id,
+        name: "later",
+        kind: "function",
+        startLine: 5,
+        startColumn: 1,
+        endLine: 6,
+        endColumn: 2,
+        searchDocument: "later function src/main.ts",
+      },
+      {
+        runId: oldRun!.id,
+        fileId: oldFile!.id,
+        name: "first",
+        kind: "class",
+        startLine: 1,
+        startColumn: 1,
+        endLine: 3,
+        endColumn: 2,
+        searchDocument: "first class src/main.ts",
+      },
     ]);
     const newRevision = "c".repeat(40);
-    await database.db.update(applicationIndexRuns).set({ current: false }).where(eq(applicationIndexRuns.id, oldRun!.id));
-    await database.db.update(repositoryConnections).set({ currentRevision: newRevision }).where(eq(repositoryConnections.id, connection!.id));
-    const [newRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: newRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "new-code-index", status: "completed", current: true, fileCount: 1, symbolCount: 0, coverage, completedAt: new Date(Date.now() + 1_000) }).returning();
-    await database.db.insert(indexedApplicationFiles).values({ runId: newRun!.id, path: "src/main.ts", language: "typescript", content: "new source", byteCount: 10, checksum: "5".repeat(64), searchDocument: "src/main.ts new source" });
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.id, oldRun!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: newRevision })
+      .where(eq(repositoryConnections.id, connection!.id));
+    const [newRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: newRevision,
+        sourceUrl: connection!.url!,
+        sourceRef: connection!.ref!,
+        sourceFullName: connection!.fullName,
+        jobId: "new-code-index",
+        status: "completed",
+        current: true,
+        fileCount: 1,
+        symbolCount: 0,
+        coverage,
+        completedAt: new Date(Date.now() + 1_000),
+      })
+      .returning();
+    await database.db.insert(indexedApplicationFiles).values({
+      runId: newRun!.id,
+      path: "src/main.ts",
+      language: "typescript",
+      content: "new source",
+      byteCount: 10,
+      checksum: "5".repeat(64),
+      searchDocument: "src/main.ts new source",
+    });
 
     const detailUrl = `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`;
-    const detail = await app.inject({ method: "GET", url: detailUrl, headers: { cookie } });
+    const detail = await app.inject({
+      method: "GET",
+      url: detailUrl,
+      headers: { cookie },
+    });
     expect(detail.statusCode, detail.body).toBe(200);
-    expect(detail.json()).toMatchObject({ repository: { connectionId: connection!.id, kind: "primary_application", fullName: null }, indexedRevision: pinnedRevision, sourceRevision: newRevision, indexStatus: "stale", connectionId: connection!.id, revision: pinnedRevision, path: "src/main.ts", content: "old source", coverage });
-    expect(detail.json<{ symbols: { name: string }[] }>().symbols.map(({ name }) => name)).toEqual(["first", "later"]);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json<{ files: { revision: string }[] }>().files).toEqual([expect.objectContaining({ revision: newRevision })]);
+    expect(detail.json()).toMatchObject({
+      repository: {
+        connectionId: connection!.id,
+        kind: "primary_application",
+        fullName: null,
+      },
+      indexedRevision: pinnedRevision,
+      sourceRevision: newRevision,
+      indexStatus: "stale",
+      connectionId: connection!.id,
+      revision: pinnedRevision,
+      path: "src/main.ts",
+      content: "old source",
+      coverage,
+    });
+    expect(
+      detail
+        .json<{ symbols: { name: string }[] }>()
+        .symbols.map(({ name }) => name),
+    ).toEqual(["first", "later"]);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code`,
+          headers: { cookie },
+        })
+      ).json<{ files: { revision: string }[] }>().files,
+    ).toEqual([expect.objectContaining({ revision: newRevision })]);
 
     const invalidQueries = [
       `connectionId=not-a-uuid&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`,
@@ -1378,94 +4885,346 @@ integration("walking-skeleton API", () => {
       `connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=..%2Fsecret`,
       `connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=`,
     ];
-    for (const query of invalidQueries) expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code/file?${query}`, headers: { cookie } })).statusCode).toBe(400);
-    const missingFile = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${newRevision}&path=missing.ts`, headers: { cookie } });
+    for (const query of invalidQueries)
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `/api/workspaces/${workspaceId}/code/file?${query}`,
+            headers: { cookie },
+          })
+        ).statusCode,
+      ).toBe(400);
+    const missingFile = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${newRevision}&path=missing.ts`,
+      headers: { cookie },
+    });
     expect(missingFile.statusCode).toBe(404);
-    expect(missingFile.json()).toMatchObject({ error: { code: "code_file_not_found" } });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${"d".repeat(40)}&path=src%2Fmain.ts`, headers: { cookie } })).json()).toMatchObject({ error: { code: "application_not_indexed" } });
+    expect(missingFile.json()).toMatchObject({
+      error: { code: "code_file_not_found" },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${"d".repeat(40)}&path=src%2Fmain.ts`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({ error: { code: "application_not_indexed" } });
 
-    const otherWorkspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Other code", slug: "other-code", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const crossWorkspace = await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`, headers: { cookie } });
+    const otherWorkspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Other code",
+          slug: "other-code",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const crossWorkspace = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${otherWorkspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`,
+      headers: { cookie },
+    });
     expect(crossWorkspace.statusCode).toBe(409);
-    expect(crossWorkspace.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+    expect(crossWorkspace.json()).toMatchObject({
+      error: { code: "application_not_indexed" },
+    });
 
-    await database.db.update(repositoryConnections).set({ ref: "release", fullName: "replacement/application" }).where(eq(repositoryConnections.id, connection!.id));
-    const persistedProvenance = await app.inject({ method: "GET", url: detailUrl, headers: { cookie } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ ref: "release", fullName: "replacement/application" })
+      .where(eq(repositoryConnections.id, connection!.id));
+    const persistedProvenance = await app.inject({
+      method: "GET",
+      url: detailUrl,
+      headers: { cookie },
+    });
     expect(persistedProvenance.statusCode, persistedProvenance.body).toBe(200);
-    expect(persistedProvenance.json()).toMatchObject({ repository: { url: "https://git.example.test/team/application.git", ref: "main", fullName: null } });
+    expect(persistedProvenance.json()).toMatchObject({
+      repository: {
+        url: "https://git.example.test/team/application.git",
+        ref: "main",
+        fullName: null,
+      },
+    });
 
-    await database.db.update(repositoryConnections).set({ url: "https://git.example.test/replacement/application.git" }).where(eq(repositoryConnections.id, connection!.id));
-    const replaced = await app.inject({ method: "GET", url: detailUrl, headers: { cookie } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ url: "https://git.example.test/replacement/application.git" })
+      .where(eq(repositoryConnections.id, connection!.id));
+    const replaced = await app.inject({
+      method: "GET",
+      url: detailUrl,
+      headers: { cookie },
+    });
     expect(replaced.statusCode).toBe(409);
-    expect(replaced.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+    expect(replaced.json()).toMatchObject({
+      error: { code: "application_not_indexed" },
+    });
 
-    await database.db.update(repositoryConnections).set({ url: connection!.url, deletedAt: new Date() }).where(eq(repositoryConnections.id, connection!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ url: connection!.url, deletedAt: new Date() })
+      .where(eq(repositoryConnections.id, connection!.id));
     for (const url of [`/api/workspaces/${workspaceId}/code`, detailUrl]) {
-      const removed = await app.inject({ method: "GET", url, headers: { cookie } });
+      const removed = await app.inject({
+        method: "GET",
+        url,
+        headers: { cookie },
+      });
       expect(removed.statusCode).toBe(409);
-      expect(removed.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+      expect(removed.json()).toMatchObject({
+        error: { code: "application_not_indexed" },
+      });
     }
   });
 
   test("code collection returns deterministic bounded results with total match counts", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Code limits", slug: "code-limits", capabilities: ["core"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/large.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const coverage = { totalFileCount: 501, indexedFileCount: 501, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    const [run] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "large-code-index", status: "completed", current: true, fileCount: 501, symbolCount: 1_001, coverage, completedAt: new Date() }).returning();
-    const files = await database.db.insert(indexedApplicationFiles).values(Array.from({ length: 501 }, (_, index) => ({
-      runId: run!.id,
-      path: `src/file-${String(index).padStart(3, "0")}.ts`,
-      language: "typescript",
-      content: "",
-      byteCount: 0,
-      checksum: "6".repeat(64),
-      searchDocument: `src file ${index}`,
-    }))).returning();
-    await database.db.insert(indexedApplicationSymbols).values(Array.from({ length: 1_001 }, (_, index) => ({
-      runId: run!.id,
-      fileId: files[0]!.id,
-      name: `symbol${String(index).padStart(4, "0")}`,
-      kind: "function" as const,
-      startLine: index + 1,
-      startColumn: 1,
-      endLine: index + 1,
-      endColumn: 2,
-      searchDocument: `symbol ${index}`,
-    })));
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Code limits",
+          slug: "code-limits",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        url: "https://git.example.test/large.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 501,
+      indexedFileCount: 501,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const [run] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        sourceUrl: connection!.url!,
+        sourceRef: connection!.ref!,
+        sourceFullName: connection!.fullName,
+        jobId: "large-code-index",
+        status: "completed",
+        current: true,
+        fileCount: 501,
+        symbolCount: 1_001,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
+    const files = await database.db
+      .insert(indexedApplicationFiles)
+      .values(
+        Array.from({ length: 501 }, (_, index) => ({
+          runId: run!.id,
+          path: `src/file-${String(index).padStart(3, "0")}.ts`,
+          language: "typescript",
+          content: "",
+          byteCount: 0,
+          checksum: "6".repeat(64),
+          searchDocument: `src file ${index}`,
+        })),
+      )
+      .returning();
+    await database.db.insert(indexedApplicationSymbols).values(
+      Array.from({ length: 1_001 }, (_, index) => ({
+        runId: run!.id,
+        fileId: files[0]!.id,
+        name: `symbol${String(index).padStart(4, "0")}`,
+        kind: "function" as const,
+        startLine: index + 1,
+        startColumn: 1,
+        endLine: index + 1,
+        endColumn: 2,
+        searchDocument: `symbol ${index}`,
+      })),
+    );
 
-    const fileResults = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?scope=files`, headers: { cookie } });
+    const fileResults = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code?scope=files`,
+      headers: { cookie },
+    });
     expect(fileResults.statusCode, fileResults.body).toBe(200);
-    expect(fileResults.json<{ fileMatchCount: number; symbolMatchCount: number; files: { path: string }[]; symbols: unknown[] }>()).toMatchObject({ fileMatchCount: 501, symbolMatchCount: 0, symbols: [] });
-    expect(fileResults.json<{ files: { path: string }[] }>().files).toHaveLength(500);
-    expect(fileResults.json<{ files: { path: string }[] }>().files.at(-1)?.path).toBe("src/file-499.ts");
+    expect(
+      fileResults.json<{
+        fileMatchCount: number;
+        symbolMatchCount: number;
+        files: { path: string }[];
+        symbols: unknown[];
+      }>(),
+    ).toMatchObject({ fileMatchCount: 501, symbolMatchCount: 0, symbols: [] });
+    expect(
+      fileResults.json<{ files: { path: string }[] }>().files,
+    ).toHaveLength(500);
+    expect(
+      fileResults.json<{ files: { path: string }[] }>().files.at(-1)?.path,
+    ).toBe("src/file-499.ts");
 
-    const symbolResults = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?scope=symbols`, headers: { cookie } });
+    const symbolResults = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code?scope=symbols`,
+      headers: { cookie },
+    });
     expect(symbolResults.statusCode, symbolResults.body).toBe(200);
-    expect(symbolResults.json<{ fileMatchCount: number; symbolMatchCount: number; files: unknown[] }>()).toMatchObject({ fileMatchCount: 0, symbolMatchCount: 1_001, files: [] });
-    expect(symbolResults.json<{ symbols: { name: string }[] }>().symbols).toHaveLength(1_000);
-    expect(symbolResults.json<{ symbols: { name: string }[] }>().symbols.at(-1)?.name).toBe("symbol0999");
+    expect(
+      symbolResults.json<{
+        fileMatchCount: number;
+        symbolMatchCount: number;
+        files: unknown[];
+      }>(),
+    ).toMatchObject({ fileMatchCount: 0, symbolMatchCount: 1_001, files: [] });
+    expect(
+      symbolResults.json<{ symbols: { name: string }[] }>().symbols,
+    ).toHaveLength(1_000);
+    expect(
+      symbolResults.json<{ symbols: { name: string }[] }>().symbols.at(-1)
+        ?.name,
+    ).toBe("symbol0999");
 
-    const narrowed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?q=file-500&scope=files`, headers: { cookie } });
-    expect(narrowed.json<{ fileMatchCount: number; files: { path: string }[] }>()).toMatchObject({ fileMatchCount: 1, files: [expect.objectContaining({ path: "src/file-500.ts" })] });
+    const narrowed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code?q=file-500&scope=files`,
+      headers: { cookie },
+    });
+    expect(
+      narrowed.json<{ fileMatchCount: number; files: { path: string }[] }>(),
+    ).toMatchObject({
+      fileMatchCount: 1,
+      files: [expect.objectContaining({ path: "src/file-500.ts" })],
+    });
   });
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
     const ownerCookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Search", slug: "search", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: ownerCookie, origin },
+        payload: {
+          name: "Search",
+          slug: "search",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
     await signIn("viewer@example.com");
-    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const [viewer] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
     const viewerCookie = await signIn("viewer@example.com");
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "search-index", status: "completed", current: true, completedAt: new Date() }).returning();
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "search-index",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      })
+      .returning();
     await database.db.insert(indexedContextArtifacts).values([
-      { runId: run!.id, path: "context/product/requirements/checkout.md", stableId: "requirement-checkout", type: "requirement", title: "Checkout", status: "approved", owners: ["alice@example.com"], capabilities: ["product"], properties: {}, markdown: "Checkout flow", authoritative: true, validationErrors: [], searchDocument: "requirement-checkout Checkout checkout flow alice@example.com" },
-      { runId: run!.id, path: "context/product/requirements/other.md", stableId: "requirement-other", type: "requirement", title: "Other", status: "approved", owners: ["bob@example.com"], capabilities: ["product"], properties: {}, markdown: "Checkout alternative", authoritative: true, validationErrors: [], searchDocument: "requirement-other Other checkout alternative bob@example.com" },
-      { runId: run!.id, path: "context/product/features/checkout.md", stableId: "feature-checkout", type: "feature", title: "Checkout feature", status: "approved", owners: ["alice@example.com"], capabilities: ["product"], properties: {}, markdown: "Checkout", authoritative: true, validationErrors: [], searchDocument: "feature-checkout Checkout feature alice@example.com" },
+      {
+        runId: run!.id,
+        path: "context/product/requirements/checkout.md",
+        stableId: "requirement-checkout",
+        type: "requirement",
+        title: "Checkout",
+        status: "approved",
+        owners: ["alice@example.com"],
+        capabilities: ["product"],
+        properties: {},
+        markdown: "Checkout flow",
+        authoritative: true,
+        validationErrors: [],
+        searchDocument:
+          "requirement-checkout Checkout checkout flow alice@example.com",
+      },
+      {
+        runId: run!.id,
+        path: "context/product/requirements/other.md",
+        stableId: "requirement-other",
+        type: "requirement",
+        title: "Other",
+        status: "approved",
+        owners: ["bob@example.com"],
+        capabilities: ["product"],
+        properties: {},
+        markdown: "Checkout alternative",
+        authoritative: true,
+        validationErrors: [],
+        searchDocument:
+          "requirement-other Other checkout alternative bob@example.com",
+      },
+      {
+        runId: run!.id,
+        path: "context/product/features/checkout.md",
+        stableId: "feature-checkout",
+        type: "feature",
+        title: "Checkout feature",
+        status: "approved",
+        owners: ["alice@example.com"],
+        capabilities: ["product"],
+        properties: {},
+        markdown: "Checkout",
+        authoritative: true,
+        validationErrors: [],
+        searchDocument: "feature-checkout Checkout feature alice@example.com",
+      },
     ]);
 
-    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=alice%40example.com&capability=product`, headers: { cookie: viewerCookie } });
+    const listed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=alice%40example.com&capability=product`,
+      headers: { cookie: viewerCookie },
+    });
     expect(listed.statusCode, listed.body).toBe(200);
     expect(listed.json()).toMatchObject({
       revision: pinnedRevision,
@@ -1474,127 +5233,527 @@ integration("walking-skeleton API", () => {
       sourceStatus: "current",
       sourceErrorCode: null,
       indexStatus: "current",
-      filters: { q: "checkout", types: ["requirement"], statuses: ["approved"], owners: ["alice@example.com"], capabilities: ["product"] },
-      artifacts: [{ path: "context/product/requirements/checkout.md", artifactId: expect.any(String), id: "requirement-checkout", links: [], relationships: [] }],
+      filters: {
+        q: "checkout",
+        types: ["requirement"],
+        statuses: ["approved"],
+        owners: ["alice@example.com"],
+        capabilities: ["product"],
+      },
+      artifacts: [
+        {
+          path: "context/product/requirements/checkout.md",
+          artifactId: expect.any(String),
+          id: "requirement-checkout",
+          links: [],
+          relationships: [],
+        },
+      ],
     });
 
     const cases = [
       ["q=alternative", ["context/product/requirements/other.md"]],
       ["type=feature", ["context/product/features/checkout.md"]],
-      ["status=approved", ["context/product/features/checkout.md", "context/product/requirements/checkout.md", "context/product/requirements/other.md"]],
+      [
+        "status=approved",
+        [
+          "context/product/features/checkout.md",
+          "context/product/requirements/checkout.md",
+          "context/product/requirements/other.md",
+        ],
+      ],
       ["owner=bob%40example.com", ["context/product/requirements/other.md"]],
-      ["capability=product", ["context/product/features/checkout.md", "context/product/requirements/checkout.md", "context/product/requirements/other.md"]],
+      [
+        "capability=product",
+        [
+          "context/product/features/checkout.md",
+          "context/product/requirements/checkout.md",
+          "context/product/requirements/other.md",
+        ],
+      ],
     ] as const;
     for (const [query, paths] of cases) {
-      const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?${query}`, headers: { cookie: viewerCookie } });
+      const response = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/artifacts?${query}`,
+        headers: { cookie: viewerCookie },
+      });
       expect(response.statusCode, response.body).toBe(200);
-      expect(response.json<{ artifacts: { path: string }[] }>().artifacts.map(({ path }) => path)).toEqual(paths);
+      expect(
+        response
+          .json<{ artifacts: { path: string }[] }>()
+          .artifacts.map(({ path }) => path),
+      ).toEqual(paths);
     }
-    const rankedAgain = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=checkout`, headers: { cookie: viewerCookie } });
-    const rankedOnce = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=checkout`, headers: { cookie: viewerCookie } });
-    expect(rankedAgain.json<{ artifacts: { path: string }[] }>().artifacts.map(({ path }) => path)).toEqual(rankedOnce.json<{ artifacts: { path: string }[] }>().artifacts.map(({ path }) => path));
+    const rankedAgain = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts?q=checkout`,
+      headers: { cookie: viewerCookie },
+    });
+    const rankedOnce = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts?q=checkout`,
+      headers: { cookie: viewerCookie },
+    });
+    expect(
+      rankedAgain
+        .json<{ artifacts: { path: string }[] }>()
+        .artifacts.map(({ path }) => path),
+    ).toEqual(
+      rankedOnce
+        .json<{ artifacts: { path: string }[] }>()
+        .artifacts.map(({ path }) => path),
+    );
 
-    const disabled = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?capability=design`, headers: { cookie: viewerCookie } });
+    const disabled = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts?capability=design`,
+      headers: { cookie: viewerCookie },
+    });
     expect(disabled.statusCode).toBe(400);
-    expect(disabled.json()).toMatchObject({ error: { code: "capability_disabled" } });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?type=unknown`, headers: { cookie: viewerCookie } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=${"x".repeat(201)}`, headers: { cookie: viewerCookie } })).statusCode).toBe(400);
+    expect(disabled.json()).toMatchObject({
+      error: { code: "capability_disabled" },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts?type=unknown`,
+          headers: { cookie: viewerCookie },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts?q=${"x".repeat(201)}`,
+          headers: { cookie: viewerCookie },
+        })
+      ).statusCode,
+    ).toBe(400);
 
-    await database.db.update(repositoryConnections).set({ status: "unavailable", errorCode: "repository_unavailable" }).where(eq(repositoryConnections.id, connection!.id));
-    const unavailable = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: viewerCookie } });
-    expect(unavailable.json()).toMatchObject({ sourceStatus: "unavailable", sourceErrorCode: "repository_unavailable", indexStatus: "stale", indexedRevision: pinnedRevision, sourceRevision: pinnedRevision });
+    await database.db
+      .update(repositoryConnections)
+      .set({ status: "unavailable", errorCode: "repository_unavailable" })
+      .where(eq(repositoryConnections.id, connection!.id));
+    const unavailable = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts`,
+      headers: { cookie: viewerCookie },
+    });
+    expect(unavailable.json()).toMatchObject({
+      sourceStatus: "unavailable",
+      sourceErrorCode: "repository_unavailable",
+      indexStatus: "stale",
+      indexedRevision: pinnedRevision,
+      sourceRevision: pinnedRevision,
+    });
 
-    await database.db.insert(indexedContextArtifacts).values(Array.from({ length: 498 }, (_, index) => ({
+    await database.db.insert(indexedContextArtifacts).values(
+      Array.from({ length: 498 }, (_, index) => ({
+        runId: run!.id,
+        path: `context/product/features/generated-${String(index).padStart(3, "0")}.md`,
+        stableId: `generated-${index}`,
+        type: "feature" as const,
+        title: `Generated ${index}`,
+        status: "active" as const,
+        owners: [],
+        capabilities: ["product" as const],
+        properties: {},
+        markdown: "",
+        authoritative: true,
+        validationErrors: [],
+        searchDocument: `Generated ${index}`,
+      })),
+    );
+    const oversized = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts`,
+      headers: { cookie: viewerCookie },
+    });
+    expect(oversized.statusCode).toBe(409);
+    expect(oversized.json()).toMatchObject({
+      error: { code: "context_artifact_limit" },
+    });
+  });
+
+  test("Product filters combine fields with resolved feature membership in one index run", async () => {
+    const cookie = await signIn();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Story filters",
+          slug: "story-filters",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const [run, oldRun] = await database.db
+      .insert(contextIndexRuns)
+      .values([
+        {
+          workspaceId,
+          connectionId: connection!.id,
+          revision: pinnedRevision,
+          jobId: "stories-current",
+          status: "completed",
+          current: true,
+        },
+        {
+          workspaceId,
+          connectionId: connection!.id,
+          revision: "b".repeat(40),
+          jobId: "stories-old",
+          status: "completed",
+          current: false,
+        },
+      ])
+      .returning();
+    const common = {
       runId: run!.id,
-      path: `context/product/features/generated-${String(index).padStart(3, "0")}.md`,
-      stableId: `generated-${index}`,
-      type: "feature" as const,
-      title: `Generated ${index}`,
       status: "active" as const,
-      owners: [],
+      owners: ["po@example.com"],
       capabilities: ["product" as const],
       properties: {},
       markdown: "",
       authoritative: true,
       validationErrors: [],
-      searchDocument: `Generated ${index}`,
-    })));
-    const oversized = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: viewerCookie } });
-    expect(oversized.statusCode).toBe(409);
-    expect(oversized.json()).toMatchObject({ error: { code: "context_artifact_limit" } });
-  });
-
-  test("Product filters combine fields with resolved feature membership in one index run", async () => {
-    const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Story filters", slug: "story-filters", capabilities: ["core", "product"] } })).json().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const [run, oldRun] = await database.db.insert(contextIndexRuns).values([
-      { workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "stories-current", status: "completed", current: true },
-      { workspaceId, connectionId: connection!.id, revision: "b".repeat(40), jobId: "stories-old", status: "completed", current: false },
-    ]).returning();
-    const common = { runId: run!.id, status: "active" as const, owners: ["po@example.com"], capabilities: ["product" as const], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Payment outcome" };
-    const [feature, linked, unlinked, broken, oldFeature, oldStory] = await database.db.insert(indexedContextArtifacts).values([
-      { ...common, path: "context/product/features/payments.md", stableId: "feature-payments", type: "feature", title: "Payments" },
-      { ...common, path: "context/product/stories/linked.md", stableId: "story-linked", type: "story", title: "Payment outcome" },
-      { ...common, path: "context/product/stories/unlinked.md", stableId: "story-unlinked", type: "story", title: "Payment outcome" },
-      { ...common, path: "context/product/stories/broken.md", stableId: "story-broken", type: "story", title: "Payment outcome", authoritative: false },
-      { ...common, runId: oldRun!.id, path: "context/product/features/old.md", stableId: "feature-payments", type: "feature", title: "Old feature" },
-      { ...common, runId: oldRun!.id, path: "context/product/stories/unlinked.md", stableId: "story-unlinked", type: "story", title: "Old linked outcome" },
-    ]).returning();
+      searchDocument: "Payment outcome",
+    };
+    const [feature, linked, _unlinked, broken, oldFeature, oldStory] =
+      await database.db
+        .insert(indexedContextArtifacts)
+        .values([
+          {
+            ...common,
+            path: "context/product/features/payments.md",
+            stableId: "feature-payments",
+            type: "feature",
+            title: "Payments",
+          },
+          {
+            ...common,
+            path: "context/product/stories/linked.md",
+            stableId: "story-linked",
+            type: "story",
+            title: "Payment outcome",
+          },
+          {
+            ...common,
+            path: "context/product/stories/unlinked.md",
+            stableId: "story-unlinked",
+            type: "story",
+            title: "Payment outcome",
+          },
+          {
+            ...common,
+            path: "context/product/stories/broken.md",
+            stableId: "story-broken",
+            type: "story",
+            title: "Payment outcome",
+            authoritative: false,
+          },
+          {
+            ...common,
+            runId: oldRun!.id,
+            path: "context/product/features/old.md",
+            stableId: "feature-payments",
+            type: "feature",
+            title: "Old feature",
+          },
+          {
+            ...common,
+            runId: oldRun!.id,
+            path: "context/product/stories/unlinked.md",
+            stableId: "story-unlinked",
+            type: "story",
+            title: "Old linked outcome",
+          },
+        ])
+        .returning();
     await database.db.insert(indexedContextRelationships).values([
-      { runId: run!.id, sourceArtifactId: linked!.id, resolvedTargetArtifactId: feature!.id, key: "linked-parent", type: "part-of", target: "../features/payments.md", targetPath: feature!.path },
-      { runId: run!.id, sourceArtifactId: broken!.id, resolvedTargetArtifactId: null, key: "broken-parent", type: "part-of", target: "missing", targetPath: null },
-      { runId: oldRun!.id, sourceArtifactId: oldStory!.id, resolvedTargetArtifactId: oldFeature!.id, key: "old-run-parent", type: "part-of", target: "feature-payments", targetPath: oldFeature!.path },
+      {
+        runId: run!.id,
+        sourceArtifactId: linked!.id,
+        resolvedTargetArtifactId: feature!.id,
+        key: "linked-parent",
+        type: "part-of",
+        target: "../features/payments.md",
+        targetPath: feature!.path,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: broken!.id,
+        resolvedTargetArtifactId: null,
+        key: "broken-parent",
+        type: "part-of",
+        target: "missing",
+        targetPath: null,
+      },
+      {
+        runId: oldRun!.id,
+        sourceArtifactId: oldStory!.id,
+        resolvedTargetArtifactId: oldFeature!.id,
+        key: "old-run-parent",
+        type: "part-of",
+        target: "feature-payments",
+        targetPath: oldFeature!.path,
+      },
     ]);
-    const search = (query: string) => app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?type=story&${query}`, headers: { cookie } });
-    const linkedResult = await search("q=payment&status=active&owner=po%40example.com&feature=feature-payments");
+    const search = (query: string) =>
+      app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/artifacts?type=story&${query}`,
+        headers: { cookie },
+      });
+    const linkedResult = await search(
+      "q=payment&status=active&owner=po%40example.com&feature=feature-payments",
+    );
     expect(linkedResult.statusCode, linkedResult.body).toBe(200);
-    expect(linkedResult.json()).toMatchObject({ indexedRevision: pinnedRevision, filters: { feature: "feature-payments" }, artifacts: [{ id: "story-linked" }] });
-    expect((await search("feature=@unlinked")).json().artifacts.map((item: { id: string }) => item.id)).toEqual(["story-unlinked"]);
-    expect((await search("feature=feature-payments&owner=other")).json().artifacts).toEqual([]);
-    expect((await search("feature=feature-payments&status=proposed")).json().artifacts).toEqual([]);
+    expect(linkedResult.json()).toMatchObject({
+      indexedRevision: pinnedRevision,
+      filters: { feature: "feature-payments" },
+      artifacts: [{ id: "story-linked" }],
+    });
+    expect(
+      (await search("feature=@unlinked"))
+        .json()
+        .artifacts.map((item: { id: string }) => item.id),
+    ).toEqual(["story-unlinked"]);
+    expect(
+      (await search("feature=feature-payments&owner=other")).json().artifacts,
+    ).toEqual([]);
+    expect(
+      (await search("feature=feature-payments&status=proposed")).json()
+        .artifacts,
+    ).toEqual([]);
     expect((await search("feature=../bad")).statusCode).toBe(400);
-    const detail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifact?path=${feature!.path}`, headers: { cookie } });
-    expect(detail.json().incomingRelationships).toMatchObject([{ type: "part-of", sourcePath: linked!.path }]);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifact?path=${feature!.path}&revision=${oldRun!.revision}`, headers: { cookie } })).statusCode).toBe(409);
+    const detail = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifact?path=${feature!.path}`,
+      headers: { cookie },
+    });
+    expect(detail.json().incomingRelationships).toMatchObject([
+      { type: "part-of", sourcePath: linked!.path },
+    ]);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifact?path=${feature!.path}&revision=${oldRun!.revision}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(409);
     const outsider = await signIn("story-outsider@example.com");
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?feature=@unlinked`, headers: { cookie: outsider } })).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts?feature=@unlinked`,
+          headers: { cookie: outsider },
+        })
+      ).statusCode,
+    ).toBe(404);
   });
 
   test("artifact detail returns same-run backlinks and resolved and unresolved relationships", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Traceability", slug: "traceability", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "detail-index", status: "completed", current: true, completedAt: new Date() }).returning();
-    const [feature, requirement] = await database.db.insert(indexedContextArtifacts).values([
-      { runId: run!.id, path: "context/product/features/payments.md", stableId: "feature-payments", type: "feature", title: "Payments", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "Payments", authoritative: true, validationErrors: [], searchDocument: "Payments" },
-      { runId: run!.id, path: "context/product/requirements/checkout.md", stableId: "requirement-checkout", type: "requirement", title: "Checkout", status: "approved", owners: [], capabilities: ["product"], properties: {}, markdown: "Checkout", authoritative: true, validationErrors: [], searchDocument: "Checkout" },
-    ]).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Traceability",
+          slug: "traceability",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "detail-index",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [feature, requirement] = await database.db
+      .insert(indexedContextArtifacts)
+      .values([
+        {
+          runId: run!.id,
+          path: "context/product/features/payments.md",
+          stableId: "feature-payments",
+          type: "feature",
+          title: "Payments",
+          status: "active",
+          owners: [],
+          capabilities: ["product"],
+          properties: {},
+          markdown: "Payments",
+          authoritative: true,
+          validationErrors: [],
+          searchDocument: "Payments",
+        },
+        {
+          runId: run!.id,
+          path: "context/product/requirements/checkout.md",
+          stableId: "requirement-checkout",
+          type: "requirement",
+          title: "Checkout",
+          status: "approved",
+          owners: [],
+          capabilities: ["product"],
+          properties: {},
+          markdown: "Checkout",
+          authoritative: true,
+          validationErrors: [],
+          searchDocument: "Checkout",
+        },
+      ])
+      .returning();
     await database.db.insert(indexedContextLinks).values([
-      { runId: run!.id, sourceArtifactId: requirement!.id, resolvedTargetArtifactId: feature!.id, key: "link-back", kind: "wikilink", label: "Payments", target: "feature-payments", targetPath: feature!.path, start: 0, end: 10 },
-      { runId: run!.id, sourceArtifactId: feature!.id, resolvedTargetArtifactId: null, key: "deleted-link", kind: "markdown", label: "Deleted", target: "../requirements/deleted.md", targetPath: "context/product/requirements/deleted.md", start: 0, end: 10 },
+      {
+        runId: run!.id,
+        sourceArtifactId: requirement!.id,
+        resolvedTargetArtifactId: feature!.id,
+        key: "link-back",
+        kind: "wikilink",
+        label: "Payments",
+        target: "feature-payments",
+        targetPath: feature!.path,
+        start: 0,
+        end: 10,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: feature!.id,
+        resolvedTargetArtifactId: null,
+        key: "deleted-link",
+        kind: "markdown",
+        label: "Deleted",
+        target: "../requirements/deleted.md",
+        targetPath: "context/product/requirements/deleted.md",
+        start: 0,
+        end: 10,
+      },
     ]);
     await database.db.insert(indexedContextRelationships).values([
-      { runId: run!.id, sourceArtifactId: requirement!.id, resolvedTargetArtifactId: feature!.id, key: "incoming", type: "depends-on", target: "feature-payments", targetPath: feature!.path },
-      { runId: run!.id, sourceArtifactId: feature!.id, resolvedTargetArtifactId: requirement!.id, key: "outgoing", type: "implements", target: "requirement-checkout", targetPath: requirement!.path },
-      { runId: run!.id, sourceArtifactId: feature!.id, resolvedTargetArtifactId: null, key: "broken", type: "verified-by", target: "missing-evidence", targetPath: null },
+      {
+        runId: run!.id,
+        sourceArtifactId: requirement!.id,
+        resolvedTargetArtifactId: feature!.id,
+        key: "incoming",
+        type: "depends-on",
+        target: "feature-payments",
+        targetPath: feature!.path,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: feature!.id,
+        resolvedTargetArtifactId: requirement!.id,
+        key: "outgoing",
+        type: "implements",
+        target: "requirement-checkout",
+        targetPath: requirement!.path,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: feature!.id,
+        resolvedTargetArtifactId: null,
+        key: "broken",
+        type: "verified-by",
+        target: "missing-evidence",
+        targetPath: null,
+      },
     ]);
 
-    const detail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent(feature!.path)}`, headers: { cookie } });
+    const detail = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent(feature!.path)}`,
+      headers: { cookie },
+    });
     expect(detail.statusCode, detail.body).toBe(200);
     expect(detail.json()).toMatchObject({
       revision: pinnedRevision,
       artifact: {
         artifactId: feature!.id,
         path: feature!.path,
-        links: [expect.objectContaining({ targetPath: "context/product/requirements/deleted.md", resolvedTargetArtifactId: null })],
-        relationships: expect.arrayContaining([expect.objectContaining({ type: "implements", resolvedTargetArtifactId: requirement!.id }), expect.objectContaining({ type: "verified-by", targetPath: null, resolvedTargetArtifactId: null })]),
+        links: [
+          expect.objectContaining({
+            targetPath: "context/product/requirements/deleted.md",
+            resolvedTargetArtifactId: null,
+          }),
+        ],
+        relationships: expect.arrayContaining([
+          expect.objectContaining({
+            type: "implements",
+            resolvedTargetArtifactId: requirement!.id,
+          }),
+          expect.objectContaining({
+            type: "verified-by",
+            targetPath: null,
+            resolvedTargetArtifactId: null,
+          }),
+        ]),
       },
-      backlinks: [{ sourceArtifactId: requirement!.id, sourcePath: requirement!.path, kind: "wikilink" }],
-      incomingRelationships: [{ sourceArtifactId: requirement!.id, sourcePath: requirement!.path, resolvedTargetArtifactId: feature!.id, type: "depends-on" }],
+      backlinks: [
+        {
+          sourceArtifactId: requirement!.id,
+          sourcePath: requirement!.path,
+          kind: "wikilink",
+        },
+      ],
+      incomingRelationships: [
+        {
+          sourceArtifactId: requirement!.id,
+          sourcePath: requirement!.path,
+          resolvedTargetArtifactId: feature!.id,
+          type: "depends-on",
+        },
+      ],
       outgoingRelationships: expect.arrayContaining([
-        expect.objectContaining({ resolvedTargetArtifactId: requirement!.id, type: "implements" }),
-        expect.objectContaining({ resolvedTargetArtifactId: null, type: "verified-by", target: "missing-evidence" }),
+        expect.objectContaining({
+          resolvedTargetArtifactId: requirement!.id,
+          type: "implements",
+        }),
+        expect.objectContaining({
+          resolvedTargetArtifactId: null,
+          type: "verified-by",
+          target: "missing-evidence",
+        }),
       ]),
     });
   });
@@ -1602,520 +5761,2420 @@ integration("walking-skeleton API", () => {
   test("artifact neighborhood bounds cyclic traversal and reports stale then failed index metadata", async () => {
     const cookie = await signIn();
     const sourceRevision = "b".repeat(40);
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Neighborhood", slug: "neighborhood", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: sourceRevision }).returning();
-    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "neighborhood-index", status: "completed", current: true, completedAt: new Date() }).returning();
-    const [alpha, beta, gamma] = await database.db.insert(indexedContextArtifacts).values([
-      { runId: run!.id, path: "context/product/features/alpha.md", stableId: "alpha", type: "feature", title: "Alpha", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Alpha" },
-      { runId: run!.id, path: "context/product/features/beta.md", stableId: "beta", type: "feature", title: "Beta", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Beta" },
-      { runId: run!.id, path: "context/product/features/gamma.md", stableId: "gamma", type: "feature", title: "Gamma", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Gamma" },
-    ]).returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Neighborhood",
+          slug: "neighborhood",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: sourceRevision,
+      })
+      .returning();
+    const [run] = await database.db
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        jobId: "neighborhood-index",
+        status: "completed",
+        current: true,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [alpha, beta, gamma] = await database.db
+      .insert(indexedContextArtifacts)
+      .values([
+        {
+          runId: run!.id,
+          path: "context/product/features/alpha.md",
+          stableId: "alpha",
+          type: "feature",
+          title: "Alpha",
+          status: "active",
+          owners: [],
+          capabilities: ["product"],
+          properties: {},
+          markdown: "",
+          authoritative: true,
+          validationErrors: [],
+          searchDocument: "Alpha",
+        },
+        {
+          runId: run!.id,
+          path: "context/product/features/beta.md",
+          stableId: "beta",
+          type: "feature",
+          title: "Beta",
+          status: "active",
+          owners: [],
+          capabilities: ["product"],
+          properties: {},
+          markdown: "",
+          authoritative: true,
+          validationErrors: [],
+          searchDocument: "Beta",
+        },
+        {
+          runId: run!.id,
+          path: "context/product/features/gamma.md",
+          stableId: "gamma",
+          type: "feature",
+          title: "Gamma",
+          status: "active",
+          owners: [],
+          capabilities: ["product"],
+          properties: {},
+          markdown: "",
+          authoritative: true,
+          validationErrors: [],
+          searchDocument: "Gamma",
+        },
+      ])
+      .returning();
     await database.db.insert(indexedContextRelationships).values([
-      { runId: run!.id, sourceArtifactId: alpha!.id, resolvedTargetArtifactId: beta!.id, key: "alpha-beta", type: "depends-on", target: "beta", targetPath: beta!.path },
-      { runId: run!.id, sourceArtifactId: beta!.id, resolvedTargetArtifactId: alpha!.id, key: "beta-alpha", type: "depends-on", target: "alpha", targetPath: alpha!.path },
-      { runId: run!.id, sourceArtifactId: beta!.id, resolvedTargetArtifactId: gamma!.id, key: "beta-gamma", type: "implements", target: "gamma", targetPath: gamma!.path },
-      { runId: run!.id, sourceArtifactId: beta!.id, resolvedTargetArtifactId: null, key: "beta-missing", type: "verified-by", target: "missing", targetPath: null },
+      {
+        runId: run!.id,
+        sourceArtifactId: alpha!.id,
+        resolvedTargetArtifactId: beta!.id,
+        key: "alpha-beta",
+        type: "depends-on",
+        target: "beta",
+        targetPath: beta!.path,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: beta!.id,
+        resolvedTargetArtifactId: alpha!.id,
+        key: "beta-alpha",
+        type: "depends-on",
+        target: "alpha",
+        targetPath: alpha!.path,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: beta!.id,
+        resolvedTargetArtifactId: gamma!.id,
+        key: "beta-gamma",
+        type: "implements",
+        target: "gamma",
+        targetPath: gamma!.path,
+      },
+      {
+        runId: run!.id,
+        sourceArtifactId: beta!.id,
+        resolvedTargetArtifactId: null,
+        key: "beta-missing",
+        type: "verified-by",
+        target: "missing",
+        targetPath: null,
+      },
     ]);
 
-    const stale = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=1`, headers: { cookie } });
+    const stale = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=1`,
+      headers: { cookie },
+    });
     expect(stale.statusCode, stale.body).toBe(200);
-    expect(stale.json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision, indexStatus: "stale", rootArtifactId: alpha!.id, depth: 1, relationshipTypes: [] });
-    expect(stale.json<{ nodes: { artifact: { path: string }; distance: number }[] }>().nodes).toEqual([
-      expect.objectContaining({ artifact: expect.objectContaining({ path: alpha!.path }), distance: 0 }),
-      expect.objectContaining({ artifact: expect.objectContaining({ path: beta!.path }), distance: 1 }),
+    expect(stale.json()).toMatchObject({
+      indexedRevision: pinnedRevision,
+      sourceRevision,
+      indexStatus: "stale",
+      rootArtifactId: alpha!.id,
+      depth: 1,
+      relationshipTypes: [],
+    });
+    expect(
+      stale.json<{
+        nodes: { artifact: { path: string }; distance: number }[];
+      }>().nodes,
+    ).toEqual([
+      expect.objectContaining({
+        artifact: expect.objectContaining({ path: alpha!.path }),
+        distance: 0,
+      }),
+      expect.objectContaining({
+        artifact: expect.objectContaining({ path: beta!.path }),
+        distance: 1,
+      }),
     ]);
-    expect(stale.json<{ edges: { key: string }[] }>().edges.map(({ key }) => key)).toEqual(["alpha-beta", "beta-alpha", "beta-missing"]);
+    expect(
+      stale.json<{ edges: { key: string }[] }>().edges.map(({ key }) => key),
+    ).toEqual(["alpha-beta", "beta-alpha", "beta-missing"]);
 
-    await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: sourceRevision, jobId: "failed-index", status: "failed", current: false, attempts: 1, errorCode: "context_index_failed", updatedAt: new Date(Date.now() + 1_000) });
-    const failed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=2&type=depends-on`, headers: { cookie } });
+    await database.db.insert(contextIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: sourceRevision,
+      jobId: "failed-index",
+      status: "failed",
+      current: false,
+      attempts: 1,
+      errorCode: "context_index_failed",
+      updatedAt: new Date(Date.now() + 1_000),
+    });
+    const failed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=2&type=depends-on`,
+      headers: { cookie },
+    });
     expect(failed.statusCode, failed.body).toBe(200);
-    expect(failed.json()).toMatchObject({ indexStatus: "failed", relationshipTypes: ["depends-on"] });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=4`, headers: { cookie } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/not-a-uuid/neighborhood`, headers: { cookie } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${crypto.randomUUID()}/neighborhood`, headers: { cookie } })).statusCode).toBe(404);
+    expect(failed.json()).toMatchObject({
+      indexStatus: "failed",
+      relationshipTypes: ["depends-on"],
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=4`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts/not-a-uuid/neighborhood`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/artifacts/${crypto.randomUUID()}/neighborhood`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
 
-    await database.db.insert(indexedContextRelationships).values(Array.from({ length: 999 }, (_, index) => ({
-      runId: run!.id,
-      sourceArtifactId: alpha!.id,
-      resolvedTargetArtifactId: beta!.id,
-      key: `limit-${String(index).padStart(3, "0")}`,
-      type: "depends-on" as const,
-      target: "beta",
-      targetPath: beta!.path,
-    })));
-    const oversized = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=1&type=depends-on`, headers: { cookie } });
+    await database.db.insert(indexedContextRelationships).values(
+      Array.from({ length: 999 }, (_, index) => ({
+        runId: run!.id,
+        sourceArtifactId: alpha!.id,
+        resolvedTargetArtifactId: beta!.id,
+        key: `limit-${String(index).padStart(3, "0")}`,
+        type: "depends-on" as const,
+        target: "beta",
+        targetPath: beta!.path,
+      })),
+    );
+    const oversized = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=1&type=depends-on`,
+      headers: { cookie },
+    });
     expect(oversized.statusCode).toBe(409);
-    expect(oversized.json()).toMatchObject({ error: { code: "context_neighborhood_limit" } });
+    expect(oversized.json()).toMatchObject({
+      error: { code: "context_neighborhood_limit" },
+    });
   });
 
   test("story previews expire after a same-byte rebase and a no-op save", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Bound preview", slug: "bound-preview", capabilities: ["core", "product"] } })).json().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    const draft = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload: { requestId: crypto.randomUUID(), artifact: { title: "Outcome", status: "proposed", owners: ["po@example.com"], relationships: [], markdown: "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n" } } })).json();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Bound preview",
+          slug: "bound-preview",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const draft = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/stories/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          requestId: crypto.randomUUID(),
+          artifact: {
+            title: "Outcome",
+            status: "proposed",
+            owners: ["po@example.com"],
+            relationships: [],
+            markdown:
+              "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n",
+          },
+        },
+      })
+    ).json();
     const url = `/api/workspaces/${workspaceId}/drafts/${draft.id}`;
-    const preview = (await app.inject({ method: "POST", url: `${url}/preview`, headers: { cookie, origin } })).json();
-    await database.db.update(repositoryConnections).set({ currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const rebased = await app.inject({ method: "POST", url: `${url}/rebase`, headers: { cookie, origin }, payload: {} });
+    const preview = (
+      await app.inject({
+        method: "POST",
+        url: `${url}/preview`,
+        headers: { cookie, origin },
+      })
+    ).json();
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: "b".repeat(40) })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const rebased = await app.inject({
+      method: "POST",
+      url: `${url}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(rebased.statusCode, rebased.body).toBe(200);
     expect(rebased.json().markdown).toBe(preview.markdown);
-    expect((await app.inject({ method: "POST", url: `${url}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.contentHash } })).statusCode).toBe(409);
-    const next = (await app.inject({ method: "POST", url: `${url}/preview`, headers: { cookie, origin } })).json();
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${url}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: preview.contentHash },
+        })
+      ).statusCode,
+    ).toBe(409);
+    const next = (
+      await app.inject({
+        method: "POST",
+        url: `${url}/preview`,
+        headers: { cookie, origin },
+      })
+    ).json();
     expect(next.contentHash).not.toBe(preview.contentHash);
-    await app.inject({ method: "PATCH", url, headers: { cookie, origin }, payload: draft.artifact });
-    expect((await app.inject({ method: "POST", url: `${url}/publish`, headers: { cookie, origin }, payload: { contentHash: next.contentHash } })).statusCode).toBe(409);
+    await app.inject({
+      method: "PATCH",
+      url,
+      headers: { cookie, origin },
+      payload: draft.artifact,
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${url}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: next.contentHash },
+        })
+      ).statusCode,
+    ).toBe(409);
   });
 
-  test.each(["id", "type"])("story rebase rejects replacement of its source %s without changing the preserved draft", async (field) => {
-    const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Replaced story", slug: "replaced-story", capabilities: ["core", "product"] } })).json().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    const path = "context/product/stories/replaced.md";
-    const content = "---\nid: story-original\ntype: story\ntitle: Original\nstatus: proposed\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\n## Description\nOriginal outcome\n\n## Acceptance criteria\n- Condition\n";
-    repositoryFiles = [{ path, content }];
-    const draft = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } })).json();
-    const url = `/api/workspaces/${workspaceId}/drafts/${draft.id}`;
-    const saved = (await app.inject({ method: "PATCH", url, headers: { cookie, origin }, payload: { ...draft.artifact, markdown: draft.artifact.markdown.replace("Original outcome", "Local outcome") } })).json();
-    repositoryFiles = [{ path, content: field === "id" ? content.replace("story-original", "story-replacement") : content.replace("type: story", "type: feature") }];
-    await database.db.update(repositoryConnections).set({ currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const rebase = await app.inject({ method: "POST", url: `${url}/rebase`, headers: { cookie, origin }, payload: {} });
-    expect(rebase.statusCode, rebase.body).toBe(409);
-    expect(rebase.json()).toMatchObject({ error: { code: "story_source_replaced" } });
-    const retained = (await app.inject({ method: "GET", url, headers: { cookie } })).json();
-    expect(retained).toMatchObject({ baseRevision: pinnedRevision, artifact: saved.artifact, markdown: saved.markdown });
-  });
+  test.each(["id", "type"])(
+    "story rebase rejects replacement of its source %s without changing the preserved draft",
+    async (field) => {
+      const cookie = await signIn();
+      const workspaceId = (
+        await app.inject({
+          method: "POST",
+          url: "/api/workspaces",
+          headers: { cookie, origin },
+          payload: {
+            name: "Replaced story",
+            slug: "replaced-story",
+            capabilities: ["core", "product"],
+          },
+        })
+      ).json().id;
+      await database.db.insert(repositoryConnections).values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      });
+      const path = "context/product/stories/replaced.md";
+      const content =
+        "---\nid: story-original\ntype: story\ntitle: Original\nstatus: proposed\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\n## Description\nOriginal outcome\n\n## Acceptance criteria\n- Condition\n";
+      repositoryFiles = [{ path, content }];
+      const draft = (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie, origin },
+          payload: { path },
+        })
+      ).json();
+      const url = `/api/workspaces/${workspaceId}/drafts/${draft.id}`;
+      const saved = (
+        await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie, origin },
+          payload: {
+            ...draft.artifact,
+            markdown: draft.artifact.markdown.replace(
+              "Original outcome",
+              "Local outcome",
+            ),
+          },
+        })
+      ).json();
+      repositoryFiles = [
+        {
+          path,
+          content:
+            field === "id"
+              ? content.replace("story-original", "story-replacement")
+              : content.replace("type: story", "type: feature"),
+        },
+      ];
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: "b".repeat(40) })
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      const rebase = await app.inject({
+        method: "POST",
+        url: `${url}/rebase`,
+        headers: { cookie, origin },
+        payload: {},
+      });
+      expect(rebase.statusCode, rebase.body).toBe(409);
+      expect(rebase.json()).toMatchObject({
+        error: { code: "story_source_replaced" },
+      });
+      const retained = (
+        await app.inject({ method: "GET", url, headers: { cookie } })
+      ).json();
+      expect(retained).toMatchObject({
+        baseRevision: pinnedRevision,
+        artifact: saved.artifact,
+        markdown: saved.markdown,
+      });
+    },
+  );
 
   test("story revision rejects an outdated displayed base and preserves imported source through rebase and resolution", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Story revisions", slug: "story-revisions", capabilities: ["core", "product"] } })).json().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Story revisions",
+          slug: "story-revisions",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
     const path = "context/product/stories/imported.md";
-    const parents = ["a", "b", "c", "extra"].map((id) => ({ path: `context/product/features/${id}.md`, content: `---\nid: feature-${id}\ntype: feature\ntitle: Feature ${id}\nstatus: active\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\nFeature\n` }));
-    const original = "---\n# imported comment\nid: story-imported\ntype: story\ntitle: Imported\nstatus: proposed\nowners: [one@example.com, two@example.com]\ncapabilities: [product, core]\ncustom: retained\nrelationships:\n  - type: part-of\n    target: feature-a\n  - type: depends-on # keep relation comment\n    target: feature-extra\n---\nPreamble\n\n## Description\nOriginal outcome\n\n## Notes\nKeep this comment <!-- note -->.\n\n## Acceptance criteria\n- Original condition\n\n# Appendix\nKeep this appendix.\n";
+    const parents = ["a", "b", "c", "extra"].map((id) => ({
+      path: `context/product/features/${id}.md`,
+      content: `---\nid: feature-${id}\ntype: feature\ntitle: Feature ${id}\nstatus: active\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\nFeature\n`,
+    }));
+    const original =
+      "---\n# imported comment\nid: story-imported\ntype: story\ntitle: Imported\nstatus: proposed\nowners: [one@example.com, two@example.com]\ncapabilities: [product, core]\ncustom: retained\nrelationships:\n  - type: part-of\n    target: feature-a\n  - type: depends-on # keep relation comment\n    target: feature-extra\n---\nPreamble\n\n## Description\nOriginal outcome\n\n## Notes\nKeep this comment <!-- note -->.\n\n## Acceptance criteria\n- Original condition\n\n# Appendix\nKeep this appendix.\n";
     repositoryFiles = [{ path, content: original }, ...parents];
-    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path, baseRevision: pinnedRevision } });
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path, baseRevision: pinnedRevision },
+    });
     expect(started.statusCode, started.body).toBe(201);
     const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
-    const edited = { ...draft.artifact, markdown: updateStoryMarkdown(draft.artifact.markdown, { description: "Contributor outcome", acceptanceCriteria: "- Original condition" }) };
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: edited });
-    const before = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } })).json();
+    const edited = {
+      ...draft.artifact,
+      markdown: updateStoryMarkdown(draft.artifact.markdown, {
+        description: "Contributor outcome",
+        acceptanceCriteria: "- Original condition",
+      }),
+    };
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: edited,
+    });
+    const before = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`,
+        headers: { cookie, origin },
+      })
+    ).json();
     const moved = "b".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: moved }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    repositoryFiles = [{ path, content: original.replace("custom: retained", "custom: retained\nupstream: preserved").replace("status: proposed", "status: approved") }, ...parents];
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path, baseRevision: pinnedRevision } })).statusCode).toBe(409);
-    const rebase = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: moved })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    repositoryFiles = [
+      {
+        path,
+        content: original
+          .replace("custom: retained", "custom: retained\nupstream: preserved")
+          .replace("status: proposed", "status: approved"),
+      },
+      ...parents,
+    ];
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie, origin },
+          payload: { path, baseRevision: pinnedRevision },
+        })
+      ).statusCode,
+    ).toBe(409);
+    const rebase = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(rebase.statusCode, rebase.body).toBe(200);
-    expect(rebase.json()).toMatchObject({ status: "draft", baseRevision: moved, artifact: { id: "story-imported", status: "approved", owners: ["one@example.com", "two@example.com"] } });
+    expect(rebase.json()).toMatchObject({
+      status: "draft",
+      baseRevision: moved,
+      artifact: {
+        id: "story-imported",
+        status: "approved",
+        owners: ["one@example.com", "two@example.com"],
+      },
+    });
     expect(rebase.json().markdown).toContain("upstream: preserved");
-    expect(rebase.json().markdown).toContain("## Notes\nKeep this comment <!-- note -->.");
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: before.contentHash } })).statusCode).toBe(409);
+    expect(rebase.json().markdown).toContain(
+      "## Notes\nKeep this comment <!-- note -->.",
+    );
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: before.contentHash },
+        })
+      ).statusCode,
+    ).toBe(409);
     const latest = rebase.json().artifact;
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...latest, relationships: [{ type: "part-of", target: "feature-c" }, { type: "depends-on", target: "feature-extra" }], markdown: latest.markdown.replace("Contributor outcome", "Second contributor outcome") } });
-    repositoryFiles[0]!.content = repositoryFiles[0]!.content.replace("Original outcome", "Upstream outcome").replace("upstream: preserved", "upstream: preserved\nnew_metadata: keep-after-resolution").replace("target: feature-a", "target: feature-b");
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: {
+        ...latest,
+        relationships: [
+          { type: "part-of", target: "feature-c" },
+          { type: "depends-on", target: "feature-extra" },
+        ],
+        markdown: latest.markdown.replace(
+          "Contributor outcome",
+          "Second contributor outcome",
+        ),
+      },
+    });
+    repositoryFiles[0]!.content = repositoryFiles[0]!.content
+      .replace("Original outcome", "Upstream outcome")
+      .replace(
+        "upstream: preserved",
+        "upstream: preserved\nnew_metadata: keep-after-resolution",
+      )
+      .replace("target: feature-a", "target: feature-b");
     const conflictRevision = "c".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: conflictRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const conflict = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
-    expect(conflict.json()).toMatchObject({ status: "conflicted", conflicts: [{ field: "relationships" }, { field: "markdown" }] });
-    const resolved = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: conflictRevision, artifact: { ...latest, markdown: latest.markdown.replace("Contributor outcome", "Explicitly resolved outcome") } } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: conflictRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const conflict = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
+    expect(conflict.json()).toMatchObject({
+      status: "conflicted",
+      conflicts: [{ field: "relationships" }, { field: "markdown" }],
+    });
+    const resolved = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+      headers: { cookie, origin },
+      payload: {
+        targetRevision: conflictRevision,
+        artifact: {
+          ...latest,
+          markdown: latest.markdown.replace(
+            "Contributor outcome",
+            "Explicitly resolved outcome",
+          ),
+        },
+      },
+    });
     expect(resolved.statusCode, resolved.body).toBe(200);
-    expect(resolved.json().markdown).toContain("new_metadata: keep-after-resolution");
+    expect(resolved.json().markdown).toContain(
+      "new_metadata: keep-after-resolution",
+    );
     expect(resolved.json().markdown).toContain("# keep relation comment");
-    expect(resolved.json().markdown).toContain("# Appendix\nKeep this appendix.");
+    expect(resolved.json().markdown).toContain(
+      "# Appendix\nKeep this appendix.",
+    );
     const deletedRevision = "d".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: deletedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    repositoryFiles = [{ path: "context/product/stories/duplicate.md", content: original }, ...parents];
-    const deleted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
-    expect(deleted.json()).toMatchObject({ status: "conflicted", conflicts: [{ field: "artifact", current: null }] });
-    const restore = { targetRevision: deletedRevision, artifact: resolved.json().artifact };
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: restore })).statusCode).toBe(409);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { ...restore, restoreDeleted: true } })).statusCode).toBe(422);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: deletedRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    repositoryFiles = [
+      { path: "context/product/stories/duplicate.md", content: original },
+      ...parents,
+    ];
+    const deleted = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
+    expect(deleted.json()).toMatchObject({
+      status: "conflicted",
+      conflicts: [{ field: "artifact", current: null }],
+    });
+    const restore = {
+      targetRevision: deletedRevision,
+      artifact: resolved.json().artifact,
+    };
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+          headers: { cookie, origin },
+          payload: restore,
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+          headers: { cookie, origin },
+          payload: { ...restore, restoreDeleted: true },
+        })
+      ).statusCode,
+    ).toBe(422);
     const restoreRevision = "e".repeat(40);
     repositoryFiles = parents;
-    await database.db.update(repositoryConnections).set({ currentRevision: restoreRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
-    const restored = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { ...restore, targetRevision: restoreRevision, restoreDeleted: true } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: restoreRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
+    const restored = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+      headers: { cookie, origin },
+      payload: {
+        ...restore,
+        targetRevision: restoreRevision,
+        restoreDeleted: true,
+      },
+    });
     expect(restored.statusCode, restored.body).toBe(200);
-    expect(restored.json().markdown).toContain("new_metadata: keep-after-resolution");
-    await database.db.update(repositoryConnections).set({ currentRevision: "f".repeat(40) }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const rebasedRestoration = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    expect(restored.json().markdown).toContain(
+      "new_metadata: keep-after-resolution",
+    );
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: "f".repeat(40) })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const rebasedRestoration = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(rebasedRestoration.statusCode, rebasedRestoration.body).toBe(200);
-    expect(rebasedRestoration.json().markdown).toContain("new_metadata: keep-after-resolution");
-    expect(rebasedRestoration.json().markdown).toContain("# keep relation comment");
+    expect(rebasedRestoration.json().markdown).toContain(
+      "new_metadata: keep-after-resolution",
+    );
+    expect(rebasedRestoration.json().markdown).toContain(
+      "# keep relation comment",
+    );
   });
 
   test("an incomplete story can rebase after another publication, finish, and publish", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Incomplete story", slug: "incomplete-story", capabilities: ["core", "product"] } })).json().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    const draft = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload: { requestId: crypto.randomUUID(), artifact: { title: "", status: "proposed", owners: [], relationships: [], markdown: "## Description\nOutcome\n\n## Acceptance criteria\n" } } })).json();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Incomplete story",
+          slug: "incomplete-story",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const draft = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/stories/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          requestId: crypto.randomUUID(),
+          artifact: {
+            title: "",
+            status: "proposed",
+            owners: [],
+            relationships: [],
+            markdown: "## Description\nOutcome\n\n## Acceptance criteria\n",
+          },
+        },
+      })
+    ).json();
     const revision = "b".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: revision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).json().status).toBe("stale");
-    const rebase = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: revision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+          headers: { cookie },
+        })
+      ).json().status,
+    ).toBe("stale");
+    const rebase = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(rebase.statusCode, rebase.body).toBe(200);
-    expect(rebase.json()).toMatchObject({ status: "draft", baseRevision: revision, artifact: draft.artifact });
-    const preview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json().contentHash } })).statusCode).toBe(422);
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, title: "Finished", owners: ["po@example.com"], markdown: "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n" } });
-    const valid = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: valid.json().contentHash } })).statusCode).toBe(202);
+    expect(rebase.json()).toMatchObject({
+      status: "draft",
+      baseRevision: revision,
+      artifact: draft.artifact,
+    });
+    const preview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`,
+      headers: { cookie, origin },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: preview.json().contentHash },
+        })
+      ).statusCode,
+    ).toBe(422);
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: {
+        ...draft.artifact,
+        title: "Finished",
+        owners: ["po@example.com"],
+        markdown:
+          "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n",
+      },
+    });
+    const valid = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`,
+      headers: { cookie, origin },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: valid.json().contentHash },
+        })
+      ).statusCode,
+    ).toBe(202);
   });
 
   test("Product story creation is retry-safe and saved drafts are discoverable only with Product access", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Stories", slug: "stories", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    const payload = { requestId: "10d1474c-07d2-43ac-9535-1be2a7472101", artifact: { title: "", status: "proposed", owners: [], relationships: [], markdown: "" } };
-    const create = () => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Stories",
+          slug: "stories",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const payload = {
+      requestId: "10d1474c-07d2-43ac-9535-1be2a7472101",
+      artifact: {
+        title: "",
+        status: "proposed",
+        owners: [],
+        relationships: [],
+        markdown: "",
+      },
+    };
+    const create = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/stories/drafts`,
+        headers: { cookie, origin },
+        payload,
+      });
     const [response, concurrent] = await Promise.all([create(), create()]);
     expect(response.statusCode, response.body).toBe(201);
     expect(concurrent.json()).toEqual(response.json());
-    const draft = response.json<{ id: string; path: string; artifact: DraftArtifactInput }>();
+    const draft = response.json<{
+      id: string;
+      path: string;
+      artifact: DraftArtifactInput;
+    }>();
     expect(draft.artifact.id).toMatch(/^story-[0-9a-f-]{36}$/);
     expect(draft.path).toBe("context/product/stories/story.md");
-    expect((await create()).json()).toMatchObject({ id: draft.id, path: draft.path });
-    const list = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } });
+    expect((await create()).json()).toMatchObject({
+      id: draft.id,
+      path: draft.path,
+    });
+    const list = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/stories/drafts`,
+      headers: { cookie },
+    });
     expect(list.statusCode, list.body).toBe(200);
-    expect(list.json()).toMatchObject({ drafts: [{ id: draft.id, artifact: { title: "" } }] });
-    const preview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
-    expect(preview.json().errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: `${draft.path}:description` }), expect.objectContaining({ field: `${draft.path}:acceptanceCriteria` })]));
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json().contentHash } })).statusCode).toBe(422);
-    const updated = { ...draft.artifact, title: "Retained outcome", owners: ["po@example.com", "second@example.com"], markdown: "## Description\nA retained outcome.\n\n## Acceptance criteria\n- A retained condition.\n" };
-    expect((await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: updated })).statusCode).toBe(200);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json().contentHash } })).statusCode).toBe(409);
-    const validPreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
-    expect(validPreview.json()).toMatchObject({ errors: [], markdown: expect.stringContaining("A retained condition.") });
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).json()).toMatchObject({ path: draft.path, artifact: updated });
-    expect((await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...updated, id: "changed-identity" } })).statusCode).toBe(409);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin: "https://other.example" }, payload })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload: { ...payload, artifact: { ...payload.artifact, capabilities: ["design"] } } })).statusCode).toBe(400);
+    expect(list.json()).toMatchObject({
+      drafts: [{ id: draft.id, artifact: { title: "" } }],
+    });
+    const preview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`,
+      headers: { cookie, origin },
+    });
+    expect(preview.json().errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: `${draft.path}:description` }),
+        expect.objectContaining({ field: `${draft.path}:acceptanceCriteria` }),
+      ]),
+    );
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: preview.json().contentHash },
+        })
+      ).statusCode,
+    ).toBe(422);
+    const updated = {
+      ...draft.artifact,
+      title: "Retained outcome",
+      owners: ["po@example.com", "second@example.com"],
+      markdown:
+        "## Description\nA retained outcome.\n\n## Acceptance criteria\n- A retained condition.\n",
+    };
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+          headers: { cookie, origin },
+          payload: updated,
+        })
+      ).statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+          headers: { cookie, origin },
+          payload: { contentHash: preview.json().contentHash },
+        })
+      ).statusCode,
+    ).toBe(409);
+    const validPreview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`,
+      headers: { cookie, origin },
+    });
+    expect(validPreview.json()).toMatchObject({
+      errors: [],
+      markdown: expect.stringContaining("A retained condition."),
+    });
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+          headers: { cookie },
+        })
+      ).json(),
+    ).toMatchObject({ path: draft.path, artifact: updated });
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+          headers: { cookie, origin },
+          payload: { ...updated, id: "changed-identity" },
+        })
+      ).statusCode,
+    ).toBe(409);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/stories/drafts`,
+          headers: { cookie, origin: "https://other.example" },
+          payload,
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/stories/drafts`,
+          headers: { cookie, origin },
+          payload: {
+            ...payload,
+            artifact: { ...payload.artifact, capabilities: ["design"] },
+          },
+        })
+      ).statusCode,
+    ).toBe(400);
     const outsider = await signIn("outsider@example.com");
-    for (const suffix of ["stories/drafts", `drafts/${draft.id}`, "drafts/00000000-0000-4000-8000-000000000000"]) {
-      expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/${suffix}`, headers: { cookie: outsider } })).statusCode).toBe(404);
+    for (const suffix of [
+      "stories/drafts",
+      `drafts/${draft.id}`,
+      "drafts/00000000-0000-4000-8000-000000000000",
+    ]) {
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: `/api/workspaces/${workspaceId}/${suffix}`,
+            headers: { cookie: outsider },
+          })
+        ).statusCode,
+      ).toBe(404);
     }
-    const published = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json().contentHash } });
+    const published = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+      headers: { cookie, origin },
+      payload: { contentHash: validPreview.json().contentHash },
+    });
     expect(published.statusCode).toBe(202);
-    expect(published.json()).toMatchObject({ status: "publishing", artifact: updated });
-    const [user] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.userId, user!.id));
+    expect(published.json()).toMatchObject({
+      status: "publishing",
+      artifact: updated,
+    });
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "viewer" })
+      .where(eq(workspaceMemberships.userId, user!.id));
     expect((await create()).statusCode).toBe(403);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).statusCode).toBe(403);
-    await database.db.update(workspaceMemberships).set({ role: "owner" }).where(eq(workspaceMemberships.userId, user!.id));
-    await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/stories/drafts`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(403);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "admin" })
+      .where(eq(workspaceMemberships.userId, user!.id));
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core"] })
+      .where(eq(workspaces.id, workspaceId));
     expect((await create()).statusCode).toBe(403);
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } })).statusCode).toBe(403);
-    await database.db.delete(workspaceMemberships).where(eq(workspaceMemberships.userId, user!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/stories/drafts`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(403);
+    await database.db
+      .delete(workspaceMemberships)
+      .where(eq(workspaceMemberships.userId, user!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(404);
   });
 
   test("workspace draft listing enforces RBAC, capabilities, and type/status filters", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "All Drafts", slug: "all-drafts", capabilities: ["core", "product", "design", "delivery"] } })).json<{ id: string }>().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "All Drafts",
+          slug: "all-drafts",
+          capabilities: ["core", "product", "design", "delivery"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
 
-    const story = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload: { requestId: crypto.randomUUID(), artifact: { title: "Story draft", status: "proposed", owners: ["po@example.com"], relationships: [], markdown: "## Description\nStory\n\n## Acceptance criteria\n- Done\n" } } })).json<{ id: string }>();
-    const feature = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/product/features/checkout.md", artifact: { id: "feature-checkout", type: "feature", title: "Checkout", status: "proposed", owners: ["po@example.com"], capabilities: ["product"], relationships: [], markdown: "Feature body.\n" } } })).json<{ id: string }>();
-    const designFlow = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/design/flows/onboarding.md", artifact: { id: "flow-onboarding", type: "flow", title: "Onboarding flow", status: "proposed", owners: ["design@example.com"], capabilities: ["design"], relationships: [], markdown: "Flow body.\n" } } })).json<{ id: string }>();
-    const plan = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/delivery/plans/rollout.md", artifact: { id: "plan-rollout", type: "plan", title: "Rollout plan", status: "proposed", owners: ["eng@example.com"], capabilities: ["delivery"], relationships: [], markdown: "Plan body.\n" } } })).json<{ id: string }>();
+    const story = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/stories/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          requestId: crypto.randomUUID(),
+          artifact: {
+            title: "Story draft",
+            status: "proposed",
+            owners: ["po@example.com"],
+            relationships: [],
+            markdown:
+              "## Description\nStory\n\n## Acceptance criteria\n- Done\n",
+          },
+        },
+      })
+    ).json<{ id: string }>();
+    const feature = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          path: "context/product/features/checkout.md",
+          artifact: {
+            id: "feature-checkout",
+            type: "feature",
+            title: "Checkout",
+            status: "proposed",
+            owners: ["po@example.com"],
+            capabilities: ["product"],
+            relationships: [],
+            markdown: "Feature body.\n",
+          },
+        },
+      })
+    ).json<{ id: string }>();
+    const designFlow = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          path: "context/design/flows/onboarding.md",
+          artifact: {
+            id: "flow-onboarding",
+            type: "flow",
+            title: "Onboarding flow",
+            status: "proposed",
+            owners: ["design@example.com"],
+            capabilities: ["design"],
+            relationships: [],
+            markdown: "Flow body.\n",
+          },
+        },
+      })
+    ).json<{ id: string }>();
+    const plan = (
+      await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          path: "context/delivery/plans/rollout.md",
+          artifact: {
+            id: "plan-rollout",
+            type: "plan",
+            title: "Rollout plan",
+            status: "proposed",
+            owners: ["eng@example.com"],
+            capabilities: ["delivery"],
+            relationships: [],
+            markdown: "Plan body.\n",
+          },
+        },
+      })
+    ).json<{ id: string }>();
 
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${plan.id}/abandon`, headers: { cookie, origin } })).statusCode).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${plan.id}/abandon`,
+          headers: { cookie, origin },
+        })
+      ).statusCode,
+    ).toBe(200);
 
-    const all = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } });
+    const all = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie },
+    });
     expect(all.statusCode, all.body).toBe(200);
-    expect(all.json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id).sort()).toEqual([story.id, feature.id, designFlow.id, plan.id].sort());
+    expect(
+      all
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id)
+        .sort(),
+    ).toEqual([story.id, feature.id, designFlow.id, plan.id].sort());
 
-    const onlyFeatures = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts?type=feature`, headers: { cookie } });
+    const onlyFeatures = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts?type=feature`,
+      headers: { cookie },
+    });
     expect(onlyFeatures.statusCode).toBe(200);
-    expect(onlyFeatures.json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id)).toEqual([feature.id]);
+    expect(
+      onlyFeatures
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id),
+    ).toEqual([feature.id]);
 
-    const onlyAbandoned = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts?status=abandoned`, headers: { cookie } });
+    const onlyAbandoned = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts?status=abandoned`,
+      headers: { cookie },
+    });
     expect(onlyAbandoned.statusCode).toBe(200);
-    expect(onlyAbandoned.json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id)).toEqual([plan.id]);
+    expect(
+      onlyAbandoned
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id),
+    ).toEqual([plan.id]);
 
     const movedRevision = "b".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: movedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const staleList = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts?status=stale`, headers: { cookie } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: movedRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const staleList = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts?status=stale`,
+      headers: { cookie },
+    });
     expect(staleList.statusCode).toBe(200);
-    expect(staleList.json<{ drafts: Array<{ id: string; status: string }> }>().drafts.map((d) => d.id).sort()).toEqual([story.id, feature.id, designFlow.id].sort());
-    const activeDraftsList = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts?status=draft`, headers: { cookie } });
+    expect(
+      staleList
+        .json<{ drafts: Array<{ id: string; status: string }> }>()
+        .drafts.map((d) => d.id)
+        .sort(),
+    ).toEqual([story.id, feature.id, designFlow.id].sort());
+    const activeDraftsList = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts?status=draft`,
+      headers: { cookie },
+    });
     expect(activeDraftsList.statusCode).toBe(200);
     expect(activeDraftsList.json<{ drafts: unknown[] }>().drafts).toEqual([]);
 
     const outsider = await signIn("outsider-drafts@example.com");
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie: outsider } })).statusCode).toBe(404);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie: outsider },
+        })
+      ).statusCode,
+    ).toBe(404);
 
-    const [user] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    await database.db.update(workspaceMemberships).set({ role: "designer" }).where(eq(workspaceMemberships.userId, user!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id)).toEqual([designFlow.id]);
+    const [user] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "designer" })
+      .where(eq(workspaceMemberships.userId, user!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie },
+        })
+      )
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id),
+    ).toEqual([designFlow.id]);
 
-    await database.db.update(workspaceMemberships).set({ role: "engineer" }).where(eq(workspaceMemberships.userId, user!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id)).toEqual([plan.id]);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "engineer" })
+      .where(eq(workspaceMemberships.userId, user!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie },
+        })
+      )
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id),
+    ).toEqual([plan.id]);
 
-    await database.db.update(workspaceMemberships).set({ role: "product_contributor" }).where(eq(workspaceMemberships.userId, user!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id).sort()).toEqual([story.id, feature.id].sort());
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "product_owner" })
+      .where(eq(workspaceMemberships.userId, user!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie },
+        })
+      )
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id)
+        .sort(),
+    ).toEqual([story.id, feature.id].sort());
 
-    await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.userId, user!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).statusCode).toBe(403);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "viewer" })
+      .where(eq(workspaceMemberships.userId, user!.id));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(403);
 
-    await database.db.update(workspaceMemberships).set({ role: "reviewer" }).where(eq(workspaceMemberships.userId, user!.id));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).statusCode).toBe(403);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ role: "admin" })
+      .where(eq(workspaceMemberships.userId, user!.id));
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core", "product"] })
+      .where(eq(workspaces.id, workspaceId));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie },
+        })
+      )
+        .json<{ drafts: Array<{ id: string }> }>()
+        .drafts.map((d) => d.id)
+        .sort(),
+    ).toEqual([story.id, feature.id].sort());
 
-    await database.db.update(workspaceMemberships).set({ role: "owner" }).where(eq(workspaceMemberships.userId, user!.id));
-    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).json<{ drafts: Array<{ id: string }> }>().drafts.map((d) => d.id).sort()).toEqual([story.id, feature.id].sort());
-
-    await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
-    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie } })).statusCode).toBe(403);
+    await database.db
+      .update(workspaces)
+      .set({ capabilities: ["core"] })
+      .where(eq(workspaces.id, workspaceId));
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie },
+        })
+      ).statusCode,
+    ).toBe(403);
   });
 
   test("contributors edit lossless drafts, preview full-snapshot validation, and queue valid publication", async () => {
     const cookie = await signIn();
-    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Drafts", slug: "drafts", capabilities: ["core", "product"] } });
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie, origin },
+      payload: {
+        name: "Drafts",
+        slug: "drafts",
+        capabilities: ["core", "product"],
+      },
+    });
     const workspaceId = created.json<{ id: string }>().id;
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
     repositoryFiles = [
-      { path: "context/product/requirements/checkout.md", content: "---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nCheckout requirement.\n" },
-      { path: "context/product/features/payments.md", content: "---\n# retained comment\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\ncustom: retained\n---\nOriginal body.\n" },
-      { path: "context/product/features/legacy.md", content: "This unrelated legacy artifact is not canonical yet.\n" },
+      {
+        path: "context/product/requirements/checkout.md",
+        content:
+          "---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nCheckout requirement.\n",
+      },
+      {
+        path: "context/product/features/payments.md",
+        content:
+          "---\n# retained comment\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\ncustom: retained\n---\nOriginal body.\n",
+      },
+      {
+        path: "context/product/features/legacy.md",
+        content: "This unrelated legacy artifact is not canonical yet.\n",
+      },
     ];
 
-    const newDraft = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/product/features/refunds.md", artifact: { id: "feature-refunds", type: "feature", title: "Refunds", status: "proposed", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Refund policy.\n" } } });
+    const newDraft = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: {
+        path: "context/product/features/refunds.md",
+        artifact: {
+          id: "feature-refunds",
+          type: "feature",
+          title: "Refunds",
+          status: "proposed",
+          owners: ["product@example.com"],
+          capabilities: ["product"],
+          relationships: [],
+          markdown: "Refund policy.\n",
+        },
+      },
+    });
     expect(newDraft.statusCode, newDraft.body).toBe(201);
-    expect(newDraft.json()).toMatchObject({ baseRevision: pinnedRevision, status: "draft", artifact: { id: "feature-refunds" }, markdown: expect.stringContaining("Refund policy."), review: null });
+    expect(newDraft.json()).toMatchObject({
+      baseRevision: pinnedRevision,
+      status: "draft",
+      artifact: { id: "feature-refunds" },
+      markdown: expect.stringContaining("Refund policy."),
+      review: null,
+    });
 
-    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/product/features/payments.md" } });
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path: "context/product/features/payments.md" },
+    });
     expect(started.statusCode, started.body).toBe(201);
     const draftId = started.json<{ id: string }>().id;
-    const edited = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draftId}`, headers: { cookie, origin }, payload: { id: "feature-payments", type: "feature", title: "Payment methods", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [{ type: "implements", target: "missing-requirement" }], markdown: "Edited body.\n" } });
+    const edited = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie, origin },
+      payload: {
+        id: "feature-payments",
+        type: "feature",
+        title: "Payment methods",
+        status: "active",
+        owners: ["product@example.com"],
+        capabilities: ["product"],
+        relationships: [{ type: "implements", target: "missing-requirement" }],
+        markdown: "Edited body.\n",
+      },
+    });
     expect(edited.statusCode, edited.body).toBe(200);
     expect(edited.json()).toMatchObject({ review: null });
-    expect(edited.json<{ markdown: string }>().markdown).toContain("# retained comment");
-    expect(edited.json<{ markdown: string }>().markdown).toContain("custom: retained");
+    expect(edited.json<{ markdown: string }>().markdown).toContain(
+      "# retained comment",
+    );
+    expect(edited.json<{ markdown: string }>().markdown).toContain(
+      "custom: retained",
+    );
 
-    const invalidPreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, headers: { cookie, origin } });
+    const invalidPreview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`,
+      headers: { cookie, origin },
+    });
     expect(invalidPreview.statusCode, invalidPreview.body).toBe(200);
-    expect(invalidPreview.json()).toMatchObject({ markdown: expect.stringContaining("Edited body."), diff: expect.stringContaining("exact preview"), errors: [expect.objectContaining({ code: "unresolved_relationship" })] });
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: invalidPreview.json<{ contentHash: string }>().contentHash } })).statusCode).toBe(422);
+    expect(invalidPreview.json()).toMatchObject({
+      markdown: expect.stringContaining("Edited body."),
+      diff: expect.stringContaining("exact preview"),
+      errors: [expect.objectContaining({ code: "unresolved_relationship" })],
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`,
+          headers: { cookie, origin },
+          payload: {
+            contentHash: invalidPreview.json<{ contentHash: string }>()
+              .contentHash,
+          },
+        })
+      ).statusCode,
+    ).toBe(422);
 
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draftId}`, headers: { cookie, origin }, payload: { id: "feature-payments", type: "feature", title: "Payment methods", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [{ type: "implements", target: "requirement-checkout" }], markdown: "Edited body.\n" } });
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: invalidPreview.json<{ contentHash: string }>().contentHash } })).statusCode).toBe(409);
-    const validPreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, headers: { cookie, origin } });
-    const publication = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json<{ contentHash: string }>().contentHash } });
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie, origin },
+      payload: {
+        id: "feature-payments",
+        type: "feature",
+        title: "Payment methods",
+        status: "active",
+        owners: ["product@example.com"],
+        capabilities: ["product"],
+        relationships: [{ type: "implements", target: "requirement-checkout" }],
+        markdown: "Edited body.\n",
+      },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`,
+          headers: { cookie, origin },
+          payload: {
+            contentHash: invalidPreview.json<{ contentHash: string }>()
+              .contentHash,
+          },
+        })
+      ).statusCode,
+    ).toBe(409);
+    const validPreview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`,
+      headers: { cookie, origin },
+    });
+    const publication = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: validPreview.json<{ contentHash: string }>().contentHash,
+      },
+    });
     expect(publication.statusCode, publication.body).toBe(202);
-    expect(publication.json()).toMatchObject({ id: draftId, baseRevision: pinnedRevision, status: "publishing", publicationOperationId: expect.any(String), review: null });
-    const repeatedPublication = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json<{ contentHash: string }>().contentHash } });
+    expect(publication.json()).toMatchObject({
+      id: draftId,
+      baseRevision: pinnedRevision,
+      status: "publishing",
+      publicationOperationId: expect.any(String),
+      review: null,
+    });
+    const repeatedPublication = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: validPreview.json<{ contentHash: string }>().contentHash,
+      },
+    });
     expect(repeatedPublication.statusCode).toBe(202);
-    expect(repeatedPublication.json()).toMatchObject({ publicationOperationId: publication.json<{ publicationOperationId: string }>().publicationOperationId });
-    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-draft-publish"));
+    expect(repeatedPublication.json()).toMatchObject({
+      publicationOperationId: publication.json<{
+        publicationOperationId: string;
+      }>().publicationOperationId,
+    });
+    const [outbox] = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.queue, "context-draft-publish"));
     expect(outbox).toBeDefined();
-    expect(outbox!.payload).toMatchObject({ workspaceId, draftId, operationId: outbox!.id, action: "product.use" });
+    expect(outbox!.payload).toMatchObject({
+      workspaceId,
+      draftId,
+      operationId: outbox!.id,
+      action: "product.use",
+    });
   });
 
-  test.each(["closed", "stale"] as const)("restarting a %s story review uses current source and requires explicit deleted-story restoration", async (state) => {
-    const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Restart review", slug: "restart-review", capabilities: ["core", "product"] } })).json().id;
-    const [forgejo] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://forge.example.test", apiTokenEncrypted: "encrypted-token", webhookSecretEncrypted: "encrypted-secret", accountId: 42, accountUsername: "acceptance", status: "current" }).returning();
-    const [repository] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
-    const path = "context/product/stories/restart.md";
-    const content = "---\n# retained comment\nid: story-restart\ntype: story\ntitle: Original\nstatus: proposed\nowners: [one, two]\ncapabilities: [product, core]\ncustom: retained\nrelationships: []\n---\n## Description\nOriginal outcome\n\n## Acceptance criteria\n- Condition\n";
-    repositoryFiles = [{ path, content }];
-    const prior = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } })).json();
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${prior.id}`, headers: { cookie, origin }, payload: { ...prior.artifact, title: "Old proposal" } });
-    await database.db.update(contextDrafts).set({ status: "reviewing" }).where(eq(contextDrafts.id, prior.id));
-    await database.db.insert(contextReviews).values({ workspaceId, draftId: prior.id, connectionId: repository!.id, forgejoConnectionId: forgejo!.id, operationId: crypto.randomUUID(), targetBranch: "main", targetRevision: pinnedRevision, headBranch: `concord/${prior.id}`, state });
-    const revision = "b".repeat(40);
-    await database.db.update(repositoryConnections).set({ currentRevision: revision }).where(eq(repositoryConnections.id, repository!.id));
-    repositoryFiles = [{ path, content: content.replace("title: Original", "title: Current canonical") }];
-    const restart = () => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path, sourceDraftId: prior.id } });
-    const current = await restart();
-    expect(current.statusCode, current.body).toBe(201);
-    expect(current.json()).toMatchObject({ baseRevision: revision, artifact: { title: "Current canonical" }, review: null });
-    expect(current.json().id).not.toBe(prior.id);
-    for (const [field, nextRevision] of [["id", "c"], ["type", "d"]]) {
-      repositoryFiles = [{ path, content: field === "id" ? content.replace("story-restart", "story-replacement") : content.replace("type: story", "type: feature") }];
-      await database.db.update(repositoryConnections).set({ currentRevision: nextRevision!.repeat(40) }).where(eq(repositoryConnections.id, repository!.id));
-      const replaced = await restart();
-      expect(replaced.statusCode, replaced.body).toBe(409);
-      expect(replaced.json()).toMatchObject({ error: { code: "story_source_replaced" } });
-    }
-    repositoryFiles = [];
-    await database.db.update(repositoryConnections).set({ currentRevision: "e".repeat(40) }).where(eq(repositoryConnections.id, repository!.id));
-    expect((await restart()).json()).toMatchObject({ error: { code: "restore_confirmation_required" } });
-    const restored = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path, sourceDraftId: prior.id, restoreDeleted: true } });
-    expect(restored.statusCode, restored.body).toBe(201);
-    expect(restored.json().markdown).toContain("custom: retained");
-    expect(restored.json().markdown).toContain("# retained comment");
-    expect(restored.json().artifact.title).toBe("Old proposal");
-    await database.db.update(repositoryConnections).set({ currentRevision: "f".repeat(40) }).where(eq(repositoryConnections.id, repository!.id));
-    const rebased = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${restored.json().id}/rebase`, headers: { cookie, origin }, payload: {} });
-    expect(rebased.statusCode, rebased.body).toBe(200);
-    expect(rebased.json().markdown).toContain("custom: retained");
-    expect(rebased.json().markdown).toContain("# retained comment");
-    const history = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${prior.id}`, headers: { cookie } });
-    expect(history.json()).toMatchObject({ status: "reviewing", review: { state }, artifact: { title: "Old proposal" } });
-  });
+  test.each(["closed", "stale"] as const)(
+    "restarting a %s story review uses current source and requires explicit deleted-story restoration",
+    async (state) => {
+      const cookie = await signIn();
+      const workspaceId = (
+        await app.inject({
+          method: "POST",
+          url: "/api/workspaces",
+          headers: { cookie, origin },
+          payload: {
+            name: "Restart review",
+            slug: "restart-review",
+            capabilities: ["core", "product"],
+          },
+        })
+      ).json().id;
+      const [forgejo] = await database.db
+        .insert(forgejoConnections)
+        .values({
+          workspaceId,
+          baseUrl: "https://forge.example.test",
+          apiTokenEncrypted: "encrypted-token",
+          webhookSecretEncrypted: "encrypted-secret",
+          accountId: 42,
+          accountUsername: "acceptance",
+          status: "current",
+        })
+        .returning();
+      const [repository] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          url: "https://git.example/context.git",
+          ref: "main",
+          status: "current",
+          currentRevision: pinnedRevision,
+        })
+        .returning();
+      const path = "context/product/stories/restart.md";
+      const content =
+        "---\n# retained comment\nid: story-restart\ntype: story\ntitle: Original\nstatus: proposed\nowners: [one, two]\ncapabilities: [product, core]\ncustom: retained\nrelationships: []\n---\n## Description\nOriginal outcome\n\n## Acceptance criteria\n- Condition\n";
+      repositoryFiles = [{ path, content }];
+      const prior = (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie, origin },
+          payload: { path },
+        })
+      ).json();
+      await app.inject({
+        method: "PATCH",
+        url: `/api/workspaces/${workspaceId}/drafts/${prior.id}`,
+        headers: { cookie, origin },
+        payload: { ...prior.artifact, title: "Old proposal" },
+      });
+      await database.db
+        .update(contextDrafts)
+        .set({ status: "reviewing" })
+        .where(eq(contextDrafts.id, prior.id));
+      await database.db.insert(contextReviews).values({
+        workspaceId,
+        draftId: prior.id,
+        connectionId: repository!.id,
+        forgejoConnectionId: forgejo!.id,
+        operationId: crypto.randomUUID(),
+        targetBranch: "main",
+        targetRevision: pinnedRevision,
+        headBranch: `concord/${prior.id}`,
+        state,
+      });
+      const revision = "b".repeat(40);
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: revision })
+        .where(eq(repositoryConnections.id, repository!.id));
+      repositoryFiles = [
+        {
+          path,
+          content: content.replace(
+            "title: Original",
+            "title: Current canonical",
+          ),
+        },
+      ];
+      const restart = () =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts`,
+          headers: { cookie, origin },
+          payload: { path, sourceDraftId: prior.id },
+        });
+      const current = await restart();
+      expect(current.statusCode, current.body).toBe(201);
+      expect(current.json()).toMatchObject({
+        baseRevision: revision,
+        artifact: { title: "Current canonical" },
+        review: null,
+      });
+      expect(current.json().id).not.toBe(prior.id);
+      for (const [field, nextRevision] of [
+        ["id", "c"],
+        ["type", "d"],
+      ]) {
+        repositoryFiles = [
+          {
+            path,
+            content:
+              field === "id"
+                ? content.replace("story-restart", "story-replacement")
+                : content.replace("type: story", "type: feature"),
+          },
+        ];
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: nextRevision!.repeat(40) })
+          .where(eq(repositoryConnections.id, repository!.id));
+        const replaced = await restart();
+        expect(replaced.statusCode, replaced.body).toBe(409);
+        expect(replaced.json()).toMatchObject({
+          error: { code: "story_source_replaced" },
+        });
+      }
+      repositoryFiles = [];
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: "e".repeat(40) })
+        .where(eq(repositoryConnections.id, repository!.id));
+      expect((await restart()).json()).toMatchObject({
+        error: { code: "restore_confirmation_required" },
+      });
+      const restored = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts`,
+        headers: { cookie, origin },
+        payload: { path, sourceDraftId: prior.id, restoreDeleted: true },
+      });
+      expect(restored.statusCode, restored.body).toBe(201);
+      expect(restored.json().markdown).toContain("custom: retained");
+      expect(restored.json().markdown).toContain("# retained comment");
+      expect(restored.json().artifact.title).toBe("Old proposal");
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: "f".repeat(40) })
+        .where(eq(repositoryConnections.id, repository!.id));
+      const rebased = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts/${restored.json().id}/rebase`,
+        headers: { cookie, origin },
+        payload: {},
+      });
+      expect(rebased.statusCode, rebased.body).toBe(200);
+      expect(rebased.json().markdown).toContain("custom: retained");
+      expect(rebased.json().markdown).toContain("# retained comment");
+      const history = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/drafts/${prior.id}`,
+        headers: { cookie },
+      });
+      expect(history.json()).toMatchObject({
+        status: "reviewing",
+        review: { state },
+        artifact: { title: "Old proposal" },
+      });
+    },
+  );
 
   test("review-routed publication keeps one generic receipt and exposes a sanitized current review", async () => {
     const cookie = await signIn();
-    const [owner] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Reviewed drafts", slug: "reviewed-drafts", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
-    const [forgejo] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://forge.example.test", apiTokenEncrypted: "encrypted-token", webhookSecretEncrypted: "encrypted-secret", accountId: 42, accountUsername: "acceptance", status: "current" }).returning();
-    const [repository] = await database.db.insert(repositoryConnections).values({ workspaceId, forgejoConnectionId: forgejo!.id, externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", kind: "context", url: "https://forge.example.test/team/context.git", ref: "main", status: "current", currentRevision: pinnedRevision, synchronizedAt: new Date() }).returning();
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}`, headers: { cookie, origin }, payload: { contextPublicationMode: "forgejo_review" } });
+    const [owner] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Reviewed drafts",
+          slug: "reviewed-drafts",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
+    const [forgejo] = await database.db
+      .insert(forgejoConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://forge.example.test",
+        apiTokenEncrypted: "encrypted-token",
+        webhookSecretEncrypted: "encrypted-secret",
+        accountId: 42,
+        accountUsername: "acceptance",
+        status: "current",
+      })
+      .returning();
+    const [repository] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        forgejoConnectionId: forgejo!.id,
+        externalRepositoryId: 101,
+        fullName: "team/context",
+        defaultBranch: "main",
+        kind: "context",
+        url: "https://forge.example.test/team/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+        synchronizedAt: new Date(),
+      })
+      .returning();
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie, origin },
+      payload: { contextPublicationMode: "forgejo_review" },
+    });
     const path = "context/product/features/payments.md";
-    repositoryFiles = [{ path, content: "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n" }];
-    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    repositoryFiles = [
+      {
+        path,
+        content:
+          "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n",
+      },
+    ];
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path },
+    });
     expect(created.statusCode, created.body).toBe(201);
     const draft = created.json<{ id: string; artifact: DraftArtifactInput }>();
-    const edited = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, markdown: "Reviewed body.\n" } });
+    const edited = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: { ...draft.artifact, markdown: "Reviewed body.\n" },
+    });
     expect(edited.statusCode, edited.body).toBe(200);
-    const preview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
+    const preview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`,
+      headers: { cookie, origin },
+    });
     expect(preview.statusCode, preview.body).toBe(200);
-    const publishing = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json<{ contentHash: string }>().contentHash } });
+    const publishing = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: preview.json<{ contentHash: string }>().contentHash,
+      },
+    });
     expect(publishing.statusCode, publishing.body).toBe(202);
-    const operationId = publishing.json<{ publicationOperationId: string }>().publicationOperationId;
-    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, operationId));
-    expect(outbox).toMatchObject({ queue: "context-draft-publish", payload: { workspaceId, draftId: draft.id, operationId } });
+    const operationId = publishing.json<{ publicationOperationId: string }>()
+      .publicationOperationId;
+    const [outbox] = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.id, operationId));
+    expect(outbox).toMatchObject({
+      queue: "context-draft-publish",
+      payload: { workspaceId, draftId: draft.id, operationId },
+    });
     expect(outbox!.payload).not.toHaveProperty("contextPublicationMode");
 
-    await database.db.update(contextDrafts).set({ status: "reviewing" }).where(eq(contextDrafts.id, draft.id));
-    const [review] = await database.db.insert(contextReviews).values({ workspaceId, draftId: draft.id, connectionId: repository!.id, forgejoConnectionId: forgejo!.id, operationId, targetBranch: "main", targetRevision: pinnedRevision, headBranch: `concord/${draft.id}`, state: "unavailable", errorCode: "forgejo_unavailable", errorMessage: "Forgejo review is temporarily unavailable", errorDetails: { token: "super-secret-token", response: { authorization: "Bearer super-secret-token" } } }).returning();
-    const reviewing = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } });
+    await database.db
+      .update(contextDrafts)
+      .set({ status: "reviewing" })
+      .where(eq(contextDrafts.id, draft.id));
+    const [review] = await database.db
+      .insert(contextReviews)
+      .values({
+        workspaceId,
+        draftId: draft.id,
+        connectionId: repository!.id,
+        forgejoConnectionId: forgejo!.id,
+        operationId,
+        targetBranch: "main",
+        targetRevision: pinnedRevision,
+        headBranch: `concord/${draft.id}`,
+        state: "unavailable",
+        errorCode: "forgejo_unavailable",
+        errorMessage: "Forgejo review is temporarily unavailable",
+        errorDetails: {
+          token: "super-secret-token",
+          response: { authorization: "Bearer super-secret-token" },
+        },
+      })
+      .returning();
+    const reviewing = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie },
+    });
     expect(reviewing.statusCode, reviewing.body).toBe(200);
-    expect(reviewing.json()).toMatchObject({ status: "reviewing", publicationOperationId: operationId, review: { id: review!.id, state: "unavailable", target: { branch: "main", revision: pinnedRevision }, head: { branch: `concord/${draft.id}`, revision: null }, pullRequest: null, error: { code: "forgejo_unavailable", message: "Forgejo review is temporarily unavailable", details: null } } });
-    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} })).statusCode).toBe(409);
+    expect(reviewing.json()).toMatchObject({
+      status: "reviewing",
+      publicationOperationId: operationId,
+      review: {
+        id: review!.id,
+        state: "unavailable",
+        target: { branch: "main", revision: pinnedRevision },
+        head: { branch: `concord/${draft.id}`, revision: null },
+        pullRequest: null,
+        error: {
+          code: "forgejo_unavailable",
+          message: "Forgejo review is temporarily unavailable",
+          details: null,
+        },
+      },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+          headers: { cookie, origin },
+          payload: {},
+        })
+      ).statusCode,
+    ).toBe(409);
     expect(reviewing.body).not.toContain("super-secret-token");
-    const reviewingRetry = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json<{ contentHash: string }>().contentHash } });
+    const reviewingRetry = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: preview.json<{ contentHash: string }>().contentHash,
+      },
+    });
     expect(reviewingRetry.statusCode).toBe(202);
     expect(reviewingRetry.json()).toEqual(reviewing.json());
-    const [openingRetry] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-review-open"));
-    expect(openingRetry).toMatchObject({ id: review!.id, payload: { workspaceId, draftId: draft.id, reviewId: review!.id, generation: review!.generation, operationId, requestedByUserId: owner!.id, action: "product.use" }, dispatchedAt: null });
+    const [openingRetry] = await database.db
+      .select()
+      .from(jobOutbox)
+      .where(eq(jobOutbox.queue, "context-review-open"));
+    expect(openingRetry).toMatchObject({
+      id: review!.id,
+      payload: {
+        workspaceId,
+        draftId: draft.id,
+        reviewId: review!.id,
+        generation: review!.generation,
+        operationId,
+        requestedByUserId: owner!.id,
+        action: "product.use",
+      },
+      dispatchedAt: null,
+    });
 
-    await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json<{ contentHash: string }>().contentHash } });
-    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-review-open"))).toHaveLength(1);
+    await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: preview.json<{ contentHash: string }>().contentHash,
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "context-review-open")),
+    ).toHaveLength(1);
 
     const mergeDeliveryId = "failed-merge-delivery";
-    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/team/context/pulls/12", errorDetails: { deliveryId: mergeDeliveryId } }).where(eq(contextReviews.id, review!.id));
-    await database.db.insert(forgejoWebhookDeliveries).values({ connectionId: forgejo!.id, deliveryId: mergeDeliveryId, event: "pull_request", rawBody: "{}", checksum: "f".repeat(64), status: "failed", attempts: 3, errorCode: "forgejo_unavailable", processedAt: new Date() });
-    const [mergeOutbox] = await database.db.insert(jobOutbox).values({ queue: "forgejo-webhook", payload: { connectionId: forgejo!.id, deliveryId: mergeDeliveryId }, dispatchedAt: new Date() }).returning();
-    await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json<{ contentHash: string }>().contentHash } });
-    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, mergeDeliveryId))).toMatchObject([{ status: "pending", attempts: 0, errorCode: null, processedAt: null }]);
-    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, mergeOutbox!.id))).toMatchObject([{ dispatchedAt: null }]);
+    await database.db
+      .update(contextReviews)
+      .set({
+        externalPullRequestId: 91,
+        pullRequestNumber: 12,
+        pullRequestUrl: "https://forge.example.test/team/context/pulls/12",
+        errorDetails: { deliveryId: mergeDeliveryId },
+      })
+      .where(eq(contextReviews.id, review!.id));
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: forgejo!.id,
+      deliveryId: mergeDeliveryId,
+      event: "pull_request",
+      rawBody: "{}",
+      checksum: "f".repeat(64),
+      status: "failed",
+      attempts: 3,
+      errorCode: "forgejo_unavailable",
+      processedAt: new Date(),
+    });
+    const [mergeOutbox] = await database.db
+      .insert(jobOutbox)
+      .values({
+        queue: "forgejo-webhook",
+        payload: { connectionId: forgejo!.id, deliveryId: mergeDeliveryId },
+        dispatchedAt: new Date(),
+      })
+      .returning();
+    await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: preview.json<{ contentHash: string }>().contentHash,
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(forgejoWebhookDeliveries)
+        .where(eq(forgejoWebhookDeliveries.deliveryId, mergeDeliveryId)),
+    ).toMatchObject([
+      { status: "pending", attempts: 0, errorCode: null, processedAt: null },
+    ]);
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.id, mergeOutbox!.id)),
+    ).toMatchObject([{ dispatchedAt: null }]);
 
     const publishedRevision = "b".repeat(40);
     const mergedAt = new Date();
-    await database.db.update(contextReviews).set({ state: "merged", headRevision: publishedRevision, externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/team/context/pulls/12", mergedRevision: publishedRevision, mergedAt, errorCode: null, errorMessage: null, errorDetails: null, updatedAt: mergedAt }).where(eq(contextReviews.id, review!.id));
-    await database.db.update(contextDrafts).set({ status: "published", branch: `concord/${draft.id}`, publishedRevision, publishedMarkdown: "Reviewed body.\n", updatedAt: mergedAt }).where(eq(contextDrafts.id, draft.id));
-    const published = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json<{ contentHash: string }>().contentHash } });
+    await database.db
+      .update(contextReviews)
+      .set({
+        state: "merged",
+        headRevision: publishedRevision,
+        externalPullRequestId: 91,
+        pullRequestNumber: 12,
+        pullRequestUrl: "https://forge.example.test/team/context/pulls/12",
+        mergedRevision: publishedRevision,
+        mergedAt,
+        errorCode: null,
+        errorMessage: null,
+        errorDetails: null,
+        updatedAt: mergedAt,
+      })
+      .where(eq(contextReviews.id, review!.id));
+    await database.db
+      .update(contextDrafts)
+      .set({
+        status: "published",
+        branch: `concord/${draft.id}`,
+        publishedRevision,
+        publishedMarkdown: "Reviewed body.\n",
+        updatedAt: mergedAt,
+      })
+      .where(eq(contextDrafts.id, draft.id));
+    const published = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`,
+      headers: { cookie, origin },
+      payload: {
+        contentHash: preview.json<{ contentHash: string }>().contentHash,
+      },
+    });
     expect(published.statusCode, published.body).toBe(202);
-    expect(published.json()).toMatchObject({ status: "published", publicationOperationId: operationId, review: { id: review!.id, state: "merged", pullRequest: { id: 91, number: 12, url: "https://forge.example.test/team/context/pulls/12" }, merge: { revision: publishedRevision, mergedAt: mergedAt.toISOString() }, error: null } });
-    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-draft-publish"))).toHaveLength(1);
+    expect(published.json()).toMatchObject({
+      status: "published",
+      publicationOperationId: operationId,
+      review: {
+        id: review!.id,
+        state: "merged",
+        pullRequest: {
+          id: 91,
+          number: 12,
+          url: "https://forge.example.test/team/context/pulls/12",
+        },
+        merge: {
+          revision: publishedRevision,
+          mergedAt: mergedAt.toISOString(),
+        },
+        error: null,
+      },
+    });
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "context-draft-publish")),
+    ).toHaveLength(1);
   });
 
   test("a clean rebase adopts the current source without publishing and can be abandoned", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Rebase", slug: "rebase", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Rebase",
+          slug: "rebase",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
     const path = "context/product/features/payments.md";
-    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const base =
+      "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
     repositoryFiles = [{ path, content: base }];
-    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path },
+    });
     const draftId = started.json<{ id: string }>().id;
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draftId}`, headers: { cookie, origin }, payload: { ...started.json<{ artifact: Record<string, unknown> }>().artifact, markdown: "Contributor body.\n" } });
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie, origin },
+      payload: {
+        ...started.json<{ artifact: Record<string, unknown> }>().artifact,
+        markdown: "Contributor body.\n",
+      },
+    });
 
     const currentRevision = "b".repeat(40);
-    repositoryFiles = [{ path, content: base.replace("title: Payments", "title: Payment platform") }];
-    await database.db.update(repositoryConnections).set({ currentRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const stalePreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, headers: { cookie, origin } });
+    repositoryFiles = [
+      {
+        path,
+        content: base.replace("title: Payments", "title: Payment platform"),
+      },
+    ];
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const stalePreview = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`,
+      headers: { cookie, origin },
+    });
     expect(stalePreview.statusCode).toBe(409);
-    expect(stalePreview.json()).toMatchObject({ error: { code: "stale_base" } });
+    expect(stalePreview.json()).toMatchObject({
+      error: { code: "stale_base" },
+    });
 
-    const rebased = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/rebase`, headers: { cookie, origin }, payload: {} });
+    const rebased = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(rebased.statusCode, rebased.body).toBe(200);
-    expect(rebased.json()).toMatchObject({ status: "draft", baseRevision: currentRevision, artifact: { title: "Payment platform", markdown: "Contributor body.\n" }, conflicts: [] });
-    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-draft-publish"))).toHaveLength(0);
+    expect(rebased.json()).toMatchObject({
+      status: "draft",
+      baseRevision: currentRevision,
+      artifact: { title: "Payment platform", markdown: "Contributor body.\n" },
+      conflicts: [],
+    });
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "context-draft-publish")),
+    ).toHaveLength(0);
 
-    const abandoned = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/abandon`, headers: { cookie, origin }, payload: {} });
+    const abandoned = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/abandon`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(abandoned.statusCode).toBe(200);
-    expect(abandoned.json()).toMatchObject({ status: "abandoned", markdown: expect.stringContaining("Contributor body.") });
-    expect((await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))).map(({ action }) => action)).toEqual(["workspace.created", "context_draft.created", "context_draft.rebased", "context_draft.abandoned"]);
+    expect(abandoned.json()).toMatchObject({
+      status: "abandoned",
+      markdown: expect.stringContaining("Contributor body."),
+    });
+    expect(
+      (
+        await database.db
+          .select()
+          .from(auditEvents)
+          .where(eq(auditEvents.workspaceId, workspaceId))
+      ).map(({ action }) => action),
+    ).toEqual([
+      "workspace.created",
+      "context_draft.created",
+      "context_draft.rebased",
+      "context_draft.abandoned",
+    ]);
   });
 
   test("a conflicting rebase preserves both sides and validates explicit resolution", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Conflicts", slug: "conflicts", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Conflicts",
+          slug: "conflicts",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
     const path = "context/product/features/payments.md";
-    const requirement = (id: string) => `---\nid: ${id}\ntype: requirement\ntitle: Requirement\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nRequirement.\n`;
-    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\nrelationships:\n  - type: implements\n    target: requirement-old\n---\nOriginal body.\n";
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
-    repositoryFiles = [{ path, content: base }, { path: "context/product/requirements/old.md", content: requirement("requirement-old") }];
-    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const requirement = (id: string) =>
+      `---\nid: ${id}\ntype: requirement\ntitle: Requirement\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nRequirement.\n`;
+    const base =
+      "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\nrelationships:\n  - type: implements\n    target: requirement-old\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    repositoryFiles = [
+      { path, content: base },
+      {
+        path: "context/product/requirements/old.md",
+        content: requirement("requirement-old"),
+      },
+    ];
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path },
+    });
     const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, relationships: [{ type: "implements", target: "requirement-draft" }], markdown: "Contributor body.\n" } });
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: {
+        ...draft.artifact,
+        relationships: [{ type: "implements", target: "requirement-draft" }],
+        markdown: "Contributor body.\n",
+      },
+    });
 
     const currentRevision = "c".repeat(40);
     repositoryFiles = [
-      { path, content: base.replace("title: Payments", "title: Payment platform").replace("requirement-old", "requirement-current").replace("Original body.", "Upstream body.") },
-      { path: "context/product/requirements/current.md", content: requirement("requirement-current") },
+      {
+        path,
+        content: base
+          .replace("title: Payments", "title: Payment platform")
+          .replace("requirement-old", "requirement-current")
+          .replace("Original body.", "Upstream body."),
+      },
+      {
+        path: "context/product/requirements/current.md",
+        content: requirement("requirement-current"),
+      },
     ];
-    await database.db.update(repositoryConnections).set({ currentRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const conflicted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const conflicted = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
     expect(conflicted.statusCode, conflicted.body).toBe(200);
-    expect(conflicted.json()).toMatchObject({ status: "conflicted", baseRevision: pinnedRevision, conflictRevision: currentRevision, artifact: { title: "Payment platform", markdown: "Contributor body.\n" } });
-    expect(conflicted.json<{ conflicts: { field: string }[] }>().conflicts).toEqual(expect.arrayContaining([expect.objectContaining({ field: "relationships" }), expect.objectContaining({ field: "markdown" })]));
+    expect(conflicted.json()).toMatchObject({
+      status: "conflicted",
+      baseRevision: pinnedRevision,
+      conflictRevision: currentRevision,
+      artifact: { title: "Payment platform", markdown: "Contributor body.\n" },
+    });
+    expect(
+      conflicted.json<{ conflicts: { field: string }[] }>().conflicts,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: "relationships" }),
+        expect.objectContaining({ field: "markdown" }),
+      ]),
+    );
 
-    const invalid = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: currentRevision, artifact: { ...draft.artifact, title: "Payment platform", relationships: [{ type: "implements", target: "missing" }], markdown: "Resolved body.\n" } } });
+    const invalid = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+      headers: { cookie, origin },
+      payload: {
+        targetRevision: currentRevision,
+        artifact: {
+          ...draft.artifact,
+          title: "Payment platform",
+          relationships: [{ type: "implements", target: "missing" }],
+          markdown: "Resolved body.\n",
+        },
+      },
+    });
     expect(invalid.statusCode).toBe(422);
-    expect(invalid.json()).toMatchObject({ error: { code: "validation_failed" } });
-    const resolved = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: currentRevision, artifact: { ...draft.artifact, title: "Payment platform", relationships: [{ type: "implements", target: "requirement-current" }], markdown: "Resolved body.\n" } } });
+    expect(invalid.json()).toMatchObject({
+      error: { code: "validation_failed" },
+    });
+    const resolved = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+      headers: { cookie, origin },
+      payload: {
+        targetRevision: currentRevision,
+        artifact: {
+          ...draft.artifact,
+          title: "Payment platform",
+          relationships: [
+            { type: "implements", target: "requirement-current" },
+          ],
+          markdown: "Resolved body.\n",
+        },
+      },
+    });
     expect(resolved.statusCode, resolved.body).toBe(200);
-    expect(resolved.json()).toMatchObject({ status: "draft", baseRevision: currentRevision, conflictRevision: null, conflicts: [], artifact: { markdown: "Resolved body.\n" } });
+    expect(resolved.json()).toMatchObject({
+      status: "draft",
+      baseRevision: currentRevision,
+      conflictRevision: null,
+      conflicts: [],
+      artifact: { markdown: "Resolved body.\n" },
+    });
   });
 
   test("an upstream deletion becomes an explicit restore conflict", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Deletion", slug: "deletion", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Deletion",
+          slug: "deletion",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
     const path = "context/product/features/payments.md";
-    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const base =
+      "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
     repositoryFiles = [{ path, content: base }];
-    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path },
+    });
     const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
-    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, markdown: "Restore this content.\n" } });
+    await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: { ...draft.artifact, markdown: "Restore this content.\n" },
+    });
 
     const deletedRevision = "d".repeat(40);
     repositoryFiles = [];
-    await database.db.update(repositoryConnections).set({ currentRevision: deletedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const loaded = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } });
-    expect(loaded.json()).toMatchObject({ status: "stale", conflictRevision: deletedRevision, artifact: { markdown: "Restore this content.\n" } });
-    const conflicted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
-    expect(conflicted.json()).toMatchObject({ status: "conflicted", conflicts: [{ field: "artifact", current: null }] });
-    const restored = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: deletedRevision, artifact: { ...draft.artifact, markdown: "Restore this content.\n" } } });
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: deletedRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const loaded = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie },
+    });
+    expect(loaded.json()).toMatchObject({
+      status: "stale",
+      conflictRevision: deletedRevision,
+      artifact: { markdown: "Restore this content.\n" },
+    });
+    const conflicted = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
+    expect(conflicted.json()).toMatchObject({
+      status: "conflicted",
+      conflicts: [{ field: "artifact", current: null }],
+    });
+    const restored = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+      headers: { cookie, origin },
+      payload: {
+        targetRevision: deletedRevision,
+        artifact: { ...draft.artifact, markdown: "Restore this content.\n" },
+      },
+    });
     expect(restored.statusCode, restored.body).toBe(200);
-    expect(restored.json()).toMatchObject({ status: "draft", baseRevision: deletedRevision, artifact: { markdown: "Restore this content.\n" } });
+    expect(restored.json()).toMatchObject({
+      status: "draft",
+      baseRevision: deletedRevision,
+      artifact: { markdown: "Restore this content.\n" },
+    });
   });
 
   test("explicit resolution can replace malformed upstream front matter", async () => {
     const cookie = await signIn();
-    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Malformed", slug: "malformed", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Malformed",
+          slug: "malformed",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json<{ id: string }>().id;
     const path = "context/product/features/payments.md";
-    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
-    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const base =
+      "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
     repositoryFiles = [{ path, content: base }];
-    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const started = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie, origin },
+      payload: { path },
+    });
     const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
     const malformedRevision = "e".repeat(40);
-    repositoryFiles = [{ path, content: "---\nid: [unterminated\n---\nUpstream body.\n" }];
-    await database.db.update(repositoryConnections).set({ currentRevision: malformedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
+    repositoryFiles = [
+      { path, content: "---\nid: [unterminated\n---\nUpstream body.\n" },
+    ];
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: malformedRevision })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
 
-    const conflicted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
-    expect(conflicted.json()).toMatchObject({ status: "conflicted", conflicts: [{ field: "artifact", current: expect.stringContaining("unterminated") }] });
-    const resolved = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: malformedRevision, artifact: { ...draft.artifact, title: "Resolved payments", markdown: "Resolved body.\n" } } });
+    const conflicted = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`,
+      headers: { cookie, origin },
+      payload: {},
+    });
+    expect(conflicted.json()).toMatchObject({
+      status: "conflicted",
+      conflicts: [
+        { field: "artifact", current: expect.stringContaining("unterminated") },
+      ],
+    });
+    const resolved = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`,
+      headers: { cookie, origin },
+      payload: {
+        targetRevision: malformedRevision,
+        artifact: {
+          ...draft.artifact,
+          title: "Resolved payments",
+          markdown: "Resolved body.\n",
+        },
+      },
+    });
     expect(resolved.statusCode, resolved.body).toBe(200);
-    expect(resolved.json()).toMatchObject({ status: "draft", baseRevision: malformedRevision, artifact: { title: "Resolved payments" }, markdown: expect.stringContaining("Resolved body.") });
-    const edited = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, title: "Edited after resolution", markdown: "Edited body.\n" } });
+    expect(resolved.json()).toMatchObject({
+      status: "draft",
+      baseRevision: malformedRevision,
+      artifact: { title: "Resolved payments" },
+      markdown: expect.stringContaining("Resolved body."),
+    });
+    const edited = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
+      headers: { cookie, origin },
+      payload: {
+        ...draft.artifact,
+        title: "Edited after resolution",
+        markdown: "Edited body.\n",
+      },
+    });
     expect(edited.statusCode, edited.body).toBe(200);
-    expect(edited.json()).toMatchObject({ artifact: { title: "Edited after resolution" }, markdown: expect.stringContaining("Edited body.") });
+    expect(edited.json()).toMatchObject({
+      artifact: { title: "Edited after resolution" },
+      markdown: expect.stringContaining("Edited body."),
+    });
   });
 });

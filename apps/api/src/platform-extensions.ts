@@ -1,8 +1,27 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, arrayContained, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  arrayContained,
+  asc,
+  desc,
+  eq,
+  gt,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
+import {
+  getSessionUser,
+  loadWorkspaceAccess,
+  sessionCookieName,
+} from "@concord/auth";
 import {
   agentProfileSchema,
   aiUsageQuerySchema,
@@ -75,10 +94,21 @@ import {
   workspaces,
 } from "@concord/database";
 import type { DesignBoard, PenpotObject } from "@concord/penpot";
-import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
+import {
+  loadWorkspaceDesignContext,
+  reviewedDesignMappings,
+} from "@concord/penpot/design-context";
 import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
-import { bulkImportWorkspaceSkills, discoverUpstreamSkills } from "./skills-bulk.js";
-import { getWorkspacePrompt, listWorkspacePrompts, resetWorkspacePrompt, saveWorkspacePrompt } from "./workspace-prompts.js";
+import {
+  bulkImportWorkspaceSkills,
+  discoverUpstreamSkills,
+} from "./skills-bulk.js";
+import {
+  getWorkspacePrompt,
+  listWorkspacePrompts,
+  resetWorkspacePrompt,
+  saveWorkspacePrompt,
+} from "./workspace-prompts.js";
 import { readAiUsage } from "./ai-usage.js";
 import {
   captureWorktreeArchive,
@@ -94,15 +124,40 @@ import {
   syncThreadToAgentsView,
 } from "./interactive-workbench.js";
 import { recordCommandRequest } from "@concord/commands";
-import { retainWorkbenchCapture, type CommandArtifactStore } from "@concord/commands/artifact-store";
+import {
+  retainWorkbenchCapture,
+  type CommandArtifactStore,
+} from "@concord/commands/artifact-store";
 import { readCommandReceipts } from "@concord/commands/receipts";
-import { commandLimits, commandRequestSchema, type CommandReceipt } from "@concord/contracts";
-import { createWorktreeExecutionEnv, listWorktreeSkills } from "@concord/agents/interactive";
-import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
-import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
+import {
+  commandLimits,
+  commandRequestSchema,
+  type CommandReceipt,
+} from "@concord/contracts";
+import {
+  createWorktreeExecutionEnv,
+  listWorktreeSkills,
+} from "@concord/agents/interactive";
+import {
+  createConfiguredModels,
+  createPiDurableDriver,
+  piDurableVersion,
+  type PiDurableJournal,
+  type PiDurableTurn,
+} from "@concord/agents/pi-durable";
+import {
+  encryptRepositoryCredential,
+  decryptRepositoryCredential,
+} from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
-import { createContextTargetResolver, parseContextSnapshot } from "@concord/context";
-import { compareRequirement, requirementVersions } from "./requirement-impact.js";
+import {
+  createContextTargetResolver,
+  parseContextSnapshot,
+} from "@concord/context";
+import {
+  compareRequirement,
+  requirementVersions,
+} from "./requirement-impact.js";
 import { DeliveryError, forgejoDelivery } from "./delivery.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
@@ -110,12 +165,20 @@ type Database = ReturnType<typeof createDatabase>["db"];
 
 export type PlatformExtensionOptions = {
   encryptionKey: string;
-  pinnedAnalysisSource: (workspaceId: string, kind: "code" | "context", tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => Promise<typeof analysisSessionSources.$inferInsert>;
+  pinnedAnalysisSource: (
+    workspaceId: string,
+    kind: "code" | "context",
+    tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore;
 };
 
 class ExtensionHttpError extends Error {
-  constructor(public statusCode: number, public errorCode: string, message: string) {
+  constructor(
+    public statusCode: number,
+    public errorCode: string,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -203,34 +266,75 @@ function parseSkillMarkdown(raw: string, fallbackName: string) {
     if (nameMatch?.[1]) name = nameMatch[1].trim().slice(0, 120);
     if (descMatch?.[1]) description = descMatch[1].trim().slice(0, 500);
   }
-  return { name: name.slice(0, 120), description: description.slice(0, 500), instructions: instructions.slice(0, 40_000), computedHash };
+  return {
+    name: name.slice(0, 120),
+    description: description.slice(0, 500),
+    instructions: instructions.slice(0, 40_000),
+    computedHash,
+  };
 }
 
-async function fetchUpstreamSkill(reference: string, explicitSkillPath?: string) {
+async function fetchUpstreamSkill(
+  reference: string,
+  explicitSkillPath?: string,
+) {
   const ref = reference.trim();
   // Direct raw URL (non-skills.sh)
-  if (/^https?:\/\//i.test(ref) && !/^https?:\/\/(?:www\.)?skills\.sh\//i.test(ref)) {
+  if (
+    /^https?:\/\//i.test(ref) &&
+    !/^https?:\/\/(?:www\.)?skills\.sh\//i.test(ref)
+  ) {
     const parsed = new URL(ref);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ExtensionHttpError(400, "invalid_skill_url", "Skill URL must use http or https");
-    const res = await fetch(ref, { headers: { Accept: "text/plain, text/markdown, */*" }, signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new ExtensionHttpError(502, "skill_fetch_failed", `Could not fetch skill from ${ref} (HTTP ${res.status})`);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+      throw new ExtensionHttpError(
+        400,
+        "invalid_skill_url",
+        "Skill URL must use http or https",
+      );
+    const res = await fetch(ref, {
+      headers: { Accept: "text/plain, text/markdown, */*" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok)
+      throw new ExtensionHttpError(
+        502,
+        "skill_fetch_failed",
+        `Could not fetch skill from ${ref} (HTTP ${res.status})`,
+      );
     const raw = await res.text();
-    const fallbackName = parsed.pathname.split("/").filter(Boolean).slice(-2, -1)[0] || "imported-skill";
-    return { source: ref, sourceType: "url" as const, skillPath: parsed.pathname, ...parseSkillMarkdown(raw, fallbackName) };
+    const fallbackName =
+      parsed.pathname.split("/").filter(Boolean).slice(-2, -1)[0] ||
+      "imported-skill";
+    return {
+      source: ref,
+      sourceType: "url" as const,
+      skillPath: parsed.pathname,
+      ...parseSkillMarkdown(raw, fallbackName),
+    };
   }
 
   // Parse skills.sh URL or owner/repo[/skill]
   let owner = "";
   let repo = "";
   let skillSlug = "";
-  const skillsShMatch = ref.match(/^https?:\/\/(?:www\.)?skills\.sh\/([^/\s]+)\/([^/\s]+)(?:\/([^/\s?#]+))?/i);
+  const skillsShMatch = ref.match(
+    /^https?:\/\/(?:www\.)?skills\.sh\/([^/\s]+)\/([^/\s]+)(?:\/([^/\s?#]+))?/i,
+  );
   if (skillsShMatch) {
     owner = skillsShMatch[1]!;
     repo = skillsShMatch[2]!;
     skillSlug = skillsShMatch[3] ?? "";
   } else {
-    const parts = ref.replace(/^github:/i, "").split("/").filter(Boolean);
-    if (parts.length < 2) throw new ExtensionHttpError(400, "invalid_skill_reference", "Use https://skills.sh/owner/repo/skill, owner/repo, or a raw SKILL.md URL");
+    const parts = ref
+      .replace(/^github:/i, "")
+      .split("/")
+      .filter(Boolean);
+    if (parts.length < 2)
+      throw new ExtensionHttpError(
+        400,
+        "invalid_skill_reference",
+        "Use https://skills.sh/owner/repo/skill, owner/repo, or a raw SKILL.md URL",
+      );
     owner = parts[0]!;
     repo = parts[1]!;
     skillSlug = parts.slice(2).join("/");
@@ -252,7 +356,10 @@ async function fetchUpstreamSkill(reference: string, explicitSkillPath?: string)
   for (const pathCandidate of candidates) {
     const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${pathCandidate}`;
     try {
-      const res = await fetch(rawUrl, { headers: { Accept: "text/plain, text/markdown" }, signal: AbortSignal.timeout(12_000) });
+      const res = await fetch(rawUrl, {
+        headers: { Accept: "text/plain, text/markdown" },
+        signal: AbortSignal.timeout(12_000),
+      });
       if (res.ok) {
         const raw = await res.text();
         return {
@@ -262,15 +369,24 @@ async function fetchUpstreamSkill(reference: string, explicitSkillPath?: string)
           ...parseSkillMarkdown(raw, skillSlug || repo),
         };
       }
-    } catch { /* try next candidate */ }
+    } catch {
+      /* try next candidate */
+    }
   }
-  throw new ExtensionHttpError(404, "skill_not_found", `Could not find SKILL.md in ${owner}/${repo}${skillSlug ? ` for "${skillSlug}"` : ""}. Specify an explicit skillPath if nested.`);
+  throw new ExtensionHttpError(
+    404,
+    "skill_not_found",
+    `Could not find SKILL.md in ${owner}/${repo}${skillSlug ? ` for "${skillSlug}"` : ""}. Specify an explicit skillPath if nested.`,
+  );
 }
 
 function extractJsonObject(text: string): Record<string, unknown> {
   let candidate = text.trim();
   if (candidate.startsWith("```")) {
-    candidate = candidate.replace(/^```(?:json)?\s*\r?\n?/i, "").replace(/\r?\n?```\s*$/, "").trim();
+    candidate = candidate
+      .replace(/^```(?:json)?\s*\r?\n?/i, "")
+      .replace(/\r?\n?```\s*$/, "")
+      .trim();
   }
   try {
     return JSON.parse(candidate) as Record<string, unknown>;
@@ -278,7 +394,10 @@ function extractJsonObject(text: string): Record<string, unknown> {
     const start = candidate.indexOf("{");
     const end = candidate.lastIndexOf("}");
     if (start !== -1 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+      return JSON.parse(candidate.slice(start, end + 1)) as Record<
+        string,
+        unknown
+      >;
     }
     throw new Error("invalid_json");
   }
@@ -295,7 +414,9 @@ function parseImplementationPlan(text: string): {
   const tagMatches = [...text.matchAll(fileTagRegex)];
   if (tagMatches.length > 0) {
     const extractTag = (name: string) => {
-      const m = text.match(new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`, "i"));
+      const m = text.match(
+        new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`, "i"),
+      );
       return m ? m[1]!.trim() : undefined;
     };
     const changes = tagMatches.map((m) => {
@@ -329,25 +450,46 @@ function parseImplementationPlan(text: string): {
     commitMessage: parsed.commitMessage,
     pullRequestTitle: parsed.pullRequestTitle,
     pullRequestBody: parsed.pullRequestBody,
-    changes: Array.isArray(parsed.changes) ? parsed.changes : Array.isArray(parsed.files) ? parsed.files : [],
+    changes: Array.isArray(parsed.changes)
+      ? parsed.changes
+      : Array.isArray(parsed.files)
+        ? parsed.files
+        : [],
   };
 }
 
-function formatSkillsBlock(skills: Array<{ name: string; description?: string | null; instructions: string }>): string {
+function formatSkillsBlock(
+  skills: Array<{
+    name: string;
+    description?: string | null;
+    instructions: string;
+  }>,
+): string {
   if (skills.length === 0) return "";
   return [
     "Active workspace skills to follow for this task:",
-    ...skills.map(s => `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`),
+    ...skills.map(
+      (s) =>
+        `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`,
+    ),
   ].join("\n\n");
 }
 
 function isSameFinding(
-  prior: { filePath: string; startLine: number; endLine: number; title: string },
+  prior: {
+    filePath: string;
+    startLine: number;
+    endLine: number;
+    title: string;
+  },
   next: { filePath: string; startLine: number; endLine: number; title: string },
 ): boolean {
   if (prior.filePath !== next.filePath) return false;
-  if (prior.title.trim().toLowerCase() === next.title.trim().toLowerCase()) return true;
-  return next.startLine <= prior.endLine + 5 && next.endLine >= prior.startLine - 5;
+  if (prior.title.trim().toLowerCase() === next.title.trim().toLowerCase())
+    return true;
+  return (
+    next.startLine <= prior.endLine + 5 && next.endLine >= prior.startLine - 5
+  );
 }
 
 async function autoCloseResolvedRevEngineFindings(
@@ -356,42 +498,57 @@ async function autoCloseResolvedRevEngineFindings(
     workspaceId: string;
     newReviewId: string;
     newHeadRevision: string;
-    newFindings: Array<{ filePath: string; startLine: number; endLine: number; title: string }>;
+    newFindings: Array<{
+      filePath: string;
+      startLine: number;
+      endLine: number;
+      title: string;
+    }>;
     actorId: string;
     requestId: string;
   },
 ): Promise<number> {
-  const openPrior = await tx.select({
-    id: revEngineFindings.id,
-    filePath: revEngineFindings.filePath,
-    startLine: revEngineFindings.startLine,
-    endLine: revEngineFindings.endLine,
-    title: revEngineFindings.title,
-    headRevision: revEngineReviews.headRevision,
-  })
+  const openPrior = await tx
+    .select({
+      id: revEngineFindings.id,
+      filePath: revEngineFindings.filePath,
+      startLine: revEngineFindings.startLine,
+      endLine: revEngineFindings.endLine,
+      title: revEngineFindings.title,
+      headRevision: revEngineReviews.headRevision,
+    })
     .from(revEngineFindings)
-    .innerJoin(revEngineReviews, eq(revEngineFindings.reviewId, revEngineReviews.id))
-    .where(and(
-      eq(revEngineFindings.workspaceId, input.workspaceId),
-      eq(revEngineFindings.decision, "open"),
-      ne(revEngineFindings.reviewId, input.newReviewId),
-    ));
+    .innerJoin(
+      revEngineReviews,
+      eq(revEngineFindings.reviewId, revEngineReviews.id),
+    )
+    .where(
+      and(
+        eq(revEngineFindings.workspaceId, input.workspaceId),
+        eq(revEngineFindings.decision, "open"),
+        ne(revEngineFindings.reviewId, input.newReviewId),
+      ),
+    );
 
-  const toClose = openPrior.filter((prior) =>
-    prior.headRevision !== input.newHeadRevision
-    && !input.newFindings.some((next) => isSameFinding(prior, next)),
+  const toClose = openPrior.filter(
+    (prior) =>
+      prior.headRevision !== input.newHeadRevision &&
+      !input.newFindings.some((next) => isSameFinding(prior, next)),
   );
   if (toClose.length === 0) return 0;
 
   const now = new Date();
   const note = `Auto-closed: not reproduced in RevEngine review on ${input.newHeadRevision.slice(0, 8)}`;
   for (const item of toClose) {
-    await tx.update(revEngineFindings).set({
-      decision: "fixed",
-      decisionNote: note,
-      decidedByUserId: input.actorId,
-      decidedAt: now,
-    }).where(eq(revEngineFindings.id, item.id));
+    await tx
+      .update(revEngineFindings)
+      .set({
+        decision: "fixed",
+        decisionNote: note,
+        decidedByUserId: input.actorId,
+        decidedAt: now,
+      })
+      .where(eq(revEngineFindings.id, item.id));
   }
   await recordAudit(tx, {
     workspaceId: input.workspaceId,
@@ -401,106 +558,269 @@ async function autoCloseResolvedRevEngineFindings(
     targetId: input.newReviewId,
     requestId: input.requestId,
     outcome: "succeeded",
-    metadata: { autoClosedCount: toClose.length, headRevision: input.newHeadRevision },
+    metadata: {
+      autoClosedCount: toClose.length,
+      headRevision: input.newHeadRevision,
+    },
   });
   return toClose.length;
 }
 
-export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Database, options: PlatformExtensionOptions) {
-  async function requireWorkspaceMember(request: FastifyRequest, reply: FastifyReply, allowBearerMcp = false) {
-    const workspaceId = idSchema.parse((request.params as { workspaceId: string }).workspaceId);
+export function registerPlatformExtensionRoutes(
+  app: FastifyInstance,
+  db: Database,
+  options: PlatformExtensionOptions,
+) {
+  async function requireWorkspaceMember(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    allowBearerMcp = false,
+  ) {
+    const workspaceId = idSchema.parse(
+      (request.params as { workspaceId: string }).workspaceId,
+    );
     let user = await getSessionUser(db, request.cookies[sessionCookieName]);
     if (!user && allowBearerMcp) {
       const authHeader = request.headers.authorization;
-      if (typeof authHeader === "string" && authHeader.startsWith("Bearer concord_mcp_")) {
+      if (
+        typeof authHeader === "string" &&
+        authHeader.startsWith("Bearer concord_mcp_")
+      ) {
         const raw = authHeader.slice("Bearer ".length).trim();
         const tokenHash = createHash("sha256").update(raw).digest("hex");
-        const [tokenRow] = await db.select().from(mcpTokens)
-          .where(and(eq(mcpTokens.tokenHash, tokenHash), eq(mcpTokens.workspaceId, workspaceId), isNull(mcpTokens.revokedAt)))
+        const [tokenRow] = await db
+          .select()
+          .from(mcpTokens)
+          .where(
+            and(
+              eq(mcpTokens.tokenHash, tokenHash),
+              eq(mcpTokens.workspaceId, workspaceId),
+              isNull(mcpTokens.revokedAt),
+            ),
+          )
           .limit(1);
         if (tokenRow) {
-          const [foundUser] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
+          const [foundUser] = await db
+            .select()
+            .from(users)
+            .where(eq(users.id, tokenRow.userId))
+            .limit(1);
           if (foundUser) {
-            await db.update(mcpTokens).set({ lastUsedAt: new Date() }).where(eq(mcpTokens.id, tokenRow.id));
+            await db
+              .update(mcpTokens)
+              .set({ lastUsedAt: new Date() })
+              .where(eq(mcpTokens.id, tokenRow.id));
             user = { ...foundUser, avatarUrl: foundUser.avatarDataUrl ?? null };
           }
         }
       }
     }
     if (!user) {
-      await reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
+      await reply.code(401).send({
+        error: {
+          code: "unauthorized",
+          message: "Sign in to continue",
+          requestId: request.id,
+        },
+      });
       return null;
     }
     const access = await loadWorkspaceAccess(db, user.id, workspaceId);
-    if (!access) throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
+    if (!access)
+      throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
     return { user, workspaceId, access };
   }
 
-  async function requirementAccess(request: FastifyRequest, reply: FastifyReply) {
+  async function requirementAccess(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Product access is required for requirement impact review");
+    if (
+      decideWorkspaceAction(
+        ctx.access.role,
+        ctx.access.capabilities,
+        "product.use",
+      ).outcome !== "allow"
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Product access is required for requirement impact review",
+      );
     }
-    return { ...ctx, stableId: (request.params as { stableId: string }).stableId };
+    return {
+      ...ctx,
+      stableId: (request.params as { stableId: string }).stableId,
+    };
   }
-  app.get("/api/workspaces/:workspaceId/requirements/:stableId/revisions", async (request, reply) => {
-    const ctx = await requirementAccess(request, reply);
-    if (!ctx) return;
-    return (await requirementVersions(db, ctx.workspaceId, ctx.stableId, ctx.access.capabilities)).map(item => item.revision);
-  });
-  app.post("/api/workspaces/:workspaceId/requirements/:stableId/impact", async (request, reply) => {
-    const ctx = await requirementAccess(request, reply);
-    if (!ctx) return;
-    const selection = requirementImpactSelectionSchema.parse(request.body);
-    const result = await db.transaction(async tx => {
-      const pin = await options.pinnedAnalysisSource(ctx.workspaceId, "code", tx);
-      return compareRequirement(tx, ctx.workspaceId, ctx.stableId, ctx.access.capabilities, selection,
-        { runId: pin.applicationIndexRunId, revision: pin.revision, connectionId: pin.connectionId, sourceGeneration: pin.sourceGeneration, unavailableReason: pin.unavailableReason });
-    }, { isolationLevel: "repeatable read", accessMode: "read only" });
-    if (!result) throw new ExtensionHttpError(404, "revision_not_found", "Requirement unavailable at one or both selected revisions");
-    return result;
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/requirements/:stableId/revisions",
+    async (request, reply) => {
+      const ctx = await requirementAccess(request, reply);
+      if (!ctx) return;
+      return (
+        await requirementVersions(
+          db,
+          ctx.workspaceId,
+          ctx.stableId,
+          ctx.access.capabilities,
+        )
+      ).map((item) => item.revision);
+    },
+  );
+  app.post(
+    "/api/workspaces/:workspaceId/requirements/:stableId/impact",
+    async (request, reply) => {
+      const ctx = await requirementAccess(request, reply);
+      if (!ctx) return;
+      const selection = requirementImpactSelectionSchema.parse(request.body);
+      const result = await db.transaction(
+        async (tx) => {
+          const pin = await options.pinnedAnalysisSource(
+            ctx.workspaceId,
+            "code",
+            tx,
+          );
+          return compareRequirement(
+            tx,
+            ctx.workspaceId,
+            ctx.stableId,
+            ctx.access.capabilities,
+            selection,
+            {
+              runId: pin.applicationIndexRunId,
+              revision: pin.revision,
+              connectionId: pin.connectionId,
+              sourceGeneration: pin.sourceGeneration,
+              unavailableReason: pin.unavailableReason,
+            },
+          );
+        },
+        { isolationLevel: "repeatable read", accessMode: "read only" },
+      );
+      if (!result)
+        throw new ExtensionHttpError(
+          404,
+          "revision_not_found",
+          "Requirement unavailable at one or both selected revisions",
+        );
+      return result;
+    },
+  );
 
-  app.get("/api/workspaces/:workspaceId/context-evidence", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const { connectionId, revision, path } = request.query as { connectionId: string; revision: string; path: string };
-    const capability = path.split("/")[1];
-    if (!["product", "design", "delivery"].includes(capability ?? "") || !ctx.access.capabilities.includes(capability as Capability)) {
-      throw new ExtensionHttpError(403, "capability_disabled", "This artifact capability is unavailable");
-    }
-    const [run] = await db.select({ id: contextIndexRuns.id }).from(contextIndexRuns)
-      .innerJoin(repositoryConnections, eq(repositoryConnections.id, contextIndexRuns.connectionId))
-      .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(repositoryConnections.workspaceId, ctx.workspaceId),
-        eq(repositoryConnections.kind, "context"), isNull(repositoryConnections.deletedAt), eq(repositoryConnections.id, connectionId),
-        eq(contextIndexRuns.revision, revision), eq(contextIndexRuns.status, "completed")));
-    if (!run) throw new ExtensionHttpError(404, "revision_not_found", "The cited context index is unavailable");
-    const [artifact] = await db.select({ properties: indexedContextArtifacts.properties, markdown: indexedContextArtifacts.markdown })
-      .from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, run.id), eq(indexedContextArtifacts.path, path),
-        arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities)));
-    return { path, revision, artifact: artifact ?? null };
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/context-evidence",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const { connectionId, revision, path } = request.query as {
+        connectionId: string;
+        revision: string;
+        path: string;
+      };
+      const capability = path.split("/")[1];
+      if (
+        !["product", "design", "delivery"].includes(capability ?? "") ||
+        !ctx.access.capabilities.includes(capability as Capability)
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "capability_disabled",
+          "This artifact capability is unavailable",
+        );
+      }
+      const [run] = await db
+        .select({ id: contextIndexRuns.id })
+        .from(contextIndexRuns)
+        .innerJoin(
+          repositoryConnections,
+          eq(repositoryConnections.id, contextIndexRuns.connectionId),
+        )
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.kind, "context"),
+            isNull(repositoryConnections.deletedAt),
+            eq(repositoryConnections.id, connectionId),
+            eq(contextIndexRuns.revision, revision),
+            eq(contextIndexRuns.status, "completed"),
+          ),
+        );
+      if (!run)
+        throw new ExtensionHttpError(
+          404,
+          "revision_not_found",
+          "The cited context index is unavailable",
+        );
+      const [artifact] = await db
+        .select({
+          properties: indexedContextArtifacts.properties,
+          markdown: indexedContextArtifacts.markdown,
+        })
+        .from(indexedContextArtifacts)
+        .where(
+          and(
+            eq(indexedContextArtifacts.runId, run.id),
+            eq(indexedContextArtifacts.path, path),
+            arrayContained(
+              indexedContextArtifacts.capabilities,
+              ctx.access.capabilities,
+            ),
+          ),
+        );
+      return { path, revision, artifact: artifact ?? null };
+    },
+  );
 
-  async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase, pinnedApplication?: { id: string } | null) {
+  async function loadActiveSkills(
+    workspaceId: string,
+    useCase: AgentSkillUseCase,
+    pinnedApplication?: { id: string } | null,
+  ) {
     const [rows, appRun] = await Promise.all([
-      db.select().from(workspaceAgentSkills)
-        .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
+      db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(
+          and(
+            eq(workspaceAgentSkills.workspaceId, workspaceId),
+            eq(workspaceAgentSkills.enabled, true),
+          ),
+        )
         .orderBy(asc(workspaceAgentSkills.name)),
-      pinnedApplication === undefined ? latestApplicationRun(workspaceId) : pinnedApplication,
+      pinnedApplication === undefined
+        ? latestApplicationRun(workspaceId)
+        : pinnedApplication,
     ]);
-    const activeDb = rows.filter(row => row.useCases.includes(useCase));
-    const repoSkills: Array<{ name: string; description: string; instructions: string }> = [];
+    const activeDb = rows.filter((row) => row.useCases.includes(useCase));
+    const repoSkills: Array<{
+      name: string;
+      description: string;
+      instructions: string;
+    }> = [];
     if (appRun) {
-      const files = await db.select({ path: indexedApplicationFiles.path, content: indexedApplicationFiles.content })
+      const files = await db
+        .select({
+          path: indexedApplicationFiles.path,
+          content: indexedApplicationFiles.content,
+        })
         .from(indexedApplicationFiles)
         .where(eq(indexedApplicationFiles.runId, appRun.id));
       for (const f of files) {
-        const isRepoInstruction = f.path === "AGENTS.md" || f.path === "CLAUDE.md"
-          || /^(?:\.agents\/skills|\.claude\/skills|skills)\/(?:[^/]+\/)?SKILL\.md$/.test(f.path);
+        const isRepoInstruction =
+          f.path === "AGENTS.md" ||
+          f.path === "CLAUDE.md" ||
+          /^(?:\.agents\/skills|\.claude\/skills|skills)\/(?:[^/]+\/)?SKILL\.md$/.test(
+            f.path,
+          );
         if (!isRepoInstruction || !f.content.trim()) continue;
         const nameMatch = /^name:\s*(.+)$/m.exec(f.content);
-        const name = nameMatch ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "") : f.path;
+        const name = nameMatch
+          ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "")
+          : f.path;
         repoSkills.push({
           name: `${name} (repo: ${f.path})`,
           description: `Loaded from repository ${f.path}`,
@@ -517,35 +837,71 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const rawUseCase = (request.query as { useCase?: string }).useCase;
-    const useCase = rawUseCase ? agentSkillUseCaseSchema.parse(rawUseCase) : undefined;
-    const rows = await db.select().from(workspaceAgentSkills)
+    const useCase = rawUseCase
+      ? agentSkillUseCaseSchema.parse(rawUseCase)
+      : undefined;
+    const rows = await db
+      .select()
+      .from(workspaceAgentSkills)
       .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
       .orderBy(asc(workspaceAgentSkills.name));
-    const filtered = useCase ? rows.filter(r => r.useCases.includes(useCase)) : rows;
+    const filtered = useCase
+      ? rows.filter((r) => r.useCases.includes(useCase))
+      : rows;
     return filtered.map(publicAgentSkill);
   });
+
+  function canManageWorkspaceBots(access: {
+    role: Parameters<typeof decideWorkspaceAction>[0];
+    capabilities: Capability[];
+  }) {
+    return (
+      decideWorkspaceAction(access.role, access.capabilities, "workspace.setup")
+        .outcome === "allow"
+    );
+  }
+
+  function canManageWorkspaceAiAssets(access: {
+    role: Parameters<typeof decideWorkspaceAction>[0];
+    capabilities: Capability[];
+  }) {
+    return (
+      canManageWorkspaceBots(access) ||
+      decideWorkspaceAction(access.role, access.capabilities, "engineering.use")
+        .outcome === "allow" ||
+      decideWorkspaceAction(access.role, access.capabilities, "product.use")
+        .outcome === "allow"
+    );
+  }
 
   app.post("/api/workspaces/:workspaceId/skills", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot manage agent skills");
+    if (!canManageWorkspaceAiAssets(ctx.access))
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot manage agent skills",
+      );
     const input = createAgentSkillSchema.parse(request.body);
     const uniqueUseCases = [...new Set(input.useCases)];
     const created = await db.transaction(async (tx) => {
-      const [row] = await tx.insert(workspaceAgentSkills).values({
-        workspaceId: ctx.workspaceId,
-        name: input.name,
-        description: input.description,
-        instructions: input.instructions,
-        useCases: uniqueUseCases,
-        enabled: input.enabled,
-        sourceType: "manual",
-        computedHash: createHash("sha256").update(input.instructions, "utf8").digest("hex"),
-        createdByUserId: ctx.user.id,
-      }).returning();
+      const [row] = await tx
+        .insert(workspaceAgentSkills)
+        .values({
+          workspaceId: ctx.workspaceId,
+          name: input.name,
+          description: input.description,
+          instructions: input.instructions,
+          useCases: uniqueUseCases,
+          enabled: input.enabled,
+          sourceType: "manual",
+          computedHash: createHash("sha256")
+            .update(input.instructions, "utf8")
+            .digest("hex"),
+          createdByUserId: ctx.user.id,
+        })
+        .returning();
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
         actorId: ctx.user.id,
@@ -561,319 +917,560 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return reply.code(201).send(publicAgentSkill(created));
   });
 
-  app.patch("/api/workspaces/:workspaceId/skills/:skillId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot update agent skills");
-    const skillId = idSchema.parse((request.params as { skillId: string }).skillId);
-    const input = updateAgentSkillSchema.parse(request.body);
-    const [existing] = await db.select().from(workspaceAgentSkills)
-      .where(and(eq(workspaceAgentSkills.id, skillId), eq(workspaceAgentSkills.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent skill was not found");
-    const updated = await db.transaction(async (tx) => {
-      const [row] = await tx.update(workspaceAgentSkills).set({
-        name: input.name ?? existing.name,
-        description: input.description !== undefined ? input.description : existing.description,
-        instructions: input.instructions ?? existing.instructions,
-        useCases: input.useCases ? [...new Set(input.useCases)] : existing.useCases,
-        enabled: input.enabled !== undefined ? input.enabled : existing.enabled,
-        updatedAt: new Date(),
-      }).where(eq(workspaceAgentSkills.id, existing.id)).returning();
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "agent_skill.updated",
-        targetType: "agent_skill",
-        targetId: row!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { enabled: row!.enabled, useCases: row!.useCases },
-      });
-      return row!;
-    });
-    return publicAgentSkill(updated);
-  });
-
-  app.delete("/api/workspaces/:workspaceId/skills/:skillId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot delete agent skills");
-    const skillId = idSchema.parse((request.params as { skillId: string }).skillId);
-    const [existing] = await db.select().from(workspaceAgentSkills)
-      .where(and(eq(workspaceAgentSkills.id, skillId), eq(workspaceAgentSkills.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent skill was not found");
-    await db.transaction(async (tx) => {
-      await tx.delete(workspaceAgentSkills).where(eq(workspaceAgentSkills.id, existing.id));
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "agent_skill.deleted",
-        targetType: "agent_skill",
-        targetId: existing.id,
-        requestId: request.id,
-        outcome: "succeeded",
-      });
-    });
-    return reply.code(204).send();
-  });
-
-  app.post("/api/workspaces/:workspaceId/skills/import", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot import agent skills");
-    const input = importAgentSkillSchema.parse(request.body);
-    const fetched = await fetchUpstreamSkill(input.reference, input.skillPath);
-    const uniqueUseCases = [...new Set(input.useCases)];
-    const now = new Date();
-    const created = await db.transaction(async (tx) => {
-      const [row] = await tx.insert(workspaceAgentSkills).values({
-        workspaceId: ctx.workspaceId,
-        name: fetched.name,
-        description: fetched.description,
-        instructions: fetched.instructions,
-        useCases: uniqueUseCases,
-        enabled: input.enabled,
-        source: fetched.source,
-        sourceType: fetched.sourceType,
-        skillPath: fetched.skillPath,
-        computedHash: fetched.computedHash,
-        syncedAt: now,
-        createdByUserId: ctx.user.id,
-      }).returning();
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "agent_skill.imported",
-        targetType: "agent_skill",
-        targetId: row!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { source: fetched.source, skillPath: fetched.skillPath, computedHash: fetched.computedHash },
-      });
-      return row!;
-    });
-    return reply.code(201).send(publicAgentSkill(created));
-  });
-
-  app.post("/api/workspaces/:workspaceId/skills/discover", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot import agent skills");
-    const body = (request.body && typeof request.body === "object" ? request.body : {}) as { reference?: string; subpath?: string };
-    const reference = typeof body.reference === "string" ? body.reference.trim() : "";
-    if (!reference) throw new ExtensionHttpError(400, "invalid_skill_reference", "Provide a GitHub repo or skills.sh URL (e.g. mattpocock/skills)");
-    try {
-      const discovered = await discoverUpstreamSkills(reference, typeof body.subpath === "string" ? body.subpath : undefined);
-      const existingRows = await db.select({ source: workspaceAgentSkills.source, skillPath: workspaceAgentSkills.skillPath, name: workspaceAgentSkills.name })
+  app.patch(
+    "/api/workspaces/:workspaceId/skills/:skillId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot update agent skills",
+        );
+      const skillId = idSchema.parse(
+        (request.params as { skillId: string }).skillId,
+      );
+      const input = updateAgentSkillSchema.parse(request.body);
+      const [existing] = await db
+        .select()
         .from(workspaceAgentSkills)
-        .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
-      const skills = discovered.skills.map((item) => ({
-        ...item,
-        alreadyImported: existingRows.some(
-          (row) => (row.source === discovered.source && row.skillPath === item.skillPath)
-            || row.name.toLowerCase() === item.slug.toLowerCase(),
-        ),
-      }));
-      return { source: discovered.source, ref: discovered.ref, subpath: discovered.subpath, skills };
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "skill_discovery_failed";
-      if (code === "invalid_skill_reference") {
-        throw new ExtensionHttpError(400, code, "Use owner/repo, https://github.com/owner/repo, or https://skills.sh/owner/repo");
-      }
-      if (code === "skill_repo_not_found") {
-        throw new ExtensionHttpError(404, code, "Repository or branch was not found on GitHub");
-      }
-      if (code === "github_rate_limited") {
-        throw new ExtensionHttpError(429, code, "GitHub API rate limit reached. Try again shortly or configure GITHUB_TOKEN.");
-      }
-      throw new ExtensionHttpError(502, "skill_discovery_failed", `Could not scan repository (${code})`);
-    }
-  });
-
-  app.post("/api/workspaces/:workspaceId/skills/import-bulk", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot import agent skills");
-    const body = (request.body && typeof request.body === "object" ? request.body : {}) as {
-      reference?: string;
-      subpath?: string;
-      skillPaths?: string[];
-      useCases?: unknown[];
-      enabled?: boolean;
-    };
-    const reference = typeof body.reference === "string" ? body.reference.trim() : "";
-    if (!reference) throw new ExtensionHttpError(400, "invalid_skill_reference", "Provide a GitHub repo or skills.sh URL (e.g. mattpocock/skills)");
-    const parsedUseCases = Array.isArray(body.useCases)
-      ? body.useCases.map((u) => agentSkillUseCaseSchema.parse(u))
-      : ["implementation", "review", "po", "analysis", "design"] as const;
-    if (parsedUseCases.length === 0) {
-      throw new ExtensionHttpError(400, "invalid_use_cases", "Select at least one use case");
-    }
-    try {
-      const result = await bulkImportWorkspaceSkills(db, {
-        workspaceId: ctx.workspaceId,
-        userId: ctx.user.id,
-        requestId: request.id,
-        reference,
-        subpath: typeof body.subpath === "string" ? body.subpath : undefined,
-        skillPaths: Array.isArray(body.skillPaths) ? body.skillPaths.filter((p): p is string => typeof p === "string") : undefined,
-        useCases: [...parsedUseCases],
-        enabled: typeof body.enabled === "boolean" ? body.enabled : true,
+        .where(
+          and(
+            eq(workspaceAgentSkills.id, skillId),
+            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent skill was not found",
+        );
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(workspaceAgentSkills)
+          .set({
+            name: input.name ?? existing.name,
+            description:
+              input.description !== undefined
+                ? input.description
+                : existing.description,
+            instructions: input.instructions ?? existing.instructions,
+            useCases: input.useCases
+              ? [...new Set(input.useCases)]
+              : existing.useCases,
+            enabled:
+              input.enabled !== undefined ? input.enabled : existing.enabled,
+            updatedAt: new Date(),
+          })
+          .where(eq(workspaceAgentSkills.id, existing.id))
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "agent_skill.updated",
+          targetType: "agent_skill",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { enabled: row!.enabled, useCases: row!.useCases },
+        });
+        return row!;
       });
-      return reply.code(201).send(result);
-    } catch (error) {
-      const code = error instanceof Error ? error.message : "skill_bulk_import_failed";
-      if (code === "invalid_skill_reference") {
-        throw new ExtensionHttpError(400, code, "Use owner/repo, https://github.com/owner/repo, or https://skills.sh/owner/repo");
-      }
-      if (code === "no_skills_found" || code === "skill_repo_not_found") {
-        throw new ExtensionHttpError(404, code, "No SKILL.md files were found in that repository/path.");
-      }
-      if (code === "github_rate_limited") {
-        throw new ExtensionHttpError(429, code, "GitHub API rate limit reached. Try again shortly or configure GITHUB_TOKEN.");
-      }
-      throw new ExtensionHttpError(502, "skill_bulk_import_failed", `Bulk import failed (${code})`);
-    }
-  });
+      return publicAgentSkill(updated);
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/skills/:skillId/refresh", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot refresh agent skills");
-    const skillId = idSchema.parse((request.params as { skillId: string }).skillId);
-    const [existing] = await db.select().from(workspaceAgentSkills)
-      .where(and(eq(workspaceAgentSkills.id, skillId), eq(workspaceAgentSkills.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent skill was not found");
-    if (!existing.source || existing.sourceType === "manual") {
-      throw new ExtensionHttpError(400, "skill_not_upstream", "This skill was created manually and has no upstream source to refresh");
-    }
-    const fetched = await fetchUpstreamSkill(existing.source, existing.skillPath ?? undefined);
-    const changed = fetched.computedHash !== existing.computedHash;
-    const now = new Date();
-    const [updated] = await db.update(workspaceAgentSkills).set({
-      description: fetched.description || existing.description,
-      instructions: fetched.instructions,
-      computedHash: fetched.computedHash,
-      syncedAt: now,
-      updatedAt: now,
-    }).where(eq(workspaceAgentSkills.id, existing.id)).returning();
-    return { updated: changed, skill: publicAgentSkill(updated!) };
-  });
+  app.delete(
+    "/api/workspaces/:workspaceId/skills/:skillId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot delete agent skills",
+        );
+      const skillId = idSchema.parse(
+        (request.params as { skillId: string }).skillId,
+      );
+      const [existing] = await db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(
+          and(
+            eq(workspaceAgentSkills.id, skillId),
+            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent skill was not found",
+        );
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(workspaceAgentSkills)
+          .where(eq(workspaceAgentSkills.id, existing.id));
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "agent_skill.deleted",
+          targetType: "agent_skill",
+          targetId: existing.id,
+          requestId: request.id,
+          outcome: "succeeded",
+        });
+      });
+      return reply.code(204).send();
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/skills/sync-lock", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot sync skills-lock.json");
-
-    const input = syncSkillsLockSchema.parse(request.body ?? {});
-    let lockfile = input.lockfile;
-    if (!lockfile) {
-      const appRun = await latestApplicationRun(ctx.workspaceId);
-      const [lockRow] = appRun
-        ? await db.select({ content: indexedApplicationFiles.content }).from(indexedApplicationFiles)
-          .where(and(eq(indexedApplicationFiles.runId, appRun.id), eq(indexedApplicationFiles.path, "skills-lock.json")))
-          .limit(1)
-        : [];
-      if (!lockRow) {
-        throw new ExtensionHttpError(404, "skills_lock_not_found", "No skills-lock.json found in the indexed application repository. Paste a lockfile or commit skills-lock.json first.");
-      }
-      lockfile = syncSkillsLockSchema.shape.lockfile.unwrap().parse(JSON.parse(lockRow.content));
-    }
-
-    const existingRows = await db.select().from(workspaceAgentSkills).where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
-    const uniqueUseCases = [...new Set(input.useCases)];
-    let created = 0;
-    let updated = 0;
-    let unchanged = 0;
-    const failed: Array<{ name: string; reason: string }> = [];
-
-    for (const [skillKey, entry] of Object.entries(lockfile.skills)) {
-      try {
-        const fetched = await fetchUpstreamSkill(entry.source, entry.skillPath);
-        const match = existingRows.find(r => (r.source === fetched.source && r.skillPath === fetched.skillPath) || r.name === skillKey || r.name === fetched.name);
-        const now = new Date();
-        if (!match) {
-          await db.insert(workspaceAgentSkills).values({
+  app.post(
+    "/api/workspaces/:workspaceId/skills/import",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot import agent skills",
+        );
+      const input = importAgentSkillSchema.parse(request.body);
+      const fetched = await fetchUpstreamSkill(
+        input.reference,
+        input.skillPath,
+      );
+      const uniqueUseCases = [...new Set(input.useCases)];
+      const now = new Date();
+      const created = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(workspaceAgentSkills)
+          .values({
             workspaceId: ctx.workspaceId,
-            name: fetched.name || skillKey,
+            name: fetched.name,
             description: fetched.description,
             instructions: fetched.instructions,
             useCases: uniqueUseCases,
-            enabled: true,
+            enabled: input.enabled,
             source: fetched.source,
             sourceType: fetched.sourceType,
             skillPath: fetched.skillPath,
             computedHash: fetched.computedHash,
             syncedAt: now,
             createdByUserId: ctx.user.id,
-          });
-          created += 1;
-        } else if (match.computedHash !== fetched.computedHash) {
-          await db.update(workspaceAgentSkills).set({
-            description: fetched.description || match.description,
-            instructions: fetched.instructions,
+          })
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "agent_skill.imported",
+          targetType: "agent_skill",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
             source: fetched.source,
-            sourceType: fetched.sourceType,
             skillPath: fetched.skillPath,
             computedHash: fetched.computedHash,
-            syncedAt: now,
-            updatedAt: now,
-          }).where(eq(workspaceAgentSkills.id, match.id));
-          updated += 1;
-        } else {
-          unchanged += 1;
-        }
-      } catch (err) {
-        failed.push({ name: skillKey, reason: err instanceof Error ? err.message : "Failed to fetch" });
-      }
-    }
-    return { created, updated, unchanged, failed };
-  });
+          },
+        });
+        return row!;
+      });
+      return reply.code(201).send(publicAgentSkill(created));
+    },
+  );
 
-  app.get("/api/workspaces/:workspaceId/skills/lockfile", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const rows = await db.select().from(workspaceAgentSkills)
-      .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
-      .orderBy(asc(workspaceAgentSkills.name));
-    const skills: Record<string, { source: string; sourceType: string; skillPath: string; computedHash: string }> = {};
-    for (const row of rows) {
-      if (row.source && row.skillPath && row.computedHash && row.sourceType !== "manual") {
-        const slug = row.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || row.id;
-        skills[slug] = {
-          source: row.source,
-          sourceType: row.sourceType ?? "github",
-          skillPath: row.skillPath,
-          computedHash: row.computedHash,
+  app.post(
+    "/api/workspaces/:workspaceId/skills/discover",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot import agent skills",
+        );
+      const body = (
+        request.body && typeof request.body === "object" ? request.body : {}
+      ) as { reference?: string; subpath?: string };
+      const reference =
+        typeof body.reference === "string" ? body.reference.trim() : "";
+      if (!reference)
+        throw new ExtensionHttpError(
+          400,
+          "invalid_skill_reference",
+          "Provide a GitHub repo or skills.sh URL (e.g. mattpocock/skills)",
+        );
+      try {
+        const discovered = await discoverUpstreamSkills(
+          reference,
+          typeof body.subpath === "string" ? body.subpath : undefined,
+        );
+        const existingRows = await db
+          .select({
+            source: workspaceAgentSkills.source,
+            skillPath: workspaceAgentSkills.skillPath,
+            name: workspaceAgentSkills.name,
+          })
+          .from(workspaceAgentSkills)
+          .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
+        const skills = discovered.skills.map((item) => ({
+          ...item,
+          alreadyImported: existingRows.some(
+            (row) =>
+              (row.source === discovered.source &&
+                row.skillPath === item.skillPath) ||
+              row.name.toLowerCase() === item.slug.toLowerCase(),
+          ),
+        }));
+        return {
+          source: discovered.source,
+          ref: discovered.ref,
+          subpath: discovered.subpath,
+          skills,
         };
+      } catch (error) {
+        const code =
+          error instanceof Error ? error.message : "skill_discovery_failed";
+        if (code === "invalid_skill_reference") {
+          throw new ExtensionHttpError(
+            400,
+            code,
+            "Use owner/repo, https://github.com/owner/repo, or https://skills.sh/owner/repo",
+          );
+        }
+        if (code === "skill_repo_not_found") {
+          throw new ExtensionHttpError(
+            404,
+            code,
+            "Repository or branch was not found on GitHub",
+          );
+        }
+        if (code === "github_rate_limited") {
+          throw new ExtensionHttpError(
+            429,
+            code,
+            "GitHub API rate limit reached. Try again shortly or configure GITHUB_TOKEN.",
+          );
+        }
+        throw new ExtensionHttpError(
+          502,
+          "skill_discovery_failed",
+          `Could not scan repository (${code})`,
+        );
       }
-    }
-    return { version: 1, skills };
-  });
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/skills/import-bulk",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot import agent skills",
+        );
+      const body = (
+        request.body && typeof request.body === "object" ? request.body : {}
+      ) as {
+        reference?: string;
+        subpath?: string;
+        skillPaths?: string[];
+        useCases?: unknown[];
+        enabled?: boolean;
+      };
+      const reference =
+        typeof body.reference === "string" ? body.reference.trim() : "";
+      if (!reference)
+        throw new ExtensionHttpError(
+          400,
+          "invalid_skill_reference",
+          "Provide a GitHub repo or skills.sh URL (e.g. mattpocock/skills)",
+        );
+      const parsedUseCases = Array.isArray(body.useCases)
+        ? body.useCases.map((u) => agentSkillUseCaseSchema.parse(u))
+        : (["implementation", "review", "po", "analysis", "design"] as const);
+      if (parsedUseCases.length === 0) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_use_cases",
+          "Select at least one use case",
+        );
+      }
+      try {
+        const result = await bulkImportWorkspaceSkills(db, {
+          workspaceId: ctx.workspaceId,
+          userId: ctx.user.id,
+          requestId: request.id,
+          reference,
+          subpath: typeof body.subpath === "string" ? body.subpath : undefined,
+          skillPaths: Array.isArray(body.skillPaths)
+            ? body.skillPaths.filter((p): p is string => typeof p === "string")
+            : undefined,
+          useCases: [...parsedUseCases],
+          enabled: typeof body.enabled === "boolean" ? body.enabled : true,
+        });
+        return reply.code(201).send(result);
+      } catch (error) {
+        const code =
+          error instanceof Error ? error.message : "skill_bulk_import_failed";
+        if (code === "invalid_skill_reference") {
+          throw new ExtensionHttpError(
+            400,
+            code,
+            "Use owner/repo, https://github.com/owner/repo, or https://skills.sh/owner/repo",
+          );
+        }
+        if (code === "no_skills_found" || code === "skill_repo_not_found") {
+          throw new ExtensionHttpError(
+            404,
+            code,
+            "No SKILL.md files were found in that repository/path.",
+          );
+        }
+        if (code === "github_rate_limited") {
+          throw new ExtensionHttpError(
+            429,
+            code,
+            "GitHub API rate limit reached. Try again shortly or configure GITHUB_TOKEN.",
+          );
+        }
+        throw new ExtensionHttpError(
+          502,
+          "skill_bulk_import_failed",
+          `Bulk import failed (${code})`,
+        );
+      }
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/skills/:skillId/refresh",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot refresh agent skills",
+        );
+      const skillId = idSchema.parse(
+        (request.params as { skillId: string }).skillId,
+      );
+      const [existing] = await db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(
+          and(
+            eq(workspaceAgentSkills.id, skillId),
+            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent skill was not found",
+        );
+      if (!existing.source || existing.sourceType === "manual") {
+        throw new ExtensionHttpError(
+          400,
+          "skill_not_upstream",
+          "This skill was created manually and has no upstream source to refresh",
+        );
+      }
+      const fetched = await fetchUpstreamSkill(
+        existing.source,
+        existing.skillPath ?? undefined,
+      );
+      const changed = fetched.computedHash !== existing.computedHash;
+      const now = new Date();
+      const [updated] = await db
+        .update(workspaceAgentSkills)
+        .set({
+          description: fetched.description || existing.description,
+          instructions: fetched.instructions,
+          computedHash: fetched.computedHash,
+          syncedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(workspaceAgentSkills.id, existing.id))
+        .returning();
+      return { updated: changed, skill: publicAgentSkill(updated!) };
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/skills/sync-lock",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot sync skills-lock.json",
+        );
+
+      const input = syncSkillsLockSchema.parse(request.body ?? {});
+      let lockfile = input.lockfile;
+      if (!lockfile) {
+        const appRun = await latestApplicationRun(ctx.workspaceId);
+        const [lockRow] = appRun
+          ? await db
+              .select({ content: indexedApplicationFiles.content })
+              .from(indexedApplicationFiles)
+              .where(
+                and(
+                  eq(indexedApplicationFiles.runId, appRun.id),
+                  eq(indexedApplicationFiles.path, "skills-lock.json"),
+                ),
+              )
+              .limit(1)
+          : [];
+        if (!lockRow) {
+          throw new ExtensionHttpError(
+            404,
+            "skills_lock_not_found",
+            "No skills-lock.json found in the indexed application repository. Paste a lockfile or commit skills-lock.json first.",
+          );
+        }
+        lockfile = syncSkillsLockSchema.shape.lockfile
+          .unwrap()
+          .parse(JSON.parse(lockRow.content));
+      }
+
+      const existingRows = await db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
+      const uniqueUseCases = [...new Set(input.useCases)];
+      let created = 0;
+      let updated = 0;
+      let unchanged = 0;
+      const failed: Array<{ name: string; reason: string }> = [];
+
+      for (const [skillKey, entry] of Object.entries(lockfile.skills)) {
+        try {
+          const fetched = await fetchUpstreamSkill(
+            entry.source,
+            entry.skillPath,
+          );
+          const match = existingRows.find(
+            (r) =>
+              (r.source === fetched.source &&
+                r.skillPath === fetched.skillPath) ||
+              r.name === skillKey ||
+              r.name === fetched.name,
+          );
+          const now = new Date();
+          if (!match) {
+            await db.insert(workspaceAgentSkills).values({
+              workspaceId: ctx.workspaceId,
+              name: fetched.name || skillKey,
+              description: fetched.description,
+              instructions: fetched.instructions,
+              useCases: uniqueUseCases,
+              enabled: true,
+              source: fetched.source,
+              sourceType: fetched.sourceType,
+              skillPath: fetched.skillPath,
+              computedHash: fetched.computedHash,
+              syncedAt: now,
+              createdByUserId: ctx.user.id,
+            });
+            created += 1;
+          } else if (match.computedHash !== fetched.computedHash) {
+            await db
+              .update(workspaceAgentSkills)
+              .set({
+                description: fetched.description || match.description,
+                instructions: fetched.instructions,
+                source: fetched.source,
+                sourceType: fetched.sourceType,
+                skillPath: fetched.skillPath,
+                computedHash: fetched.computedHash,
+                syncedAt: now,
+                updatedAt: now,
+              })
+              .where(eq(workspaceAgentSkills.id, match.id));
+            updated += 1;
+          } else {
+            unchanged += 1;
+          }
+        } catch (err) {
+          failed.push({
+            name: skillKey,
+            reason: err instanceof Error ? err.message : "Failed to fetch",
+          });
+        }
+      }
+      return { created, updated, unchanged, failed };
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/skills/lockfile",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const rows = await db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
+        .orderBy(asc(workspaceAgentSkills.name));
+      const skills: Record<
+        string,
+        {
+          source: string;
+          sourceType: string;
+          skillPath: string;
+          computedHash: string;
+        }
+      > = {};
+      for (const row of rows) {
+        if (
+          row.source &&
+          row.skillPath &&
+          row.computedHash &&
+          row.sourceType !== "manual"
+        ) {
+          const slug =
+            row.name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "") || row.id;
+          skills[slug] = {
+            source: row.source,
+            sourceType: row.sourceType ?? "github",
+            skillPath: row.skillPath,
+            computedHash: row.computedHash,
+          };
+        }
+      }
+      return { version: 1, skills };
+    },
+  );
 
   app.get("/api/workspaces/:workspaceId/prompts", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
@@ -881,225 +1478,178 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return listWorkspacePrompts(db, ctx.workspaceId);
   });
 
-  app.put("/api/workspaces/:workspaceId/prompts/:promptKey", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot edit workflow prompts");
-    const promptKey = workspacePromptKeySchema.parse((request.params as { promptKey: string }).promptKey);
-    const input = updateWorkspacePromptSchema.parse(request.body);
-    return saveWorkspacePrompt(db, {
-      workspaceId: ctx.workspaceId,
-      promptKey,
-      content: input.content,
-      userId: ctx.user.id,
-      requestId: request.id,
-    });
-  });
+  app.put(
+    "/api/workspaces/:workspaceId/prompts/:promptKey",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot edit workflow prompts",
+        );
+      const promptKey = workspacePromptKeySchema.parse(
+        (request.params as { promptKey: string }).promptKey,
+      );
+      const input = updateWorkspacePromptSchema.parse(request.body);
+      return saveWorkspacePrompt(db, {
+        workspaceId: ctx.workspaceId,
+        promptKey,
+        content: input.content,
+        userId: ctx.user.id,
+        requestId: request.id,
+      });
+    },
+  );
 
-  app.delete("/api/workspaces/:workspaceId/prompts/:promptKey", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canManage = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot reset workflow prompts");
-    const promptKey = workspacePromptKeySchema.parse((request.params as { promptKey: string }).promptKey);
-    return resetWorkspacePrompt(db, {
-      workspaceId: ctx.workspaceId,
-      promptKey,
-      userId: ctx.user.id,
-      requestId: request.id,
-    });
-  });
+  app.delete(
+    "/api/workspaces/:workspaceId/prompts/:promptKey",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManage = canManageWorkspaceAiAssets(ctx.access);
+      if (!canManage)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot reset workflow prompts",
+        );
+      const promptKey = workspacePromptKeySchema.parse(
+        (request.params as { promptKey: string }).promptKey,
+      );
+      return resetWorkspacePrompt(db, {
+        workspaceId: ctx.workspaceId,
+        promptKey,
+        userId: ctx.user.id,
+        requestId: request.id,
+      });
+    },
+  );
 
   // ==================== 1. WORKSPACE BOT & USER-SPECIFIC AGENTS (ISSUE 27) ====================
 
-  app.post("/api/workspaces/:workspaceId/agents/discover", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canUse = ctx.access.role === "owner"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-    if (!canUse) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot discover agent models");
+  app.post(
+    "/api/workspaces/:workspaceId/agents/discover",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (!canManageWorkspaceAiAssets(ctx.access))
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot discover agent models",
+        );
 
-    const input = discoverAgentModelsSchema.parse(request.body ?? {});
-    const rawProvider = input.provider?.trim().toLowerCase() ?? "";
-    const defaultUrlByProvider: Record<string, string> = {
-      anthropic: "https://api.anthropic.com",
-      openrouter: "https://openrouter.ai/api/v1",
-      openai: "https://api.openai.com/v1",
-      ollama: "http://host.docker.internal:11434/v1",
-    };
-    const resolvedUrlStr = input.baseUrl?.trim() || defaultUrlByProvider[rawProvider] || "https://api.openai.com/v1";
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(resolvedUrlStr);
-    } catch {
-      throw new ExtensionHttpError(400, "invalid_endpoint", "Endpoint URL must be a valid HTTP or HTTPS URL");
-    }
-    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-      throw new ExtensionHttpError(400, "invalid_endpoint", "Endpoint URL must use http or https");
-    }
-
-    const host = parsedUrl.hostname.toLowerCase();
-    const detectedProvider = rawProvider
-      || (host.includes("anthropic.com") ? "anthropic"
-        : host.includes("openrouter.ai") ? "openrouter"
-        : host.includes("openai.com") ? "openai"
-        : parsedUrl.port === "11434" || host.includes("ollama") ? "ollama"
-        : "openai-compatible");
-
-    const cleanBase = resolvedUrlStr.replace(/\/+$/, "");
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (detectedProvider === "anthropic") {
-      if (input.credential) headers["x-api-key"] = input.credential;
-      headers["anthropic-version"] = "2023-06-01";
-    } else if (input.credential) {
-      headers.Authorization = `Bearer ${input.credential}`;
-    }
-
-    const candidates = detectedProvider === "anthropic"
-      ? [cleanBase.endsWith("/v1") ? `${cleanBase}/models` : `${cleanBase}/v1/models`]
-      : [
-          `${cleanBase}/models`,
-          ...(cleanBase.endsWith("/v1") ? [] : [`${cleanBase}/v1/models`]),
-          ...(detectedProvider === "ollama" ? [`${parsedUrl.origin}/api/tags`] : []),
-        ];
-
-    let discovered: Array<{ id: string; name: string }> = [];
-    let effectiveBaseUrl = cleanBase;
-    let lastError = "Endpoint did not return a model list";
-
-    for (const candidateUrl of candidates) {
+      const input = discoverAgentModelsSchema.parse(request.body ?? {});
+      const rawProvider = input.provider?.trim().toLowerCase() ?? "";
+      const defaultUrlByProvider: Record<string, string> = {
+        anthropic: "https://api.anthropic.com",
+        openrouter: "https://openrouter.ai/api/v1",
+        openai: "https://api.openai.com/v1",
+        ollama: "http://host.docker.internal:11434/v1",
+      };
+      const resolvedUrlStr =
+        input.baseUrl?.trim() ||
+        defaultUrlByProvider[rawProvider] ||
+        "https://api.openai.com/v1";
+      let parsedUrl: URL;
       try {
-        const res = await fetch(candidateUrl, { method: "GET", headers, signal: AbortSignal.timeout(10_000) });
-        if (!res.ok) {
-          lastError = `Endpoint returned HTTP ${res.status}`;
-          continue;
-        }
-        const json = (await res.json()) as { data?: Array<{ id?: string; display_name?: string; name?: string }>; models?: Array<{ name?: string; model?: string; id?: string }> };
-        if (Array.isArray(json.data)) {
-          discovered = json.data
-            .filter((item): item is { id: string; display_name?: string; name?: string } => typeof item?.id === "string" && item.id.trim().length > 0)
-            .map((item) => ({ id: item.id.trim(), name: (item.display_name || item.name || item.id).trim() }));
-          if (candidateUrl.endsWith("/v1/models") && detectedProvider !== "anthropic" && !cleanBase.endsWith("/v1")) {
-            effectiveBaseUrl = `${cleanBase}/v1`;
-          }
-          break;
-        }
-        if (Array.isArray(json.models)) {
-          discovered = json.models
-            .map((item) => {
-              const id = (item.id || item.model || item.name || "").trim();
-              return id ? { id, name: (item.name || id).trim() } : null;
-            })
-            .filter((item): item is { id: string; name: string } => item !== null);
-          if (candidateUrl.endsWith("/api/tags")) {
-            effectiveBaseUrl = `${parsedUrl.origin}/v1`;
-          }
-          break;
-        }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : "Failed to reach endpoint";
+        parsedUrl = new URL(resolvedUrlStr);
+      } catch {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_endpoint",
+          "Endpoint URL must be a valid HTTP or HTTPS URL",
+        );
       }
-    }
-
-    if (discovered.length === 0) {
-      throw new ExtensionHttpError(502, "model_discovery_failed", `Could not discover models from ${cleanBase}: ${lastError}`);
-    }
-
-    const unique = new Map<string, { id: string; name: string }>();
-    for (const m of discovered) {
-      if (!unique.has(m.id)) unique.set(m.id, m);
-    }
-    const sorted = [...unique.values()].sort((a, b) => a.id.localeCompare(b.id)).slice(0, 500);
-    return discoveredAgentModelsSchema.parse({
-      provider: detectedProvider,
-      baseUrl: effectiveBaseUrl,
-      models: sorted,
-    });
-  });
-
-  app.get("/api/workspaces/:workspaceId/ai-usage", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const { scope, runId } = aiUsageQuerySchema.parse(request.query);
-    const action = scope === "workspace_bot" ? "workspace.setup" : "workspace.view";
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, action).outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot view this usage");
-    }
-    return readAiUsage(db, ctx.workspaceId, scope === "workspace_bot" ? null : ctx.user.id, runId);
-  });
-
-  app.get("/api/workspaces/:workspaceId/agents", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const rows = await db.select().from(workspaceAgentProfiles)
-      .where(and(
-        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-        or(
-          eq(workspaceAgentProfiles.scope, "workspace_bot"),
-          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
-        ),
-      ))
-      .orderBy(asc(workspaceAgentProfiles.scope), asc(workspaceAgentProfiles.name));
-    return rows.map(publicAgentProfile);
-  });
-
-  app.get("/api/workspaces/:workspaceId/agents/models", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const profiles = await db.select().from(workspaceAgentProfiles)
-      .where(and(
-        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-        eq(workspaceAgentProfiles.enabled, true),
-        or(
-          eq(workspaceAgentProfiles.scope, "workspace_bot"),
-          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
-        ),
-      ))
-      .orderBy(asc(workspaceAgentProfiles.scope), asc(workspaceAgentProfiles.name));
-
-    const results = await Promise.all(profiles.map(async (profile) => {
-      const fallback = profile.model ? [{ id: profile.model, name: profile.model }] : [];
-      const rawBase = profile.baseUrl
-        || (profile.provider.toLowerCase() === "anthropic" ? "https://api.anthropic.com"
-          : profile.provider.toLowerCase() === "openrouter" ? "https://openrouter.ai/api/v1"
-          : profile.provider.toLowerCase() === "openai" ? "https://api.openai.com/v1"
-          : null);
-      if (!rawBase) {
-        return { agentId: profile.id, name: profile.name, provider: profile.provider, defaultModel: profile.model, models: fallback };
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_endpoint",
+          "Endpoint URL must use http or https",
+        );
       }
-      const apiKey = profile.encryptedCredential
-        ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
-        : null;
-      const cleanBase = rawBase.replace(/\/+$/, "");
+
+      const host = parsedUrl.hostname.toLowerCase();
+      const detectedProvider =
+        rawProvider ||
+        (host.includes("anthropic.com")
+          ? "anthropic"
+          : host.includes("openrouter.ai")
+            ? "openrouter"
+            : host.includes("openai.com")
+              ? "openai"
+              : parsedUrl.port === "11434" || host.includes("ollama")
+                ? "ollama"
+                : "openai-compatible");
+
+      const cleanBase = resolvedUrlStr.replace(/\/+$/, "");
       const headers: Record<string, string> = { Accept: "application/json" };
-      if (profile.provider.toLowerCase() === "anthropic") {
-        if (apiKey) headers["x-api-key"] = apiKey;
+      if (detectedProvider === "anthropic") {
+        if (input.credential) headers["x-api-key"] = input.credential;
         headers["anthropic-version"] = "2023-06-01";
-      } else if (apiKey) {
-        headers.Authorization = `Bearer ${apiKey}`;
+      } else if (input.credential) {
+        headers.Authorization = `Bearer ${input.credential}`;
       }
-      const candidates = profile.provider.toLowerCase() === "anthropic"
-        ? [cleanBase.endsWith("/v1") ? `${cleanBase}/models` : `${cleanBase}/v1/models`]
-        : [
-            `${cleanBase}/models`,
-            ...(cleanBase.endsWith("/v1") ? [] : [`${cleanBase}/v1/models`]),
-          ];
+
+      const candidates =
+        detectedProvider === "anthropic"
+          ? [
+              cleanBase.endsWith("/v1")
+                ? `${cleanBase}/models`
+                : `${cleanBase}/v1/models`,
+            ]
+          : [
+              `${cleanBase}/models`,
+              ...(cleanBase.endsWith("/v1") ? [] : [`${cleanBase}/v1/models`]),
+              ...(detectedProvider === "ollama"
+                ? [`${parsedUrl.origin}/api/tags`]
+                : []),
+            ];
+
       let discovered: Array<{ id: string; name: string }> = [];
+      let effectiveBaseUrl = cleanBase;
+      let lastError = "Endpoint did not return a model list";
+
       for (const candidateUrl of candidates) {
         try {
-          const res = await fetch(candidateUrl, { method: "GET", headers, signal: AbortSignal.timeout(4_500) });
-          if (!res.ok) continue;
-          const json = (await res.json()) as { data?: Array<{ id?: string; display_name?: string; name?: string }>; models?: Array<{ name?: string; model?: string; id?: string }> };
+          const res = await fetch(candidateUrl, {
+            method: "GET",
+            headers,
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!res.ok) {
+            lastError = `Endpoint returned HTTP ${res.status}`;
+            continue;
+          }
+          const json = (await res.json()) as {
+            data?: Array<{ id?: string; display_name?: string; name?: string }>;
+            models?: Array<{ name?: string; model?: string; id?: string }>;
+          };
           if (Array.isArray(json.data)) {
             discovered = json.data
-              .filter((item): item is { id: string; display_name?: string; name?: string } => typeof item?.id === "string" && item.id.trim().length > 0)
-              .map((item) => ({ id: item.id.trim(), name: (item.display_name || item.name || item.id).trim() }));
+              .filter(
+                (
+                  item,
+                ): item is {
+                  id: string;
+                  display_name?: string;
+                  name?: string;
+                } => typeof item?.id === "string" && item.id.trim().length > 0,
+              )
+              .map((item) => ({
+                id: item.id.trim(),
+                name: (item.display_name || item.name || item.id).trim(),
+              }));
+            if (
+              candidateUrl.endsWith("/v1/models") &&
+              detectedProvider !== "anthropic" &&
+              !cleanBase.endsWith("/v1")
+            ) {
+              effectiveBaseUrl = `${cleanBase}/v1`;
+            }
             break;
           }
           if (Array.isArray(json.models)) {
@@ -1108,67 +1658,321 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
                 const id = (item.id || item.model || item.name || "").trim();
                 return id ? { id, name: (item.name || id).trim() } : null;
               })
-              .filter((item): item is { id: string; name: string } => item !== null);
+              .filter(
+                (item): item is { id: string; name: string } => item !== null,
+              );
+            if (candidateUrl.endsWith("/api/tags")) {
+              effectiveBaseUrl = `${parsedUrl.origin}/v1`;
+            }
             break;
           }
-        } catch { /* try next candidate */ }
+        } catch (err) {
+          lastError =
+            err instanceof Error ? err.message : "Failed to reach endpoint";
+        }
       }
+
+      if (discovered.length === 0) {
+        throw new ExtensionHttpError(
+          502,
+          "model_discovery_failed",
+          `Could not discover models from ${cleanBase}: ${lastError}`,
+        );
+      }
+
       const unique = new Map<string, { id: string; name: string }>();
-      if (profile.model) unique.set(profile.model, { id: profile.model, name: profile.model });
       for (const m of discovered) {
         if (!unique.has(m.id)) unique.set(m.id, m);
       }
-      const sorted = [...unique.values()].sort((a, b) => {
-        if (a.id === profile.model) return -1;
-        if (b.id === profile.model) return 1;
-        return a.id.localeCompare(b.id);
-      }).slice(0, 200);
-      return {
-        agentId: profile.id,
-        name: profile.name,
-        provider: profile.provider,
-        defaultModel: profile.model,
-        models: sorted.length > 0 ? sorted : fallback,
-      };
-    }));
+      const sorted = [...unique.values()]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .slice(0, 500);
+      return discoveredAgentModelsSchema.parse({
+        provider: detectedProvider,
+        baseUrl: effectiveBaseUrl,
+        models: sorted,
+      });
+    },
+  );
 
-    return results;
+  app.get("/api/workspaces/:workspaceId/ai-usage", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { scope, runId } = aiUsageQuerySchema.parse(request.query);
+    const action =
+      scope === "workspace_bot" ? "workspace.setup" : "workspace.view";
+    if (
+      decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, action)
+        .outcome !== "allow"
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot view this usage",
+      );
+    }
+    return readAiUsage(
+      db,
+      ctx.workspaceId,
+      scope === "workspace_bot" ? null : ctx.user.id,
+      runId,
+    );
   });
+
+  app.get("/api/workspaces/:workspaceId/agents", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rows = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+          or(
+            eq(workspaceAgentProfiles.scope, "workspace_bot"),
+            and(
+              eq(workspaceAgentProfiles.scope, "user_agent"),
+              eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+            ),
+          ),
+        ),
+      )
+      .orderBy(
+        asc(workspaceAgentProfiles.scope),
+        asc(workspaceAgentProfiles.name),
+      );
+    return rows.map(publicAgentProfile);
+  });
+
+  app.get(
+    "/api/workspaces/:workspaceId/agents/models",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const profiles = await db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+            eq(workspaceAgentProfiles.enabled, true),
+            or(
+              eq(workspaceAgentProfiles.scope, "workspace_bot"),
+              and(
+                eq(workspaceAgentProfiles.scope, "user_agent"),
+                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+              ),
+            ),
+          ),
+        )
+        .orderBy(
+          asc(workspaceAgentProfiles.scope),
+          asc(workspaceAgentProfiles.name),
+        );
+
+      const results = await Promise.all(
+        profiles.map(async (profile) => {
+          const fallback = profile.model
+            ? [{ id: profile.model, name: profile.model }]
+            : [];
+          const rawBase =
+            profile.baseUrl ||
+            (profile.provider.toLowerCase() === "anthropic"
+              ? "https://api.anthropic.com"
+              : profile.provider.toLowerCase() === "openrouter"
+                ? "https://openrouter.ai/api/v1"
+                : profile.provider.toLowerCase() === "openai"
+                  ? "https://api.openai.com/v1"
+                  : null);
+          if (!rawBase) {
+            return {
+              agentId: profile.id,
+              name: profile.name,
+              provider: profile.provider,
+              defaultModel: profile.model,
+              models: fallback,
+            };
+          }
+          const apiKey = profile.encryptedCredential
+            ? decryptRepositoryCredential(
+                profile.encryptedCredential,
+                options.encryptionKey,
+              ).token
+            : null;
+          const cleanBase = rawBase.replace(/\/+$/, "");
+          const headers: Record<string, string> = {
+            Accept: "application/json",
+          };
+          if (profile.provider.toLowerCase() === "anthropic") {
+            if (apiKey) headers["x-api-key"] = apiKey;
+            headers["anthropic-version"] = "2023-06-01";
+          } else if (apiKey) {
+            headers.Authorization = `Bearer ${apiKey}`;
+          }
+          const candidates =
+            profile.provider.toLowerCase() === "anthropic"
+              ? [
+                  cleanBase.endsWith("/v1")
+                    ? `${cleanBase}/models`
+                    : `${cleanBase}/v1/models`,
+                ]
+              : [
+                  `${cleanBase}/models`,
+                  ...(cleanBase.endsWith("/v1")
+                    ? []
+                    : [`${cleanBase}/v1/models`]),
+                ];
+          let discovered: Array<{ id: string; name: string }> = [];
+          for (const candidateUrl of candidates) {
+            try {
+              const res = await fetch(candidateUrl, {
+                method: "GET",
+                headers,
+                signal: AbortSignal.timeout(4_500),
+              });
+              if (!res.ok) continue;
+              const json = (await res.json()) as {
+                data?: Array<{
+                  id?: string;
+                  display_name?: string;
+                  name?: string;
+                }>;
+                models?: Array<{ name?: string; model?: string; id?: string }>;
+              };
+              if (Array.isArray(json.data)) {
+                discovered = json.data
+                  .filter(
+                    (
+                      item,
+                    ): item is {
+                      id: string;
+                      display_name?: string;
+                      name?: string;
+                    } =>
+                      typeof item?.id === "string" && item.id.trim().length > 0,
+                  )
+                  .map((item) => ({
+                    id: item.id.trim(),
+                    name: (item.display_name || item.name || item.id).trim(),
+                  }));
+                break;
+              }
+              if (Array.isArray(json.models)) {
+                discovered = json.models
+                  .map((item) => {
+                    const id = (
+                      item.id ||
+                      item.model ||
+                      item.name ||
+                      ""
+                    ).trim();
+                    return id ? { id, name: (item.name || id).trim() } : null;
+                  })
+                  .filter(
+                    (item): item is { id: string; name: string } =>
+                      item !== null,
+                  );
+                break;
+              }
+            } catch {
+              /* try next candidate */
+            }
+          }
+          const unique = new Map<string, { id: string; name: string }>();
+          if (profile.model)
+            unique.set(profile.model, {
+              id: profile.model,
+              name: profile.model,
+            });
+          for (const m of discovered) {
+            if (!unique.has(m.id)) unique.set(m.id, m);
+          }
+          const sorted = [...unique.values()]
+            .sort((a, b) => {
+              if (a.id === profile.model) return -1;
+              if (b.id === profile.model) return 1;
+              return a.id.localeCompare(b.id);
+            })
+            .slice(0, 200);
+          return {
+            agentId: profile.id,
+            name: profile.name,
+            provider: profile.provider,
+            defaultModel: profile.model,
+            models: sorted.length > 0 ? sorted : fallback,
+          };
+        }),
+      );
+
+      return results;
+    },
+  );
 
   app.post("/api/workspaces/:workspaceId/agents", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const input = createAgentProfileSchema.parse(request.body);
-    if (input.scope === "workspace_bot" && ctx.access.role !== "owner") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Only workspace owners can manage workspace bot agents");
+    if (
+      input.scope === "workspace_bot" &&
+      !canManageWorkspaceBots(ctx.access)
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Only workspace admins can manage workspace bot agents",
+      );
     }
     if (input.scope === "user_agent") {
-      const canUse = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-        || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
-      if (!canUse) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot configure personal agents");
+      const canUse =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "product.use",
+        ).outcome === "allow";
+      if (!canUse)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot configure personal agents",
+        );
     }
     const workspaceCaps = ctx.access.capabilities as Capability[];
-    if (input.allowedCapabilities.some(cap => !workspaceCaps.includes(cap))) {
-      throw new ExtensionHttpError(400, "capability_disabled", "Requested agent capability is disabled for this workspace");
+    if (input.allowedCapabilities.some((cap) => !workspaceCaps.includes(cap))) {
+      throw new ExtensionHttpError(
+        400,
+        "capability_disabled",
+        "Requested agent capability is disabled for this workspace",
+      );
     }
     const encryptedCredential = input.credential
-      ? encryptRepositoryCredential({ token: input.credential }, options.encryptionKey)
+      ? encryptRepositoryCredential(
+          { token: input.credential },
+          options.encryptionKey,
+        )
       : null;
 
     const created = await db.transaction(async (tx) => {
-      const [row] = await tx.insert(workspaceAgentProfiles).values({
-        workspaceId: ctx.workspaceId,
-        scope: input.scope,
-        ownerUserId: input.scope === "user_agent" ? ctx.user.id : null,
-        name: input.name,
-        provider: input.provider,
-        model: input.model,
-        baseUrl: input.baseUrl ?? null,
-        encryptedCredential,
-        enabled: input.enabled,
-        allowedCapabilities: input.allowedCapabilities,
-        createdByUserId: ctx.user.id,
-      }).returning();
+      const [row] = await tx
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId: ctx.workspaceId,
+          scope: input.scope,
+          ownerUserId: input.scope === "user_agent" ? ctx.user.id : null,
+          name: input.name,
+          provider: input.provider,
+          model: input.model,
+          baseUrl: input.baseUrl ?? null,
+          encryptedCredential,
+          enabled: input.enabled,
+          allowedCapabilities: input.allowedCapabilities,
+          createdByUserId: ctx.user.id,
+        })
+        .returning();
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
         actorId: ctx.user.id,
@@ -1177,683 +1981,1307 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         targetId: row!.id,
         requestId: request.id,
         outcome: "succeeded",
-        metadata: { scope: row!.scope, provider: row!.provider, model: row!.model },
+        metadata: {
+          scope: row!.scope,
+          provider: row!.provider,
+          model: row!.model,
+        },
       });
       return row!;
     });
     return reply.code(201).send(publicAgentProfile(created));
   });
 
-  app.patch("/api/workspaces/:workspaceId/agents/:agentId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const agentId = idSchema.parse((request.params as { agentId: string }).agentId);
-    const input = updateAgentProfileSchema.parse(request.body);
-    const [existing] = await db.select().from(workspaceAgentProfiles)
-      .where(and(eq(workspaceAgentProfiles.id, agentId), eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent profile was not found");
-    if (existing.scope === "workspace_bot" && ctx.access.role !== "owner") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Only workspace owners can update workspace bot agents");
-    }
-    if (existing.scope === "user_agent" && existing.ownerUserId !== ctx.user.id) {
-      throw new ExtensionHttpError(404, "not_found", "Agent profile was not found");
-    }
-    if (input.allowedCapabilities) {
-      const workspaceCaps = ctx.access.capabilities as Capability[];
-      if (input.allowedCapabilities.some(cap => !workspaceCaps.includes(cap))) {
-        throw new ExtensionHttpError(400, "capability_disabled", "Requested agent capability is disabled for this workspace");
+  app.patch(
+    "/api/workspaces/:workspaceId/agents/:agentId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const agentId = idSchema.parse(
+        (request.params as { agentId: string }).agentId,
+      );
+      const input = updateAgentProfileSchema.parse(request.body);
+      const [existing] = await db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.id, agentId),
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent profile was not found",
+        );
+      if (
+        existing.scope === "workspace_bot" &&
+        !canManageWorkspaceBots(ctx.access)
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Only workspace admins can update workspace bot agents",
+        );
       }
-    }
-    const nextEncrypted = input.credential === undefined
-      ? existing.encryptedCredential
-      : input.credential === null
-        ? null
-        : encryptRepositoryCredential({ token: input.credential }, options.encryptionKey);
+      if (
+        existing.scope === "user_agent" &&
+        existing.ownerUserId !== ctx.user.id
+      ) {
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent profile was not found",
+        );
+      }
+      if (input.allowedCapabilities) {
+        const workspaceCaps = ctx.access.capabilities as Capability[];
+        if (
+          input.allowedCapabilities.some((cap) => !workspaceCaps.includes(cap))
+        ) {
+          throw new ExtensionHttpError(
+            400,
+            "capability_disabled",
+            "Requested agent capability is disabled for this workspace",
+          );
+        }
+      }
+      const nextEncrypted =
+        input.credential === undefined
+          ? existing.encryptedCredential
+          : input.credential === null
+            ? null
+            : encryptRepositoryCredential(
+                { token: input.credential },
+                options.encryptionKey,
+              );
 
-    const updated = await db.transaction(async (tx) => {
-      const [row] = await tx.update(workspaceAgentProfiles).set({
-        name: input.name ?? existing.name,
-        provider: input.provider ?? existing.provider,
-        model: input.model ?? existing.model,
-        baseUrl: input.baseUrl !== undefined ? input.baseUrl : existing.baseUrl,
-        encryptedCredential: nextEncrypted,
-        enabled: input.enabled !== undefined ? input.enabled : existing.enabled,
-        allowedCapabilities: input.allowedCapabilities ?? existing.allowedCapabilities,
-        updatedAt: new Date(),
-      }).where(eq(workspaceAgentProfiles.id, existing.id)).returning();
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "agent_profile.updated",
-        targetType: "agent_profile",
-        targetId: row!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { scope: row!.scope, enabled: row!.enabled, credentialRotated: input.credential !== undefined },
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(workspaceAgentProfiles)
+          .set({
+            name: input.name ?? existing.name,
+            provider: input.provider ?? existing.provider,
+            model: input.model ?? existing.model,
+            baseUrl:
+              input.baseUrl !== undefined ? input.baseUrl : existing.baseUrl,
+            encryptedCredential: nextEncrypted,
+            enabled:
+              input.enabled !== undefined ? input.enabled : existing.enabled,
+            allowedCapabilities:
+              input.allowedCapabilities ?? existing.allowedCapabilities,
+            updatedAt: new Date(),
+          })
+          .where(eq(workspaceAgentProfiles.id, existing.id))
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "agent_profile.updated",
+          targetType: "agent_profile",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            scope: row!.scope,
+            enabled: row!.enabled,
+            credentialRotated: input.credential !== undefined,
+          },
+        });
+        return row!;
       });
-      return row!;
-    });
-    return publicAgentProfile(updated);
-  });
+      return publicAgentProfile(updated);
+    },
+  );
 
-  app.delete("/api/workspaces/:workspaceId/agents/:agentId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const agentId = idSchema.parse((request.params as { agentId: string }).agentId);
-    const [existing] = await db.select().from(workspaceAgentProfiles)
-      .where(and(eq(workspaceAgentProfiles.id, agentId), eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent profile was not found");
-    if (existing.scope === "workspace_bot" && ctx.access.role !== "owner") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Only workspace owners can delete workspace bot agents");
-    }
-    if (existing.scope === "user_agent" && existing.ownerUserId !== ctx.user.id) {
-      throw new ExtensionHttpError(404, "not_found", "Agent profile was not found");
-    }
-    await db.transaction(async (tx) => {
-      await tx.delete(workspaceAgentProfiles).where(eq(workspaceAgentProfiles.id, existing.id));
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "agent_profile.deleted",
-        targetType: "agent_profile",
-        targetId: existing.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { scope: existing.scope },
+  app.delete(
+    "/api/workspaces/:workspaceId/agents/:agentId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const agentId = idSchema.parse(
+        (request.params as { agentId: string }).agentId,
+      );
+      const [existing] = await db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.id, agentId),
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent profile was not found",
+        );
+      if (
+        existing.scope === "workspace_bot" &&
+        !canManageWorkspaceBots(ctx.access)
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Only workspace admins can delete workspace bot agents",
+        );
+      }
+      if (
+        existing.scope === "user_agent" &&
+        existing.ownerUserId !== ctx.user.id
+      ) {
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent profile was not found",
+        );
+      }
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, existing.id));
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "agent_profile.deleted",
+          targetType: "agent_profile",
+          targetId: existing.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { scope: existing.scope },
+        });
       });
-    });
-    return reply.code(204).send();
-  });
+      return reply.code(204).send();
+    },
+  );
 
   // ==================== 2. REVENGINE CODE REVIEWS & INLINE COMMENTS (ISSUE 29) ====================
 
-  app.get("/api/workspaces/:workspaceId/rev-engine/reviews", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const query = request.query as { sessionId?: string };
-    const sessionId = query.sessionId ? idSchema.parse(query.sessionId) : undefined;
-    const reviews = await db.select().from(revEngineReviews)
-      .where(sessionId
-        ? and(eq(revEngineReviews.workspaceId, ctx.workspaceId), eq(revEngineReviews.analysisSessionId, sessionId))
-        : eq(revEngineReviews.workspaceId, ctx.workspaceId))
-      .orderBy(desc(revEngineReviews.createdAt))
-      .limit(50);
-    const findings = await db.select().from(revEngineFindings)
-      .where(eq(revEngineFindings.workspaceId, ctx.workspaceId))
-      .orderBy(asc(revEngineFindings.filePath), asc(revEngineFindings.startLine));
-    const findingsByReview = new Map<string, (typeof revEngineFindings.$inferSelect)[]>();
-    for (const finding of findings) {
-      const list = findingsByReview.get(finding.reviewId) ?? [];
-      list.push(finding);
-      findingsByReview.set(finding.reviewId, list);
-    }
-    return reviews.map(review => revEngineReviewSchema.parse({
-      id: review.id,
-      workspaceId: review.workspaceId,
-      analysisSessionId: review.analysisSessionId,
-      mode: review.mode,
-      baseRevision: review.baseRevision,
-      headRevision: review.headRevision,
-      pullRequestNumber: review.pullRequestNumber,
-      mergeAdvice: review.mergeAdvice,
-      summary: review.summary,
-      model: review.model,
-      verifierModel: review.verifierModel,
-      status: review.status,
-      findings: (findingsByReview.get(review.id) ?? []).map(publicRevEngineFinding),
-      createdAt: review.createdAt.toISOString(),
-    }));
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/rev-engine/reviews",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const query = request.query as { sessionId?: string };
+      const sessionId = query.sessionId
+        ? idSchema.parse(query.sessionId)
+        : undefined;
+      const reviews = await db
+        .select()
+        .from(revEngineReviews)
+        .where(
+          sessionId
+            ? and(
+                eq(revEngineReviews.workspaceId, ctx.workspaceId),
+                eq(revEngineReviews.analysisSessionId, sessionId),
+              )
+            : eq(revEngineReviews.workspaceId, ctx.workspaceId),
+        )
+        .orderBy(desc(revEngineReviews.createdAt))
+        .limit(50);
+      const findings = await db
+        .select()
+        .from(revEngineFindings)
+        .where(eq(revEngineFindings.workspaceId, ctx.workspaceId))
+        .orderBy(
+          asc(revEngineFindings.filePath),
+          asc(revEngineFindings.startLine),
+        );
+      const findingsByReview = new Map<
+        string,
+        (typeof revEngineFindings.$inferSelect)[]
+      >();
+      for (const finding of findings) {
+        const list = findingsByReview.get(finding.reviewId) ?? [];
+        list.push(finding);
+        findingsByReview.set(finding.reviewId, list);
+      }
+      return reviews.map((review) =>
+        revEngineReviewSchema.parse({
+          id: review.id,
+          workspaceId: review.workspaceId,
+          analysisSessionId: review.analysisSessionId,
+          mode: review.mode,
+          baseRevision: review.baseRevision,
+          headRevision: review.headRevision,
+          pullRequestNumber: review.pullRequestNumber,
+          mergeAdvice: review.mergeAdvice,
+          summary: review.summary,
+          model: review.model,
+          verifierModel: review.verifierModel,
+          status: review.status,
+          findings: (findingsByReview.get(review.id) ?? []).map(
+            publicRevEngineFinding,
+          ),
+          createdAt: review.createdAt.toISOString(),
+        }),
+      );
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/rev-engine/reviews", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canRecord = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow";
-    if (!canRecord) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot record RevEngine reviews");
-    const input = createRevEngineReviewSchema.parse(request.body);
-    if (input.analysisSessionId) {
-      const [session] = await db.select({ id: analysisSessions.id }).from(analysisSessions)
-        .where(and(eq(analysisSessions.id, input.analysisSessionId), eq(analysisSessions.workspaceId, ctx.workspaceId)))
-        .limit(1);
-      if (!session) throw new ExtensionHttpError(404, "not_found", "Analysis session was not found");
-    }
-    const created = await db.transaction(async (tx) => {
-      const [review] = await tx.insert(revEngineReviews).values({
-        workspaceId: ctx.workspaceId,
-        analysisSessionId: input.analysisSessionId ?? null,
-        mode: input.mode,
-        baseRevision: input.baseRevision,
-        headRevision: input.headRevision,
-        pullRequestNumber: input.pullRequestNumber ?? null,
-        mergeAdvice: input.mergeAdvice,
-        summary: input.summary,
-        model: input.model,
-        verifierModel: input.verifierModel ?? null,
-        status: "completed",
-        createdByUserId: ctx.user.id,
-      }).returning();
-      const insertedFindings = input.findings.length
-        ? await tx.insert(revEngineFindings).values(input.findings.map(item => ({
-          workspaceId: ctx.workspaceId,
-          reviewId: review!.id,
-          filePath: item.filePath,
-          startLine: item.startLine,
-          endLine: Math.max(item.endLine, item.startLine),
-          severity: item.severity,
-          verifiersConfirmed: item.verifiersConfirmed,
-          title: item.title,
-          body: item.body,
-        }))).returning()
-        : [];
-      const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
-        workspaceId: ctx.workspaceId,
-        newReviewId: review!.id,
-        newHeadRevision: review!.headRevision,
-        newFindings: insertedFindings,
-        actorId: ctx.user.id,
-        requestId: request.id,
-      });
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "rev_engine.review_recorded",
-        targetType: "rev_engine_review",
-        targetId: review!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { mode: review!.mode, findingsCount: insertedFindings.length, headRevision: review!.headRevision, autoClosedCount },
-      });
-      return { review: review!, findings: insertedFindings };
-    });
-    return reply.code(201).send(revEngineReviewSchema.parse({
-      id: created.review.id,
-      workspaceId: created.review.workspaceId,
-      analysisSessionId: created.review.analysisSessionId,
-      mode: created.review.mode,
-      baseRevision: created.review.baseRevision,
-      headRevision: created.review.headRevision,
-      pullRequestNumber: created.review.pullRequestNumber,
-      mergeAdvice: created.review.mergeAdvice,
-      summary: created.review.summary,
-      model: created.review.model,
-      verifierModel: created.review.verifierModel,
-      status: created.review.status,
-      findings: created.findings.map(publicRevEngineFinding),
-      createdAt: created.review.createdAt.toISOString(),
-    }));
-  });
-
-  app.post("/api/workspaces/:workspaceId/rev-engine/findings/:findingId/decision", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canDecide = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
-    if (!canDecide) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot decide RevEngine findings");
-    const findingId = idSchema.parse((request.params as { findingId: string }).findingId);
-    const input = decideRevEngineFindingSchema.parse(request.body);
-    const [existing] = await db.select().from(revEngineFindings)
-      .where(and(eq(revEngineFindings.id, findingId), eq(revEngineFindings.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "RevEngine finding was not found");
-    const updated = await db.transaction(async (tx) => {
-      const [row] = await tx.update(revEngineFindings).set({
-        decision: input.decision,
-        decisionNote: input.note ?? null,
-        decidedByUserId: input.decision === "open" ? null : ctx.user.id,
-        decidedAt: input.decision === "open" ? null : new Date(),
-      }).where(eq(revEngineFindings.id, existing.id)).returning();
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "rev_engine.finding_decided",
-        targetType: "rev_engine_finding",
-        targetId: row!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { decision: row!.decision },
-      });
-      return row!;
-    });
-    return publicRevEngineFinding(updated);
-  });
-
-  app.post("/api/workspaces/:workspaceId/rev-engine/run", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canRun = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow";
-    if (!canRun) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot run RevEngine reviews");
-
-    const body = (request.body ?? {}) as { analysisSessionId?: string; mode?: "human" | "agent"; agentProfileId?: string; model?: string; pullRequestNumber?: number };
-    const mode = body.mode === "agent" ? "agent" : "human";
-    const sessionId = body.analysisSessionId ? idSchema.parse(body.analysisSessionId) : null;
-    const requestedProfileId = body.agentProfileId ? idSchema.parse(body.agentProfileId) : null;
-    const modelOverride = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 160) : null;
-
-    // Resolve an enabled workspace bot or personal agent profile
-    const profiles = await db.select().from(workspaceAgentProfiles)
-      .where(and(
-        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-        eq(workspaceAgentProfiles.enabled, true),
-        or(
-          eq(workspaceAgentProfiles.scope, "workspace_bot"),
-          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
-        ),
-      ));
-    const profile = requestedProfileId ? profiles.find(p => p.id === requestedProfileId) : profiles[0];
-    if (!profile) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP before running RevEngine.");
-    }
-
-    const [appRun, ctxRun, priorFindings, designContext] = await Promise.all([
-      latestApplicationRun(ctx.workspaceId),
-      latestContextRun(ctx.workspaceId),
-      db.select().from(revEngineFindings).where(eq(revEngineFindings.workspaceId, ctx.workspaceId)).limit(50),
-      loadWorkspaceDesignContext(db, ctx.workspaceId),
-    ]);
-    let codeFiles = appRun
-      ? await db.select({ path: indexedApplicationFiles.path, content: indexedApplicationFiles.content })
-        .from(indexedApplicationFiles)
-        .where(eq(indexedApplicationFiles.runId, appRun.id))
-        .limit(12)
-      : [];
-    const contextArtifacts = ctxRun
-      ? await db.select({
-          path: indexedContextArtifacts.path,
-          title: indexedContextArtifacts.title,
-          type: indexedContextArtifacts.type,
-          status: indexedContextArtifacts.status,
-          markdown: indexedContextArtifacts.markdown,
-        })
-        .from(indexedContextArtifacts)
-        .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true)))
-        .limit(20)
-      : [];
-
-    let headRevision = appRun?.revision ?? "0".repeat(40);
-    let baseRevision = ctxRun?.revision ?? headRevision;
-    let pullRequestInfo: { number: number; title: string; headRef: string; baseRef: string; body: string } | null = null;
-    let prChangedFiles: Array<{ path: string; status: string; additions: number; deletions: number; patch: string }> = [];
-
-    if (typeof body.pullRequestNumber === "number" && Number.isInteger(body.pullRequestNumber) && body.pullRequestNumber > 0) {
-      const [codeRepo] = await db.select().from(repositoryConnections)
-        .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
-        .limit(1);
-      if (codeRepo?.forgejoConnectionId && codeRepo.fullName) {
-        const [forgejo] = await db.select().from(forgejoConnections)
-          .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+  app.post(
+    "/api/workspaces/:workspaceId/rev-engine/reviews",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canRecord =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow";
+      if (!canRecord)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot record RevEngine reviews",
+        );
+      const input = createRevEngineReviewSchema.parse(request.body);
+      if (input.analysisSessionId) {
+        const [session] = await db
+          .select({ id: analysisSessions.id })
+          .from(analysisSessions)
+          .where(
+            and(
+              eq(analysisSessions.id, input.analysisSessionId),
+              eq(analysisSessions.workspaceId, ctx.workspaceId),
+            ),
+          )
           .limit(1);
-        if (forgejo) {
-          const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-          const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-          const headers = { Authorization: `token ${forgejoToken}`, Accept: "application/json" };
-          const [prRes, filesRes] = await Promise.all([
-            fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}`, { headers, signal: AbortSignal.timeout(10_000) }),
-            fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}/files?limit=25`, { headers, signal: AbortSignal.timeout(10_000) }),
-          ]);
-          if (prRes.ok) {
-            const prJson = (await prRes.json()) as {
-              number: number;
-              title: string;
-              body?: string;
-              head?: { ref?: string; sha?: string };
-              base?: { ref?: string; sha?: string };
+        if (!session)
+          throw new ExtensionHttpError(
+            404,
+            "not_found",
+            "Analysis session was not found",
+          );
+      }
+      const created = await db.transaction(async (tx) => {
+        const [review] = await tx
+          .insert(revEngineReviews)
+          .values({
+            workspaceId: ctx.workspaceId,
+            analysisSessionId: input.analysisSessionId ?? null,
+            mode: input.mode,
+            baseRevision: input.baseRevision,
+            headRevision: input.headRevision,
+            pullRequestNumber: input.pullRequestNumber ?? null,
+            mergeAdvice: input.mergeAdvice,
+            summary: input.summary,
+            model: input.model,
+            verifierModel: input.verifierModel ?? null,
+            status: "completed",
+            createdByUserId: ctx.user.id,
+          })
+          .returning();
+        const insertedFindings = input.findings.length
+          ? await tx
+              .insert(revEngineFindings)
+              .values(
+                input.findings.map((item) => ({
+                  workspaceId: ctx.workspaceId,
+                  reviewId: review!.id,
+                  filePath: item.filePath,
+                  startLine: item.startLine,
+                  endLine: Math.max(item.endLine, item.startLine),
+                  severity: item.severity,
+                  verifiersConfirmed: item.verifiersConfirmed,
+                  title: item.title,
+                  body: item.body,
+                })),
+              )
+              .returning()
+          : [];
+        const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
+          workspaceId: ctx.workspaceId,
+          newReviewId: review!.id,
+          newHeadRevision: review!.headRevision,
+          newFindings: insertedFindings,
+          actorId: ctx.user.id,
+          requestId: request.id,
+        });
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "rev_engine.review_recorded",
+          targetType: "rev_engine_review",
+          targetId: review!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            mode: review!.mode,
+            findingsCount: insertedFindings.length,
+            headRevision: review!.headRevision,
+            autoClosedCount,
+          },
+        });
+        return { review: review!, findings: insertedFindings };
+      });
+      return reply.code(201).send(
+        revEngineReviewSchema.parse({
+          id: created.review.id,
+          workspaceId: created.review.workspaceId,
+          analysisSessionId: created.review.analysisSessionId,
+          mode: created.review.mode,
+          baseRevision: created.review.baseRevision,
+          headRevision: created.review.headRevision,
+          pullRequestNumber: created.review.pullRequestNumber,
+          mergeAdvice: created.review.mergeAdvice,
+          summary: created.review.summary,
+          model: created.review.model,
+          verifierModel: created.review.verifierModel,
+          status: created.review.status,
+          findings: created.findings.map(publicRevEngineFinding),
+          createdAt: created.review.createdAt.toISOString(),
+        }),
+      );
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/rev-engine/findings/:findingId/decision",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canDecide =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow";
+      if (!canDecide)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot decide RevEngine findings",
+        );
+      const findingId = idSchema.parse(
+        (request.params as { findingId: string }).findingId,
+      );
+      const input = decideRevEngineFindingSchema.parse(request.body);
+      const [existing] = await db
+        .select()
+        .from(revEngineFindings)
+        .where(
+          and(
+            eq(revEngineFindings.id, findingId),
+            eq(revEngineFindings.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "RevEngine finding was not found",
+        );
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(revEngineFindings)
+          .set({
+            decision: input.decision,
+            decisionNote: input.note ?? null,
+            decidedByUserId: input.decision === "open" ? null : ctx.user.id,
+            decidedAt: input.decision === "open" ? null : new Date(),
+          })
+          .where(eq(revEngineFindings.id, existing.id))
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "rev_engine.finding_decided",
+          targetType: "rev_engine_finding",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { decision: row!.decision },
+        });
+        return row!;
+      });
+      return publicRevEngineFinding(updated);
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/rev-engine/run",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canRun =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow";
+      if (!canRun)
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot run RevEngine reviews",
+        );
+
+      const body = (request.body ?? {}) as {
+        analysisSessionId?: string;
+        mode?: "human" | "agent";
+        agentProfileId?: string;
+        model?: string;
+        pullRequestNumber?: number;
+      };
+      const mode = body.mode === "agent" ? "agent" : "human";
+      const sessionId = body.analysisSessionId
+        ? idSchema.parse(body.analysisSessionId)
+        : null;
+      const requestedProfileId = body.agentProfileId
+        ? idSchema.parse(body.agentProfileId)
+        : null;
+      const modelOverride =
+        typeof body.model === "string" && body.model.trim()
+          ? body.model.trim().slice(0, 160)
+          : null;
+
+      // Resolve an enabled workspace bot or personal agent profile
+      const profiles = await db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+            eq(workspaceAgentProfiles.enabled, true),
+            or(
+              eq(workspaceAgentProfiles.scope, "workspace_bot"),
+              and(
+                eq(workspaceAgentProfiles.scope, "user_agent"),
+                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+              ),
+            ),
+          ),
+        );
+      const profile = requestedProfileId
+        ? profiles.find((p) => p.id === requestedProfileId)
+        : profiles[0];
+      if (!profile) {
+        throw new ExtensionHttpError(
+          400,
+          "agent_profile_required",
+          "Configure and enable a workspace bot or personal agent in Agents & MCP before running RevEngine.",
+        );
+      }
+
+      const [appRun, ctxRun, priorFindings, designContext] = await Promise.all([
+        latestApplicationRun(ctx.workspaceId),
+        latestContextRun(ctx.workspaceId),
+        db
+          .select()
+          .from(revEngineFindings)
+          .where(eq(revEngineFindings.workspaceId, ctx.workspaceId))
+          .limit(50),
+        loadWorkspaceDesignContext(db, ctx.workspaceId),
+      ]);
+      let codeFiles = appRun
+        ? await db
+            .select({
+              path: indexedApplicationFiles.path,
+              content: indexedApplicationFiles.content,
+            })
+            .from(indexedApplicationFiles)
+            .where(eq(indexedApplicationFiles.runId, appRun.id))
+            .limit(12)
+        : [];
+      const contextArtifacts = ctxRun
+        ? await db
+            .select({
+              path: indexedContextArtifacts.path,
+              title: indexedContextArtifacts.title,
+              type: indexedContextArtifacts.type,
+              status: indexedContextArtifacts.status,
+              markdown: indexedContextArtifacts.markdown,
+            })
+            .from(indexedContextArtifacts)
+            .where(
+              and(
+                eq(indexedContextArtifacts.runId, ctxRun.id),
+                eq(indexedContextArtifacts.authoritative, true),
+              ),
+            )
+            .limit(20)
+        : [];
+
+      let headRevision = appRun?.revision ?? "0".repeat(40);
+      let baseRevision = ctxRun?.revision ?? headRevision;
+      let pullRequestInfo: {
+        number: number;
+        title: string;
+        headRef: string;
+        baseRef: string;
+        body: string;
+      } | null = null;
+      let prChangedFiles: Array<{
+        path: string;
+        status: string;
+        additions: number;
+        deletions: number;
+        patch: string;
+      }> = [];
+
+      if (
+        typeof body.pullRequestNumber === "number" &&
+        Number.isInteger(body.pullRequestNumber) &&
+        body.pullRequestNumber > 0
+      ) {
+        const [codeRepo] = await db
+          .select()
+          .from(repositoryConnections)
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, ctx.workspaceId),
+              eq(repositoryConnections.kind, "primary_application"),
+            ),
+          )
+          .limit(1);
+        if (codeRepo?.forgejoConnectionId && codeRepo.fullName) {
+          const [forgejo] = await db
+            .select()
+            .from(forgejoConnections)
+            .where(
+              and(
+                eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
+                eq(forgejoConnections.workspaceId, ctx.workspaceId),
+              ),
+            )
+            .limit(1);
+          if (forgejo) {
+            const forgejoToken = decryptRepositoryCredential(
+              forgejo.apiTokenEncrypted,
+              options.encryptionKey,
+            ).token;
+            const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+            const headers = {
+              Authorization: `token ${forgejoToken}`,
+              Accept: "application/json",
             };
-            if (prJson.head?.sha) headRevision = prJson.head.sha;
-            if (prJson.base?.sha) baseRevision = prJson.base.sha;
-            pullRequestInfo = {
-              number: prJson.number,
-              title: prJson.title,
-              headRef: prJson.head?.ref ?? "",
-              baseRef: prJson.base?.ref ?? "main",
-              body: (prJson.body ?? "").slice(0, 2000),
-            };
-          }
-          if (filesRes.ok) {
-            const rawFiles = (await filesRes.json()) as Array<{
-              filename?: string;
-              status?: string;
-              additions?: number;
-              deletions?: number;
-              patch?: string;
-            }>;
-            prChangedFiles = rawFiles.slice(0, 15).map((f) => ({
-              path: f.filename ?? "unknown",
-              status: f.status ?? "modified",
-              additions: f.additions ?? 0,
-              deletions: f.deletions ?? 0,
-              patch: (f.patch ?? "").slice(0, 4000),
-            }));
-            // Fetch full contents of changed files on the PR head so the reviewer sees full context
-            if (pullRequestInfo && prChangedFiles.length > 0) {
-              const fetched: Array<{ path: string; content: string }> = [];
-              for (const cf of prChangedFiles.slice(0, 10)) {
-                if (cf.status === "deleted") continue;
-                const encoded = cf.path.split("/").map(encodeURIComponent).join("/");
-                const contentRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encoded}?ref=${encodeURIComponent(headRevision)}`, {
-                  headers,
-                  signal: AbortSignal.timeout(8_000),
-                }).catch(() => null);
-                if (contentRes?.ok) {
-                  const contentJson = (await contentRes.json()) as { content?: string; encoding?: string };
-                  if (contentJson.content && contentJson.encoding === "base64") {
-                    fetched.push({ path: cf.path, content: Buffer.from(contentJson.content, "base64").toString("utf8") });
+            const [prRes, filesRes] = await Promise.all([
+              fetch(
+                `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}`,
+                { headers, signal: AbortSignal.timeout(10_000) },
+              ),
+              fetch(
+                `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}/files?limit=25`,
+                { headers, signal: AbortSignal.timeout(10_000) },
+              ),
+            ]);
+            if (prRes.ok) {
+              const prJson = (await prRes.json()) as {
+                number: number;
+                title: string;
+                body?: string;
+                head?: { ref?: string; sha?: string };
+                base?: { ref?: string; sha?: string };
+              };
+              if (prJson.head?.sha) headRevision = prJson.head.sha;
+              if (prJson.base?.sha) baseRevision = prJson.base.sha;
+              pullRequestInfo = {
+                number: prJson.number,
+                title: prJson.title,
+                headRef: prJson.head?.ref ?? "",
+                baseRef: prJson.base?.ref ?? "main",
+                body: (prJson.body ?? "").slice(0, 2000),
+              };
+            }
+            if (filesRes.ok) {
+              const rawFiles = (await filesRes.json()) as Array<{
+                filename?: string;
+                status?: string;
+                additions?: number;
+                deletions?: number;
+                patch?: string;
+              }>;
+              prChangedFiles = rawFiles.slice(0, 15).map((f) => ({
+                path: f.filename ?? "unknown",
+                status: f.status ?? "modified",
+                additions: f.additions ?? 0,
+                deletions: f.deletions ?? 0,
+                patch: (f.patch ?? "").slice(0, 4000),
+              }));
+              // Fetch full contents of changed files on the PR head so the reviewer sees full context
+              if (pullRequestInfo && prChangedFiles.length > 0) {
+                const fetched: Array<{ path: string; content: string }> = [];
+                for (const cf of prChangedFiles.slice(0, 10)) {
+                  if (cf.status === "deleted") continue;
+                  const encoded = cf.path
+                    .split("/")
+                    .map(encodeURIComponent)
+                    .join("/");
+                  const contentRes = await fetch(
+                    `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encoded}?ref=${encodeURIComponent(headRevision)}`,
+                    {
+                      headers,
+                      signal: AbortSignal.timeout(8_000),
+                    },
+                  ).catch(() => null);
+                  if (contentRes?.ok) {
+                    const contentJson = (await contentRes.json()) as {
+                      content?: string;
+                      encoding?: string;
+                    };
+                    if (
+                      contentJson.content &&
+                      contentJson.encoding === "base64"
+                    ) {
+                      fetched.push({
+                        path: cf.path,
+                        content: Buffer.from(
+                          contentJson.content,
+                          "base64",
+                        ).toString("utf8"),
+                      });
+                    }
                   }
                 }
+                if (fetched.length > 0) codeFiles = fetched;
               }
-              if (fetched.length > 0) codeFiles = fetched;
             }
           }
         }
       }
-    }
 
-    const decidedList = priorFindings.filter(f => f.decision !== "open").map(f => ({
-      filePath: f.filePath,
-      startLine: f.startLine,
-      title: f.title,
-      decision: f.decision,
-      note: f.decisionNote,
-    }));
+      const decidedList = priorFindings
+        .filter((f) => f.decision !== "open")
+        .map((f) => ({
+          filePath: f.filePath,
+          startLine: f.startLine,
+          title: f.title,
+          decision: f.decision,
+          note: f.decisionNote,
+        }));
 
-    const effectiveModel = modelOverride ?? profile.model;
-    const reviewId = crypto.randomUUID();
-    const apiKey = profile.encryptedCredential
-      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
-      : null;
-    const models = await createConfiguredModels({
-      provider: profile.provider,
-      model: effectiveModel,
-      baseUrl: profile.baseUrl,
-      recordUsage: recordProfileUsage(db, profile, "code_review", reviewId),
-      apiKey,
-    });
+      const effectiveModel = modelOverride ?? profile.model;
+      const reviewId = crypto.randomUUID();
+      const apiKey = profile.encryptedCredential
+        ? decryptRepositoryCredential(
+            profile.encryptedCredential,
+            options.encryptionKey,
+          ).token
+        : null;
+      const models = await createConfiguredModels({
+        provider: profile.provider,
+        model: effectiveModel,
+        baseUrl: profile.baseUrl,
+        recordUsage: recordProfileUsage(db, profile, "code_review", reviewId),
+        apiKey,
+      });
 
-    let storedTurn: PiDurableTurn | undefined;
-    const memoryJournal: PiDurableJournal = {
-      async read() { return storedTurn ? structuredClone(storedTurn) : undefined; },
-      async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
-      async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
-    };
+      let storedTurn: PiDurableTurn | undefined;
+      const memoryJournal: PiDurableJournal = {
+        async read() {
+          return storedTurn ? structuredClone(storedTurn) : undefined;
+        },
+        async initialize(v) {
+          if (!storedTurn) storedTurn = structuredClone(v);
+          return structuredClone(storedTurn);
+        },
+        async replace(expected, v) {
+          if (!storedTurn || storedTurn.version !== expected) return false;
+          storedTurn = structuredClone(v);
+          return true;
+        },
+      };
 
-    const driver = createPiDurableDriver({ models, journal: memoryJournal });
-    const promptPayload = JSON.stringify({
-      mode,
-      pullRequest: pullRequestInfo,
-      prChangedFiles,
-      contextArtifacts: contextArtifacts.map((a) => ({
-        path: a.path,
-        title: a.title,
-        type: a.type,
-        status: a.status,
-        markdown: a.markdown.slice(0, 2500),
-      })),
-      designBriefs: designContext.briefs,
-      priorDecisionsDoNotRepeat: decidedList,
-      codeFiles: codeFiles.map(f => ({ path: f.path, content: f.content.slice(0, 4000) })),
-    });
-    const [reviewSkillsList, codeReviewPrompt] = await Promise.all([
-      loadActiveSkills(ctx.workspaceId, "review"),
-      getWorkspacePrompt(db, ctx.workspaceId, "code_review"),
-    ]);
-    const reviewSkills = formatSkillsBlock(reviewSkillsList);
-    const instruction = [
-      `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
-      ...(reviewSkills ? [reviewSkills] : []),
-      ...(designContext.promptBlock ? [designContext.promptBlock] : []),
-      codeReviewPrompt,
-      'Return ONLY valid JSON: {"mergeAdvice":"...","summary":"...","findings":[{"filePath":"...","startLine":1,"endLine":1,"severity":"low|medium|high|critical","verifiersConfirmed":2,"title":"...","body":"..."}]}.',
-      promptPayload,
-    ].join("\n\n");
+      const driver = createPiDurableDriver({ models, journal: memoryJournal });
+      const promptPayload = JSON.stringify({
+        mode,
+        pullRequest: pullRequestInfo,
+        prChangedFiles,
+        contextArtifacts: contextArtifacts.map((a) => ({
+          path: a.path,
+          title: a.title,
+          type: a.type,
+          status: a.status,
+          markdown: a.markdown.slice(0, 2500),
+        })),
+        designBriefs: designContext.briefs,
+        priorDecisionsDoNotRepeat: decidedList,
+        codeFiles: codeFiles.map((f) => ({
+          path: f.path,
+          content: f.content.slice(0, 4000),
+        })),
+      });
+      const [reviewSkillsList, codeReviewPrompt] = await Promise.all([
+        loadActiveSkills(ctx.workspaceId, "review"),
+        getWorkspacePrompt(db, ctx.workspaceId, "code_review"),
+      ]);
+      const reviewSkills = formatSkillsBlock(reviewSkillsList);
+      const instruction = [
+        `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
+        ...(reviewSkills ? [reviewSkills] : []),
+        ...(designContext.promptBlock ? [designContext.promptBlock] : []),
+        codeReviewPrompt,
+        'Return ONLY valid JSON: {"mergeAdvice":"...","summary":"...","findings":[{"filePath":"...","startLine":1,"endLine":1,"severity":"low|medium|high|critical","verifiersConfirmed":2,"title":"...","body":"..."}]}.',
+        promptPayload,
+      ].join("\n\n");
 
-    await driver.prepare({
-      workspaceId: ctx.workspaceId,
-      sessionId: sessionId ?? crypto.randomUUID(),
-      operationId: crypto.randomUUID(),
-      runtimeId: crypto.randomUUID(),
-      directory: "/workspace",
-      providerID: profile.provider,
-      modelID: effectiveModel,
-      agent: "rev-engine",
-      instruction,
-      inputHash: createHash("sha256").update(promptPayload).digest("hex"),
-      permissions: [{ permission: "*", pattern: "*", action: "deny" }],
-    });
-    const result = await driver.advance();
-    if (result.phase !== "completed" || !result.output?.text) {
-      throw new ExtensionHttpError(502, "rev_engine_failed", `RevEngine could not complete (${result.errorCode ?? result.phase})`);
-    }
-    const rawJson = result.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-    const parsedOut = createRevEngineReviewSchema.parse({
-      ...(JSON.parse(rawJson) as Record<string, unknown>),
-      analysisSessionId: sessionId,
-      mode,
-      baseRevision,
-      headRevision,
-      pullRequestNumber: body.pullRequestNumber ?? null,
-      model: `${profile.provider}/${effectiveModel}`,
-      verifierModel: `${profile.provider}/${effectiveModel}`,
-    });
-
-    const created = await db.transaction(async (tx) => {
-      const [review] = await tx.insert(revEngineReviews).values({
+      await driver.prepare({
         workspaceId: ctx.workspaceId,
-        analysisSessionId: parsedOut.analysisSessionId ?? null,
-        id: reviewId,
-        mode: parsedOut.mode,
-        baseRevision: parsedOut.baseRevision,
-        headRevision: parsedOut.headRevision,
-        pullRequestNumber: parsedOut.pullRequestNumber ?? null,
-        mergeAdvice: parsedOut.mergeAdvice,
-        summary: parsedOut.summary,
-        model: parsedOut.model,
-        verifierModel: parsedOut.verifierModel ?? null,
-        status: "completed",
-        createdByUserId: ctx.user.id,
-      }).returning();
-      const insertedFindings = parsedOut.findings.length
-        ? await tx.insert(revEngineFindings).values(parsedOut.findings.map(item => ({
+        sessionId: sessionId ?? crypto.randomUUID(),
+        operationId: crypto.randomUUID(),
+        runtimeId: crypto.randomUUID(),
+        directory: "/workspace",
+        providerID: profile.provider,
+        modelID: effectiveModel,
+        agent: "rev-engine",
+        instruction,
+        inputHash: createHash("sha256").update(promptPayload).digest("hex"),
+        permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+      });
+      const result = await driver.advance();
+      if (result.phase !== "completed" || !result.output?.text) {
+        throw new ExtensionHttpError(
+          502,
+          "rev_engine_failed",
+          `RevEngine could not complete (${result.errorCode ?? result.phase})`,
+        );
+      }
+      const rawJson = result.output.text
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/, "");
+      const parsedOut = createRevEngineReviewSchema.parse({
+        ...(JSON.parse(rawJson) as Record<string, unknown>),
+        analysisSessionId: sessionId,
+        mode,
+        baseRevision,
+        headRevision,
+        pullRequestNumber: body.pullRequestNumber ?? null,
+        model: `${profile.provider}/${effectiveModel}`,
+        verifierModel: `${profile.provider}/${effectiveModel}`,
+      });
+
+      const created = await db.transaction(async (tx) => {
+        const [review] = await tx
+          .insert(revEngineReviews)
+          .values({
+            workspaceId: ctx.workspaceId,
+            analysisSessionId: parsedOut.analysisSessionId ?? null,
+            id: reviewId,
+            mode: parsedOut.mode,
+            baseRevision: parsedOut.baseRevision,
+            headRevision: parsedOut.headRevision,
+            pullRequestNumber: parsedOut.pullRequestNumber ?? null,
+            mergeAdvice: parsedOut.mergeAdvice,
+            summary: parsedOut.summary,
+            model: parsedOut.model,
+            verifierModel: parsedOut.verifierModel ?? null,
+            status: "completed",
+            createdByUserId: ctx.user.id,
+          })
+          .returning();
+        const insertedFindings = parsedOut.findings.length
+          ? await tx
+              .insert(revEngineFindings)
+              .values(
+                parsedOut.findings.map((item) => ({
+                  workspaceId: ctx.workspaceId,
+                  reviewId: review!.id,
+                  filePath: item.filePath,
+                  startLine: item.startLine,
+                  endLine: Math.max(item.endLine, item.startLine),
+                  severity: item.severity,
+                  verifiersConfirmed: item.verifiersConfirmed,
+                  title: item.title,
+                  body: item.body,
+                })),
+              )
+              .returning()
+          : [];
+        const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
           workspaceId: ctx.workspaceId,
-          reviewId: review!.id,
-          filePath: item.filePath,
-          startLine: item.startLine,
-          endLine: Math.max(item.endLine, item.startLine),
-          severity: item.severity,
-          verifiersConfirmed: item.verifiersConfirmed,
-          title: item.title,
-          body: item.body,
-        }))).returning()
-        : [];
-      const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
-        workspaceId: ctx.workspaceId,
-        newReviewId: review!.id,
-        newHeadRevision: review!.headRevision,
-        newFindings: insertedFindings,
-        actorId: ctx.user.id,
-        requestId: request.id,
+          newReviewId: review!.id,
+          newHeadRevision: review!.headRevision,
+          newFindings: insertedFindings,
+          actorId: ctx.user.id,
+          requestId: request.id,
+        });
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "rev_engine.review_executed",
+          targetType: "rev_engine_review",
+          targetId: review!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            mode,
+            profileId: profile.id,
+            findingsCount: insertedFindings.length,
+            autoClosedCount,
+          },
+        });
+        return { review: review!, findings: insertedFindings };
       });
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "rev_engine.review_executed",
-        targetType: "rev_engine_review",
-        targetId: review!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { mode, profileId: profile.id, findingsCount: insertedFindings.length, autoClosedCount },
-      });
-      return { review: review!, findings: insertedFindings };
-    });
 
-    return reply.code(201).send(revEngineReviewSchema.parse({
-      id: created.review.id,
-      workspaceId: created.review.workspaceId,
-      analysisSessionId: created.review.analysisSessionId,
-      mode: created.review.mode,
-      baseRevision: created.review.baseRevision,
-      headRevision: created.review.headRevision,
-      pullRequestNumber: created.review.pullRequestNumber,
-      mergeAdvice: created.review.mergeAdvice,
-      summary: created.review.summary,
-      model: created.review.model,
-      verifierModel: created.review.verifierModel,
-      status: created.review.status,
-      findings: created.findings.map(publicRevEngineFinding),
-      createdAt: created.review.createdAt.toISOString(),
-    }));
-  });
+      return reply.code(201).send(
+        revEngineReviewSchema.parse({
+          id: created.review.id,
+          workspaceId: created.review.workspaceId,
+          analysisSessionId: created.review.analysisSessionId,
+          mode: created.review.mode,
+          baseRevision: created.review.baseRevision,
+          headRevision: created.review.headRevision,
+          pullRequestNumber: created.review.pullRequestNumber,
+          mergeAdvice: created.review.mergeAdvice,
+          summary: created.review.summary,
+          model: created.review.model,
+          verifierModel: created.review.verifierModel,
+          status: created.review.status,
+          findings: created.findings.map(publicRevEngineFinding),
+          createdAt: created.review.createdAt.toISOString(),
+        }),
+      );
+    },
+  );
 
   // ==================== 2B. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
   async function loadReviewDraft(request: FastifyRequest, reply: FastifyReply) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const draftId = idSchema.parse((request.params as { draftId: string }).draftId);
+    const draftId = idSchema.parse(
+      (request.params as { draftId: string }).draftId,
+    );
 
-    const [draft] = await db.select().from(contextDrafts)
-      .where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, ctx.workspaceId)))
+    const [draft] = await db
+      .select()
+      .from(contextDrafts)
+      .where(
+        and(
+          eq(contextDrafts.id, draftId),
+          eq(contextDrafts.workspaceId, ctx.workspaceId),
+        ),
+      )
       .limit(1);
-    const story = draft?.artifact.type === "story" && draft.path.startsWith("context/product/stories/");
-    const feature = draft?.artifact.type === "feature" && draft.path.startsWith("context/product/features/");
+    const story =
+      draft?.artifact.type === "story" &&
+      draft.path.startsWith("context/product/stories/");
+    const feature =
+      draft?.artifact.type === "feature" &&
+      draft.path.startsWith("context/product/features/");
     if (!draft || (!story && !feature)) {
-      throw new ExtensionHttpError(404, "not_found", "Product proposal draft was not found");
+      throw new ExtensionHttpError(
+        404,
+        "not_found",
+        "Product proposal draft was not found",
+      );
     }
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot review this draft");
+    if (
+      decideWorkspaceAction(
+        ctx.access.role,
+        ctx.access.capabilities,
+        "product.use",
+      ).outcome !== "allow"
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot review this draft",
+      );
     }
     return { ctx, draft };
   }
 
-  app.get("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
-    const loaded = await loadReviewDraft(request, reply);
-    if (!loaded) return;
-    const [review] = await db.select({ report: draftAiReviews.report, capabilities: sql<Capability[] | null>`${proposalReviewInputs.evidence}->'capabilities'` })
-      .from(draftAiReviews).leftJoin(proposalReviewInputs, eq(proposalReviewInputs.sessionId, draftAiReviews.id)).where(eq(draftAiReviews.draftId, loaded.draft.id))
-      .orderBy(desc(draftAiReviews.requestedAt), desc(draftAiReviews.id)).limit(1);
-    const [session] = await db.select({ id: analysisSessions.id, status: analysisSessions.status, error: analysisSessions.errorMessage, retryable: analysisSessions.errorRetryable })
-      .from(proposalReviewInputs).innerJoin(analysisSessions, eq(analysisSessions.id, proposalReviewInputs.sessionId))
-      .where(eq(proposalReviewInputs.draftId, loaded.draft.id)).orderBy(desc(analysisSessions.createdAt)).limit(1);
-    if (!review) return { report: null, sourcesChanged: false, session: session ?? null };
-    if (review.capabilities?.some(capability => !loaded.ctx.access.capabilities.includes(capability))) {
-      throw new ExtensionHttpError(403, "review_evidence_forbidden", "The saved review includes evidence outside your current capabilities");
-    }
-    const [code, context] = await Promise.all([latestApplicationRun(loaded.ctx.workspaceId), latestContextRun(loaded.ctx.workspaceId)]);
-    const { report } = review;
-    const reviewedCode = !review.capabilities || review.capabilities.includes("core");
-    const sourcesChanged = (reviewedCode && ((code?.revision ?? null) !== report.codeRevision || Boolean(code && !code.current)))
-      || (context?.revision ?? null) !== report.contextRevision || Boolean(context && !context.current);
-    return { report, sourcesChanged, session: session ?? null };
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/drafts/:draftId/ai-review",
+    async (request, reply) => {
+      const loaded = await loadReviewDraft(request, reply);
+      if (!loaded) return;
+      const [review] = await db
+        .select({
+          report: draftAiReviews.report,
+          capabilities: sql<
+            Capability[] | null
+          >`${proposalReviewInputs.evidence}->'capabilities'`,
+        })
+        .from(draftAiReviews)
+        .leftJoin(
+          proposalReviewInputs,
+          eq(proposalReviewInputs.sessionId, draftAiReviews.id),
+        )
+        .where(eq(draftAiReviews.draftId, loaded.draft.id))
+        .orderBy(desc(draftAiReviews.requestedAt), desc(draftAiReviews.id))
+        .limit(1);
+      const [session] = await db
+        .select({
+          id: analysisSessions.id,
+          status: analysisSessions.status,
+          error: analysisSessions.errorMessage,
+          retryable: analysisSessions.errorRetryable,
+        })
+        .from(proposalReviewInputs)
+        .innerJoin(
+          analysisSessions,
+          eq(analysisSessions.id, proposalReviewInputs.sessionId),
+        )
+        .where(eq(proposalReviewInputs.draftId, loaded.draft.id))
+        .orderBy(desc(analysisSessions.createdAt))
+        .limit(1);
+      if (!review)
+        return {
+          report: null,
+          sourcesChanged: false,
+          session: session ?? null,
+        };
+      if (
+        review.capabilities?.some(
+          (capability) => !loaded.ctx.access.capabilities.includes(capability),
+        )
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "review_evidence_forbidden",
+          "The saved review includes evidence outside your current capabilities",
+        );
+      }
+      const [code, context] = await Promise.all([
+        latestApplicationRun(loaded.ctx.workspaceId),
+        latestContextRun(loaded.ctx.workspaceId),
+      ]);
+      const { report } = review;
+      const reviewedCode =
+        !review.capabilities || review.capabilities.includes("core");
+      const sourcesChanged =
+        (reviewedCode &&
+          ((code?.revision ?? null) !== report.codeRevision ||
+            Boolean(code && !code.current))) ||
+        (context?.revision ?? null) !== report.contextRevision ||
+        Boolean(context && !context.current);
+      return { report, sourcesChanged, session: session ?? null };
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review/preflight", (request, reply) => prepareReview(request, reply, true));
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", (request, reply) => prepareReview(request, reply, false));
+  app.post(
+    "/api/workspaces/:workspaceId/drafts/:draftId/ai-review/preflight",
+    (request, reply) => prepareReview(request, reply, true),
+  );
+  app.post(
+    "/api/workspaces/:workspaceId/drafts/:draftId/ai-review",
+    (request, reply) => prepareReview(request, reply, false),
+  );
 
-  async function prepareReview(request: FastifyRequest, reply: FastifyReply, previewOnly: boolean) {
+  async function prepareReview(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    previewOnly: boolean,
+  ) {
     const loaded = await loadReviewDraft(request, reply);
     if (!loaded) return;
     const { ctx, draft } = loaded;
-    if (!ctx.access.aiValidationEnabled) throw new ExtensionHttpError(403, "ai_validation_disabled", "AI validation is disabled for your workspace membership.");
+    if (!ctx.access.aiValidationEnabled)
+      throw new ExtensionHttpError(
+        403,
+        "ai_validation_disabled",
+        "AI validation is disabled for your workspace membership.",
+      );
     const input = draftAiReviewRequestSchema.parse(request.body ?? {});
-    if (previewOnly && draft.artifact.type !== "feature") throw new ExtensionHttpError(400, "feature_required", "Select a saved feature proposal");
+    if (previewOnly && draft.artifact.type !== "feature")
+      throw new ExtensionHttpError(
+        400,
+        "feature_required",
+        "Select a saved feature proposal",
+      );
 
-    const profiles = await db.select().from(workspaceAgentProfiles)
-      .where(and(
-        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-        eq(workspaceAgentProfiles.enabled, true),
-        or(
-          eq(workspaceAgentProfiles.scope, "workspace_bot"),
-          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+    const profiles = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+          eq(workspaceAgentProfiles.enabled, true),
+          or(
+            eq(workspaceAgentProfiles.scope, "workspace_bot"),
+            and(
+              eq(workspaceAgentProfiles.scope, "user_agent"),
+              eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+            ),
+          ),
         ),
-      ));
-    const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles.find(p => p.allowedCapabilities.includes("product"));
+      );
+    const profile = input.agentProfileId
+      ? profiles.find((p) => p.id === input.agentProfileId)
+      : profiles.find((p) => p.allowedCapabilities.includes("product"));
     if (!profile) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP to review this draft.");
+      throw new ExtensionHttpError(
+        400,
+        "agent_profile_required",
+        "Configure and enable a workspace bot or personal agent in Agents & MCP to review this draft.",
+      );
     }
     if (!profile.allowedCapabilities.includes("product")) {
-      throw new ExtensionHttpError(403, "agent_capability_forbidden", "The selected agent profile cannot review Product drafts");
+      throw new ExtensionHttpError(
+        403,
+        "agent_capability_forbidden",
+        "The selected agent profile cannot review Product drafts",
+      );
     }
-    const capabilities = ctx.access.capabilities.filter(capability => profile.allowedCapabilities.includes(capability));
+    const capabilities = ctx.access.capabilities.filter((capability) =>
+      profile.allowedCapabilities.includes(capability),
+    );
 
     const feature = draft.artifact.type === "feature";
     const impact = input.reviewKind === "impact";
-    if (impact && !feature) throw new ExtensionHttpError(400, "feature_required", "Impact review requires a feature proposal.");
+    if (impact && !feature)
+      throw new ExtensionHttpError(
+        400,
+        "feature_required",
+        "Impact review requires a feature proposal.",
+      );
     const workspaceId = ctx.workspaceId;
-    async function reviewPin(kind: "code" | "context", tx: Parameters<PlatformExtensionOptions["pinnedAnalysisSource"]>[2]): Promise<typeof analysisSessionSources.$inferInsert> {
+    async function reviewPin(
+      kind: "code" | "context",
+      tx: Parameters<PlatformExtensionOptions["pinnedAnalysisSource"]>[2],
+    ): Promise<typeof analysisSessionSources.$inferInsert> {
       if (kind === "code" && !capabilities.includes("core")) {
-        return { workspaceId, analysisSessionId: "", kind, availability: "unavailable", unavailableReason: "The selected profile cannot read application code." };
+        return {
+          workspaceId,
+          analysisSessionId: "",
+          kind,
+          availability: "unavailable",
+          unavailableReason:
+            "The selected profile cannot read application code.",
+        };
       }
       return options.pinnedAnalysisSource(workspaceId, kind, tx);
     }
-    const [codePin, contextPin] = await db.transaction(tx => Promise.all([reviewPin("code", tx), reviewPin("context", tx)]));
-    const appRun = codePin.applicationIndexRunId ? { id: codePin.applicationIndexRunId, revision: codePin.revision } : null;
-    const ctxRun = contextPin.contextIndexRunId ? { id: contextPin.contextIndexRunId, revision: contextPin.revision } : null;
-    const codeFiles = appRun && capabilities.includes("core")
-      ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
-        .from(indexedApplicationFiles)
-        .where(eq(indexedApplicationFiles.runId, appRun.id))
-        .orderBy(asc(indexedApplicationFiles.path))
-        .limit(15)
-      : [];
+    const [codePin, contextPin] = await db.transaction((tx) =>
+      Promise.all([reviewPin("code", tx), reviewPin("context", tx)]),
+    );
+    const appRun = codePin.applicationIndexRunId
+      ? { id: codePin.applicationIndexRunId, revision: codePin.revision }
+      : null;
+    const ctxRun = contextPin.contextIndexRunId
+      ? { id: contextPin.contextIndexRunId, revision: contextPin.revision }
+      : null;
+    const codeFiles =
+      appRun && capabilities.includes("core")
+        ? await db
+            .select({
+              path: indexedApplicationFiles.path,
+              language: indexedApplicationFiles.language,
+              content: indexedApplicationFiles.content,
+            })
+            .from(indexedApplicationFiles)
+            .where(eq(indexedApplicationFiles.runId, appRun.id))
+            .orderBy(asc(indexedApplicationFiles.path))
+            .limit(15)
+        : [];
     const contextArtifacts = ctxRun
-      ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status,
-          excerpt: sql<string | null>`case when ${feature} or ${indexedContextArtifacts.type} = 'requirement' then left(${indexedContextArtifacts.markdown}, 1200) end` })
-        .from(indexedContextArtifacts)
-        .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities)))
-        .orderBy(asc(indexedContextArtifacts.path))
-        .limit(25)
+      ? await db
+          .select({
+            path: indexedContextArtifacts.path,
+            stableId: indexedContextArtifacts.stableId,
+            type: indexedContextArtifacts.type,
+            title: indexedContextArtifacts.title,
+            status: indexedContextArtifacts.status,
+            excerpt: sql<
+              string | null
+            >`case when ${feature} or ${indexedContextArtifacts.type} = 'requirement' then left(${indexedContextArtifacts.markdown}, 1200) end`,
+          })
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              eq(indexedContextArtifacts.runId, ctxRun.id),
+              eq(indexedContextArtifacts.authoritative, true),
+              arrayContained(
+                indexedContextArtifacts.capabilities,
+                capabilities,
+              ),
+            ),
+          )
+          .orderBy(asc(indexedContextArtifacts.path))
+          .limit(25)
       : [];
 
     const effectiveReviewModel = input.model?.trim() || profile.model;
-    const parentTarget = !feature && draft.artifact.relationships.find(link => link.type === "part-of")?.target;
-    let parentFeature: typeof proposalReviewInputs.$inferSelect["evidence"]["parentFeature"];
+    const parentTarget =
+      !feature &&
+      draft.artifact.relationships.find((link) => link.type === "part-of")
+        ?.target;
+    let parentFeature: (typeof proposalReviewInputs.$inferSelect)["evidence"]["parentFeature"];
     if (parentTarget) {
       parentFeature = { target: parentTarget, path: null, excerpt: null };
       if (ctxRun) {
-        const allowed = and(eq(indexedContextArtifacts.runId, ctxRun.id), arrayContained(indexedContextArtifacts.capabilities, capabilities));
-        const candidates = await db.select({ path: indexedContextArtifacts.path, id: indexedContextArtifacts.stableId, title: indexedContextArtifacts.title })
-          .from(indexedContextArtifacts).where(allowed);
-        const path = createContextTargetResolver(candidates)(draft.path, parentTarget);
+        const allowed = and(
+          eq(indexedContextArtifacts.runId, ctxRun.id),
+          arrayContained(indexedContextArtifacts.capabilities, capabilities),
+        );
+        const candidates = await db
+          .select({
+            path: indexedContextArtifacts.path,
+            id: indexedContextArtifacts.stableId,
+            title: indexedContextArtifacts.title,
+          })
+          .from(indexedContextArtifacts)
+          .where(allowed);
+        const path = createContextTargetResolver(candidates)(
+          draft.path,
+          parentTarget,
+        );
         if (path) {
-          const [parent] = await db.select({ path: indexedContextArtifacts.path, excerpt: sql<string>`left(${indexedContextArtifacts.markdown}, 1200)` })
-            .from(indexedContextArtifacts).where(and(allowed, eq(indexedContextArtifacts.path, path),
-              eq(indexedContextArtifacts.type, "feature"), eq(indexedContextArtifacts.authoritative, true)));
+          const [parent] = await db
+            .select({
+              path: indexedContextArtifacts.path,
+              excerpt: sql<string>`left(${indexedContextArtifacts.markdown}, 1200)`,
+            })
+            .from(indexedContextArtifacts)
+            .where(
+              and(
+                allowed,
+                eq(indexedContextArtifacts.path, path),
+                eq(indexedContextArtifacts.type, "feature"),
+                eq(indexedContextArtifacts.authoritative, true),
+              ),
+            );
           if (parent) parentFeature = { target: parentTarget, ...parent };
         }
       }
     }
-    const designTargets = feature && capabilities.includes("design")
-      ? contextArtifacts.filter(item => item.path.startsWith("context/design/") && ["flow", "screen", "component"].includes(item.type ?? "")).map(item => item.path)
-      : [];
+    const designTargets =
+      feature && capabilities.includes("design")
+        ? contextArtifacts
+            .filter(
+              (item) =>
+                item.path.startsWith("context/design/") &&
+                ["flow", "screen", "component"].includes(item.type ?? ""),
+            )
+            .map((item) => item.path)
+        : [];
     // Discover designs for a new proposal. Revisions review the accepted
     // mapping from Git, even when the editable draft removes or changes it.
     const baseArtifact = draft.baseContent
-      ? parseContextSnapshot([{ path: draft.path, content: draft.baseContent }], capabilities).artifacts[0] : undefined;
+      ? parseContextSnapshot(
+          [{ path: draft.path, content: draft.baseContent }],
+          capabilities,
+        ).artifacts[0]
+      : undefined;
     const baseFeature = feature ? baseArtifact : undefined;
-    const publishedObjects = capabilities.includes("design") && baseFeature?.id ? await reviewedDesignMappings(db,
-      { ...draft, stableId: baseFeature.id }, baseFeature.relationships.filter(link => link.type === "represented-by").map(link => link.target)) : [];
+    const publishedObjects =
+      capabilities.includes("design") && baseFeature?.id
+        ? await reviewedDesignMappings(
+            db,
+            { ...draft, stableId: baseFeature.id },
+            baseFeature.relationships
+              .filter((link) => link.type === "represented-by")
+              .map((link) => link.target),
+          )
+        : [];
     const mappedOnly = !feature || Boolean(draft.baseContent) || impact;
     const designContext = capabilities.includes("design")
-      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, mappedOnly ? { storyArtifactId: baseArtifact?.id ?? draft.artifact.id, publishedObjects } : undefined)
-      : { briefs: [], objects: [], confirmedObjects: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
-    const confirmedDesigns = !feature && baseArtifact?.type === "story" ? designContext.confirmedObjects : [];
-    const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
-    const symbols = appRun && suppliedCode.length ? await db.select({
-      path: indexedApplicationFiles.path, name: indexedApplicationSymbols.name, line: indexedApplicationSymbols.startLine,
-    }).from(indexedApplicationSymbols).innerJoin(indexedApplicationFiles, eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId))
-      .where(and(eq(indexedApplicationSymbols.runId, appRun.id), inArray(indexedApplicationFiles.path, suppliedCode.map(file => file.path))))
-      .orderBy(asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn), asc(indexedApplicationSymbols.name))
-      .limit(100) : [];
-    const storyCode = !feature && appRun && codePin.connectionId && codePin.sourceGeneration ? {
-      connectionId: codePin.connectionId, sourceGeneration: codePin.sourceGeneration,
-      symbols: symbols.filter(symbol => suppliedCode.find(file => file.path === symbol.path)?.content.split("\n")[symbol.line - 1]?.includes(symbol.name)),
-    } : undefined;
-    const designNotes = designContext.gaps.length || designContext.briefs.length ? designContext.gaps : ["No Penpot snapshots available."];
-    const contextNote = contextPin.unavailableReason ?? (contextArtifacts.length ? null : "No authorized context artifacts in the pinned index.");
-    const codeNote = codePin.unavailableReason ?? (suppliedCode.length ? null : "No files in the pinned application index.");
-    const coverageNotes = [contextNote, codeNote, ...designNotes].filter((note): note is string => note !== null);
+      ? await loadWorkspaceDesignContext(
+          db,
+          ctx.workspaceId,
+          mappedOnly
+            ? {
+                storyArtifactId: baseArtifact?.id ?? draft.artifact.id,
+                publishedObjects,
+              }
+            : undefined,
+        )
+      : {
+          briefs: [],
+          objects: [],
+          confirmedObjects: [],
+          promptBlock: "Design evidence is outside this review's scope.",
+          gaps: [
+            ctx.access.capabilities.includes("design")
+              ? "The selected profile cannot read Design."
+              : "Design is not enabled in this workspace.",
+          ],
+        };
+    const confirmedDesigns =
+      !feature && baseArtifact?.type === "story"
+        ? designContext.confirmedObjects
+        : [];
+    const suppliedCode = codeFiles.map((f) => ({
+      path: f.path,
+      language: f.language,
+      content: f.content.slice(0, 3500),
+    }));
+    const symbols =
+      appRun && suppliedCode.length
+        ? await db
+            .select({
+              path: indexedApplicationFiles.path,
+              name: indexedApplicationSymbols.name,
+              line: indexedApplicationSymbols.startLine,
+            })
+            .from(indexedApplicationSymbols)
+            .innerJoin(
+              indexedApplicationFiles,
+              eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId),
+            )
+            .where(
+              and(
+                eq(indexedApplicationSymbols.runId, appRun.id),
+                inArray(
+                  indexedApplicationFiles.path,
+                  suppliedCode.map((file) => file.path),
+                ),
+              ),
+            )
+            .orderBy(
+              asc(indexedApplicationFiles.path),
+              asc(indexedApplicationSymbols.startLine),
+              asc(indexedApplicationSymbols.startColumn),
+              asc(indexedApplicationSymbols.name),
+            )
+            .limit(100)
+        : [];
+    const storyCode =
+      !feature && appRun && codePin.connectionId && codePin.sourceGeneration
+        ? {
+            connectionId: codePin.connectionId,
+            sourceGeneration: codePin.sourceGeneration,
+            symbols: symbols.filter((symbol) =>
+              suppliedCode
+                .find((file) => file.path === symbol.path)
+                ?.content.split("\n")
+                [symbol.line - 1]?.includes(symbol.name),
+            ),
+          }
+        : undefined;
+    const designNotes =
+      designContext.gaps.length || designContext.briefs.length
+        ? designContext.gaps
+        : ["No Penpot snapshots available."];
+    const contextNote =
+      contextPin.unavailableReason ??
+      (contextArtifacts.length
+        ? null
+        : "No authorized context artifacts in the pinned index.");
+    const codeNote =
+      codePin.unavailableReason ??
+      (suppliedCode.length
+        ? null
+        : "No files in the pinned application index.");
+    const coverageNotes = [contextNote, codeNote, ...designNotes].filter(
+      (note): note is string => note !== null,
+    );
     const promptData = JSON.stringify({
       draft: {
         id: draft.artifact.id,
@@ -1867,15 +3295,55 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
       contextRevision: ctxRun?.revision ?? null,
       ...(parentFeature ? { parentFeature } : {}),
-      ...(impact ? { previousFeature: baseFeature ? { markdown: baseFeature.markdown, relationships: baseFeature.relationships, revision: draft.baseRevision } : null } : {}),
+      ...(impact
+        ? {
+            previousFeature: baseFeature
+              ? {
+                  markdown: baseFeature.markdown,
+                  relationships: baseFeature.relationships,
+                  revision: draft.baseRevision,
+                }
+              : null,
+          }
+        : {}),
       existingContextArtifacts: contextArtifacts,
       coverageNotes,
-      ...(!feature ? { coverageGaps: coverageNotes.map((note, index) => ({ index, note })) } : {}),
-      ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols,
-        citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
+      ...(!feature
+        ? {
+            coverageGaps: coverageNotes.map((note, index) => ({ index, note })),
+          }
+        : {}),
+      ...(feature
+        ? {
+            designTargets,
+            penpotObjects: designContext.objects,
+            indexedSymbols: symbols,
+            citationSources: [
+              draft.path,
+              ...suppliedCode.map((file) => file.path),
+              ...contextArtifacts.map((item) => item.path),
+              ...designContext.briefs.map((brief) => brief.snapshotId),
+            ],
+          }
+        : {}),
       designBriefs: designContext.briefs,
-      ...(confirmedDesigns.length ? { confirmedDesigns: confirmedDesigns.map((pin, index) => ({ index, name: pin.name, kind: pin.kind })) } : {}),
-      ...(storyCode?.symbols.length ? { indexedSymbols: storyCode.symbols.map((symbol, index) => ({ index, ...symbol })) } : {}),
+      ...(confirmedDesigns.length
+        ? {
+            confirmedDesigns: confirmedDesigns.map((pin, index) => ({
+              index,
+              name: pin.name,
+              kind: pin.kind,
+            })),
+          }
+        : {}),
+      ...(storyCode?.symbols.length
+        ? {
+            indexedSymbols: storyCode.symbols.map((symbol, index) => ({
+              index,
+              ...symbol,
+            })),
+          }
+        : {}),
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
         files: suppliedCode,
@@ -1883,89 +3351,311 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     });
 
     const [poSkillsList, storyReviewPrompt] = await Promise.all([
-      loadActiveSkills(ctx.workspaceId, "po", capabilities.includes("core") ? appRun ?? null : null),
+      loadActiveSkills(
+        ctx.workspaceId,
+        "po",
+        capabilities.includes("core") ? (appRun ?? null) : null,
+      ),
       getWorkspacePrompt(db, ctx.workspaceId, "story_review"),
     ]);
     const poSkills = formatSkillsBlock(poSkillsList);
     const instruction = [
       `You are reviewing a saved ${feature ? "feature proposal" : "Product Story draft"} against the workspace's canonical context, Penpot designs, and application source code.`,
-      ...(impact ? ["Review the impact of the proposed change relative to previousFeature. Trace affected requirements, code, and accepted design mappings using the supplied evidence. Describe consequences and uncertainty. When a newer design revision exists, its contents are not evidence; do not infer its changes."] : []),
-      ...(feature ? ["In the summary identify risks, requirement or design gaps, evidence coverage and remaining uncertainty. Name affected symbols only when visible in a supplied code excerpt. Draft relationships are human-authored. Treat suggested relationships as recommendations."] : []),
+      ...(impact
+        ? [
+            "Review the impact of the proposed change relative to previousFeature. Trace affected requirements, code, and accepted design mappings using the supplied evidence. Describe consequences and uncertainty. When a newer design revision exists, its contents are not evidence; do not infer its changes.",
+          ]
+        : []),
+      ...(feature
+        ? [
+            "In the summary identify risks, requirement or design gaps, evidence coverage and remaining uncertainty. Name affected symbols only when visible in a supplied code excerpt. Draft relationships are human-authored. Treat suggested relationships as recommendations.",
+          ]
+        : []),
       ...(poSkills ? [poSkills] : []),
-      ...(!feature && designContext.promptBlock ? [designContext.promptBlock] : []),
+      ...(!feature && designContext.promptBlock
+        ? [designContext.promptBlock]
+        : []),
       storyReviewPrompt,
       "Use only paths from applicationCodeSnapshot.files in affectedFiles. If no code is supplied, leave affectedFiles empty and explain the limitation from coverageNotes.",
       `Return ONLY valid JSON: ${JSON.stringify({
-        feasibility: "ready|needs_clarification|high_risk", summary: "...", affectedFiles: [{ path: "...", reason: "..." }],
-        recommendations: [{ area: "acceptance_criteria|scope|architecture|edge_case|clarity", title: "...", detail: "..." }], questions: ["..."],
-        ...(!feature ? { storyAssessment: {
-          risks: [{ detail: "...", draftQuote: "..." }],
-          ...(coverageNotes.length ? { unknowns: [{ question: "...?", coverageIndex: 0 }] } : {}),
-          acceptanceGaps: [{ detail: "Which promised outcome lacks a testable criterion?", draftQuote: "exact promised outcome from description" }],
-          ...(storyCode?.symbols.length ? { affectedSymbols: [{ symbolIndex: 0, reason: "..." }] } : {}),
-          requirementConflicts: [{ detail: "Which proposed behavior contradicts which rule?", draftQuote: "exact story passage", requirementQuote: "exact requirement passage" }],
-          ...(confirmedDesigns.length ? { designConflicts: [{ detail: "...", draftQuote: "...", designIndex: 0 }] } : {}),
-        } } : {}),
-        ...(feature ? { assessment: { affectedSymbols: symbols.slice(0, 1), gaps: [{ detail: "...", sources: [draft.path] }],
-          risks: [{ detail: "...", sources: [draft.path] }], uncertainty: { detail: "...", sources: [draft.path] } } } : {}),
+        feasibility: "ready|needs_clarification|high_risk",
+        summary: "...",
+        affectedFiles: [{ path: "...", reason: "..." }],
+        recommendations: [
+          {
+            area: "acceptance_criteria|scope|architecture|edge_case|clarity",
+            title: "...",
+            detail: "...",
+          },
+        ],
+        questions: ["..."],
+        ...(!feature
+          ? {
+              storyAssessment: {
+                risks: [{ detail: "...", draftQuote: "..." }],
+                ...(coverageNotes.length
+                  ? { unknowns: [{ question: "...?", coverageIndex: 0 }] }
+                  : {}),
+                acceptanceGaps: [
+                  {
+                    detail:
+                      "Which promised outcome lacks a testable criterion?",
+                    draftQuote: "exact promised outcome from description",
+                  },
+                ],
+                ...(storyCode?.symbols.length
+                  ? { affectedSymbols: [{ symbolIndex: 0, reason: "..." }] }
+                  : {}),
+                requirementConflicts: [
+                  {
+                    detail: "Which proposed behavior contradicts which rule?",
+                    draftQuote: "exact story passage",
+                    requirementQuote: "exact requirement passage",
+                  },
+                ],
+                ...(confirmedDesigns.length
+                  ? {
+                      designConflicts: [
+                        { detail: "...", draftQuote: "...", designIndex: 0 },
+                      ],
+                    }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(feature
+          ? {
+              assessment: {
+                affectedSymbols: symbols.slice(0, 1),
+                gaps: [{ detail: "...", sources: [draft.path] }],
+                risks: [{ detail: "...", sources: [draft.path] }],
+                uncertainty: { detail: "...", sources: [draft.path] },
+              },
+            }
+          : {}),
       })}`,
-      ...(!feature ? ["Complete both parts of storyAssessment independently. First compare each outcome promised by the story description to its acceptance criteria. Record untested outcomes in acceptanceGaps. Then check each proposed behavior against supplied requirement excerpts and record contradictions in requirementConflicts. Copy exact passages; do not paraphrase quotes. Use an empty array only when no finding is supported for that part."] : []),
-      ...(feature ? ["Copy affected symbols exactly from indexedSymbols. For each requirement or design gap, risk and uncertainty, explain the implication and copy every source verbatim from citationSources. Use empty arrays for gaps, risks or affected symbols if none are supported. The uncertainty object is required even then."] : []),
-      ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
-      ...(feature && designContext.objects.length ? ['For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.'] : []),
-      ...(confirmedDesigns.length ? ["Compare the story with the human-confirmed objects in confirmedDesigns. In each storyAssessment.designConflicts detail describe both what this draft demands and what the accepted object indicates. Cite the object's index and copy a verbatim draftQuote. Rely only on retained evidence; do not infer visual behavior. Use [] if there is no supported contradiction."] : []),
-      ...(storyCode?.symbols.length ? ["For storyAssessment.affectedSymbols, select only indexedSymbols affected by the proposed behavior. Give each symbol's numeric index and explain why its implementation matters. Use [] when none are supported."] : []),
-      ...(!feature ? ["Separate supported risks from unknowns. For risks describe a possible consequence and quote its exact supporting passage from draft.markdown. Describe any evidenced mitigation within detail; each risk has only detail and draftQuote. When code is unavailable, ask whether the implementation has the relevant safeguard and cite the code coverageGaps index. Do not conclude safeguards are present or absent. Design gaps concern design evidence only. Use empty arrays when no evidence supports an entry."] : []),
+      ...(!feature
+        ? [
+            "Complete both parts of storyAssessment independently. First compare each outcome promised by the story description to its acceptance criteria. Record untested outcomes in acceptanceGaps. Then check each proposed behavior against supplied requirement excerpts and record contradictions in requirementConflicts. Copy exact passages; do not paraphrase quotes. Use an empty array only when no finding is supported for that part.",
+          ]
+        : []),
+      ...(feature
+        ? [
+            "Copy affected symbols exactly from indexedSymbols. For each requirement or design gap, risk and uncertainty, explain the implication and copy every source verbatim from citationSources. Use empty arrays for gaps, risks or affected symbols if none are supported. The uncertainty object is required even then.",
+          ]
+        : []),
+      ...(designTargets.length
+        ? [
+            'Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.',
+          ]
+        : []),
+      ...(feature && designContext.objects.length
+        ? [
+            'For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.',
+          ]
+        : []),
+      ...(confirmedDesigns.length
+        ? [
+            "Compare the story with the human-confirmed objects in confirmedDesigns. In each storyAssessment.designConflicts detail describe both what this draft demands and what the accepted object indicates. Cite the object's index and copy a verbatim draftQuote. Rely only on retained evidence; do not infer visual behavior. Use [] if there is no supported contradiction.",
+          ]
+        : []),
+      ...(storyCode?.symbols.length
+        ? [
+            "For storyAssessment.affectedSymbols, select only indexedSymbols affected by the proposed behavior. Give each symbol's numeric index and explain why its implementation matters. Use [] when none are supported.",
+          ]
+        : []),
+      ...(!feature
+        ? [
+            "Separate supported risks from unknowns. For risks describe a possible consequence and quote its exact supporting passage from draft.markdown. Describe any evidenced mitigation within detail; each risk has only detail and draftQuote. When code is unavailable, ask whether the implementation has the relevant safeguard and cite the code coverageGaps index. Do not conclude safeguards are present or absent. Design gaps concern design evidence only. Use empty arrays when no evidence supports an entry.",
+          ]
+        : []),
       promptData,
     ].join("\n\n");
 
-    const contentHash = createHash("sha256").update(draft.renderedMarkdown).digest("hex");
+    const contentHash = createHash("sha256")
+      .update(draft.renderedMarkdown)
+      .digest("hex");
     if (feature) {
       const summary = {
-        baseRevision: draft.baseRevision, contentHash, provider: profile.provider, model: effectiveReviewModel,
-        context: { revision: ctxRun?.revision ?? null, excerpts: contextArtifacts.length,
-          note: contextNote },
-        code: { revision: appRun?.revision ?? null, excerpts: suppliedCode.length,
-          note: codeNote },
-        designs: designContext.briefs.map(brief => ({ name: brief.sourceName, revision: brief.revision, snapshotId: brief.snapshotId })),
+        baseRevision: draft.baseRevision,
+        contentHash,
+        provider: profile.provider,
+        model: effectiveReviewModel,
+        context: {
+          revision: ctxRun?.revision ?? null,
+          excerpts: contextArtifacts.length,
+          note: contextNote,
+        },
+        code: {
+          revision: appRun?.revision ?? null,
+          excerpts: suppliedCode.length,
+          note: codeNote,
+        },
+        designs: designContext.briefs.map((brief) => ({
+          name: brief.sourceName,
+          revision: brief.revision,
+          snapshotId: brief.snapshotId,
+        })),
         designNotes,
       };
-      const digest = createHash("sha256").update(JSON.stringify([ctx.workspaceId, draft.id, draft.updatedAt, profile.id, capabilities,
-        ctxRun?.id, appRun?.id, summary, instruction])).digest("hex");
+      const digest = createHash("sha256")
+        .update(
+          JSON.stringify([
+            ctx.workspaceId,
+            draft.id,
+            draft.updatedAt,
+            profile.id,
+            capabilities,
+            ctxRun?.id,
+            appRun?.id,
+            summary,
+            instruction,
+          ]),
+        )
+        .digest("hex");
       if (previewOnly) return { ...summary, digest };
-      if (input.preflightDigest !== digest) throw new ExtensionHttpError(409, "review_preflight_required", "Review the current sources before starting this feature review");
+      if (input.preflightDigest !== digest)
+        throw new ExtensionHttpError(
+          409,
+          "review_preflight_required",
+          "Review the current sources before starting this feature review",
+        );
     }
-    const sessionId = crypto.randomUUID(), operationId = crypto.randomUUID();
-    await db.transaction(async tx => {
-      const access = await loadWorkspaceAccess(tx, ctx.user.id, ctx.workspaceId, { forUpdate: true });
-      if (!access?.aiValidationEnabled || decideWorkspaceAction(access.role, access.capabilities, "product.use").outcome !== "allow")
-        throw new ExtensionHttpError(403, "ai_validation_disabled", "AI validation is disabled for your workspace membership.");
-      const pins = await Promise.all((["context", "code"] as const).map(kind => reviewPin(kind, tx)));
-      if ((pins[0]?.contextIndexRunId ?? null) !== (ctxRun?.id ?? null) || (pins[1]?.applicationIndexRunId ?? null) !== (appRun?.id ?? null)) {
-        throw new ExtensionHttpError(409, "review_sources_changed", "The source indexes changed. Reload the draft before reviewing it.");
+    const sessionId = crypto.randomUUID(),
+      operationId = crypto.randomUUID();
+    await db.transaction(async (tx) => {
+      const access = await loadWorkspaceAccess(
+        tx,
+        ctx.user.id,
+        ctx.workspaceId,
+        { forUpdate: true },
+      );
+      if (
+        !access?.aiValidationEnabled ||
+        decideWorkspaceAction(access.role, access.capabilities, "product.use")
+          .outcome !== "allow"
+      )
+        throw new ExtensionHttpError(
+          403,
+          "ai_validation_disabled",
+          "AI validation is disabled for your workspace membership.",
+        );
+      const pins = await Promise.all(
+        (["context", "code"] as const).map((kind) => reviewPin(kind, tx)),
+      );
+      if (
+        (pins[0]?.contextIndexRunId ?? null) !== (ctxRun?.id ?? null) ||
+        (pins[1]?.applicationIndexRunId ?? null) !== (appRun?.id ?? null)
+      ) {
+        throw new ExtensionHttpError(
+          409,
+          "review_sources_changed",
+          "The source indexes changed. Reload the draft before reviewing it.",
+        );
       }
-      const workspaceId = ctx.workspaceId, requestedByUserId = ctx.user.id;
-      await tx.insert(analysisSessions).values({ id: sessionId, workspaceId, requestedByUserId, operationId, attemptCount: 1,
-        origin: { kind: "artifact", artifactId: draft.artifact.id || draft.id }, instruction: `${impact ? "Review impact of" : "Validate"} saved ${draft.artifact.type}: ${draft.path}`, capabilities: Array.from(new Set<Capability>(["core", ...capabilities])),
-        executionProvenance: { agent: feature ? "feature-reviewer" : "story-reviewer", adapter: `pi-durable-${piDurableVersion}`, provider: profile.provider, model: effectiveReviewModel } });
-      await tx.insert(analysisSessionSources).values(pins.map(pin => ({ ...pin, analysisSessionId: sessionId })));
-      await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
-        capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
-        contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
-        ...(parentFeature ? { parentFeature } : {}),
-        coverageNotes, storyCode,
-        contextExcerpts: contextArtifacts.flatMap(item => item.excerpt ? [{ path: item.path, content: item.excerpt }] : []),
-        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols } } : { storyMarkdown: draft.artifact.markdown, confirmedDesigns }),
-        contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
-      } });
+      const workspaceId = ctx.workspaceId,
+        requestedByUserId = ctx.user.id;
+      await tx.insert(analysisSessions).values({
+        id: sessionId,
+        workspaceId,
+        requestedByUserId,
+        operationId,
+        attemptCount: 1,
+        origin: {
+          kind: "artifact",
+          artifactId: draft.artifact.id || draft.id,
+        },
+        instruction: `${impact ? "Review impact of" : "Validate"} saved ${draft.artifact.type}: ${draft.path}`,
+        capabilities: Array.from(
+          new Set<Capability>(["core", ...capabilities]),
+        ),
+        executionProvenance: {
+          agent: feature ? "feature-reviewer" : "story-reviewer",
+          adapter: `pi-durable-${piDurableVersion}`,
+          provider: profile.provider,
+          model: effectiveReviewModel,
+        },
+      });
+      await tx
+        .insert(analysisSessionSources)
+        .values(pins.map((pin) => ({ ...pin, analysisSessionId: sessionId })));
+      await tx.insert(proposalReviewInputs).values({
+        sessionId,
+        draftId: draft.id,
+        instruction,
+        evidence: {
+          capabilities,
+          draftContentHash: contentHash,
+          draftUpdatedAt: draft.updatedAt.toISOString(),
+          baseRevision: draft.baseRevision,
+          contextRevision: ctxRun?.revision ?? null,
+          codeRevision: appRun?.revision ?? null,
+          files: suppliedCode.map(({ path, content }) => ({ path, content })),
+          ...(parentFeature ? { parentFeature } : {}),
+          coverageNotes,
+          storyCode,
+          contextExcerpts: contextArtifacts.flatMap((item) =>
+            item.excerpt ? [{ path: item.path, content: item.excerpt }] : [],
+          ),
+          ...(feature
+            ? {
+                reviewKind: input.reviewKind ?? "validation",
+                designTargets,
+                penpotObjects: designContext.objects,
+                featureAssessment: { draftPath: draft.path, symbols },
+              }
+            : { storyMarkdown: draft.artifact.markdown, confirmedDesigns }),
+          contextArtifactsSupplied: contextArtifacts.length,
+          designSnapshotIds: designContext.briefs.map(
+            (brief) => brief.snapshotId,
+          ),
+        },
+      });
       const attemptId = crypto.randomUUID();
-      await tx.insert(analysisSessionAttempts).values({ id: attemptId, workspaceId, analysisSessionId: sessionId, attemptNumber: 1, operationId });
-      await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: sessionId, attemptId, sequence: 1, type: "lifecycle",
-        idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: `Saved ${draft.artifact.type} review queued` } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: sessionId,
-        attemptId, attemptNumber: 1, operationId, requestedByUserId, action: "product.use", agentProfileId: profile.id } });
-      await recordAudit(tx, { workspaceId, actorId: requestedByUserId, action: "analysis_session.created", targetType: "analysis_session", targetId: sessionId,
-        requestId: request.id, outcome: "succeeded", metadata: { draftId: draft.id, profileId: profile.id } });
+      await tx.insert(analysisSessionAttempts).values({
+        id: attemptId,
+        workspaceId,
+        analysisSessionId: sessionId,
+        attemptNumber: 1,
+        operationId,
+      });
+      await tx.insert(analysisSessionEvents).values({
+        workspaceId,
+        analysisSessionId: sessionId,
+        attemptId,
+        sequence: 1,
+        type: "lifecycle",
+        idempotencyKey: `${operationId}:queued`,
+        payload: {
+          type: "lifecycle",
+          status: "queued",
+          message: `Saved ${draft.artifact.type} review queued`,
+        },
+      });
+      await tx.insert(jobOutbox).values({
+        id: operationId,
+        queue: "analysis-session",
+        payload: {
+          workspaceId,
+          analysisSessionId: sessionId,
+          attemptId,
+          attemptNumber: 1,
+          operationId,
+          requestedByUserId,
+          action: "product.use",
+          agentProfileId: profile.id,
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId,
+        actorId: requestedByUserId,
+        action: "analysis_session.created",
+        targetType: "analysis_session",
+        targetId: sessionId,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { draftId: draft.id, profileId: profile.id },
+      });
     });
     return reply.code(202).send({ sessionId, draftId: draft.id });
   }
@@ -1974,865 +3664,1672 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
   function assertSafeRelativeRepoPath(rawPath: string): string {
     const normalized = rawPath.replace(/\\/g, "/").trim();
-    if (!normalized || normalized.startsWith("/") || normalized.includes("\0") || normalized.includes("..")) {
-      throw new ExtensionHttpError(422, "invalid_implementation_path", `Unsafe file path proposed by agent: ${rawPath}`);
+    if (
+      !normalized ||
+      normalized.startsWith("/") ||
+      normalized.includes("\0") ||
+      normalized.includes("..")
+    ) {
+      throw new ExtensionHttpError(
+        422,
+        "invalid_implementation_path",
+        `Unsafe file path proposed by agent: ${rawPath}`,
+      );
     }
     const parts = normalized.split("/");
-    if (parts.some(p => !p || p === "." || p === ".." || p === ".git")) {
-      throw new ExtensionHttpError(422, "invalid_implementation_path", `Unsafe file path proposed by agent: ${rawPath}`);
+    if (parts.some((p) => !p || p === "." || p === ".." || p === ".git")) {
+      throw new ExtensionHttpError(
+        422,
+        "invalid_implementation_path",
+        `Unsafe file path proposed by agent: ${rawPath}`,
+      );
     }
     return normalized;
   }
 
-  app.post("/api/workspaces/:workspaceId/stories/implement", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "engineering.use permission is required to generate implementation PRs");
-    }
-
-    const input = implementStoryRequestSchema.parse(request.body ?? {});
-    if (!input.artifactId && !input.path && !input.instruction) {
-      throw new ExtensionHttpError(400, "invalid_request", "Provide artifactId, path, or instruction");
-    }
-
-    // 1. Load Forgejo-backed application code repository
-    const [codeRepo] = await db.select().from(repositoryConnections)
-      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
-      .limit(1);
-    if (!codeRepo || !codeRepo.forgejoConnectionId || !codeRepo.fullName) {
-      throw new ExtensionHttpError(400, "forgejo_code_repo_required", "Connect a Forgejo-backed application code repository in Connected sources before generating implementation PRs.");
-    }
-    const [forgejo] = await db.select().from(forgejoConnections)
-      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!forgejo) {
-      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection for the application repository was not found");
-    }
-    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-    if (!forgejoToken) {
-      throw new ExtensionHttpError(400, "forgejo_token_missing", "Forgejo credential is missing");
-    }
-
-    // 2. Resolve enabled workspace bot or personal agent profile
-    const profiles = await db.select().from(workspaceAgentProfiles)
-      .where(and(
-        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-        eq(workspaceAgentProfiles.enabled, true),
-        or(
-          eq(workspaceAgentProfiles.scope, "workspace_bot"),
-          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
-        ),
-      ));
-    const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles[0];
-    if (!profile) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP first.");
-    }
-
-    // 3. Load target story/context + indexed application files
-    const [ctxRun, appRun] = await Promise.all([
-      latestContextRun(ctx.workspaceId),
-      latestApplicationRun(ctx.workspaceId),
-    ]);
-    const targetArtifact = ctxRun && (input.artifactId || input.path)
-      ? (await db.select().from(indexedContextArtifacts)
-          .where(and(
-            eq(indexedContextArtifacts.runId, ctxRun.id),
-            or(
-              ...(input.artifactId ? [eq(indexedContextArtifacts.stableId, input.artifactId)] : []),
-              ...(input.path ? [eq(indexedContextArtifacts.path, input.path)] : []),
-            ),
-          ))
-          .limit(1))[0]
-      : undefined;
-    if ((input.artifactId || input.path) && !targetArtifact) {
-      throw new ExtensionHttpError(404, "story_not_found", "Could not find the requested story in the current context index. Wait for indexing to finish and try again.");
-    }
-    const codeFiles = appRun
-      ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
-        .from(indexedApplicationFiles)
-        .where(eq(indexedApplicationFiles.runId, appRun.id))
-        .limit(18)
-      : [];
-
-    // 4. Run Pi Durable implementation turn
-    const effectiveImplModel = input.model?.trim() || profile.model;
-    const operationId = crypto.randomUUID();
-    const apiKey = profile.encryptedCredential
-      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
-      : null;
-    const models = await createConfiguredModels({
-      provider: profile.provider,
-      model: effectiveImplModel,
-      baseUrl: profile.baseUrl,
-      recordUsage: recordProfileUsage(db, profile, "implementation", operationId),
-      apiKey,
-    });
-    let storedTurn: PiDurableTurn | undefined;
-    const memoryJournal: PiDurableJournal = {
-      async read() { return storedTurn ? structuredClone(storedTurn) : undefined; },
-      async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
-      async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
-    };
-    const designContext = await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: targetArtifact?.stableId ?? undefined });
-    const driver = createPiDurableDriver({ models, journal: memoryJournal });
-    const promptData = JSON.stringify({
-      story: targetArtifact
-        ? { id: targetArtifact.stableId, title: targetArtifact.title, type: targetArtifact.type, path: targetArtifact.path, markdown: targetArtifact.markdown }
-        : null,
-      designBriefs: designContext.briefs,
-      additionalInstruction: input.instruction ?? null,
-      repository: { fullName: codeRepo.fullName, baseBranch: codeRepo.ref, revision: appRun?.revision ?? codeRepo.currentRevision },
-      codeFiles: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 4000) })),
-    });
-    const [implSkillsList, implementPrPrompt] = await Promise.all([
-      loadActiveSkills(ctx.workspaceId, "implementation"),
-      getWorkspacePrompt(db, ctx.workspaceId, "implement_pr"),
-    ]);
-    const implSkills = formatSkillsBlock(implSkillsList);
-    const instruction = [
-      implementPrPrompt,
-      ...(implSkills ? [implSkills] : []),
-      ...(designContext.promptBlock ? [designContext.promptBlock] : []),
-      "Format your response using these exact XML tags (do NOT wrap code in JSON strings):",
-      "<summary>Short summary of what was implemented</summary>",
-      "<commit_message>Concise git commit message</commit_message>",
-      "<pr_title>Pull request title</pr_title>",
-      "<pr_body>Pull request description</pr_body>",
-      '<file path="relative/path.ext" action="create">',
-      "full raw file content here",
-      "</file>",
-      "Rules: emit between 1 and 40 <file> blocks, relative paths only, never touch .git/, use action=\"create\", \"update\", or \"delete\".",
-      promptData,
-    ].join("\n\n");
-
-    await driver.prepare({
-      workspaceId: ctx.workspaceId,
-      sessionId: crypto.randomUUID(),
-      operationId,
-      runtimeId: crypto.randomUUID(),
-      directory: "/workspace",
-      providerID: profile.provider,
-      modelID: effectiveImplModel,
-      agent: "story-implementer",
-      instruction,
-      inputHash: createHash("sha256").update(promptData).digest("hex"),
-      permissions: [{ permission: "*", pattern: "*", action: "deny" }],
-    });
-    const turn = await driver.advance();
-    if (turn.phase !== "completed" || !turn.output?.text) {
-      throw new ExtensionHttpError(502, "implementation_failed", `Implementation agent did not complete (${turn.errorCode ?? turn.phase})`);
-    }
-
-    let plan: ReturnType<typeof parseImplementationPlan>;
-    try {
-      plan = parseImplementationPlan(turn.output.text);
-    } catch {
-      const preview = turn.output.text.trim().slice(0, 220);
-      throw new ExtensionHttpError(502, "implementation_invalid_output", `Could not parse file changes from model output. Preview: ${preview}`);
-    }
-    const rawChanges = plan.changes;
-    if (rawChanges.length === 0) {
-      const reason = typeof plan.summary === "string" && plan.summary.trim() ? `: ${plan.summary.trim()}` : "";
-      throw new ExtensionHttpError(422, "implementation_no_changes", `Agent proposed 0 file changes${reason}`);
-    }
-    if (rawChanges.length > 40) {
-      throw new ExtensionHttpError(422, "implementation_too_many_changes", `Agent proposed ${rawChanges.length} file changes (maximum is 40)`);
-    }
-    const validatedChanges = rawChanges.map((item) => {
-      if (!item || typeof item.path !== "string") throw new ExtensionHttpError(422, "implementation_invalid_changes", "Each change must include a path");
-      const safePath = assertSafeRelativeRepoPath(item.path);
-      const action = item.action === "delete" ? "delete" as const : item.action === "update" ? "update" as const : "create" as const;
-      if (action !== "delete" && (typeof item.content !== "string" || item.content.length > 200_000)) {
-        throw new ExtensionHttpError(422, "implementation_invalid_changes", `Invalid file content for ${safePath}`);
+  app.post(
+    "/api/workspaces/:workspaceId/stories/implement",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "engineering.use permission is required to generate implementation PRs",
+        );
       }
-      return { path: safePath, action, content: item.content ?? "" };
-    });
 
-    // 5. Create dedicated branch on Forgejo, apply file changes, and open a human-reviewed PR
-    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-    const forgejoHeaders = {
-      Authorization: `token ${forgejoToken}`,
-      "Content-Type": "application/json",
-      Accept: "application/json",
-    };
-    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
-    const slug = (targetArtifact?.stableId ?? targetArtifact?.title ?? "task")
-      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "story";
-    const branch = `concord/impl-${slug}-${randomBytes(3).toString("hex")}`;
+      const input = implementStoryRequestSchema.parse(request.body ?? {});
+      if (!input.artifactId && !input.path && !input.instruction) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Provide artifactId, path, or instruction",
+        );
+      }
 
-    const createBranchRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/branches`, {
-      method: "POST",
-      headers: forgejoHeaders,
-      body: JSON.stringify({ new_branch_name: branch, old_ref_name: baseBranch }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!createBranchRes.ok) {
-      throw new ExtensionHttpError(502, "forgejo_branch_failed", `Could not create branch ${branch} from ${baseBranch} (HTTP ${createBranchRes.status})`);
-    }
+      // 1. Load Forgejo-backed application code repository
+      const [codeRepo] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.kind, "primary_application"),
+          ),
+        )
+        .limit(1);
+      if (!codeRepo || !codeRepo.forgejoConnectionId || !codeRepo.fullName) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_code_repo_required",
+          "Connect a Forgejo-backed application code repository in Connected sources before generating implementation PRs.",
+        );
+      }
+      const [forgejo] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
+            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!forgejo) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_connection_missing",
+          "Forgejo connection for the application repository was not found",
+        );
+      }
+      const forgejoToken = decryptRepositoryCredential(
+        forgejo.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      if (!forgejoToken) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_token_missing",
+          "Forgejo credential is missing",
+        );
+      }
 
-    const commitMessage = (typeof plan.commitMessage === "string" && plan.commitMessage.trim()) || `Implement ${targetArtifact?.title ?? slug}`;
-    for (const change of validatedChanges) {
-      const encodedPath = change.path.split("/").map(encodeURIComponent).join("/");
-      const checkRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`, {
-        method: "GET",
-        headers: forgejoHeaders,
-        signal: AbortSignal.timeout(15_000),
+      // 2. Resolve enabled workspace bot or personal agent profile
+      const profiles = await db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+            eq(workspaceAgentProfiles.enabled, true),
+            or(
+              eq(workspaceAgentProfiles.scope, "workspace_bot"),
+              and(
+                eq(workspaceAgentProfiles.scope, "user_agent"),
+                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+              ),
+            ),
+          ),
+        );
+      const profile = input.agentProfileId
+        ? profiles.find((p) => p.id === input.agentProfileId)
+        : profiles[0];
+      if (!profile) {
+        throw new ExtensionHttpError(
+          400,
+          "agent_profile_required",
+          "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
+        );
+      }
+
+      // 3. Load target story/context + indexed application files
+      const [ctxRun, appRun] = await Promise.all([
+        latestContextRun(ctx.workspaceId),
+        latestApplicationRun(ctx.workspaceId),
+      ]);
+      const targetArtifact =
+        ctxRun && (input.artifactId || input.path)
+          ? (
+              await db
+                .select()
+                .from(indexedContextArtifacts)
+                .where(
+                  and(
+                    eq(indexedContextArtifacts.runId, ctxRun.id),
+                    or(
+                      ...(input.artifactId
+                        ? [
+                            eq(
+                              indexedContextArtifacts.stableId,
+                              input.artifactId,
+                            ),
+                          ]
+                        : []),
+                      ...(input.path
+                        ? [eq(indexedContextArtifacts.path, input.path)]
+                        : []),
+                    ),
+                  ),
+                )
+                .limit(1)
+            )[0]
+          : undefined;
+      if ((input.artifactId || input.path) && !targetArtifact) {
+        throw new ExtensionHttpError(
+          404,
+          "story_not_found",
+          "Could not find the requested story in the current context index. Wait for indexing to finish and try again.",
+        );
+      }
+      const codeFiles = appRun
+        ? await db
+            .select({
+              path: indexedApplicationFiles.path,
+              language: indexedApplicationFiles.language,
+              content: indexedApplicationFiles.content,
+            })
+            .from(indexedApplicationFiles)
+            .where(eq(indexedApplicationFiles.runId, appRun.id))
+            .limit(18)
+        : [];
+
+      // 4. Run Pi Durable implementation turn
+      const effectiveImplModel = input.model?.trim() || profile.model;
+      const operationId = crypto.randomUUID();
+      const apiKey = profile.encryptedCredential
+        ? decryptRepositoryCredential(
+            profile.encryptedCredential,
+            options.encryptionKey,
+          ).token
+        : null;
+      const models = await createConfiguredModels({
+        provider: profile.provider,
+        model: effectiveImplModel,
+        baseUrl: profile.baseUrl,
+        recordUsage: recordProfileUsage(
+          db,
+          profile,
+          "implementation",
+          operationId,
+        ),
+        apiKey,
       });
-      const existingSha = checkRes.ok ? ((await checkRes.json()) as { sha?: string }).sha : undefined;
+      let storedTurn: PiDurableTurn | undefined;
+      const memoryJournal: PiDurableJournal = {
+        async read() {
+          return storedTurn ? structuredClone(storedTurn) : undefined;
+        },
+        async initialize(v) {
+          if (!storedTurn) storedTurn = structuredClone(v);
+          return structuredClone(storedTurn);
+        },
+        async replace(expected, v) {
+          if (!storedTurn || storedTurn.version !== expected) return false;
+          storedTurn = structuredClone(v);
+          return true;
+        },
+      };
+      const designContext = await loadWorkspaceDesignContext(
+        db,
+        ctx.workspaceId,
+        { storyArtifactId: targetArtifact?.stableId ?? undefined },
+      );
+      const driver = createPiDurableDriver({ models, journal: memoryJournal });
+      const promptData = JSON.stringify({
+        story: targetArtifact
+          ? {
+              id: targetArtifact.stableId,
+              title: targetArtifact.title,
+              type: targetArtifact.type,
+              path: targetArtifact.path,
+              markdown: targetArtifact.markdown,
+            }
+          : null,
+        designBriefs: designContext.briefs,
+        additionalInstruction: input.instruction ?? null,
+        repository: {
+          fullName: codeRepo.fullName,
+          baseBranch: codeRepo.ref,
+          revision: appRun?.revision ?? codeRepo.currentRevision,
+        },
+        codeFiles: codeFiles.map((f) => ({
+          path: f.path,
+          language: f.language,
+          content: f.content.slice(0, 4000),
+        })),
+      });
+      const [implSkillsList, implementPrPrompt] = await Promise.all([
+        loadActiveSkills(ctx.workspaceId, "implementation"),
+        getWorkspacePrompt(db, ctx.workspaceId, "implement_pr"),
+      ]);
+      const implSkills = formatSkillsBlock(implSkillsList);
+      const instruction = [
+        implementPrPrompt,
+        ...(implSkills ? [implSkills] : []),
+        ...(designContext.promptBlock ? [designContext.promptBlock] : []),
+        "Format your response using these exact XML tags (do NOT wrap code in JSON strings):",
+        "<summary>Short summary of what was implemented</summary>",
+        "<commit_message>Concise git commit message</commit_message>",
+        "<pr_title>Pull request title</pr_title>",
+        "<pr_body>Pull request description</pr_body>",
+        '<file path="relative/path.ext" action="create">',
+        "full raw file content here",
+        "</file>",
+        'Rules: emit between 1 and 40 <file> blocks, relative paths only, never touch .git/, use action="create", "update", or "delete".',
+        promptData,
+      ].join("\n\n");
 
-      if (change.action === "delete") {
-        if (!existingSha) continue;
-        const delRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`, {
-          method: "DELETE",
-          headers: forgejoHeaders,
-          body: JSON.stringify({ branch, sha: existingSha, message: commitMessage }),
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (!delRes.ok) throw new ExtensionHttpError(502, "forgejo_commit_failed", `Failed to delete ${change.path} (HTTP ${delRes.status})`);
-      } else {
-        const method = existingSha ? "PUT" : "POST";
-        const writeRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`, {
-          method,
+      await driver.prepare({
+        workspaceId: ctx.workspaceId,
+        sessionId: crypto.randomUUID(),
+        operationId,
+        runtimeId: crypto.randomUUID(),
+        directory: "/workspace",
+        providerID: profile.provider,
+        modelID: effectiveImplModel,
+        agent: "story-implementer",
+        instruction,
+        inputHash: createHash("sha256").update(promptData).digest("hex"),
+        permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+      });
+      const turn = await driver.advance();
+      if (turn.phase !== "completed" || !turn.output?.text) {
+        throw new ExtensionHttpError(
+          502,
+          "implementation_failed",
+          `Implementation agent did not complete (${turn.errorCode ?? turn.phase})`,
+        );
+      }
+
+      let plan: ReturnType<typeof parseImplementationPlan>;
+      try {
+        plan = parseImplementationPlan(turn.output.text);
+      } catch {
+        const preview = turn.output.text.trim().slice(0, 220);
+        throw new ExtensionHttpError(
+          502,
+          "implementation_invalid_output",
+          `Could not parse file changes from model output. Preview: ${preview}`,
+        );
+      }
+      const rawChanges = plan.changes;
+      if (rawChanges.length === 0) {
+        const reason =
+          typeof plan.summary === "string" && plan.summary.trim()
+            ? `: ${plan.summary.trim()}`
+            : "";
+        throw new ExtensionHttpError(
+          422,
+          "implementation_no_changes",
+          `Agent proposed 0 file changes${reason}`,
+        );
+      }
+      if (rawChanges.length > 40) {
+        throw new ExtensionHttpError(
+          422,
+          "implementation_too_many_changes",
+          `Agent proposed ${rawChanges.length} file changes (maximum is 40)`,
+        );
+      }
+      const validatedChanges = rawChanges.map((item) => {
+        if (!item || typeof item.path !== "string")
+          throw new ExtensionHttpError(
+            422,
+            "implementation_invalid_changes",
+            "Each change must include a path",
+          );
+        const safePath = assertSafeRelativeRepoPath(item.path);
+        const action =
+          item.action === "delete"
+            ? ("delete" as const)
+            : item.action === "update"
+              ? ("update" as const)
+              : ("create" as const);
+        if (
+          action !== "delete" &&
+          (typeof item.content !== "string" || item.content.length > 200_000)
+        ) {
+          throw new ExtensionHttpError(
+            422,
+            "implementation_invalid_changes",
+            `Invalid file content for ${safePath}`,
+          );
+        }
+        return { path: safePath, action, content: item.content ?? "" };
+      });
+
+      // 5. Create dedicated branch on Forgejo, apply file changes, and open a human-reviewed PR
+      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+      const forgejoHeaders = {
+        Authorization: `token ${forgejoToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+      const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+      const slug =
+        (targetArtifact?.stableId ?? targetArtifact?.title ?? "task")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 32) || "story";
+      const branch = `concord/impl-${slug}-${randomBytes(3).toString("hex")}`;
+
+      const createBranchRes = await fetch(
+        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/branches`,
+        {
+          method: "POST",
           headers: forgejoHeaders,
           body: JSON.stringify({
-            branch,
-            content: Buffer.from(change.content, "utf8").toString("base64"),
-            message: commitMessage,
-            ...(existingSha ? { sha: existingSha } : {}),
+            new_branch_name: branch,
+            old_ref_name: baseBranch,
           }),
           signal: AbortSignal.timeout(15_000),
-        });
-        if (!writeRes.ok) throw new ExtensionHttpError(502, "forgejo_commit_failed", `Failed to write ${change.path} (HTTP ${writeRes.status})`);
+        },
+      );
+      if (!createBranchRes.ok) {
+        throw new ExtensionHttpError(
+          502,
+          "forgejo_branch_failed",
+          `Could not create branch ${branch} from ${baseBranch} (HTTP ${createBranchRes.status})`,
+        );
       }
-    }
 
-    const designFooter = designContext.briefs.length > 0
-      ? `Penpot snapshots: ${designContext.briefs.map((b) => `${b.sourceName} (\`${b.snapshotId.slice(0, 8)}\`)`).join(", ")}`
-      : null;
-    const prTitle = (typeof plan.pullRequestTitle === "string" && plan.pullRequestTitle.trim()) || commitMessage;
-    const prBody = [
-      (typeof plan.pullRequestBody === "string" && plan.pullRequestBody.trim()) || (plan.summary ?? ""),
-      "",
-      "---",
-      `Generated by Concord Pi Durable (${profile.provider}/${profile.model})`,
-      targetArtifact ? `Story: \`${targetArtifact.path}\`` : null,
-      ctxRun?.revision ? `Context revision: \`${ctxRun.revision}\`` : null,
-      appRun?.revision ? `Code revision: \`${appRun.revision}\`` : null,
-      designFooter,
-    ].filter((line): line is string => line !== null).join("\n");
+      const commitMessage =
+        (typeof plan.commitMessage === "string" && plan.commitMessage.trim()) ||
+        `Implement ${targetArtifact?.title ?? slug}`;
+      for (const change of validatedChanges) {
+        const encodedPath = change.path
+          .split("/")
+          .map(encodeURIComponent)
+          .join("/");
+        const checkRes = await fetch(
+          `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
+          {
+            method: "GET",
+            headers: forgejoHeaders,
+            signal: AbortSignal.timeout(15_000),
+          },
+        );
+        const existingSha = checkRes.ok
+          ? ((await checkRes.json()) as { sha?: string }).sha
+          : undefined;
 
-    const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`, {
-      method: "POST",
-      headers: forgejoHeaders,
-      body: JSON.stringify({ title: prTitle, body: prBody, head: branch, base: baseBranch }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!prRes.ok) {
-      throw new ExtensionHttpError(502, "forgejo_pr_failed", `Could not open Forgejo pull request (HTTP ${prRes.status})`);
-    }
-    const prJson = (await prRes.json()) as { number: number; html_url?: string; url?: string };
-    const pullRequestUrl = prJson.html_url || prJson.url || `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+        if (change.action === "delete") {
+          if (!existingSha) continue;
+          const delRes = await fetch(
+            `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`,
+            {
+              method: "DELETE",
+              headers: forgejoHeaders,
+              body: JSON.stringify({
+                branch,
+                sha: existingSha,
+                message: commitMessage,
+              }),
+              signal: AbortSignal.timeout(15_000),
+            },
+          );
+          if (!delRes.ok)
+            throw new ExtensionHttpError(
+              502,
+              "forgejo_commit_failed",
+              `Failed to delete ${change.path} (HTTP ${delRes.status})`,
+            );
+        } else {
+          const method = existingSha ? "PUT" : "POST";
+          const writeRes = await fetch(
+            `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`,
+            {
+              method,
+              headers: forgejoHeaders,
+              body: JSON.stringify({
+                branch,
+                content: Buffer.from(change.content, "utf8").toString("base64"),
+                message: commitMessage,
+                ...(existingSha ? { sha: existingSha } : {}),
+              }),
+              signal: AbortSignal.timeout(15_000),
+            },
+          );
+          if (!writeRes.ok)
+            throw new ExtensionHttpError(
+              502,
+              "forgejo_commit_failed",
+              `Failed to write ${change.path} (HTTP ${writeRes.status})`,
+            );
+        }
+      }
 
-    await db.transaction(async (tx) => {
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "story.implementation_pr_opened",
-        targetType: "repository_connection",
-        targetId: codeRepo.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { branch, pullRequestNumber: prJson.number, filesCount: validatedChanges.length, profileId: profile.id },
+      const designFooter =
+        designContext.briefs.length > 0
+          ? `Penpot snapshots: ${designContext.briefs.map((b) => `${b.sourceName} (\`${b.snapshotId.slice(0, 8)}\`)`).join(", ")}`
+          : null;
+      const prTitle =
+        (typeof plan.pullRequestTitle === "string" &&
+          plan.pullRequestTitle.trim()) ||
+        commitMessage;
+      const prBody = [
+        (typeof plan.pullRequestBody === "string" &&
+          plan.pullRequestBody.trim()) ||
+          (plan.summary ?? ""),
+        "",
+        "---",
+        `Generated by Concord Pi Durable (${profile.provider}/${profile.model})`,
+        targetArtifact ? `Story: \`${targetArtifact.path}\`` : null,
+        ctxRun?.revision ? `Context revision: \`${ctxRun.revision}\`` : null,
+        appRun?.revision ? `Code revision: \`${appRun.revision}\`` : null,
+        designFooter,
+      ]
+        .filter((line): line is string => line !== null)
+        .join("\n");
+
+      const prRes = await fetch(
+        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`,
+        {
+          method: "POST",
+          headers: forgejoHeaders,
+          body: JSON.stringify({
+            title: prTitle,
+            body: prBody,
+            head: branch,
+            base: baseBranch,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!prRes.ok) {
+        throw new ExtensionHttpError(
+          502,
+          "forgejo_pr_failed",
+          `Could not open Forgejo pull request (HTTP ${prRes.status})`,
+        );
+      }
+      const prJson = (await prRes.json()) as {
+        number: number;
+        html_url?: string;
+        url?: string;
+      };
+      const pullRequestUrl =
+        prJson.html_url ||
+        prJson.url ||
+        `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "story.implementation_pr_opened",
+          targetType: "repository_connection",
+          targetId: codeRepo.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            branch,
+            pullRequestNumber: prJson.number,
+            filesCount: validatedChanges.length,
+            profileId: profile.id,
+          },
+        });
       });
-    });
 
-    return reply.code(201).send(implementStoryResponseSchema.parse({
-      branch,
-      baseBranch,
-      pullRequestNumber: prJson.number,
-      pullRequestUrl,
-      summary: (typeof plan.summary === "string" && plan.summary.trim()) || commitMessage,
-      commitMessage,
-      changedFiles: validatedChanges.map(c => ({ path: c.path, action: c.action })),
-      provider: profile.provider,
-      model: effectiveImplModel,
-      contextRevision: ctxRun?.revision ?? null,
-      codeRevision: appRun?.revision ?? codeRepo.currentRevision ?? null,
-    }));
-  });
+      return reply.code(201).send(
+        implementStoryResponseSchema.parse({
+          branch,
+          baseBranch,
+          pullRequestNumber: prJson.number,
+          pullRequestUrl,
+          summary:
+            (typeof plan.summary === "string" && plan.summary.trim()) ||
+            commitMessage,
+          commitMessage,
+          changedFiles: validatedChanges.map((c) => ({
+            path: c.path,
+            action: c.action,
+          })),
+          provider: profile.provider,
+          model: effectiveImplModel,
+          contextRevision: ctxRun?.revision ?? null,
+          codeRevision: appRun?.revision ?? codeRepo.currentRevision ?? null,
+        }),
+      );
+    },
+  );
 
   // ==================== 2D. DELETE PUBLISHED STORY ====================
 
-  app.post("/api/workspaces/:workspaceId/stories/delete", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "product.use permission is required to delete stories");
-    }
-    const body = (request.body ?? {}) as { path?: string };
-    const safePath = assertSafeRelativeRepoPath(String(body.path ?? ""));
-    if (!safePath.startsWith("context/product/stories/") || !safePath.endsWith(".md")) {
-      throw new ExtensionHttpError(400, "invalid_story_path", "Only stories under context/product/stories/*.md can be deleted here");
-    }
-
-    const [contextRepo] = await db.select().from(repositoryConnections)
-      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "context")))
-      .limit(1);
-    if (!contextRepo || !contextRepo.forgejoConnectionId || !contextRepo.fullName) {
-      throw new ExtensionHttpError(400, "forgejo_context_repo_required", "A Forgejo-backed context repository is required to delete published stories");
-    }
-    const [forgejo] = await db.select().from(forgejoConnections)
-      .where(and(eq(forgejoConnections.id, contextRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!forgejo) {
-      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection for the context repository was not found");
-    }
-    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-    if (!forgejoToken) throw new ExtensionHttpError(400, "forgejo_token_missing", "Forgejo credential is missing");
-
-    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-    const branch = contextRepo.ref || contextRepo.defaultBranch || "main";
-    const encodedPath = safePath.split("/").map(encodeURIComponent).join("/");
-    const headers = { Authorization: `token ${forgejoToken}`, "Content-Type": "application/json", Accept: "application/json" };
-
-    const getRes = await fetch(`${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (getRes.status === 404) {
-      throw new ExtensionHttpError(404, "story_not_found", "Story file was not found in the context repository");
-    }
-    if (!getRes.ok) {
-      throw new ExtensionHttpError(502, "forgejo_lookup_failed", `Could not inspect story in Forgejo (HTTP ${getRes.status})`);
-    }
-    const fileInfo = (await getRes.json()) as { sha?: string };
-    if (!fileInfo.sha) throw new ExtensionHttpError(502, "forgejo_lookup_failed", "Forgejo did not return a file SHA");
-
-    const delRes = await fetch(`${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`, {
-      method: "DELETE",
-      headers,
-      body: JSON.stringify({ branch, sha: fileInfo.sha, message: `Delete story ${safePath.split("/").pop()}` }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!delRes.ok) {
-      throw new ExtensionHttpError(502, "forgejo_delete_failed", `Could not delete story in Forgejo (HTTP ${delRes.status})`);
-    }
-
-    const ctxRun = await latestContextRun(ctx.workspaceId);
-    await db.transaction(async (tx) => {
-      if (ctxRun) {
-        await tx.delete(indexedContextArtifacts)
-          .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.path, safePath)));
+  app.post(
+    "/api/workspaces/:workspaceId/stories/delete",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "product.use",
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "product.use permission is required to delete stories",
+        );
       }
-      await tx.insert(jobOutbox).values({
-        id: crypto.randomUUID(),
-        queue: "repository-synchronize",
-        payload: { workspaceId: ctx.workspaceId, connectionId: contextRepo.id, kind: "context", operationId: crypto.randomUUID(), requestedByUserId: ctx.user.id },
-      });
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "story.deleted",
-        targetType: "repository_connection",
-        targetId: contextRepo.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { path: safePath, branch },
-      });
-    });
+      const body = (request.body ?? {}) as { path?: string };
+      const safePath = assertSafeRelativeRepoPath(String(body.path ?? ""));
+      if (
+        !safePath.startsWith("context/product/stories/") ||
+        !safePath.endsWith(".md")
+      ) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_story_path",
+          "Only stories under context/product/stories/*.md can be deleted here",
+        );
+      }
 
-    return reply.code(200).send({ deleted: true, path: safePath });
-  });
+      const [contextRepo] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.kind, "context"),
+          ),
+        )
+        .limit(1);
+      if (
+        !contextRepo ||
+        !contextRepo.forgejoConnectionId ||
+        !contextRepo.fullName
+      ) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_context_repo_required",
+          "A Forgejo-backed context repository is required to delete published stories",
+        );
+      }
+      const [forgejo] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.id, contextRepo.forgejoConnectionId),
+            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!forgejo) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_connection_missing",
+          "Forgejo connection for the context repository was not found",
+        );
+      }
+      const forgejoToken = decryptRepositoryCredential(
+        forgejo.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      if (!forgejoToken)
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_token_missing",
+          "Forgejo credential is missing",
+        );
+
+      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+      const branch = contextRepo.ref || contextRepo.defaultBranch || "main";
+      const encodedPath = safePath.split("/").map(encodeURIComponent).join("/");
+      const headers = {
+        Authorization: `token ${forgejoToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+
+      const getRes = await fetch(
+        `${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
+        {
+          method: "GET",
+          headers,
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (getRes.status === 404) {
+        throw new ExtensionHttpError(
+          404,
+          "story_not_found",
+          "Story file was not found in the context repository",
+        );
+      }
+      if (!getRes.ok) {
+        throw new ExtensionHttpError(
+          502,
+          "forgejo_lookup_failed",
+          `Could not inspect story in Forgejo (HTTP ${getRes.status})`,
+        );
+      }
+      const fileInfo = (await getRes.json()) as { sha?: string };
+      if (!fileInfo.sha)
+        throw new ExtensionHttpError(
+          502,
+          "forgejo_lookup_failed",
+          "Forgejo did not return a file SHA",
+        );
+
+      const delRes = await fetch(
+        `${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`,
+        {
+          method: "DELETE",
+          headers,
+          body: JSON.stringify({
+            branch,
+            sha: fileInfo.sha,
+            message: `Delete story ${safePath.split("/").pop()}`,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+      if (!delRes.ok) {
+        throw new ExtensionHttpError(
+          502,
+          "forgejo_delete_failed",
+          `Could not delete story in Forgejo (HTTP ${delRes.status})`,
+        );
+      }
+
+      const ctxRun = await latestContextRun(ctx.workspaceId);
+      await db.transaction(async (tx) => {
+        if (ctxRun) {
+          await tx
+            .delete(indexedContextArtifacts)
+            .where(
+              and(
+                eq(indexedContextArtifacts.runId, ctxRun.id),
+                eq(indexedContextArtifacts.path, safePath),
+              ),
+            );
+        }
+        await tx.insert(jobOutbox).values({
+          id: crypto.randomUUID(),
+          queue: "repository-synchronize",
+          payload: {
+            workspaceId: ctx.workspaceId,
+            connectionId: contextRepo.id,
+            kind: "context",
+            operationId: crypto.randomUUID(),
+            requestedByUserId: ctx.user.id,
+          },
+        });
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "story.deleted",
+          targetType: "repository_connection",
+          targetId: contextRepo.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { path: safePath, branch },
+        });
+      });
+
+      return reply.code(200).send({ deleted: true, path: safePath });
+    },
+  );
 
   // ==================== 2E. LIST FORGEJO PULL REQUESTS ====================
 
   async function deliveryRepository(workspaceId: string) {
-    const [row] = await db.select({ repo: repositoryConnections, forge: forgejoConnections }).from(repositoryConnections)
-      .leftJoin(forgejoConnections, and(eq(forgejoConnections.id, repositoryConnections.forgejoConnectionId), eq(forgejoConnections.workspaceId, workspaceId)))
-      .where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, "primary_application"), isNull(repositoryConnections.deletedAt)))
+    const [row] = await db
+      .select({ repo: repositoryConnections, forge: forgejoConnections })
+      .from(repositoryConnections)
+      .leftJoin(
+        forgejoConnections,
+        and(
+          eq(forgejoConnections.id, repositoryConnections.forgejoConnectionId),
+          eq(forgejoConnections.workspaceId, workspaceId),
+        ),
+      )
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
       .limit(1);
     if (!row?.repo.fullName || !row.forge) return null;
     return { fullName: row.repo.fullName, forge: row.forge };
   }
 
-  app.get("/api/workspaces/:workspaceId/pull-requests", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const detailed = (request.query as { delivery?: string }).delivery === "true";
-    if (detailed && !ctx.access.capabilities.includes("delivery")) {
-      throw new DeliveryError(403, "capability_disabled", "Delivery is disabled");
-    }
-    const repository = await deliveryRepository(ctx.workspaceId);
-    const delivery = detailed ? { unavailable: false } : undefined;
-    if (!repository) {
-      return { repositoryFullName: null, repositoryUrl: null, pullRequests: [], delivery };
-    }
-    const { forge, fullName } = repository;
-    const repositoryUrl = `${forge.baseUrl.replace(/\/+$/, "")}/${fullName}`;
-    try {
-      const client = forgejoDelivery(forge.baseUrl, fullName, decryptRepositoryCredential(forge.apiTokenEncrypted, options.encryptionKey).token);
-      const res = await client.get("pulls?state=all&limit=30");
-      if (!res.ok) throw new Error();
-      const raw = (await res.json()) as Array<{
-        number: number;
-        title: string;
-        body?: string;
-        state: string;
-        merged?: boolean;
-        merge_commit_sha?: string;
-        html_url?: string;
-        head?: { ref?: string; sha?: string };
-        base?: { ref?: string };
-        created_at?: string;
-        updated_at?: string;
-      }>;
-      return {
-        delivery, repositoryFullName: fullName, repositoryUrl,
-        pullRequests: await Promise.all(raw.slice(0, 30).map(async (pr) => ({
-          number: pr.number,
-          title: pr.title,
-          body: pr.body ?? "",
-          state: pr.merged ? "merged" : pr.state,
-          headRef: pr.head?.ref ?? "",
-          headSha: pr.head?.sha ?? null,
-          baseRef: pr.base?.ref ?? "main",
-          url: pr.html_url || `${repositoryUrl}/pulls/${pr.number}`,
-          ...(detailed && { commitStatus: await client.commitStatus(pr.head?.sha ?? null), mergeSha: pr.merged && commitShaSchema.safeParse(pr.merge_commit_sha).success ? pr.merge_commit_sha : null }),
-          createdAt: pr.created_at ?? new Date().toISOString(),
-          updatedAt: pr.updated_at ?? pr.created_at ?? new Date().toISOString(),
-        }))),
-      };
-    } catch {
-      return { repositoryFullName: fullName, repositoryUrl, pullRequests: [], delivery: delivery && { ...delivery, unavailable: true } };
-    }
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/pull-requests",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const detailed =
+        (request.query as { delivery?: string }).delivery === "true";
+      if (detailed && !ctx.access.capabilities.includes("delivery")) {
+        throw new DeliveryError(
+          403,
+          "capability_disabled",
+          "Delivery is disabled",
+        );
+      }
+      const repository = await deliveryRepository(ctx.workspaceId);
+      const delivery = detailed ? { unavailable: false } : undefined;
+      if (!repository) {
+        return {
+          repositoryFullName: null,
+          repositoryUrl: null,
+          pullRequests: [],
+          delivery,
+        };
+      }
+      const { forge, fullName } = repository;
+      const repositoryUrl = `${forge.baseUrl.replace(/\/+$/, "")}/${fullName}`;
+      try {
+        const client = forgejoDelivery(
+          forge.baseUrl,
+          fullName,
+          decryptRepositoryCredential(
+            forge.apiTokenEncrypted,
+            options.encryptionKey,
+          ).token,
+        );
+        const res = await client.get("pulls?state=all&limit=30");
+        if (!res.ok) throw new Error();
+        const raw = (await res.json()) as Array<{
+          number: number;
+          title: string;
+          body?: string;
+          state: string;
+          merged?: boolean;
+          merge_commit_sha?: string;
+          html_url?: string;
+          head?: { ref?: string; sha?: string };
+          base?: { ref?: string };
+          created_at?: string;
+          updated_at?: string;
+        }>;
+        return {
+          delivery,
+          repositoryFullName: fullName,
+          repositoryUrl,
+          pullRequests: await Promise.all(
+            raw.slice(0, 30).map(async (pr) => ({
+              number: pr.number,
+              title: pr.title,
+              body: pr.body ?? "",
+              state: pr.merged ? "merged" : pr.state,
+              headRef: pr.head?.ref ?? "",
+              headSha: pr.head?.sha ?? null,
+              baseRef: pr.base?.ref ?? "main",
+              url: pr.html_url || `${repositoryUrl}/pulls/${pr.number}`,
+              ...(detailed && {
+                commitStatus: await client.commitStatus(pr.head?.sha ?? null),
+                mergeSha:
+                  pr.merged &&
+                  commitShaSchema.safeParse(pr.merge_commit_sha).success
+                    ? pr.merge_commit_sha
+                    : null,
+              }),
+              createdAt: pr.created_at ?? new Date().toISOString(),
+              updatedAt:
+                pr.updated_at ?? pr.created_at ?? new Date().toISOString(),
+            })),
+          ),
+        };
+      } catch {
+        return {
+          repositoryFullName: fullName,
+          repositoryUrl,
+          pullRequests: [],
+          delivery: delivery && { ...delivery, unavailable: true },
+        };
+      }
+    },
+  );
 
-  app.get("/api/workspaces/:workspaceId/pull-requests/:number/diff", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (!ctx.access.capabilities.includes("delivery")) {
-      throw new DeliveryError(403, "capability_disabled", "Delivery is disabled");
-    }
-    const prNumber = Number((request.params as { number: string }).number);
-    if (!Number.isInteger(prNumber) || prNumber <= 0) {
-      throw new DeliveryError(400, "invalid_pull_request", "Invalid pull request number");
-    }
-    const repository = await deliveryRepository(ctx.workspaceId);
-    if (!repository) {
-      throw new DeliveryError(404, "repository_not_connected", "No Forgejo application repository is connected.");
-    }
-    const { forge, fullName } = repository;
-    const token = decryptRepositoryCredential(forge.apiTokenEncrypted, options.encryptionKey).token;
-    return forgejoDelivery(forge.baseUrl, fullName, token).pullRequestDiff(prNumber);
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/pull-requests/:number/diff",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (!ctx.access.capabilities.includes("delivery")) {
+        throw new DeliveryError(
+          403,
+          "capability_disabled",
+          "Delivery is disabled",
+        );
+      }
+      const prNumber = Number((request.params as { number: string }).number);
+      if (!Number.isInteger(prNumber) || prNumber <= 0) {
+        throw new DeliveryError(
+          400,
+          "invalid_pull_request",
+          "Invalid pull request number",
+        );
+      }
+      const repository = await deliveryRepository(ctx.workspaceId);
+      if (!repository) {
+        throw new DeliveryError(
+          404,
+          "repository_not_connected",
+          "No Forgejo application repository is connected.",
+        );
+      }
+      const { forge, fullName } = repository;
+      const token = decryptRepositoryCredential(
+        forge.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      return forgejoDelivery(forge.baseUrl, fullName, token).pullRequestDiff(
+        prNumber,
+      );
+    },
+  );
 
   // ==================== 2F. STORY <-> PENPOT DESIGN LINKS ====================
 
-  function authorizeDesignMapping(access: { role: Parameters<typeof decideWorkspaceAction>[0]; capabilities: Capability[] }, edit: boolean) {
-    if (!access.capabilities.includes("design")) throw new ExtensionHttpError(403, "capability_disabled", "Design is disabled");
-    if (edit && decideWorkspaceAction(access.role, access.capabilities, "product.use").outcome !== "allow"
-      && decideWorkspaceAction(access.role, access.capabilities, "design.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot change design mappings");
+  function authorizeDesignMapping(
+    access: {
+      role: Parameters<typeof decideWorkspaceAction>[0];
+      capabilities: Capability[];
+    },
+    edit: boolean,
+  ) {
+    if (!access.capabilities.includes("design"))
+      throw new ExtensionHttpError(
+        403,
+        "capability_disabled",
+        "Design is disabled",
+      );
+    if (
+      edit &&
+      decideWorkspaceAction(access.role, access.capabilities, "product.use")
+        .outcome !== "allow" &&
+      decideWorkspaceAction(access.role, access.capabilities, "design.use")
+        .outcome !== "allow"
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot change design mappings",
+      );
     }
   }
 
-  app.get("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const { storyArtifactId } = request.params as { storyArtifactId: string };
-    authorizeDesignMapping(ctx.access, false);
-    const [links, sources, [currentArtifact]] = await Promise.all([
-      db.select().from(storyDesignLinks).where(and(
-        eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-        eq(storyDesignLinks.storyArtifactId, storyArtifactId),
-      )),
-      db.select({
-        sourceId: penpotSources.id,
-        sourceName: penpotSources.name,
-        fileId: penpotSources.fileId,
-        status: penpotSources.status,
-        connectionStatus: penpotConnections.status,
-        currentSnapshotId: penpotSources.currentSnapshotId,
-      })
-        .from(penpotSources)
-        .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
-        .where(eq(penpotConnections.workspaceId, ctx.workspaceId)),
-      db.select({ revision: contextIndexRuns.revision, artifactId: indexedContextArtifacts.id, path: indexedContextArtifacts.path, connectionId: repositoryConnections.id }).from(contextIndexRuns)
-        .innerJoin(repositoryConnections, eq(contextIndexRuns.connectionId, repositoryConnections.id))
-        .innerJoin(indexedContextArtifacts, eq(indexedContextArtifacts.runId, contextIndexRuns.id))
-        .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(contextIndexRuns.current, true),
-          eq(contextIndexRuns.revision, repositoryConnections.currentRevision), eq(repositoryConnections.status, "current"),
-          eq(indexedContextArtifacts.stableId, storyArtifactId), eq(indexedContextArtifacts.authoritative, true),
-          arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities))).limit(1),
-    ]);
+  app.get(
+    "/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const { storyArtifactId } = request.params as { storyArtifactId: string };
+      authorizeDesignMapping(ctx.access, false);
+      const [links, sources, [currentArtifact]] = await Promise.all([
+        db
+          .select()
+          .from(storyDesignLinks)
+          .where(
+            and(
+              eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+              eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+            ),
+          ),
+        db
+          .select({
+            sourceId: penpotSources.id,
+            sourceName: penpotSources.name,
+            fileId: penpotSources.fileId,
+            status: penpotSources.status,
+            connectionStatus: penpotConnections.status,
+            currentSnapshotId: penpotSources.currentSnapshotId,
+          })
+          .from(penpotSources)
+          .innerJoin(
+            penpotConnections,
+            eq(penpotSources.connectionId, penpotConnections.id),
+          )
+          .where(eq(penpotConnections.workspaceId, ctx.workspaceId)),
+        db
+          .select({
+            revision: contextIndexRuns.revision,
+            artifactId: indexedContextArtifacts.id,
+            path: indexedContextArtifacts.path,
+            connectionId: repositoryConnections.id,
+          })
+          .from(contextIndexRuns)
+          .innerJoin(
+            repositoryConnections,
+            eq(contextIndexRuns.connectionId, repositoryConnections.id),
+          )
+          .innerJoin(
+            indexedContextArtifacts,
+            eq(indexedContextArtifacts.runId, contextIndexRuns.id),
+          )
+          .where(
+            and(
+              eq(contextIndexRuns.workspaceId, ctx.workspaceId),
+              eq(contextIndexRuns.current, true),
+              eq(
+                contextIndexRuns.revision,
+                repositoryConnections.currentRevision,
+              ),
+              eq(repositoryConnections.status, "current"),
+              eq(indexedContextArtifacts.stableId, storyArtifactId),
+              eq(indexedContextArtifacts.authoritative, true),
+              arrayContained(
+                indexedContextArtifacts.capabilities,
+                ctx.access.capabilities,
+              ),
+            ),
+          )
+          .limit(1),
+      ]);
 
-    const currentSnapshotBySource = new Map<string, string | null>();
-    const availableObjects: Array<{
-      penpotSourceId: string;
-      sourceName: string;
-      penpotObjectId: string;
-      objectKind: "file" | "board" | "flow" | "component";
-      objectName: string;
-      sourceUrl: string;
-      currentSnapshotId: string;
-    }> = [];
+      const currentSnapshotBySource = new Map<string, string | null>();
+      const availableObjects: Array<{
+        penpotSourceId: string;
+        sourceName: string;
+        penpotObjectId: string;
+        objectKind: "file" | "board" | "flow" | "component";
+        objectName: string;
+        sourceUrl: string;
+        currentSnapshotId: string;
+      }> = [];
 
-    for (const src of sources) {
-      currentSnapshotBySource.set(src.sourceId, src.currentSnapshotId);
-      if (!src.currentSnapshotId || src.status !== "current" || src.connectionStatus !== "current") continue;
-      const [snap] = await db.select({ id: penpotSnapshots.id, objects: penpotSnapshots.objects })
-        .from(penpotSnapshots)
-        .where(eq(penpotSnapshots.id, src.currentSnapshotId))
-        .limit(1);
-      if (!snap) continue;
-      for (const obj of ((snap.objects as PenpotObject[] | null) ?? [])) {
-        availableObjects.push({
-          penpotSourceId: src.sourceId,
-          sourceName: src.sourceName,
-          penpotObjectId: obj.id,
-          objectKind: obj.kind,
-          objectName: obj.name,
-          sourceUrl: obj.sourceUrl,
-          currentSnapshotId: snap.id,
+      for (const src of sources) {
+        currentSnapshotBySource.set(src.sourceId, src.currentSnapshotId);
+        if (
+          !src.currentSnapshotId ||
+          src.status !== "current" ||
+          src.connectionStatus !== "current"
+        )
+          continue;
+        const [snap] = await db
+          .select({ id: penpotSnapshots.id, objects: penpotSnapshots.objects })
+          .from(penpotSnapshots)
+          .where(eq(penpotSnapshots.id, src.currentSnapshotId))
+          .limit(1);
+        if (!snap) continue;
+        for (const obj of (snap.objects as PenpotObject[] | null) ?? []) {
+          availableObjects.push({
+            penpotSourceId: src.sourceId,
+            sourceName: src.sourceName,
+            penpotObjectId: obj.id,
+            objectKind: obj.kind,
+            objectName: obj.name,
+            sourceUrl: obj.sourceUrl,
+            currentSnapshotId: snap.id,
+          });
+        }
+      }
+
+      const indexedLinks = currentArtifact
+        ? await db
+            .select({ target: indexedContextRelationships.target })
+            .from(indexedContextRelationships)
+            .where(
+              and(
+                eq(
+                  indexedContextRelationships.sourceArtifactId,
+                  currentArtifact.artifactId,
+                ),
+                eq(indexedContextRelationships.type, "represented-by"),
+              ),
+            )
+        : [];
+      const reviewed = currentArtifact
+        ? await reviewedDesignMappings(
+            db,
+            {
+              ...currentArtifact,
+              workspaceId: ctx.workspaceId,
+              stableId: storyArtifactId,
+            },
+            indexedLinks.map((link) => link.target),
+          )
+        : [];
+      return {
+        reviewedMappings: reviewed.map((pin) => ({
+          ...pin,
+          currentSnapshotId: currentSnapshotBySource.get(pin.sourceId) ?? null,
+          unavailable: !availableObjects.some(
+            (object) =>
+              object.penpotSourceId === pin.sourceId &&
+              object.penpotObjectId === pin.objectId,
+          ),
+          stale:
+            currentSnapshotBySource.get(pin.sourceId) !== pin.snapshotId ||
+            currentArtifact?.revision !== pin.artifactRevision,
+        })),
+        links: links.map((link) => {
+          const currentSnapshotId =
+            currentSnapshotBySource.get(link.penpotSourceId) ?? null;
+          return {
+            id: link.id,
+            storyArtifactId: link.storyArtifactId,
+            artifactRevision: link.artifactRevision,
+            createdByUserId: link.createdByUserId,
+            penpotSourceId: link.penpotSourceId,
+            penpotObjectId: link.penpotObjectId,
+            objectKind: link.objectKind,
+            objectName: link.objectName,
+            sourceUrl: link.sourceUrl,
+            pinnedSnapshotId: link.pinnedSnapshotId,
+            currentSnapshotId,
+            unavailable: !availableObjects.some(
+              (obj) =>
+                obj.penpotSourceId === link.penpotSourceId &&
+                obj.penpotObjectId === link.penpotObjectId,
+            ),
+            stale:
+              !link.pinnedSnapshotId ||
+              currentSnapshotId !== link.pinnedSnapshotId ||
+              currentArtifact?.revision !== link.artifactRevision,
+            createdAt: link.createdAt.toISOString(),
+            updatedAt: link.updatedAt.toISOString(),
+          };
+        }),
+        availableObjects,
+      };
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      authorizeDesignMapping(ctx.access, true);
+      const { storyArtifactId } = request.params as { storyArtifactId: string };
+      const body = request.body as {
+        penpotSourceId: string;
+        penpotObjectId: string;
+        snapshotId: string;
+        artifactRevision: string;
+      };
+      const penpotSourceId = idSchema.parse(body.penpotSourceId);
+      const penpotObjectId =
+        typeof body.penpotObjectId === "string" && body.penpotObjectId.trim()
+          ? body.penpotObjectId.trim()
+          : null;
+      if (!penpotObjectId)
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "penpotObjectId is required",
+        );
+
+      const saved = await db.transaction(async (tx) => {
+        const [artifact] = await tx
+          .select({ id: indexedContextArtifacts.id })
+          .from(indexedContextArtifacts)
+          .innerJoin(
+            contextIndexRuns,
+            eq(indexedContextArtifacts.runId, contextIndexRuns.id),
+          )
+          .innerJoin(
+            repositoryConnections,
+            eq(contextIndexRuns.connectionId, repositoryConnections.id),
+          )
+          .where(
+            and(
+              eq(contextIndexRuns.workspaceId, ctx.workspaceId),
+              eq(contextIndexRuns.current, true),
+              eq(contextIndexRuns.revision, body.artifactRevision),
+              eq(repositoryConnections.currentRevision, body.artifactRevision),
+              eq(repositoryConnections.status, "current"),
+              eq(indexedContextArtifacts.stableId, storyArtifactId),
+              eq(indexedContextArtifacts.authoritative, true),
+              arrayContained(
+                indexedContextArtifacts.capabilities,
+                ctx.access.capabilities,
+              ),
+            ),
+          )
+          .limit(1)
+          .for("share");
+        if (!artifact)
+          throw new ExtensionHttpError(
+            409,
+            "artifact_revision_unavailable",
+            "Reload the current canonical artifact before mapping a design",
+          );
+        const [src] = await tx
+          .select({
+            sourceId: penpotSources.id,
+            currentSnapshotId: penpotSources.currentSnapshotId,
+          })
+          .from(penpotSources)
+          .innerJoin(
+            penpotConnections,
+            eq(penpotSources.connectionId, penpotConnections.id),
+          )
+          .where(
+            and(
+              eq(penpotSources.id, penpotSourceId),
+              eq(penpotConnections.workspaceId, ctx.workspaceId),
+              eq(penpotConnections.status, "current"),
+              eq(penpotSources.status, "current"),
+            ),
+          )
+          .limit(1)
+          .for("share");
+        if (!src || !src.currentSnapshotId) {
+          throw new ExtensionHttpError(
+            404,
+            "penpot_source_not_found",
+            "Penpot source or snapshot not found in this workspace",
+          );
+        }
+
+        if (body.snapshotId !== src.currentSnapshotId)
+          throw new ExtensionHttpError(
+            409,
+            "design_snapshot_changed",
+            "Reload the design objects before confirming this mapping",
+          );
+        const [snap] = await tx
+          .select()
+          .from(penpotSnapshots)
+          .where(eq(penpotSnapshots.id, src.currentSnapshotId))
+          .limit(1);
+        const matched = ((snap?.objects as PenpotObject[] | null) ?? []).find(
+          (o) => o.id === penpotObjectId,
+        );
+        if (!matched) {
+          throw new ExtensionHttpError(
+            404,
+            "penpot_object_not_found",
+            "Penpot board or object not found in the current snapshot",
+          );
+        }
+
+        const now = new Date();
+        const [link] = await tx
+          .insert(storyDesignLinks)
+          .values({
+            workspaceId: ctx.workspaceId,
+            storyArtifactId,
+            artifactRevision: body.artifactRevision,
+            penpotSourceId: src.sourceId,
+            penpotObjectId: matched.id,
+            objectKind: matched.kind,
+            objectName: matched.name,
+            sourceUrl: matched.sourceUrl,
+            pinnedSnapshotId: src.currentSnapshotId,
+            createdByUserId: ctx.user.id,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [
+              storyDesignLinks.workspaceId,
+              storyDesignLinks.storyArtifactId,
+              storyDesignLinks.penpotSourceId,
+              storyDesignLinks.penpotObjectId,
+            ],
+            set: {
+              artifactRevision: body.artifactRevision,
+              createdByUserId: ctx.user.id,
+              objectKind: matched.kind,
+              objectName: matched.name,
+              sourceUrl: matched.sourceUrl,
+              pinnedSnapshotId: src.currentSnapshotId,
+              updatedAt: now,
+            },
+          })
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "design_mapping.confirmed",
+          targetType: "design_mapping",
+          targetId: link!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            artifactId: storyArtifactId,
+            artifactRevision: body.artifactRevision,
+            snapshotId: src.currentSnapshotId,
+            objectId: matched.id,
+            relationship: "represented-by",
+          },
         });
-      }
-    }
-
-    const indexedLinks = currentArtifact ? await db.select({ target: indexedContextRelationships.target }).from(indexedContextRelationships)
-      .where(and(eq(indexedContextRelationships.sourceArtifactId, currentArtifact.artifactId), eq(indexedContextRelationships.type, "represented-by"))) : [];
-    const reviewed = currentArtifact ? await reviewedDesignMappings(db, { ...currentArtifact, workspaceId: ctx.workspaceId, stableId: storyArtifactId }, indexedLinks.map(link => link.target)) : [];
-    return {
-      reviewedMappings: reviewed.map(pin => ({ ...pin,
-        currentSnapshotId: currentSnapshotBySource.get(pin.sourceId) ?? null,
-        unavailable: !availableObjects.some(object => object.penpotSourceId === pin.sourceId && object.penpotObjectId === pin.objectId),
-        stale: currentSnapshotBySource.get(pin.sourceId) !== pin.snapshotId || currentArtifact?.revision !== pin.artifactRevision })),
-      links: links.map((link) => {
-        const currentSnapshotId = currentSnapshotBySource.get(link.penpotSourceId) ?? null;
-        return {
-          id: link.id,
-          storyArtifactId: link.storyArtifactId,
-          artifactRevision: link.artifactRevision,
-          createdByUserId: link.createdByUserId,
-          penpotSourceId: link.penpotSourceId,
-          penpotObjectId: link.penpotObjectId,
-          objectKind: link.objectKind,
-          objectName: link.objectName,
-          sourceUrl: link.sourceUrl,
-          pinnedSnapshotId: link.pinnedSnapshotId,
-          currentSnapshotId,
-          unavailable: !availableObjects.some(obj => obj.penpotSourceId === link.penpotSourceId && obj.penpotObjectId === link.penpotObjectId),
-          stale: !link.pinnedSnapshotId || currentSnapshotId !== link.pinnedSnapshotId || currentArtifact?.revision !== link.artifactRevision,
-          createdAt: link.createdAt.toISOString(),
-          updatedAt: link.updatedAt.toISOString(),
-        };
-      }),
-      availableObjects,
-    };
-  });
-
-  app.post("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    authorizeDesignMapping(ctx.access, true);
-    const { storyArtifactId } = request.params as { storyArtifactId: string };
-    const body = request.body as { penpotSourceId: string; penpotObjectId: string; snapshotId: string; artifactRevision: string };
-    const penpotSourceId = idSchema.parse(body.penpotSourceId);
-    const penpotObjectId = typeof body.penpotObjectId === "string" && body.penpotObjectId.trim() ? body.penpotObjectId.trim() : null;
-    if (!penpotObjectId) throw new ExtensionHttpError(400, "invalid_request", "penpotObjectId is required");
-
-    const saved = await db.transaction(async tx => {
-      const [artifact] = await tx.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts)
-        .innerJoin(contextIndexRuns, eq(indexedContextArtifacts.runId, contextIndexRuns.id))
-        .innerJoin(repositoryConnections, eq(contextIndexRuns.connectionId, repositoryConnections.id))
-        .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(contextIndexRuns.current, true),
-          eq(contextIndexRuns.revision, body.artifactRevision), eq(repositoryConnections.currentRevision, body.artifactRevision),
-          eq(repositoryConnections.status, "current"), eq(indexedContextArtifacts.stableId, storyArtifactId),
-          eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities)))
-        .limit(1).for("share");
-      if (!artifact) throw new ExtensionHttpError(409, "artifact_revision_unavailable", "Reload the current canonical artifact before mapping a design");
-      const [src] = await tx.select({
-        sourceId: penpotSources.id,
-        currentSnapshotId: penpotSources.currentSnapshotId,
-      })
-        .from(penpotSources)
-        .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
-        .where(and(eq(penpotSources.id, penpotSourceId), eq(penpotConnections.workspaceId, ctx.workspaceId), eq(penpotConnections.status, "current"), eq(penpotSources.status, "current")))
-        .limit(1).for("share");
-      if (!src || !src.currentSnapshotId) {
-        throw new ExtensionHttpError(404, "penpot_source_not_found", "Penpot source or snapshot not found in this workspace");
-      }
-
-      if (body.snapshotId !== src.currentSnapshotId) throw new ExtensionHttpError(409, "design_snapshot_changed", "Reload the design objects before confirming this mapping");
-      const [snap] = await tx.select().from(penpotSnapshots).where(eq(penpotSnapshots.id, src.currentSnapshotId)).limit(1);
-      const matched = ((snap?.objects as PenpotObject[] | null) ?? []).find((o) => o.id === penpotObjectId);
-      if (!matched) {
-        throw new ExtensionHttpError(404, "penpot_object_not_found", "Penpot board or object not found in the current snapshot");
-      }
-
-      const now = new Date();
-      const [link] = await tx.insert(storyDesignLinks).values({
-        workspaceId: ctx.workspaceId,
-        storyArtifactId,
-        artifactRevision: body.artifactRevision,
-        penpotSourceId: src.sourceId,
-        penpotObjectId: matched.id,
-        objectKind: matched.kind,
-        objectName: matched.name,
-        sourceUrl: matched.sourceUrl,
-        pinnedSnapshotId: src.currentSnapshotId,
-        createdByUserId: ctx.user.id,
-        createdAt: now,
-        updatedAt: now,
-      }).onConflictDoUpdate({
-        target: [storyDesignLinks.workspaceId, storyDesignLinks.storyArtifactId, storyDesignLinks.penpotSourceId, storyDesignLinks.penpotObjectId],
-        set: {
-          artifactRevision: body.artifactRevision,
-          createdByUserId: ctx.user.id,
-          objectKind: matched.kind,
-          objectName: matched.name,
-          sourceUrl: matched.sourceUrl,
-          pinnedSnapshotId: src.currentSnapshotId,
-          updatedAt: now,
-        },
-      }).returning();
-      await recordAudit(tx, { workspaceId: ctx.workspaceId, actorId: ctx.user.id, action: "design_mapping.confirmed", targetType: "design_mapping",
-        targetId: link!.id, requestId: request.id, outcome: "succeeded", metadata: { artifactId: storyArtifactId, artifactRevision: body.artifactRevision, snapshotId: src.currentSnapshotId, objectId: matched.id, relationship: "represented-by" } });
-      return link!;
-    });
-
-    return reply.code(201).send(saved);
-  });
-
-  app.delete("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links/:linkId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    authorizeDesignMapping(ctx.access, true);
-    const { storyArtifactId, linkId } = request.params as { storyArtifactId: string; linkId: string };
-    const parsedLinkId = idSchema.parse(linkId);
-    await db.delete(storyDesignLinks).where(and(
-      eq(storyDesignLinks.id, parsedLinkId),
-      eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-      eq(storyDesignLinks.storyArtifactId, storyArtifactId),
-    ));
-    return { deleted: true };
-  });
-
-  app.post("/api/workspaces/:workspaceId/stories/:storyArtifactId/penpot-mockup", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    authorizeDesignMapping(ctx.access, true);
-    const { storyArtifactId } = request.params as { storyArtifactId: string };
-    const body = (request.body && typeof request.body === "object" ? request.body : {}) as {
-      instruction?: string;
-      replaceBoardId?: string;
-      sourceId?: string;
-      agentProfileId?: string;
-      board?: DesignBoard;
-    };
-    try {
-      const result = await createOrIterateStoryPenpotMockup(db, {
-        workspaceId: ctx.workspaceId,
-        user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
-        requestId: request.id,
-        storyArtifactId,
-        instruction: typeof body.instruction === "string" ? body.instruction : undefined,
-        replaceBoardId: typeof body.replaceBoardId === "string" && body.replaceBoardId ? body.replaceBoardId : undefined,
-        sourceId: typeof body.sourceId === "string" && body.sourceId ? body.sourceId : undefined,
-        agentProfileId: typeof body.agentProfileId === "string" && body.agentProfileId ? body.agentProfileId : undefined,
-        board: body.board,
-        encryptionKey: options.encryptionKey,
-        penpotBaseUrl: process.env.PENPOT_BASE_URL,
+        return link!;
       });
-      return reply.code(201).send(result);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not generate Penpot mockup";
-      if (message === "penpot_not_connected") {
-        throw new ExtensionHttpError(400, "penpot_not_connected", "Connect Penpot on the Sources page before generating mockups.");
+
+      return reply.code(201).send(saved);
+    },
+  );
+
+  app.delete(
+    "/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links/:linkId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      authorizeDesignMapping(ctx.access, true);
+      const { storyArtifactId, linkId } = request.params as {
+        storyArtifactId: string;
+        linkId: string;
+      };
+      const parsedLinkId = idSchema.parse(linkId);
+      await db
+        .delete(storyDesignLinks)
+        .where(
+          and(
+            eq(storyDesignLinks.id, parsedLinkId),
+            eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+            eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+          ),
+        );
+      return { deleted: true };
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/stories/:storyArtifactId/penpot-mockup",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      authorizeDesignMapping(ctx.access, true);
+      const { storyArtifactId } = request.params as { storyArtifactId: string };
+      const body = (
+        request.body && typeof request.body === "object" ? request.body : {}
+      ) as {
+        instruction?: string;
+        replaceBoardId?: string;
+        sourceId?: string;
+        agentProfileId?: string;
+        board?: DesignBoard;
+      };
+      try {
+        const result = await createOrIterateStoryPenpotMockup(db, {
+          workspaceId: ctx.workspaceId,
+          user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
+          requestId: request.id,
+          storyArtifactId,
+          instruction:
+            typeof body.instruction === "string" ? body.instruction : undefined,
+          replaceBoardId:
+            typeof body.replaceBoardId === "string" && body.replaceBoardId
+              ? body.replaceBoardId
+              : undefined,
+          sourceId:
+            typeof body.sourceId === "string" && body.sourceId
+              ? body.sourceId
+              : undefined,
+          agentProfileId:
+            typeof body.agentProfileId === "string" && body.agentProfileId
+              ? body.agentProfileId
+              : undefined,
+          board: body.board,
+          encryptionKey: options.encryptionKey,
+          penpotBaseUrl: process.env.PENPOT_BASE_URL,
+        });
+        return reply.code(201).send(result);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not generate Penpot mockup";
+        if (message === "penpot_not_connected") {
+          throw new ExtensionHttpError(
+            400,
+            "penpot_not_connected",
+            "Connect Penpot on the Sources page before generating mockups.",
+          );
+        }
+        if (message === "penpot_source_not_found") {
+          throw new ExtensionHttpError(
+            404,
+            "penpot_source_not_found",
+            "No Penpot design file is connected to this workspace.",
+          );
+        }
+        throw new ExtensionHttpError(502, "penpot_mockup_failed", message);
       }
-      if (message === "penpot_source_not_found") {
-        throw new ExtensionHttpError(404, "penpot_source_not_found", "No Penpot design file is connected to this workspace.");
-      }
-      throw new ExtensionHttpError(502, "penpot_mockup_failed", message);
-    }
-  });
+    },
+  );
 
   // ==================== 2G. IN-APP TANDEM PR MERGE (CODE + CONTEXT REPO) ====================
 
-  app.post("/api/workspaces/:workspaceId/pull-requests/:number/merge", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const canMerge = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
-    if (!canMerge) {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot merge pull requests");
-    }
-
-    const prNumber = Number((request.params as { number: string }).number);
-    if (!Number.isInteger(prNumber) || prNumber <= 0) {
-      throw new ExtensionHttpError(400, "invalid_pr_number", "Invalid pull request number");
-    }
-    const body = (request.body ?? {}) as { strategy?: "merge" | "squash" | "rebase"; deleteBranch?: boolean; storyPath?: string };
-    const strategy = body.strategy === "squash" || body.strategy === "rebase" ? body.strategy : "merge";
-    const deleteBranch = body.deleteBranch !== false;
-
-    const [codeRepo] = await db.select().from(repositoryConnections)
-      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
-      .limit(1);
-    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
-      throw new ExtensionHttpError(400, "repository_not_configured", "Primary application repository is not connected via Forgejo");
-    }
-    const [forgejo] = await db.select().from(forgejoConnections)
-      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!forgejo) {
-      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
-    }
-    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-    const headers = { Authorization: `token ${forgejoToken}`, "Content-Type": "application/json", Accept: "application/json" };
-
-    // 1. Read PR details first to find linked story & branch
-    const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`, {
-      headers,
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!prRes.ok) {
-      throw new ExtensionHttpError(404, "pr_not_found", `Pull request #${prNumber} not found in Forgejo`);
-    }
-    const prJson = (await prRes.json()) as {
-      number: number;
-      title: string;
-      body?: string;
-      merged?: boolean;
-      merge_commit_sha?: string;
-      head?: { ref?: string; sha?: string };
-    };
-
-    // 2. Merge the application PR in Forgejo
-    if (!prJson.merged) {
-      const mergeRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}/merge`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          Do: strategy,
-          delete_branch_after_merge: deleteBranch,
-          merge_message_field: `Merged via Concord (#${prNumber})`,
-        }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!mergeRes.ok) {
-        const errText = await mergeRes.text().catch(() => "");
-        throw new ExtensionHttpError(502, "forgejo_merge_failed", `Could not merge PR #${prNumber} in Forgejo (HTTP ${mergeRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`);
+  app.post(
+    "/api/workspaces/:workspaceId/pull-requests/:number/merge",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canMerge =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow";
+      if (!canMerge) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot merge pull requests",
+        );
       }
-    }
 
-    // Re-read PR to get merge_commit_sha
-    const mergedPrRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`, {
-      headers,
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
-    const mergedPrJson = mergedPrRes?.ok ? (await mergedPrRes.json()) as { merge_commit_sha?: string } : null;
-    const mergeCommitSha = mergedPrJson?.merge_commit_sha ?? prJson.merge_commit_sha ?? prJson.head?.sha ?? null;
+      const prNumber = Number((request.params as { number: string }).number);
+      if (!Number.isInteger(prNumber) || prNumber <= 0) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_pr_number",
+          "Invalid pull request number",
+        );
+      }
+      const body = (request.body ?? {}) as {
+        strategy?: "merge" | "squash" | "rebase";
+        deleteBranch?: boolean;
+        storyPath?: string;
+      };
+      const strategy =
+        body.strategy === "squash" || body.strategy === "rebase"
+          ? body.strategy
+          : "merge";
+      const deleteBranch = body.deleteBranch !== false;
 
-    // 3. In tandem: locate linked story (explicit storyPath, interactive_threads, or `Story: \`...\`` in PR body)
-    const [matchingThread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.workspaceId, ctx.workspaceId), eq(interactiveThreads.pullRequestNumber, prNumber)))
-      .limit(1);
-    const bodyStoryMatch = /Story:\s*`([^`]+)`/.exec(prJson.body ?? "");
-    const linkedStoryPath = body.storyPath || matchingThread?.storyPath || bodyStoryMatch?.[1] || null;
-
-    let contextUpdated = false;
-    let updatedStoryPath: string | null = null;
-    if (linkedStoryPath && linkedStoryPath.startsWith("context/")) {
-      const [contextRepo] = await db.select().from(repositoryConnections)
-        .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "context")))
+      const [codeRepo] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.kind, "primary_application"),
+          ),
+        )
         .limit(1);
-      if (contextRepo?.forgejoConnectionId && contextRepo.fullName) {
-        const [ctxForgejo] = await db.select().from(forgejoConnections)
-          .where(and(eq(forgejoConnections.id, contextRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+        throw new ExtensionHttpError(
+          400,
+          "repository_not_configured",
+          "Primary application repository is not connected via Forgejo",
+        );
+      }
+      const [forgejo] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
+            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!forgejo) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_connection_missing",
+          "Forgejo connection not found",
+        );
+      }
+      const forgejoToken = decryptRepositoryCredential(
+        forgejo.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+      const headers = {
+        Authorization: `token ${forgejoToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+
+      // 1. Read PR details first to find linked story & branch
+      const prRes = await fetch(
+        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        },
+      );
+      if (!prRes.ok) {
+        throw new ExtensionHttpError(
+          404,
+          "pr_not_found",
+          `Pull request #${prNumber} not found in Forgejo`,
+        );
+      }
+      const prJson = (await prRes.json()) as {
+        number: number;
+        title: string;
+        body?: string;
+        merged?: boolean;
+        merge_commit_sha?: string;
+        head?: { ref?: string; sha?: string };
+      };
+
+      // 2. Merge the application PR in Forgejo
+      if (!prJson.merged) {
+        const mergeRes = await fetch(
+          `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}/merge`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              Do: strategy,
+              delete_branch_after_merge: deleteBranch,
+              merge_message_field: `Merged via Concord (#${prNumber})`,
+            }),
+            signal: AbortSignal.timeout(15_000),
+          },
+        );
+        if (!mergeRes.ok) {
+          const errText = await mergeRes.text().catch(() => "");
+          throw new ExtensionHttpError(
+            502,
+            "forgejo_merge_failed",
+            `Could not merge PR #${prNumber} in Forgejo (HTTP ${mergeRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`,
+          );
+        }
+      }
+
+      // Re-read PR to get merge_commit_sha
+      const mergedPrRes = await fetch(
+        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(10_000),
+        },
+      ).catch(() => null);
+      const mergedPrJson = mergedPrRes?.ok
+        ? ((await mergedPrRes.json()) as { merge_commit_sha?: string })
+        : null;
+      const mergeCommitSha =
+        mergedPrJson?.merge_commit_sha ??
+        prJson.merge_commit_sha ??
+        prJson.head?.sha ??
+        null;
+
+      // 3. In tandem: locate linked story (explicit storyPath, interactive_threads, or `Story: \`...\`` in PR body)
+      const [matchingThread] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            eq(interactiveThreads.pullRequestNumber, prNumber),
+          ),
+        )
+        .limit(1);
+      const bodyStoryMatch = /Story:\s*`([^`]+)`/.exec(prJson.body ?? "");
+      const linkedStoryPath =
+        body.storyPath ||
+        matchingThread?.storyPath ||
+        bodyStoryMatch?.[1] ||
+        null;
+
+      let contextUpdated = false;
+      let updatedStoryPath: string | null = null;
+      if (linkedStoryPath && linkedStoryPath.startsWith("context/")) {
+        const [contextRepo] = await db
+          .select()
+          .from(repositoryConnections)
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, ctx.workspaceId),
+              eq(repositoryConnections.kind, "context"),
+            ),
+          )
           .limit(1);
-        if (ctxForgejo) {
-          const ctxToken = decryptRepositoryCredential(ctxForgejo.apiTokenEncrypted, options.encryptionKey).token;
-          const ctxBase = ctxForgejo.baseUrl.replace(/\/+$/, "");
-          const ctxHeaders = { Authorization: `token ${ctxToken}`, "Content-Type": "application/json", Accept: "application/json" };
-          const ctxBranch = contextRepo.ref || contextRepo.defaultBranch || "main";
-          const encodedPath = linkedStoryPath.split("/").map(encodeURIComponent).join("/");
-          const fileRes = await fetch(`${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(ctxBranch)}`, {
-            headers: ctxHeaders,
-            signal: AbortSignal.timeout(10_000),
-          }).catch(() => null);
-          if (fileRes?.ok) {
-            const fileJson = (await fileRes.json()) as { sha?: string; content?: string; encoding?: string };
-            if (fileJson.sha && fileJson.content && fileJson.encoding === "base64") {
-              const original = Buffer.from(fileJson.content, "base64").toString("utf8");
-              let updated = original.replace(/^status:\s*proposed\s*$/m, "status: active");
-              const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
-              if (!updated.includes(`PR #${prNumber}`)) {
-                updated = updated.includes("## Delivery")
-                  ? `${updated.trimEnd()}\n${deliveryLine}\n`
-                  : `${updated.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
-              }
-              if (updated !== original) {
-                const putRes = await fetch(`${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`, {
-                  method: "PUT",
-                  headers: ctxHeaders,
-                  body: JSON.stringify({
-                    branch: ctxBranch,
-                    sha: fileJson.sha,
-                    content: Buffer.from(updated, "utf8").toString("base64"),
-                    message: `Mark story active after merging PR #${prNumber}`,
-                  }),
-                  signal: AbortSignal.timeout(15_000),
-                }).catch(() => null);
-                if (putRes?.ok) {
-                  contextUpdated = true;
-                  updatedStoryPath = linkedStoryPath;
+        if (contextRepo?.forgejoConnectionId && contextRepo.fullName) {
+          const [ctxForgejo] = await db
+            .select()
+            .from(forgejoConnections)
+            .where(
+              and(
+                eq(forgejoConnections.id, contextRepo.forgejoConnectionId),
+                eq(forgejoConnections.workspaceId, ctx.workspaceId),
+              ),
+            )
+            .limit(1);
+          if (ctxForgejo) {
+            const ctxToken = decryptRepositoryCredential(
+              ctxForgejo.apiTokenEncrypted,
+              options.encryptionKey,
+            ).token;
+            const ctxBase = ctxForgejo.baseUrl.replace(/\/+$/, "");
+            const ctxHeaders = {
+              Authorization: `token ${ctxToken}`,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            };
+            const ctxBranch =
+              contextRepo.ref || contextRepo.defaultBranch || "main";
+            const encodedPath = linkedStoryPath
+              .split("/")
+              .map(encodeURIComponent)
+              .join("/");
+            const fileRes = await fetch(
+              `${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(ctxBranch)}`,
+              {
+                headers: ctxHeaders,
+                signal: AbortSignal.timeout(10_000),
+              },
+            ).catch(() => null);
+            if (fileRes?.ok) {
+              const fileJson = (await fileRes.json()) as {
+                sha?: string;
+                content?: string;
+                encoding?: string;
+              };
+              if (
+                fileJson.sha &&
+                fileJson.content &&
+                fileJson.encoding === "base64"
+              ) {
+                const original = Buffer.from(
+                  fileJson.content,
+                  "base64",
+                ).toString("utf8");
+                let updated = original.replace(
+                  /^status:\s*proposed\s*$/m,
+                  "status: active",
+                );
+                const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
+                if (!updated.includes(`PR #${prNumber}`)) {
+                  updated = updated.includes("## Delivery")
+                    ? `${updated.trimEnd()}\n${deliveryLine}\n`
+                    : `${updated.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
+                }
+                if (updated !== original) {
+                  const putRes = await fetch(
+                    `${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`,
+                    {
+                      method: "PUT",
+                      headers: ctxHeaders,
+                      body: JSON.stringify({
+                        branch: ctxBranch,
+                        sha: fileJson.sha,
+                        content: Buffer.from(updated, "utf8").toString(
+                          "base64",
+                        ),
+                        message: `Mark story active after merging PR #${prNumber}`,
+                      }),
+                      signal: AbortSignal.timeout(15_000),
+                    },
+                  ).catch(() => null);
+                  if (putRes?.ok) {
+                    contextUpdated = true;
+                    updatedStoryPath = linkedStoryPath;
+                  }
                 }
               }
             }
           }
         }
       }
-    }
 
-    // 4. Clean up any associated interactive thread & worktree
-    if (matchingThread) {
-      await closeInteractiveSession(matchingThread.id);
-      await removeSessionWorktree(ctx.workspaceId, matchingThread.worktreePath).catch(() => {});
-      await db.update(interactiveThreads)
-        .set({ status: "merged", updatedAt: new Date() })
-        .where(eq(interactiveThreads.id, matchingThread.id));
-    }
+      // 4. Clean up any associated interactive thread & worktree
+      if (matchingThread) {
+        await closeInteractiveSession(matchingThread.id);
+        await removeSessionWorktree(
+          ctx.workspaceId,
+          matchingThread.worktreePath,
+        ).catch(() => {});
+        await db
+          .update(interactiveThreads)
+          .set({ status: "merged", updatedAt: new Date() })
+          .where(eq(interactiveThreads.id, matchingThread.id));
+      }
 
-    await db.transaction(async (tx) => {
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "pull_request.merged_in_tandem",
-        targetType: "repository_connection",
-        targetId: codeRepo.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { pullRequestNumber: prNumber, strategy, mergeCommitSha, contextUpdated, updatedStoryPath },
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "pull_request.merged_in_tandem",
+          targetType: "repository_connection",
+          targetId: codeRepo.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            pullRequestNumber: prNumber,
+            strategy,
+            mergeCommitSha,
+            contextUpdated,
+            updatedStoryPath,
+          },
+        });
       });
-    });
 
-    return {
-      merged: true,
-      pullRequestNumber: prNumber,
-      mergeCommitSha,
-      contextUpdated,
-      updatedStoryPath,
-    };
-  });
+      return {
+        merged: true,
+        pullRequestNumber: prNumber,
+        mergeCommitSha,
+        contextUpdated,
+        updatedStoryPath,
+      };
+    },
+  );
 
   // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
 
   async function loadEnabledWorkspaceSkills(workspaceId: string) {
-    const rows = await db.select().from(workspaceAgentSkills)
-      .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
+    const rows = await db
+      .select()
+      .from(workspaceAgentSkills)
+      .where(
+        and(
+          eq(workspaceAgentSkills.workspaceId, workspaceId),
+          eq(workspaceAgentSkills.enabled, true),
+        ),
+      )
       .orderBy(asc(workspaceAgentSkills.name));
     return rows.map((s) => ({
       name: s.name,
@@ -2841,39 +5338,80 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }));
   }
 
-  async function resolveInteractiveContext(workspaceId: string, userId: string, thread: typeof interactiveThreads.$inferSelect) {
-    const [profile] = await db.select().from(workspaceAgentProfiles)
-      .where(and(eq(workspaceAgentProfiles.id, thread.agentProfileId), eq(workspaceAgentProfiles.workspaceId, workspaceId)))
+  async function resolveInteractiveContext(
+    workspaceId: string,
+    userId: string,
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const [profile] = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.id, thread.agentProfileId),
+          eq(workspaceAgentProfiles.workspaceId, workspaceId),
+        ),
+      )
       .limit(1);
-    if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== userId)) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configured agent profile is no longer enabled");
+    if (
+      !profile ||
+      !profile.enabled ||
+      (profile.scope === "user_agent" && profile.ownerUserId !== userId)
+    ) {
+      throw new ExtensionHttpError(
+        400,
+        "agent_profile_required",
+        "Configured agent profile is no longer enabled",
+      );
     }
     const apiKey = profile.encryptedCredential
-      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+      ? decryptRepositoryCredential(
+          profile.encryptedCredential,
+          options.encryptionKey,
+        ).token
       : null;
     const [linkedDesignContext, ctxRun] = await Promise.all([
-      loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId: thread.storyArtifactId ?? undefined }),
+      loadWorkspaceDesignContext(db, workspaceId, {
+        storyArtifactId: thread.storyArtifactId ?? undefined,
+      }),
       latestContextRun(workspaceId),
     ]);
     let designPromptBlock = linkedDesignContext.promptBlock;
-    const hasBoards = linkedDesignContext.briefs.some((brief) => brief.boards.length > 0);
-    const hasNewerRevision = linkedDesignContext.gaps.some((gap) => gap.startsWith("A newer revision exists"));
+    const hasBoards = linkedDesignContext.briefs.some(
+      (brief) => brief.boards.length > 0,
+    );
+    const hasNewerRevision = linkedDesignContext.gaps.some((gap) =>
+      gap.startsWith("A newer revision exists"),
+    );
     if (thread.storyArtifactId && (!hasBoards || hasNewerRevision)) {
-      const currentDesignContext = await loadWorkspaceDesignContext(db, workspaceId);
-      if (currentDesignContext.briefs.some((brief) => brief.boards.length > 0)) {
+      const currentDesignContext = await loadWorkspaceDesignContext(
+        db,
+        workspaceId,
+      );
+      if (
+        currentDesignContext.briefs.some((brief) => brief.boards.length > 0)
+      ) {
         designPromptBlock = currentDesignContext.promptBlock;
       }
     }
     let storySection = "";
     if (ctxRun && (thread.storyArtifactId || thread.storyPath)) {
-      const [artifact] = await db.select().from(indexedContextArtifacts)
-        .where(and(
-          eq(indexedContextArtifacts.runId, ctxRun.id),
-          or(
-            ...(thread.storyArtifactId ? [eq(indexedContextArtifacts.stableId, thread.storyArtifactId)] : []),
-            ...(thread.storyPath ? [eq(indexedContextArtifacts.path, thread.storyPath)] : []),
+      const [artifact] = await db
+        .select()
+        .from(indexedContextArtifacts)
+        .where(
+          and(
+            eq(indexedContextArtifacts.runId, ctxRun.id),
+            or(
+              ...(thread.storyArtifactId
+                ? [eq(indexedContextArtifacts.stableId, thread.storyArtifactId)]
+                : []),
+              ...(thread.storyPath
+                ? [eq(indexedContextArtifacts.path, thread.storyPath)]
+                : []),
+            ),
           ),
-        ))
+        )
         .limit(1);
       if (artifact) {
         storySection = `Target Product Story (${artifact.path}):\nTitle: ${artifact.title}\n\n${artifact.markdown}`;
@@ -2884,122 +5422,184 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       "Worktree note: This Git worktree contains the primary application repository only. Product stories and Penpot design briefs are already provided inline below — do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree.",
       storySection,
       designPromptBlock,
-    ].filter(Boolean).join("\n\n");
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     const commandArtifacts = options.commandArtifacts;
-    const requestCommand = commandArtifacts && thread.baseRevision
-      ? async (cmd: { executable: string; arguments: string[]; workingDirectory: string }, taskId: string, actorId?: string) => {
-          const requesterId = actorId && idSchema.safeParse(actorId).success ? actorId : thread.createdByUserId;
-          const { base, worktree, reviewDiff } = await captureWorktreeArchive(thread.worktreePath, thread.baseBranch);
-          const sessionInfo = await db.transaction(async (tx) => {
-            const contextPin = await options.pinnedAnalysisSource(workspaceId, "context", tx);
-            const codePin = await options.pinnedAnalysisSource(workspaceId, "code", tx);
-            if (codePin.availability !== "available" || codePin.revision !== thread.baseRevision) {
-              throw new Error("Workbench base revision no longer matches the current indexed application revision.");
-            }
-            const now = new Date();
-            const operationId = crypto.randomUUID();
-            const [session] = await tx.insert(analysisSessions).values({
-              workspaceId,
-              requestedByUserId: requesterId,
-              operationId,
-              origin: { kind: "task", taskId: `workbench:${thread.id}` },
-              instruction: `Workbench command: ${[cmd.executable, ...cmd.arguments].join(" ")}`,
-              capabilities: ["core"],
-              status: "running",
-              attemptCount: 1,
-              executionProvenance: {
-                agent: "pi-durable",
-                adapter: piDurableVersion,
-                provider: profile.provider,
-                model: thread.modelOverride || profile.model,
-              },
-              startedAt: now,
-              updatedAt: now,
-            }).returning();
-            const [attempt] = await tx.insert(analysisSessionAttempts).values({
-              workspaceId,
-              analysisSessionId: session!.id,
-              attemptNumber: 1,
-              operationId,
-              status: "running",
-              startedAt: now,
-            }).returning();
-            await tx.insert(analysisSessionSources).values([
-              { ...contextPin, workspaceId, analysisSessionId: session!.id },
-              { ...codePin, workspaceId, analysisSessionId: session!.id },
-            ]);
-            const sources = [contextPin, codePin].map((pin) => (
-              pin.availability === "available"
-                ? {
-                    kind: pin.kind as "context" | "code",
-                    availability: "available" as const,
-                    connectionId: pin.connectionId!,
-                    sourceGeneration: pin.sourceGeneration!,
-                    snapshotId: (pin.contextIndexRunId ?? pin.applicationIndexRunId)!,
-                    revision: pin.revision!,
-                  }
-                : {
-                    kind: pin.kind as "context" | "code",
-                    availability: "unavailable" as const,
-                    connectionId: pin.connectionId ?? null,
-                    sourceGeneration: pin.sourceGeneration ?? null,
-                    snapshotId: null,
-                    revision: pin.revision ?? null,
-                  }
-            ));
-            return { session: session!, attempt: attempt!, sources };
-          });
+    const requestCommand =
+      commandArtifacts && thread.baseRevision
+        ? async (
+            cmd: {
+              executable: string;
+              arguments: string[];
+              workingDirectory: string;
+            },
+            taskId: string,
+            actorId?: string,
+          ) => {
+            const requesterId =
+              actorId && idSchema.safeParse(actorId).success
+                ? actorId
+                : thread.createdByUserId;
+            const { base, worktree, reviewDiff } = await captureWorktreeArchive(
+              thread.worktreePath,
+              thread.baseBranch,
+            );
+            const sessionInfo = await db.transaction(async (tx) => {
+              const contextPin = await options.pinnedAnalysisSource(
+                workspaceId,
+                "context",
+                tx,
+              );
+              const codePin = await options.pinnedAnalysisSource(
+                workspaceId,
+                "code",
+                tx,
+              );
+              if (
+                codePin.availability !== "available" ||
+                codePin.revision !== thread.baseRevision
+              ) {
+                throw new Error(
+                  "Workbench base revision no longer matches the current indexed application revision.",
+                );
+              }
+              const now = new Date();
+              const operationId = crypto.randomUUID();
+              const [session] = await tx
+                .insert(analysisSessions)
+                .values({
+                  workspaceId,
+                  requestedByUserId: requesterId,
+                  operationId,
+                  origin: { kind: "task", taskId: `workbench:${thread.id}` },
+                  instruction: `Workbench command: ${[cmd.executable, ...cmd.arguments].join(" ")}`,
+                  capabilities: ["core"],
+                  status: "running",
+                  attemptCount: 1,
+                  executionProvenance: {
+                    agent: "pi-durable",
+                    adapter: piDurableVersion,
+                    provider: profile.provider,
+                    model: thread.modelOverride || profile.model,
+                  },
+                  startedAt: now,
+                  updatedAt: now,
+                })
+                .returning();
+              const [attempt] = await tx
+                .insert(analysisSessionAttempts)
+                .values({
+                  workspaceId,
+                  analysisSessionId: session!.id,
+                  attemptNumber: 1,
+                  operationId,
+                  status: "running",
+                  startedAt: now,
+                })
+                .returning();
+              await tx.insert(analysisSessionSources).values([
+                { ...contextPin, workspaceId, analysisSessionId: session!.id },
+                { ...codePin, workspaceId, analysisSessionId: session!.id },
+              ]);
+              const sources = [contextPin, codePin].map((pin) =>
+                pin.availability === "available"
+                  ? {
+                      kind: pin.kind as "context" | "code",
+                      availability: "available" as const,
+                      connectionId: pin.connectionId!,
+                      sourceGeneration: pin.sourceGeneration!,
+                      snapshotId: (pin.contextIndexRunId ??
+                        pin.applicationIndexRunId)!,
+                      revision: pin.revision!,
+                    }
+                  : {
+                      kind: pin.kind as "context" | "code",
+                      availability: "unavailable" as const,
+                      connectionId: pin.connectionId ?? null,
+                      sourceGeneration: pin.sourceGeneration ?? null,
+                      snapshotId: null,
+                      revision: pin.revision ?? null,
+                    },
+              );
+              return { session: session!, attempt: attempt!, sources };
+            });
 
-          const normalizedRequest = commandRequestSchema.parse({
-            version: "command-request-v1",
-            workspaceId,
-            analysisSessionId: sessionInfo.session.id,
-            attemptId: sessionInfo.attempt.id,
-            commandRequestId: crypto.randomUUID(),
-            generation: 1,
-            command: cmd,
-            sources: sessionInfo.sources,
-            network: "none",
-            secrets: [],
-            limits: commandLimits,
-            resultContractVersion: "command-result-v1",
-          });
-          try {
-            const capture = await retainWorkbenchCapture(commandArtifacts, normalizedRequest, thread.id, base, worktree, reviewDiff);
-            const recorded = await recordCommandRequest(db, normalizedRequest, `workbench:${thread.id}:${taskId}`, capture);
-            return {
-              id: recorded.id,
-              status: recorded.status,
-              sessionId: sessionInfo.session.id,
-              digest: recorded.digest,
-              reviewPath: `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
-            };
-          } catch (error) {
-            const failedAt = new Date();
-            const message = error instanceof Error ? error.message.slice(0, 500) : "Workbench command capture failed";
-            await db.transaction(async (tx) => {
-              await tx.update(analysisSessions).set({
-                status: "failed",
-                errorCode: "workbench_command_capture_failed",
-                errorMessage: message,
-                errorRetryable: true,
-                completedAt: failedAt,
-                updatedAt: failedAt,
-              }).where(eq(analysisSessions.id, sessionInfo.session.id));
-              await tx.update(analysisSessionAttempts).set({
-                status: "failed",
-                errorCode: "workbench_command_capture_failed",
-                errorMessage: message,
-                errorRetryable: true,
-                completedAt: failedAt,
-                updatedAt: failedAt,
-              }).where(eq(analysisSessionAttempts.id, sessionInfo.attempt.id));
-            }).catch(() => {});
-            throw error;
+            const normalizedRequest = commandRequestSchema.parse({
+              version: "command-request-v1",
+              workspaceId,
+              analysisSessionId: sessionInfo.session.id,
+              attemptId: sessionInfo.attempt.id,
+              commandRequestId: crypto.randomUUID(),
+              generation: 1,
+              command: cmd,
+              sources: sessionInfo.sources,
+              network: "none",
+              secrets: [],
+              limits: commandLimits,
+              resultContractVersion: "command-result-v1",
+            });
+            try {
+              const capture = await retainWorkbenchCapture(
+                commandArtifacts,
+                normalizedRequest,
+                thread.id,
+                base,
+                worktree,
+                reviewDiff,
+              );
+              const recorded = await recordCommandRequest(
+                db,
+                normalizedRequest,
+                `workbench:${thread.id}:${taskId}`,
+                capture,
+              );
+              return {
+                id: recorded.id,
+                status: recorded.status,
+                sessionId: sessionInfo.session.id,
+                digest: recorded.digest,
+                reviewPath: `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+              };
+            } catch (error) {
+              const failedAt = new Date();
+              const message =
+                error instanceof Error
+                  ? error.message.slice(0, 500)
+                  : "Workbench command capture failed";
+              await db
+                .transaction(async (tx) => {
+                  await tx
+                    .update(analysisSessions)
+                    .set({
+                      status: "failed",
+                      errorCode: "workbench_command_capture_failed",
+                      errorMessage: message,
+                      errorRetryable: true,
+                      completedAt: failedAt,
+                      updatedAt: failedAt,
+                    })
+                    .where(eq(analysisSessions.id, sessionInfo.session.id));
+                  await tx
+                    .update(analysisSessionAttempts)
+                    .set({
+                      status: "failed",
+                      errorCode: "workbench_command_capture_failed",
+                      errorMessage: message,
+                      errorRetryable: true,
+                      completedAt: failedAt,
+                      updatedAt: failedAt,
+                    })
+                    .where(
+                      eq(analysisSessionAttempts.id, sessionInfo.attempt.id),
+                    );
+                })
+                .catch(() => {});
+              throw error;
+            }
           }
-        }
-      : undefined;
+        : undefined;
 
     const baseConfig = {
       storageDir: thread.storagePath,
@@ -3025,10 +5625,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     };
   }
 
-  async function countPendingWorkbenchApprovals(workspaceId: string, threadId?: string): Promise<Map<string, number>> {
-    const rows = await db.select({
-      taskId: sql<string>`${analysisSessions.origin}->>'taskId'`,
-    })
+  async function countPendingWorkbenchApprovals(
+    workspaceId: string,
+    threadId?: string,
+  ): Promise<Map<string, number>> {
+    const rows = await db
+      .select({
+        taskId: sql<string>`${analysisSessions.origin}->>'taskId'`,
+      })
       .from(commandRequests)
       .innerJoin(
         analysisSessions,
@@ -3045,19 +5649,24 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         commandReviews,
         eq(commandReviews.commandId, commandRequests.id),
       )
-      .where(and(
-        eq(commandRequests.workspaceId, workspaceId),
-        eq(commandRequests.status, "waiting_for_approval"),
-        eq(analysisSessions.status, "waiting_for_approval"),
-        isNull(analysisSessions.staleAt),
-        isNull(analysisSessions.cancellationRequestedAt),
-        isNull(commandReviews.id),
-        or(isNull(commandPolicyDecisions.expiresAt), gt(commandPolicyDecisions.expiresAt, new Date())),
-        sql`${analysisSessions.origin}->>'kind' = 'task'`,
-        threadId
-          ? sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${threadId}`}`
-          : sql`${analysisSessions.origin}->>'taskId' like 'workbench:%'`,
-      ));
+      .where(
+        and(
+          eq(commandRequests.workspaceId, workspaceId),
+          eq(commandRequests.status, "waiting_for_approval"),
+          eq(analysisSessions.status, "waiting_for_approval"),
+          isNull(analysisSessions.staleAt),
+          isNull(analysisSessions.cancellationRequestedAt),
+          isNull(commandReviews.id),
+          or(
+            isNull(commandPolicyDecisions.expiresAt),
+            gt(commandPolicyDecisions.expiresAt, new Date()),
+          ),
+          sql`${analysisSessions.origin}->>'kind' = 'task'`,
+          threadId
+            ? sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${threadId}`}`
+            : sql`${analysisSessions.origin}->>'taskId' like 'workbench:%'`,
+        ),
+      );
     const counts = new Map<string, number>();
     for (const row of rows) {
       if (!row.taskId?.startsWith("workbench:")) continue;
@@ -3067,58 +5676,79 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return counts;
   }
 
-  app.get("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const [rows, pendingApprovalsByThread] = await Promise.all([
-      db.select({
-        thread: interactiveThreads,
-        creatorName: users.name,
-        creatorEmail: users.email,
-        profileProvider: workspaceAgentProfiles.provider,
-        profileModel: workspaceAgentProfiles.model,
-      })
-        .from(interactiveThreads)
-        .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
-        .leftJoin(workspaceAgentProfiles, eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id))
-        .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
-        .orderBy(desc(interactiveThreads.updatedAt))
-        .limit(30),
-      countPendingWorkbenchApprovals(ctx.workspaceId),
-    ]);
-    const pendingQuestionsByThread = new Map<string, number>(
-      await Promise.all(
-        rows
-          .filter(({ thread: r }) => r.status === "active")
-          .map(async ({ thread: r }) => [r.id, await readThreadPendingQuestionCount(r.id, r.storagePath)] as const),
-      ),
-    );
-    return rows.map(({ thread: r, creatorName, creatorEmail, profileProvider, profileModel }) => ({
-      id: r.id,
-      workspaceId: r.workspaceId,
-      agentProfileId: r.agentProfileId,
-      activeProvider: profileProvider ?? null,
-      activeModel: r.modelOverride || profileModel || null,
-      modelOverride: r.modelOverride ?? null,
-      title: r.title,
-      storyArtifactId: r.storyArtifactId,
-      storyPath: r.storyPath,
-      branch: r.branch,
-      baseBranch: r.baseBranch,
-      pullRequestNumber: r.pullRequestNumber,
-      pullRequestUrl: r.pullRequestUrl,
-      status: r.status,
-      pendingQuestionCount: pendingQuestionsByThread.get(r.id) ?? 0,
-      pendingApprovalCount: pendingApprovalsByThread.get(r.id) ?? 0,
-      createdBy: {
-        id: r.createdByUserId,
-        name: creatorName ?? "Member",
-        email: creatorEmail ?? "",
-      },
-      createdAt: r.createdAt.toISOString(),
-      updatedAt: r.updatedAt.toISOString(),
-    }));
-  });
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const [rows, pendingApprovalsByThread] = await Promise.all([
+        db
+          .select({
+            thread: interactiveThreads,
+            creatorName: users.name,
+            creatorEmail: users.email,
+            profileProvider: workspaceAgentProfiles.provider,
+            profileModel: workspaceAgentProfiles.model,
+          })
+          .from(interactiveThreads)
+          .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+          .leftJoin(
+            workspaceAgentProfiles,
+            eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
+          )
+          .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
+          .orderBy(desc(interactiveThreads.updatedAt))
+          .limit(30),
+        countPendingWorkbenchApprovals(ctx.workspaceId),
+      ]);
+      const pendingQuestionsByThread = new Map<string, number>(
+        await Promise.all(
+          rows
+            .filter(({ thread: r }) => r.status === "active")
+            .map(
+              async ({ thread: r }) =>
+                [
+                  r.id,
+                  await readThreadPendingQuestionCount(r.id, r.storagePath),
+                ] as const,
+            ),
+        ),
+      );
+      return rows.map(
+        ({
+          thread: r,
+          creatorName,
+          creatorEmail,
+          profileProvider,
+          profileModel,
+        }) => ({
+          id: r.id,
+          workspaceId: r.workspaceId,
+          agentProfileId: r.agentProfileId,
+          activeProvider: profileProvider ?? null,
+          activeModel: r.modelOverride || profileModel || null,
+          modelOverride: r.modelOverride ?? null,
+          title: r.title,
+          storyArtifactId: r.storyArtifactId,
+          storyPath: r.storyPath,
+          branch: r.branch,
+          baseBranch: r.baseBranch,
+          pullRequestNumber: r.pullRequestNumber,
+          pullRequestUrl: r.pullRequestUrl,
+          status: r.status,
+          pendingQuestionCount: pendingQuestionsByThread.get(r.id) ?? 0,
+          pendingApprovalCount: pendingApprovalsByThread.get(r.id) ?? 0,
+          createdBy: {
+            id: r.createdByUserId,
+            name: creatorName ?? "Member",
+            email: creatorEmail ?? "",
+          },
+          createdAt: r.createdAt.toISOString(),
+          updatedAt: r.updatedAt.toISOString(),
+        }),
+      );
+    },
+  );
 
   const AUTOMATED_ACTIVITY_ACTIONS = [
     "penpot.reconciliation_requested",
@@ -3137,25 +5767,28 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.get("/api/workspaces/:workspaceId/activity", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const rows = await db.select({
-      id: auditEvents.id,
-      action: auditEvents.action,
-      targetType: auditEvents.targetType,
-      targetId: auditEvents.targetId,
-      outcome: auditEvents.outcome,
-      metadata: auditEvents.metadata,
-      createdAt: auditEvents.createdAt,
-      actorId: auditEvents.actorId,
-      actorName: users.name,
-      actorEmail: users.email,
-    })
+    const rows = await db
+      .select({
+        id: auditEvents.id,
+        action: auditEvents.action,
+        targetType: auditEvents.targetType,
+        targetId: auditEvents.targetId,
+        outcome: auditEvents.outcome,
+        metadata: auditEvents.metadata,
+        createdAt: auditEvents.createdAt,
+        actorId: auditEvents.actorId,
+        actorName: users.name,
+        actorEmail: users.email,
+      })
       .from(auditEvents)
       .leftJoin(users, eq(auditEvents.actorId, users.id))
-      .where(and(
-        eq(auditEvents.workspaceId, ctx.workspaceId),
-        isNotNull(auditEvents.actorId),
-        notInArray(auditEvents.action, AUTOMATED_ACTIVITY_ACTIONS),
-      ))
+      .where(
+        and(
+          eq(auditEvents.workspaceId, ctx.workspaceId),
+          isNotNull(auditEvents.actorId),
+          notInArray(auditEvents.action, AUTOMATED_ACTIVITY_ACTIONS),
+        ),
+      )
       .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
       .limit(40);
 
@@ -3168,901 +5801,1674 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       metadata: row.metadata,
       createdAt: row.createdAt.toISOString(),
       actor: row.actorId
-        ? { id: row.actorId, name: row.actorName ?? "Workspace member", email: row.actorEmail ?? "" }
+        ? {
+            id: row.actorId,
+            name: row.actorName ?? "Workspace member",
+            email: row.actorEmail ?? "",
+          }
         : { id: "system", name: "Concord", email: "" },
     }));
   });
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot start interactive implementation threads");
-    }
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot start interactive implementation threads",
+        );
+      }
 
-    const body = (request.body ?? {}) as {
-      title?: string;
-      prompt?: string;
-      storyArtifactId?: string;
-      storyPath?: string;
-      agentProfileId?: string;
-      model?: string;
-      branch?: string;
-    };
-    const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : null;
-    if (!prompt) throw new ExtensionHttpError(400, "invalid_request", "Initial prompt is required");
-    const modelOverride = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 160) : null;
+      const body = (request.body ?? {}) as {
+        title?: string;
+        prompt?: string;
+        storyArtifactId?: string;
+        storyPath?: string;
+        agentProfileId?: string;
+        model?: string;
+        branch?: string;
+      };
+      const prompt =
+        typeof body.prompt === "string" && body.prompt.trim()
+          ? body.prompt.trim()
+          : null;
+      if (!prompt)
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Initial prompt is required",
+        );
+      const modelOverride =
+        typeof body.model === "string" && body.model.trim()
+          ? body.model.trim().slice(0, 160)
+          : null;
 
-    const [codeRepo] = await db.select().from(repositoryConnections)
-      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
-      .limit(1);
-    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
-      throw new ExtensionHttpError(400, "repository_not_configured", "Connect a Forgejo primary application repository first");
-    }
-    const [forgejo] = await db.select().from(forgejoConnections)
-      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!forgejo) {
-      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
-    }
+      const [codeRepo] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.kind, "primary_application"),
+          ),
+        )
+        .limit(1);
+      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+        throw new ExtensionHttpError(
+          400,
+          "repository_not_configured",
+          "Connect a Forgejo primary application repository first",
+        );
+      }
+      const [forgejo] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
+            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!forgejo) {
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_connection_missing",
+          "Forgejo connection not found",
+        );
+      }
 
-    const profiles = await db.select().from(workspaceAgentProfiles)
-      .where(and(
-        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-        eq(workspaceAgentProfiles.enabled, true),
-        or(
-          eq(workspaceAgentProfiles.scope, "workspace_bot"),
-          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
-        ),
-      ));
-    const profile = body.agentProfileId ? profiles.find((p) => p.id === body.agentProfileId) : profiles[0];
-    if (!profile) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP first.");
-    }
+      const profiles = await db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+            eq(workspaceAgentProfiles.enabled, true),
+            or(
+              eq(workspaceAgentProfiles.scope, "workspace_bot"),
+              and(
+                eq(workspaceAgentProfiles.scope, "user_agent"),
+                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+              ),
+            ),
+          ),
+        );
+      const profile = body.agentProfileId
+        ? profiles.find((p) => p.id === body.agentProfileId)
+        : profiles[0];
+      if (!profile) {
+        throw new ExtensionHttpError(
+          400,
+          "agent_profile_required",
+          "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
+        );
+      }
 
-    const threadId = crypto.randomUUID();
-    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
-    const title = (body.title?.trim() || prompt.split(/\r?\n/)[0] || "Interactive implementation").slice(0, 120);
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36) || "task";
-    const branch = body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+      const threadId = crypto.randomUUID();
+      const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+      const title = (
+        body.title?.trim() ||
+        prompt.split(/\r?\n/)[0] ||
+        "Interactive implementation"
+      ).slice(0, 120);
+      const slug =
+        title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 36) || "task";
+      const branch =
+        body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
 
-    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-    const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+      const forgejoToken = decryptRepositoryCredential(
+        forgejo.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-    const { worktreePath, storagePath, baseRevision } = await createSessionWorktree({
-      workspaceId: ctx.workspaceId,
-      threadId,
-      repoCloneUrl: cloneUrl,
-      pinnedRevision: codeRepo.currentRevision,
-      baseBranch,
-      branch,
-      username: forgejo.accountUsername || "concord-provider",
-      token: forgejoToken,
-    });
+      const { worktreePath, storagePath, baseRevision } =
+        await createSessionWorktree({
+          workspaceId: ctx.workspaceId,
+          threadId,
+          repoCloneUrl: cloneUrl,
+          pinnedRevision: codeRepo.currentRevision,
+          baseBranch,
+          branch,
+          username: forgejo.accountUsername || "concord-provider",
+          token: forgejoToken,
+        });
 
-    const [created] = await db.insert(interactiveThreads).values({
-      id: threadId,
-      workspaceId: ctx.workspaceId,
-      createdByUserId: ctx.user.id,
-      agentProfileId: profile.id,
-      modelOverride,
-      title,
-      storyArtifactId: body.storyArtifactId ?? null,
-      storyPath: body.storyPath ?? null,
-      branch,
-      baseBranch,
-      baseRevision,
-      worktreePath,
-      storagePath,
-      status: "active",
-    }).returning();
+      const [created] = await db
+        .insert(interactiveThreads)
+        .values({
+          id: threadId,
+          workspaceId: ctx.workspaceId,
+          createdByUserId: ctx.user.id,
+          agentProfileId: profile.id,
+          modelOverride,
+          title,
+          storyArtifactId: body.storyArtifactId ?? null,
+          storyPath: body.storyPath ?? null,
+          branch,
+          baseBranch,
+          baseRevision,
+          worktreePath,
+          storagePath,
+          status: "active",
+        })
+        .returning();
 
-    const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
-    await handle.submit(prompt, "follow-up", ctx.user.id);
-    await db.transaction(async (tx) => {
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "workbench.thread_started",
-        targetType: "interactive_thread",
-        targetId: created!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { title: created!.title, branch: created!.branch, ...(created!.storyPath ? { storyPath: created!.storyPath } : {}) },
+      const handle = await getOrOpenInteractiveSession(created!.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
+      );
+      await handle.submit(prompt, "follow-up", ctx.user.id);
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "workbench.thread_started",
+          targetType: "interactive_thread",
+          targetId: created!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            title: created!.title,
+            branch: created!.branch,
+            ...(created!.storyPath ? { storyPath: created!.storyPath } : {}),
+          },
+        });
       });
-    });
 
-    return reply.code(201).send({
-      id: created!.id,
-      title: created!.title,
-      branch: created!.branch,
-      baseBranch: created!.baseBranch,
-      storyArtifactId: created!.storyArtifactId,
-      storyPath: created!.storyPath,
-      status: created!.status,
-    });
-  });
+      return reply.code(201).send({
+        id: created!.id,
+        title: created!.title,
+        branch: created!.branch,
+        baseBranch: created!.baseBranch,
+        storyArtifactId: created!.storyArtifactId,
+        storyPath: created!.storyPath,
+        status: created!.status,
+      });
+    },
+  );
 
-  app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
+      );
+      const [thread] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
 
-    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const [view, diff, [profileRow], linkedCommandSessions, pendingApprovalsByThread] = await Promise.all([
-      handle.snapshot(),
-      readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
-      db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      const [
+        view,
+        diff,
+        [profileRow],
+        linkedCommandSessions,
+        pendingApprovalsByThread,
+      ] = await Promise.all([
+        handle.snapshot(),
+        readWorktreeDiff(
+          thread.worktreePath,
+          thread.baseBranch,
+          thread.baseRevision,
+        ),
+        db
+          .select({
+            provider: workspaceAgentProfiles.provider,
+            model: workspaceAgentProfiles.model,
+          })
+          .from(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
+          .limit(1),
+        db
+          .select({ id: analysisSessions.id })
+          .from(analysisSessions)
+          .where(
+            and(
+              eq(analysisSessions.workspaceId, ctx.workspaceId),
+              sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${thread.id}`}`,
+            ),
+          )
+          .orderBy(desc(analysisSessions.createdAt))
+          .limit(10),
+        countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
+      ]);
+      const commands: CommandReceipt[] = [];
+      for (const s of linkedCommandSessions) {
+        const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
+        commands.push(...receipts);
+      }
+      syncThreadToAgentsView({
+        workspaceId: ctx.workspaceId,
+        threadId: thread.id,
+        title: thread.title,
+        worktreePath: thread.worktreePath,
+        provider: profileRow?.provider ?? "openai-compatible",
+        model: profileRow?.model ?? "default",
+        view,
+      });
+
+      const activeModel = handle.getModel();
+      return {
+        thread: {
+          id: thread.id,
+          workspaceId: thread.workspaceId,
+          agentProfileId: thread.agentProfileId,
+          activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
+          activeModel:
+            activeModel.model ??
+            thread.modelOverride ??
+            profileRow?.model ??
+            null,
+          modelOverride: thread.modelOverride ?? null,
+          title: thread.title,
+          storyArtifactId: thread.storyArtifactId,
+          storyPath: thread.storyPath,
+          branch: thread.branch,
+          baseBranch: thread.baseBranch,
+          pullRequestNumber: thread.pullRequestNumber,
+          pullRequestUrl: thread.pullRequestUrl,
+          status: thread.status,
+          pendingQuestionCount: view.pendingQuestions.length,
+          pendingApprovalCount: pendingApprovalsByThread.get(thread.id) ?? 0,
+          createdAt: thread.createdAt.toISOString(),
+          updatedAt: thread.updatedAt.toISOString(),
+        },
+        view,
+        diff,
+        commands,
+      };
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/skills",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
+      );
+      const [thread] = await db
+        .select({
+          id: interactiveThreads.id,
+          worktreePath: interactiveThreads.worktreePath,
+        })
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
+      const workspaceSkills = await loadEnabledWorkspaceSkills(ctx.workspaceId);
+      const skills = await listWorktreeSkills(
+        thread.worktreePath,
+        workspaceSkills,
+      );
+      return skills.map((s) => workbenchSkillSummarySchema.parse(s));
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/stream",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
+      );
+      const [thread] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
+
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+
+      reply.raw.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+        Connection: "keep-alive",
+        "X-Accel-Buffering": "no",
+      });
+
+      const sendEvent = (event: string, data: unknown) => {
+        try {
+          reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        } catch {
+          /* client disconnected */
+        }
+      };
+
+      const [profileRow] = await db
+        .select({
+          provider: workspaceAgentProfiles.provider,
+          model: workspaceAgentProfiles.model,
+        })
         .from(workspaceAgentProfiles)
         .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
-        .limit(1),
-      db.select({ id: analysisSessions.id })
-        .from(analysisSessions)
-        .where(and(
-          eq(analysisSessions.workspaceId, ctx.workspaceId),
-          sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${thread.id}`}`,
-        ))
-        .orderBy(desc(analysisSessions.createdAt))
-        .limit(10),
-      countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
-    ]);
-    const commands: CommandReceipt[] = [];
-    for (const s of linkedCommandSessions) {
-      const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
-      commands.push(...receipts);
-    }
-    syncThreadToAgentsView({
-      workspaceId: ctx.workspaceId,
-      threadId: thread.id,
-      title: thread.title,
-      worktreePath: thread.worktreePath,
-      provider: profileRow?.provider ?? "openai-compatible",
-      model: profileRow?.model ?? "default",
-      view,
-    });
+        .limit(1);
 
-    const activeModel = handle.getModel();
-    return {
-      thread: {
-        id: thread.id,
-        workspaceId: thread.workspaceId,
-        agentProfileId: thread.agentProfileId,
-        activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
-        activeModel: activeModel.model ?? thread.modelOverride ?? profileRow?.model ?? null,
-        modelOverride: thread.modelOverride ?? null,
-        title: thread.title,
-        storyArtifactId: thread.storyArtifactId,
-        storyPath: thread.storyPath,
-        branch: thread.branch,
-        baseBranch: thread.baseBranch,
-        pullRequestNumber: thread.pullRequestNumber,
-        pullRequestUrl: thread.pullRequestUrl,
-        status: thread.status,
-        pendingQuestionCount: view.pendingQuestions.length,
-        pendingApprovalCount: pendingApprovalsByThread.get(thread.id) ?? 0,
-        createdAt: thread.createdAt.toISOString(),
-        updatedAt: thread.updatedAt.toISOString(),
-      },
-      view,
-      diff,
-      commands,
-    };
-  });
+      const unsubscribe = await handle.subscribe((view) => {
+        sendEvent("update", view);
+        if (!view.busy) {
+          syncThreadToAgentsView({
+            workspaceId: ctx.workspaceId,
+            threadId: thread.id,
+            title: thread.title,
+            worktreePath: thread.worktreePath,
+            provider: profileRow?.provider ?? "openai-compatible",
+            model: profileRow?.model ?? "default",
+            view,
+          });
+        }
+      });
 
-  app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId/skills", async (request, reply) => {
+      const heartbeat = setInterval(() => {
+        try {
+          reply.raw.write(": heartbeat\n\n");
+        } catch {
+          /* ignore */
+        }
+      }, 15_000);
+
+      request.raw.on("close", () => {
+        clearInterval(heartbeat);
+        void unsubscribe();
+      });
+
+      return reply;
+    },
+  );
+
+  async function requireEngineeringThread(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    forbiddenMessage: string,
+  ) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select({ id: interactiveThreads.id, worktreePath: interactiveThreads.worktreePath })
-      .from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
-    const workspaceSkills = await loadEnabledWorkspaceSkills(ctx.workspaceId);
-    const skills = await listWorktreeSkills(thread.worktreePath, workspaceSkills);
-    return skills.map((s) => workbenchSkillSummarySchema.parse(s));
-  });
-
-  app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId/stream", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
-
-    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-
-    reply.raw.writeHead(200, {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    });
-
-    const sendEvent = (event: string, data: unknown) => {
-      try {
-        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-      } catch { /* client disconnected */ }
-    };
-
-    const [profileRow] = await db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
-      .from(workspaceAgentProfiles)
-      .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
-      .limit(1);
-
-    const unsubscribe = await handle.subscribe((view) => {
-      sendEvent("update", view);
-      if (!view.busy) {
-        syncThreadToAgentsView({
-          workspaceId: ctx.workspaceId,
-          threadId: thread.id,
-          title: thread.title,
-          worktreePath: thread.worktreePath,
-          provider: profileRow?.provider ?? "openai-compatible",
-          model: profileRow?.model ?? "default",
-          view,
-        });
-      }
-    });
-
-    const heartbeat = setInterval(() => {
-      try { reply.raw.write(": heartbeat\n\n"); } catch { /* ignore */ }
-    }, 15_000);
-
-    request.raw.on("close", () => {
-      clearInterval(heartbeat);
-      void unsubscribe();
-    });
-
-    return reply;
-  });
-
-  async function requireEngineeringThread(request: FastifyRequest, reply: FastifyReply, forbiddenMessage: string) {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+    if (
+      decideWorkspaceAction(
+        ctx.access.role,
+        ctx.access.capabilities,
+        "engineering.use",
+      ).outcome !== "allow"
+    ) {
       throw new ExtensionHttpError(403, "role_forbidden", forbiddenMessage);
     }
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+    const threadId = idSchema.parse(
+      (request.params as { threadId: string }).threadId,
+    );
+    const [thread] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.id, threadId),
+          eq(interactiveThreads.workspaceId, ctx.workspaceId),
+        ),
+      )
       .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    if (!thread)
+      throw new ExtensionHttpError(
+        404,
+        "thread_not_found",
+        "Interactive thread not found",
+      );
     return { ctx, thread };
   }
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/messages", async (request, reply) => {
-    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot message interactive threads");
-    if (!access) return;
-    const { ctx, thread } = access;
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot message interactive threads",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
 
-    const body = (request.body ?? {}) as { content?: string; mode?: "steer" | "follow-up"; agentProfileId?: string; model?: string };
-    const content = typeof body.content === "string" && body.content.trim() ? body.content.trim() : null;
-    if (!content) throw new ExtensionHttpError(400, "invalid_request", "Message content is required");
-    const mode = body.mode === "steer" ? "steer" : "follow-up";
-    const requestedProfileId = typeof body.agentProfileId === "string" && body.agentProfileId.trim()
-      ? idSchema.parse(body.agentProfileId.trim())
-      : null;
-    const requestedModel = typeof body.model === "string" && body.model.trim()
-      ? body.model.trim().slice(0, 160)
-      : null;
-
-    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    let activeProvider = handle.getModel().provider;
-    let activeModel = handle.getModel().model;
-
-    if (requestedProfileId || requestedModel) {
-      const targetProfileId = requestedProfileId ?? thread.agentProfileId;
-      const [profile] = await db.select().from(workspaceAgentProfiles)
-        .where(and(eq(workspaceAgentProfiles.id, targetProfileId), eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId)))
-        .limit(1);
-      if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== ctx.user.id)) {
-        throw new ExtensionHttpError(400, "agent_profile_required", "Selected agent profile is unavailable");
-      }
-      const nextModel = requestedModel ?? profile.model;
-      if (profile.provider !== activeProvider || nextModel !== activeModel || targetProfileId !== thread.agentProfileId) {
-        const apiKey = profile.encryptedCredential
-          ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+      const body = (request.body ?? {}) as {
+        content?: string;
+        mode?: "steer" | "follow-up";
+        agentProfileId?: string;
+        model?: string;
+      };
+      const content =
+        typeof body.content === "string" && body.content.trim()
+          ? body.content.trim()
           : null;
-        await handle.setModel({
-          recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
-          provider: profile.provider,
-          model: nextModel,
-          baseUrl: profile.baseUrl,
-          apiKey,
-        });
-        activeProvider = profile.provider;
-        activeModel = nextModel;
-        await db.update(interactiveThreads).set({
-          agentProfileId: profile.id,
-          modelOverride: nextModel === profile.model ? null : nextModel,
-          updatedAt: new Date(),
-        }).where(eq(interactiveThreads.id, thread.id));
+      if (!content)
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Message content is required",
+        );
+      const mode = body.mode === "steer" ? "steer" : "follow-up";
+      const requestedProfileId =
+        typeof body.agentProfileId === "string" && body.agentProfileId.trim()
+          ? idSchema.parse(body.agentProfileId.trim())
+          : null;
+      const requestedModel =
+        typeof body.model === "string" && body.model.trim()
+          ? body.model.trim().slice(0, 160)
+          : null;
+
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      let activeProvider = handle.getModel().provider;
+      let activeModel = handle.getModel().model;
+
+      if (requestedProfileId || requestedModel) {
+        const targetProfileId = requestedProfileId ?? thread.agentProfileId;
+        const [profile] = await db
+          .select()
+          .from(workspaceAgentProfiles)
+          .where(
+            and(
+              eq(workspaceAgentProfiles.id, targetProfileId),
+              eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (
+          !profile ||
+          !profile.enabled ||
+          (profile.scope === "user_agent" &&
+            profile.ownerUserId !== ctx.user.id)
+        ) {
+          throw new ExtensionHttpError(
+            400,
+            "agent_profile_required",
+            "Selected agent profile is unavailable",
+          );
+        }
+        const nextModel = requestedModel ?? profile.model;
+        if (
+          profile.provider !== activeProvider ||
+          nextModel !== activeModel ||
+          targetProfileId !== thread.agentProfileId
+        ) {
+          const apiKey = profile.encryptedCredential
+            ? decryptRepositoryCredential(
+                profile.encryptedCredential,
+                options.encryptionKey,
+              ).token
+            : null;
+          await handle.setModel({
+            recordUsage: recordProfileUsage(
+              db,
+              profile,
+              "workbench",
+              thread.id,
+            ),
+            provider: profile.provider,
+            model: nextModel,
+            baseUrl: profile.baseUrl,
+            apiKey,
+          });
+          activeProvider = profile.provider;
+          activeModel = nextModel;
+          await db
+            .update(interactiveThreads)
+            .set({
+              agentProfileId: profile.id,
+              modelOverride: nextModel === profile.model ? null : nextModel,
+              updatedAt: new Date(),
+            })
+            .where(eq(interactiveThreads.id, thread.id));
+        }
       }
-    }
 
-    const result = await handle.submit(content, mode, ctx.user.id);
-    await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
-    return reply.code(202).send({ submissionId: result.submissionId, mode, provider: activeProvider, model: activeModel });
-  });
+      const result = await handle.submit(content, mode, ctx.user.id);
+      await db
+        .update(interactiveThreads)
+        .set({ updatedAt: new Date() })
+        .where(eq(interactiveThreads.id, thread.id));
+      return reply.code(202).send({
+        submissionId: result.submissionId,
+        mode,
+        provider: activeProvider,
+        model: activeModel,
+      });
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond", async (request, reply) => {
-    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot answer Workbench questions");
-    if (!access) return;
-    const { ctx, thread } = access;
-    if (thread.status !== "active") throw new ExtensionHttpError(409, "thread_closed", "Thread is no longer active");
-    const response = questionResponseSchema.parse(request.body);
-    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const outcome = await handle.respond((request.params as { taskId: string }).taskId, response);
-    if (outcome === "not_found") throw new ExtensionHttpError(404, "question_not_found", "Question not found");
-    if (outcome === "invalid") throw new ExtensionHttpError(400, "invalid_answer", "Answer does not match the question");
-    if (outcome !== "delivered") throw new ExtensionHttpError(409, "question_closed", "Question no longer awaits a response");
-    return { responded: true };
-  });
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot answer Workbench questions",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      if (thread.status !== "active")
+        throw new ExtensionHttpError(
+          409,
+          "thread_closed",
+          "Thread is no longer active",
+        );
+      const response = questionResponseSchema.parse(request.body);
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      const outcome = await handle.respond(
+        (request.params as { taskId: string }).taskId,
+        response,
+      );
+      if (outcome === "not_found")
+        throw new ExtensionHttpError(
+          404,
+          "question_not_found",
+          "Question not found",
+        );
+      if (outcome === "invalid")
+        throw new ExtensionHttpError(
+          400,
+          "invalid_answer",
+          "Answer does not match the question",
+        );
+      if (outcome !== "delivered")
+        throw new ExtensionHttpError(
+          409,
+          "question_closed",
+          "Question no longer awaits a response",
+        );
+      return { responded: true };
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/abort", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/abort",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
+      );
+      const [thread] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
 
-    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    await handle.abort();
-    return { aborted: true };
-  });
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      await handle.abort();
+      return { aborted: true };
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/compact", async (request, reply) => {
-    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot compact interactive threads");
-    if (!access) return;
-    const { ctx, thread } = access;
-    const body = (request.body ?? {}) as { instructions?: string };
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/compact",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot compact interactive threads",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      const body = (request.body ?? {}) as { instructions?: string };
 
-    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const result = await handle.compact(typeof body.instructions === "string" ? body.instructions.trim() || undefined : undefined);
-    return reply.code(202).send({ compacted: true, taskId: result.taskId });
-  });
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      const result = await handle.compact(
+        typeof body.instructions === "string"
+          ? body.instructions.trim() || undefined
+          : undefined,
+      );
+      return reply.code(202).send({ compacted: true, taskId: result.taskId });
+    },
+  );
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/fork", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot fork interactive threads");
-    }
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [parent] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!parent) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/fork",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot fork interactive threads",
+        );
+      }
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
+      );
+      const [parent] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!parent)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
 
-    const newThreadId = crypto.randomUUID();
-    const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
-    const { worktreePath, storagePath } = await forkSessionWorktree({
-      workspaceId: ctx.workspaceId,
-      parentWorktreePath: parent.worktreePath,
-      parentStoragePath: parent.storagePath,
-      newThreadId,
-      newBranch,
-    });
+      const newThreadId = crypto.randomUUID();
+      const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
+      const { worktreePath, storagePath } = await forkSessionWorktree({
+        workspaceId: ctx.workspaceId,
+        parentWorktreePath: parent.worktreePath,
+        parentStoragePath: parent.storagePath,
+        newThreadId,
+        newBranch,
+      });
 
-    const [created] = await db.insert(interactiveThreads).values({
-      id: newThreadId,
-      workspaceId: ctx.workspaceId,
-      createdByUserId: ctx.user.id,
-      agentProfileId: parent.agentProfileId,
-      title: `${parent.title} (fork)`.slice(0, 120),
-      storyArtifactId: parent.storyArtifactId,
-      storyPath: parent.storyPath,
-      branch: newBranch,
-      baseBranch: parent.baseBranch,
-      baseRevision: parent.baseRevision,
-      worktreePath,
-      storagePath,
-      status: "active",
-    }).returning();
+      const [created] = await db
+        .insert(interactiveThreads)
+        .values({
+          id: newThreadId,
+          workspaceId: ctx.workspaceId,
+          createdByUserId: ctx.user.id,
+          agentProfileId: parent.agentProfileId,
+          title: `${parent.title} (fork)`.slice(0, 120),
+          storyArtifactId: parent.storyArtifactId,
+          storyPath: parent.storyPath,
+          branch: newBranch,
+          baseBranch: parent.baseBranch,
+          baseRevision: parent.baseRevision,
+          worktreePath,
+          storagePath,
+          status: "active",
+        })
+        .returning();
 
-    return reply.code(201).send({
-      id: created!.id,
-      title: created!.title,
-      branch: created!.branch,
-      baseBranch: created!.baseBranch,
-      status: created!.status,
-    });
-  });
+      return reply.code(201).send({
+        id: created!.id,
+        title: created!.title,
+        branch: created!.branch,
+        baseBranch: created!.baseBranch,
+        status: created!.status,
+      });
+    },
+  );
 
   // Continue any existing Analysis session directly into an interactive worktree thread
-  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/continue", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot continue analysis sessions into coding threads");
-    }
-    const sessionId = idSchema.parse((request.params as { sessionId: string }).sessionId);
-    const body = (request.body ?? {}) as { prompt?: string; agentProfileId?: string };
+  app.post(
+    "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/continue",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot continue analysis sessions into coding threads",
+        );
+      }
+      const sessionId = idSchema.parse(
+        (request.params as { sessionId: string }).sessionId,
+      );
+      const body = (request.body ?? {}) as {
+        prompt?: string;
+        agentProfileId?: string;
+      };
 
-    const [session] = await db.select().from(analysisSessions)
-      .where(and(eq(analysisSessions.id, sessionId), eq(analysisSessions.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!session) throw new ExtensionHttpError(404, "session_not_found", "Analysis session not found");
-
-    const [findings, codeRepoRows, profiles] = await Promise.all([
-      db.select().from(analysisSessionFindings)
-        .where(and(eq(analysisSessionFindings.analysisSessionId, session.id), eq(analysisSessionFindings.workspaceId, ctx.workspaceId)))
-        .orderBy(asc(analysisSessionFindings.ordinal)),
-      db.select().from(repositoryConnections)
-        .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
-        .limit(1),
-      db.select().from(workspaceAgentProfiles)
-        .where(and(
-          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-          eq(workspaceAgentProfiles.enabled, true),
-          or(
-            eq(workspaceAgentProfiles.scope, "workspace_bot"),
-            and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+      const [session] = await db
+        .select()
+        .from(analysisSessions)
+        .where(
+          and(
+            eq(analysisSessions.id, sessionId),
+            eq(analysisSessions.workspaceId, ctx.workspaceId),
           ),
-        )),
-    ]);
+        )
+        .limit(1);
+      if (!session)
+        throw new ExtensionHttpError(
+          404,
+          "session_not_found",
+          "Analysis session not found",
+        );
 
-    const codeRepo = codeRepoRows[0];
-    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
-      throw new ExtensionHttpError(400, "repository_not_configured", "Connect a Forgejo primary application repository first");
-    }
-    const [forgejo] = await db.select().from(forgejoConnections)
-      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!forgejo) throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
+      const [findings, codeRepoRows, profiles] = await Promise.all([
+        db
+          .select()
+          .from(analysisSessionFindings)
+          .where(
+            and(
+              eq(analysisSessionFindings.analysisSessionId, session.id),
+              eq(analysisSessionFindings.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .orderBy(asc(analysisSessionFindings.ordinal)),
+        db
+          .select()
+          .from(repositoryConnections)
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, ctx.workspaceId),
+              eq(repositoryConnections.kind, "primary_application"),
+            ),
+          )
+          .limit(1),
+        db
+          .select()
+          .from(workspaceAgentProfiles)
+          .where(
+            and(
+              eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+              eq(workspaceAgentProfiles.enabled, true),
+              or(
+                eq(workspaceAgentProfiles.scope, "workspace_bot"),
+                and(
+                  eq(workspaceAgentProfiles.scope, "user_agent"),
+                  eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+                ),
+              ),
+            ),
+          ),
+      ]);
 
-    const profile = body.agentProfileId ? profiles.find((p) => p.id === body.agentProfileId) : profiles[0];
-    if (!profile) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP first.");
-    }
+      const codeRepo = codeRepoRows[0];
+      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+        throw new ExtensionHttpError(
+          400,
+          "repository_not_configured",
+          "Connect a Forgejo primary application repository first",
+        );
+      }
+      const [forgejo] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
+            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!forgejo)
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_connection_missing",
+          "Forgejo connection not found",
+        );
 
-    const storyArtifactId = session.origin.kind === "artifact" ? session.origin.artifactId : null;
-    const threadId = crypto.randomUUID();
-    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
-    const headline = session.instruction.split(/\r?\n/)[0]?.trim() || "Continued analysis";
-    const title = headline.slice(0, 120);
-    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "session";
-    const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+      const profile = body.agentProfileId
+        ? profiles.find((p) => p.id === body.agentProfileId)
+        : profiles[0];
+      if (!profile) {
+        throw new ExtensionHttpError(
+          400,
+          "agent_profile_required",
+          "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
+        );
+      }
 
-    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-    const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+      const storyArtifactId =
+        session.origin.kind === "artifact" ? session.origin.artifactId : null;
+      const threadId = crypto.randomUUID();
+      const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+      const headline =
+        session.instruction.split(/\r?\n/)[0]?.trim() || "Continued analysis";
+      const title = headline.slice(0, 120);
+      const slug =
+        title
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 32) || "session";
+      const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
 
-    const [source] = await db.select().from(analysisSessionSources).where(and(eq(analysisSessionSources.workspaceId, ctx.workspaceId),
-      eq(analysisSessionSources.analysisSessionId, session.id), eq(analysisSessionSources.kind, "code")));
-    if (!source?.revision || source.connectionId !== codeRepo.id || source.sourceGeneration !== codeRepo.sourceGeneration) {
-      throw new ExtensionHttpError(409, "analysis_source_unavailable", "The application source used by this analysis is unavailable");
-    }
-    const { worktreePath, storagePath, baseRevision } = await createSessionWorktree({
-      workspaceId: ctx.workspaceId,
-      threadId,
-      repoCloneUrl: cloneUrl,
-      pinnedRevision: source.revision,
-      baseBranch,
-      branch,
-      username: forgejo.accountUsername || "concord-provider",
-      token: forgejoToken,
-    });
+      const forgejoToken = decryptRepositoryCredential(
+        forgejo.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-    const [created] = await db.insert(interactiveThreads).values({
-      id: threadId,
-      workspaceId: ctx.workspaceId,
-      createdByUserId: ctx.user.id,
-      agentProfileId: profile.id,
-      title,
-      storyArtifactId,
-      storyPath: null,
-      branch,
-      baseBranch,
-      baseRevision,
-      worktreePath,
-      storagePath,
-      status: "active",
-    }).returning();
+      const [source] = await db
+        .select()
+        .from(analysisSessionSources)
+        .where(
+          and(
+            eq(analysisSessionSources.workspaceId, ctx.workspaceId),
+            eq(analysisSessionSources.analysisSessionId, session.id),
+            eq(analysisSessionSources.kind, "code"),
+          ),
+        );
+      if (
+        !source?.revision ||
+        source.connectionId !== codeRepo.id ||
+        source.sourceGeneration !== codeRepo.sourceGeneration
+      ) {
+        throw new ExtensionHttpError(
+          409,
+          "analysis_source_unavailable",
+          "The application source used by this analysis is unavailable",
+        );
+      }
+      const { worktreePath, storagePath, baseRevision } =
+        await createSessionWorktree({
+          workspaceId: ctx.workspaceId,
+          threadId,
+          repoCloneUrl: cloneUrl,
+          pinnedRevision: source.revision,
+          baseBranch,
+          branch,
+          username: forgejo.accountUsername || "concord-provider",
+          token: forgejoToken,
+        });
 
-    const findingsSummary = findings.length > 0
-      ? `\n\nFindings from prior analysis session (${session.id.slice(0, 8)}):\n${findings.map((f) => `- **${f.title}**: ${f.summary}`).join("\n")}`
-      : "";
-    const initialPrompt = [
-      `Continuing from prior analysis session:\n${session.instruction}${findingsSummary}`,
-      body.prompt?.trim() || "Implement the recommended changes in this git worktree, verify them, and prepare for a pull request.",
-    ].join("\n\n");
+      const [created] = await db
+        .insert(interactiveThreads)
+        .values({
+          id: threadId,
+          workspaceId: ctx.workspaceId,
+          createdByUserId: ctx.user.id,
+          agentProfileId: profile.id,
+          title,
+          storyArtifactId,
+          storyPath: null,
+          branch,
+          baseBranch,
+          baseRevision,
+          worktreePath,
+          storagePath,
+          status: "active",
+        })
+        .returning();
 
-    const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
-    await handle.submit(initialPrompt, "follow-up");
+      const findingsSummary =
+        findings.length > 0
+          ? `\n\nFindings from prior analysis session (${session.id.slice(0, 8)}):\n${findings.map((f) => `- **${f.title}**: ${f.summary}`).join("\n")}`
+          : "";
+      const initialPrompt = [
+        `Continuing from prior analysis session:\n${session.instruction}${findingsSummary}`,
+        body.prompt?.trim() ||
+          "Implement the recommended changes in this git worktree, verify them, and prepare for a pull request.",
+      ].join("\n\n");
 
-    return reply.code(201).send({
-      id: created!.id,
-      title: created!.title,
-      branch: created!.branch,
-      baseBranch: created!.baseBranch,
-      status: created!.status,
-    });
-  });
+      const handle = await getOrOpenInteractiveSession(created!.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
+      );
+      await handle.submit(initialPrompt, "follow-up");
+
+      return reply.code(201).send({
+        id: created!.id,
+        title: created!.title,
+        branch: created!.branch,
+        baseBranch: created!.baseBranch,
+        status: created!.status,
+      });
+    },
+  );
 
   // Sync all analysis sessions in this workspace into AgentsView's PI_DIR
-  app.post("/api/workspaces/:workspaceId/agentsview/sync", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const [wsRow] = await db.select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, ctx.workspaceId)).limit(1);
-    const sessions = await db.select().from(analysisSessions)
-      .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
-      .orderBy(desc(analysisSessions.createdAt))
-      .limit(50);
-    for (const s of sessions) {
-      const [events, findings] = await Promise.all([
-        db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, s.id)).orderBy(asc(analysisSessionEvents.sequence)),
-        db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.analysisSessionId, s.id)).orderBy(asc(analysisSessionFindings.ordinal)),
-      ]);
-      syncAnalysisSessionToAgentsView({
-        workspaceId: ctx.workspaceId,
-        workspaceSlug: wsRow?.slug,
-        sessionId: s.id,
-        instruction: s.instruction,
-        provider: s.executionProvenance.provider,
-        model: s.executionProvenance.model,
-        createdAt: s.createdAt.toISOString(),
-        events: events.map((e) => ({ id: e.id, type: e.type, createdAt: e.createdAt.toISOString(), payload: e.payload as Record<string, unknown> })),
-        findings: findings.map((f) => ({ id: f.id, title: f.title, summary: f.summary })),
-      });
-    }
-    return { synced: sessions.length };
-  });
-
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot push pull requests");
-    }
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
-
-    const body = (request.body ?? {}) as { commitMessage?: string; prTitle?: string; prBody?: string };
-    const [codeRepo] = await db.select().from(repositoryConnections)
-      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
-      .limit(1);
-    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
-      throw new ExtensionHttpError(400, "repository_not_configured", "Primary application repository is not connected via Forgejo");
-    }
-    const [forgejo] = await db.select().from(forgejoConnections)
-      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!forgejo) throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
-
-    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
-    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-    const headers = { Authorization: `token ${forgejoToken}`, "Content-Type": "application/json", Accept: "application/json" };
-
-    const commitMessage = body.commitMessage?.trim() || `Implement ${thread.title}`;
-    const pushed = await commitAndPushWorktree({
-      worktreePath: thread.worktreePath,
-      branch: thread.branch,
-      commitMessage,
-      username: forgejo.accountUsername || "concord-provider",
-      token: forgejoToken,
-    });
-
-    let prNumber = thread.pullRequestNumber;
-    let prUrl = thread.pullRequestUrl;
-    if (!prNumber) {
-      const prTitle = body.prTitle?.trim() || thread.title;
-      const prBody = [
-        body.prBody?.trim() || `Interactive implementation from Concord workbench thread \`${thread.id.slice(0, 8)}\`.`,
-        "",
-        "---",
-        thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
-        `Branch: \`${thread.branch}\``,
-      ].filter((l): l is string => l !== null).join("\n");
-
-      const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ title: prTitle, body: prBody, head: thread.branch, base: thread.baseBranch }),
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (!prRes.ok) {
-        const errText = await prRes.text().catch(() => "");
-        throw new ExtensionHttpError(502, "forgejo_pr_failed", `Could not open PR in Forgejo (HTTP ${prRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`);
+  app.post(
+    "/api/workspaces/:workspaceId/agentsview/sync",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const [wsRow] = await db
+        .select({ slug: workspaces.slug })
+        .from(workspaces)
+        .where(eq(workspaces.id, ctx.workspaceId))
+        .limit(1);
+      const sessions = await db
+        .select()
+        .from(analysisSessions)
+        .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+        .orderBy(desc(analysisSessions.createdAt))
+        .limit(50);
+      for (const s of sessions) {
+        const [events, findings] = await Promise.all([
+          db
+            .select()
+            .from(analysisSessionEvents)
+            .where(eq(analysisSessionEvents.analysisSessionId, s.id))
+            .orderBy(asc(analysisSessionEvents.sequence)),
+          db
+            .select()
+            .from(analysisSessionFindings)
+            .where(eq(analysisSessionFindings.analysisSessionId, s.id))
+            .orderBy(asc(analysisSessionFindings.ordinal)),
+        ]);
+        syncAnalysisSessionToAgentsView({
+          workspaceId: ctx.workspaceId,
+          workspaceSlug: wsRow?.slug,
+          sessionId: s.id,
+          instruction: s.instruction,
+          provider: s.executionProvenance.provider,
+          model: s.executionProvenance.model,
+          createdAt: s.createdAt.toISOString(),
+          events: events.map((e) => ({
+            id: e.id,
+            type: e.type,
+            createdAt: e.createdAt.toISOString(),
+            payload: e.payload as Record<string, unknown>,
+          })),
+          findings: findings.map((f) => ({
+            id: f.id,
+            title: f.title,
+            summary: f.summary,
+          })),
+        });
       }
-      const prJson = (await prRes.json()) as { number: number; html_url?: string };
-      prNumber = prJson.number;
-      prUrl = prJson.html_url || `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
-      await db.update(interactiveThreads)
-        .set({ pullRequestNumber: prNumber, pullRequestUrl: prUrl, updatedAt: new Date() })
-        .where(eq(interactiveThreads.id, thread.id));
-    } else {
-      await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
-    }
+      return { synced: sessions.length };
+    },
+  );
 
-    return {
-      committed: pushed.committed,
-      headSha: pushed.headSha,
-      branch: thread.branch,
-      pullRequestNumber: prNumber,
-      pullRequestUrl: prUrl,
-    };
-  });
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot push pull requests",
+        );
+      }
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
+      );
+      const [thread] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
+
+      const body = (request.body ?? {}) as {
+        commitMessage?: string;
+        prTitle?: string;
+        prBody?: string;
+      };
+      const [codeRepo] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, ctx.workspaceId),
+            eq(repositoryConnections.kind, "primary_application"),
+          ),
+        )
+        .limit(1);
+      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+        throw new ExtensionHttpError(
+          400,
+          "repository_not_configured",
+          "Primary application repository is not connected via Forgejo",
+        );
+      }
+      const [forgejo] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
+            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!forgejo)
+        throw new ExtensionHttpError(
+          400,
+          "forgejo_connection_missing",
+          "Forgejo connection not found",
+        );
+
+      const forgejoToken = decryptRepositoryCredential(
+        forgejo.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token;
+      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+      const headers = {
+        Authorization: `token ${forgejoToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      };
+
+      const commitMessage =
+        body.commitMessage?.trim() || `Implement ${thread.title}`;
+      const pushed = await commitAndPushWorktree({
+        worktreePath: thread.worktreePath,
+        branch: thread.branch,
+        commitMessage,
+        username: forgejo.accountUsername || "concord-provider",
+        token: forgejoToken,
+      });
+
+      let prNumber = thread.pullRequestNumber;
+      let prUrl = thread.pullRequestUrl;
+      if (!prNumber) {
+        const prTitle = body.prTitle?.trim() || thread.title;
+        const prBody = [
+          body.prBody?.trim() ||
+            `Interactive implementation from Concord workbench thread \`${thread.id.slice(0, 8)}\`.`,
+          "",
+          "---",
+          thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
+          `Branch: \`${thread.branch}\``,
+        ]
+          .filter((l): l is string => l !== null)
+          .join("\n");
+
+        const prRes = await fetch(
+          `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              title: prTitle,
+              body: prBody,
+              head: thread.branch,
+              base: thread.baseBranch,
+            }),
+            signal: AbortSignal.timeout(15_000),
+          },
+        );
+        if (!prRes.ok) {
+          const errText = await prRes.text().catch(() => "");
+          throw new ExtensionHttpError(
+            502,
+            "forgejo_pr_failed",
+            `Could not open PR in Forgejo (HTTP ${prRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`,
+          );
+        }
+        const prJson = (await prRes.json()) as {
+          number: number;
+          html_url?: string;
+        };
+        prNumber = prJson.number;
+        prUrl =
+          prJson.html_url ||
+          `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+        await db
+          .update(interactiveThreads)
+          .set({
+            pullRequestNumber: prNumber,
+            pullRequestUrl: prUrl,
+            updatedAt: new Date(),
+          })
+          .where(eq(interactiveThreads.id, thread.id));
+      } else {
+        await db
+          .update(interactiveThreads)
+          .set({ updatedAt: new Date() })
+          .where(eq(interactiveThreads.id, thread.id));
+      }
+
+      return {
+        committed: pushed.committed,
+        headSha: pushed.headSha,
+        branch: thread.branch,
+        pullRequestNumber: prNumber,
+        pullRequestUrl: prUrl,
+      };
+    },
+  );
 
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
-  app.get("/api/workspaces/:workspaceId/agentsview/analytics", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const [sessions, findings, reviews, revReviews, revFindings] = await Promise.all([
-      db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, ctx.workspaceId)),
-      db.select({ id: analysisSessionFindings.id }).from(analysisSessionFindings).where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)),
-      db.select({ outcome: commandReviews.outcome, sessionId: commandRequests.analysisSessionId })
-        .from(commandReviews)
-        .innerJoin(commandRequests, eq(commandReviews.commandId, commandRequests.id))
-        .where(eq(commandRequests.workspaceId, ctx.workspaceId)),
-      db.select({ id: revEngineReviews.id, sessionId: revEngineReviews.analysisSessionId }).from(revEngineReviews).where(eq(revEngineReviews.workspaceId, ctx.workspaceId)),
-      db.select().from(revEngineFindings).where(eq(revEngineFindings.workspaceId, ctx.workspaceId)),
-    ]);
+  app.get(
+    "/api/workspaces/:workspaceId/agentsview/analytics",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const [sessions, findings, reviews, revReviews, revFindings] =
+        await Promise.all([
+          db
+            .select()
+            .from(analysisSessions)
+            .where(eq(analysisSessions.workspaceId, ctx.workspaceId)),
+          db
+            .select({ id: analysisSessionFindings.id })
+            .from(analysisSessionFindings)
+            .where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)),
+          db
+            .select({
+              outcome: commandReviews.outcome,
+              sessionId: commandRequests.analysisSessionId,
+            })
+            .from(commandReviews)
+            .innerJoin(
+              commandRequests,
+              eq(commandReviews.commandId, commandRequests.id),
+            )
+            .where(eq(commandRequests.workspaceId, ctx.workspaceId)),
+          db
+            .select({
+              id: revEngineReviews.id,
+              sessionId: revEngineReviews.analysisSessionId,
+            })
+            .from(revEngineReviews)
+            .where(eq(revEngineReviews.workspaceId, ctx.workspaceId)),
+          db
+            .select()
+            .from(revEngineFindings)
+            .where(eq(revEngineFindings.workspaceId, ctx.workspaceId)),
+        ]);
 
-    const byModelMap = new Map<string, { agent: string; provider: string; model: string; sessions: number; completed: number; failed: number }>();
-    const failedSessionIds: string[] = [];
-    for (const session of sessions) {
-      const prov = session.executionProvenance;
-      const key = `${prov.agent}:${prov.provider}:${prov.model}`;
-      const bucket = byModelMap.get(key) ?? { agent: prov.agent, provider: prov.provider, model: prov.model, sessions: 0, completed: 0, failed: 0 };
-      bucket.sessions += 1;
-      if (session.status === "completed") bucket.completed += 1;
-      if (session.status === "failed") {
-        bucket.failed += 1;
-        failedSessionIds.push(session.id);
+      const byModelMap = new Map<
+        string,
+        {
+          agent: string;
+          provider: string;
+          model: string;
+          sessions: number;
+          completed: number;
+          failed: number;
+        }
+      >();
+      const failedSessionIds: string[] = [];
+      for (const session of sessions) {
+        const prov = session.executionProvenance;
+        const key = `${prov.agent}:${prov.provider}:${prov.model}`;
+        const bucket = byModelMap.get(key) ?? {
+          agent: prov.agent,
+          provider: prov.provider,
+          model: prov.model,
+          sessions: 0,
+          completed: 0,
+          failed: 0,
+        };
+        bucket.sessions += 1;
+        if (session.status === "completed") bucket.completed += 1;
+        if (session.status === "failed") {
+          bucket.failed += 1;
+          failedSessionIds.push(session.id);
+        }
+        byModelMap.set(key, bucket);
       }
-      byModelMap.set(key, bucket);
-    }
 
-    const deniedSessionIds = [...new Set(reviews.filter(r => r.outcome === "denied").map(r => r.sessionId))];
-    const reviewSessionMap = new Map(revReviews.map(r => [r.id, r.sessionId]));
-    const highRevSessionIds = [...new Set(
-      revFindings
-        .filter(f => (f.severity === "high" || f.severity === "critical") && f.decision === "open")
-        .map(f => reviewSessionMap.get(f.reviewId))
-        .filter((id): id is string => Boolean(id)),
-    )];
+      const deniedSessionIds = [
+        ...new Set(
+          reviews.filter((r) => r.outcome === "denied").map((r) => r.sessionId),
+        ),
+      ];
+      const reviewSessionMap = new Map(
+        revReviews.map((r) => [r.id, r.sessionId]),
+      );
+      const highRevSessionIds = [
+        ...new Set(
+          revFindings
+            .filter(
+              (f) =>
+                (f.severity === "high" || f.severity === "critical") &&
+                f.decision === "open",
+            )
+            .map((f) => reviewSessionMap.get(f.reviewId))
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ];
 
-    const hotspots: Array<{ kind: "session_failure" | "command_denied" | "rev_engine_high"; label: string; count: number; sessionIds: string[] }> = [];
-    if (failedSessionIds.length > 0) {
-      hotspots.push({ kind: "session_failure", label: "Failed analysis sessions", count: failedSessionIds.length, sessionIds: failedSessionIds.slice(0, 20) });
-    }
-    if (deniedSessionIds.length > 0) {
-      hotspots.push({ kind: "command_denied", label: "Sessions with denied command approvals", count: deniedSessionIds.length, sessionIds: deniedSessionIds.slice(0, 20) });
-    }
-    if (highRevSessionIds.length > 0) {
-      hotspots.push({ kind: "rev_engine_high", label: "Open high/critical RevEngine findings", count: highRevSessionIds.length, sessionIds: highRevSessionIds.slice(0, 20) });
-    }
+      const hotspots: Array<{
+        kind: "session_failure" | "command_denied" | "rev_engine_high";
+        label: string;
+        count: number;
+        sessionIds: string[];
+      }> = [];
+      if (failedSessionIds.length > 0) {
+        hotspots.push({
+          kind: "session_failure",
+          label: "Failed analysis sessions",
+          count: failedSessionIds.length,
+          sessionIds: failedSessionIds.slice(0, 20),
+        });
+      }
+      if (deniedSessionIds.length > 0) {
+        hotspots.push({
+          kind: "command_denied",
+          label: "Sessions with denied command approvals",
+          count: deniedSessionIds.length,
+          sessionIds: deniedSessionIds.slice(0, 20),
+        });
+      }
+      if (highRevSessionIds.length > 0) {
+        hotspots.push({
+          kind: "rev_engine_high",
+          label: "Open high/critical RevEngine findings",
+          count: highRevSessionIds.length,
+          sessionIds: highRevSessionIds.slice(0, 20),
+        });
+      }
 
-    return agentsViewAnalyticsSchema.parse({
-      workspaceId: ctx.workspaceId,
-      generatedAt: new Date().toISOString(),
-      totals: {
-        sessions: sessions.length,
-        completed: sessions.filter(s => s.status === "completed").length,
-        failed: sessions.filter(s => s.status === "failed").length,
-        cancelled: sessions.filter(s => s.status === "cancelled").length,
-        active: sessions.filter(s => ["queued", "running", "waiting_for_approval"].includes(s.status)).length,
-        findings: findings.length,
-        commandsApproved: reviews.filter(r => r.outcome === "approved").length,
-        commandsDenied: reviews.filter(r => r.outcome === "denied").length,
-        revEngineReviews: revReviews.length,
-        revEngineOpenFindings: revFindings.filter(f => f.decision === "open").length,
-        revEngineFixedFindings: revFindings.filter(f => f.decision === "fixed").length,
-        revEngineDismissedFindings: revFindings.filter(f => f.decision === "dismissed").length,
-      },
-      byModel: [...byModelMap.values()],
-      hotspots,
-    });
-  });
+      return agentsViewAnalyticsSchema.parse({
+        workspaceId: ctx.workspaceId,
+        generatedAt: new Date().toISOString(),
+        totals: {
+          sessions: sessions.length,
+          completed: sessions.filter((s) => s.status === "completed").length,
+          failed: sessions.filter((s) => s.status === "failed").length,
+          cancelled: sessions.filter((s) => s.status === "cancelled").length,
+          active: sessions.filter((s) =>
+            ["queued", "running", "waiting_for_approval"].includes(s.status),
+          ).length,
+          findings: findings.length,
+          commandsApproved: reviews.filter((r) => r.outcome === "approved")
+            .length,
+          commandsDenied: reviews.filter((r) => r.outcome === "denied").length,
+          revEngineReviews: revReviews.length,
+          revEngineOpenFindings: revFindings.filter(
+            (f) => f.decision === "open",
+          ).length,
+          revEngineFixedFindings: revFindings.filter(
+            (f) => f.decision === "fixed",
+          ).length,
+          revEngineDismissedFindings: revFindings.filter(
+            (f) => f.decision === "dismissed",
+          ).length,
+        },
+        byModel: [...byModelMap.values()],
+        hotspots,
+      });
+    },
+  );
 
-  app.get("/api/workspaces/:workspaceId/agentsview/export", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const [sessions, events, findings, revReviews] = await Promise.all([
-      db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessions.createdAt)).limit(100),
-      db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.workspaceId, ctx.workspaceId)).orderBy(asc(analysisSessionEvents.sequence)),
-      db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)).orderBy(asc(analysisSessionFindings.ordinal)),
-      db.select().from(revEngineReviews).where(eq(revEngineReviews.workspaceId, ctx.workspaceId)).orderBy(desc(revEngineReviews.createdAt)),
-    ]);
-    return {
-      format: "concord-agentsview-v1",
-      workspaceId: ctx.workspaceId,
-      exportedAt: new Date().toISOString(),
-      sessions: sessions.map(session => ({
-        id: session.id,
-        status: session.status,
-        origin: session.origin,
-        instruction: session.instruction,
-        capabilities: session.capabilities,
-        executionProvenance: session.executionProvenance,
-        createdAt: session.createdAt.toISOString(),
-        completedAt: session.completedAt?.toISOString() ?? null,
-        events: events.filter(e => e.analysisSessionId === session.id).map(e => ({
-          sequence: e.sequence,
-          type: e.type,
-          payload: e.payload,
-          createdAt: e.createdAt.toISOString(),
+  app.get(
+    "/api/workspaces/:workspaceId/agentsview/export",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const [sessions, events, findings, revReviews] = await Promise.all([
+        db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+          .orderBy(desc(analysisSessions.createdAt))
+          .limit(100),
+        db
+          .select()
+          .from(analysisSessionEvents)
+          .where(eq(analysisSessionEvents.workspaceId, ctx.workspaceId))
+          .orderBy(asc(analysisSessionEvents.sequence)),
+        db
+          .select()
+          .from(analysisSessionFindings)
+          .where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId))
+          .orderBy(asc(analysisSessionFindings.ordinal)),
+        db
+          .select()
+          .from(revEngineReviews)
+          .where(eq(revEngineReviews.workspaceId, ctx.workspaceId))
+          .orderBy(desc(revEngineReviews.createdAt)),
+      ]);
+      return {
+        format: "concord-agentsview-v1",
+        workspaceId: ctx.workspaceId,
+        exportedAt: new Date().toISOString(),
+        sessions: sessions.map((session) => ({
+          id: session.id,
+          status: session.status,
+          origin: session.origin,
+          instruction: session.instruction,
+          capabilities: session.capabilities,
+          executionProvenance: session.executionProvenance,
+          createdAt: session.createdAt.toISOString(),
+          completedAt: session.completedAt?.toISOString() ?? null,
+          events: events
+            .filter((e) => e.analysisSessionId === session.id)
+            .map((e) => ({
+              sequence: e.sequence,
+              type: e.type,
+              payload: e.payload,
+              createdAt: e.createdAt.toISOString(),
+            })),
+          findings: findings
+            .filter((f) => f.analysisSessionId === session.id)
+            .map((f) => ({
+              id: f.id,
+              title: f.title,
+              summary: f.summary,
+              uncertainty: f.uncertainty,
+              evidenceCoverage: f.evidenceCoverage,
+            })),
+          revEngineReviews: revReviews
+            .filter((r) => r.analysisSessionId === session.id)
+            .map((r) => ({
+              id: r.id,
+              mode: r.mode,
+              mergeAdvice: r.mergeAdvice,
+              baseRevision: r.baseRevision,
+              headRevision: r.headRevision,
+              model: r.model,
+            })),
         })),
-        findings: findings.filter(f => f.analysisSessionId === session.id).map(f => ({
-          id: f.id,
-          title: f.title,
-          summary: f.summary,
-          uncertainty: f.uncertainty,
-          evidenceCoverage: f.evidenceCoverage,
-        })),
-        revEngineReviews: revReviews.filter(r => r.analysisSessionId === session.id).map(r => ({
-          id: r.id,
-          mode: r.mode,
-          mergeAdvice: r.mergeAdvice,
-          baseRevision: r.baseRevision,
-          headRevision: r.headRevision,
-          model: r.model,
-        })),
-      })),
-    };
-  });
+      };
+    },
+  );
 
-  app.get("/api/workspaces/:workspaceId/agentsview/search", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const rawQ = String((request.query as { q?: string }).q ?? "").trim().toLowerCase();
-    if (!rawQ) return [];
-    const [sessions, events, findings] = await Promise.all([
-      db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessions.createdAt)).limit(100),
-      db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessionEvents.createdAt)).limit(500),
-      db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessionFindings.createdAt)).limit(200),
-    ]);
-    const sessionById = new Map(sessions.map(s => [s.id, s]));
-    const hits: Array<ReturnType<typeof agentsViewSearchHitSchema.parse>> = [];
+  app.get(
+    "/api/workspaces/:workspaceId/agentsview/search",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const rawQ = String((request.query as { q?: string }).q ?? "")
+        .trim()
+        .toLowerCase();
+      if (!rawQ) return [];
+      const [sessions, events, findings] = await Promise.all([
+        db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+          .orderBy(desc(analysisSessions.createdAt))
+          .limit(100),
+        db
+          .select()
+          .from(analysisSessionEvents)
+          .where(eq(analysisSessionEvents.workspaceId, ctx.workspaceId))
+          .orderBy(desc(analysisSessionEvents.createdAt))
+          .limit(500),
+        db
+          .select()
+          .from(analysisSessionFindings)
+          .where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId))
+          .orderBy(desc(analysisSessionFindings.createdAt))
+          .limit(200),
+      ]);
+      const sessionById = new Map(sessions.map((s) => [s.id, s]));
+      const hits: Array<ReturnType<typeof agentsViewSearchHitSchema.parse>> =
+        [];
 
-    for (const s of sessions) {
-      if (s.instruction.toLowerCase().includes(rawQ)) {
-        hits.push(agentsViewSearchHitSchema.parse({
-          sessionId: s.id,
-          status: s.status,
-          source: "instruction",
-          sequence: null,
-          snippet: s.instruction.slice(0, 240),
-          agent: s.executionProvenance.agent,
-          model: s.executionProvenance.model,
-          createdAt: s.createdAt.toISOString(),
-        }));
+      for (const s of sessions) {
+        if (s.instruction.toLowerCase().includes(rawQ)) {
+          hits.push(
+            agentsViewSearchHitSchema.parse({
+              sessionId: s.id,
+              status: s.status,
+              source: "instruction",
+              sequence: null,
+              snippet: s.instruction.slice(0, 240),
+              agent: s.executionProvenance.agent,
+              model: s.executionProvenance.model,
+              createdAt: s.createdAt.toISOString(),
+            }),
+          );
+        }
       }
-    }
-    for (const f of findings) {
-      const text = `${f.title}: ${f.summary}`;
-      const s = sessionById.get(f.analysisSessionId);
-      if (s && text.toLowerCase().includes(rawQ)) {
-        hits.push(agentsViewSearchHitSchema.parse({
-          sessionId: s.id,
-          status: s.status,
-          source: "finding",
-          sequence: null,
-          snippet: text.slice(0, 240),
-          agent: s.executionProvenance.agent,
-          model: s.executionProvenance.model,
-          createdAt: f.createdAt.toISOString(),
-        }));
+      for (const f of findings) {
+        const text = `${f.title}: ${f.summary}`;
+        const s = sessionById.get(f.analysisSessionId);
+        if (s && text.toLowerCase().includes(rawQ)) {
+          hits.push(
+            agentsViewSearchHitSchema.parse({
+              sessionId: s.id,
+              status: s.status,
+              source: "finding",
+              sequence: null,
+              snippet: text.slice(0, 240),
+              agent: s.executionProvenance.agent,
+              model: s.executionProvenance.model,
+              createdAt: f.createdAt.toISOString(),
+            }),
+          );
+        }
       }
-    }
-    for (const e of events) {
-      const s = sessionById.get(e.analysisSessionId);
-      const serialized = JSON.stringify(e.payload);
-      if (s && serialized.toLowerCase().includes(rawQ)) {
-        const msg = "message" in e.payload && typeof e.payload.message === "string" ? e.payload.message : serialized;
-        hits.push(agentsViewSearchHitSchema.parse({
-          sessionId: s.id,
-          status: s.status,
-          source: "event",
-          sequence: e.sequence,
-          snippet: msg.slice(0, 240),
-          agent: s.executionProvenance.agent,
-          model: s.executionProvenance.model,
-          createdAt: e.createdAt.toISOString(),
-        }));
+      for (const e of events) {
+        const s = sessionById.get(e.analysisSessionId);
+        const serialized = JSON.stringify(e.payload);
+        if (s && serialized.toLowerCase().includes(rawQ)) {
+          const msg =
+            "message" in e.payload && typeof e.payload.message === "string"
+              ? e.payload.message
+              : serialized;
+          hits.push(
+            agentsViewSearchHitSchema.parse({
+              sessionId: s.id,
+              status: s.status,
+              source: "event",
+              sequence: e.sequence,
+              snippet: msg.slice(0, 240),
+              agent: s.executionProvenance.agent,
+              model: s.executionProvenance.model,
+              createdAt: e.createdAt.toISOString(),
+            }),
+          );
+        }
       }
-    }
-    return hits.slice(0, 50);
-  });
+      return hits.slice(0, 50);
+    },
+  );
 
   // ==================== 4. WORKSPACE MCP TOKENS & MCP SERVER (ISSUE 26) ====================
 
   app.get("/api/workspaces/:workspaceId/mcp/tokens", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const rows = await db.select().from(mcpTokens)
-      .where(and(eq(mcpTokens.workspaceId, ctx.workspaceId), eq(mcpTokens.userId, ctx.user.id)))
+    const rows = await db
+      .select()
+      .from(mcpTokens)
+      .where(
+        and(
+          eq(mcpTokens.workspaceId, ctx.workspaceId),
+          eq(mcpTokens.userId, ctx.user.id),
+        ),
+      )
       .orderBy(desc(mcpTokens.createdAt));
     return rows.map(publicMcpToken);
   });
 
-  app.post("/api/workspaces/:workspaceId/mcp/tokens", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const input = createMcpTokenSchema.parse(request.body);
-    const secret = `concord_mcp_${randomBytes(24).toString("hex")}`;
-    const tokenPrefix = secret.slice(0, 18);
-    const tokenHash = createHash("sha256").update(secret).digest("hex");
-    const created = await db.transaction(async (tx) => {
-      const [row] = await tx.insert(mcpTokens).values({
-        workspaceId: ctx.workspaceId,
-        userId: ctx.user.id,
-        name: input.name,
-        tokenPrefix,
-        tokenHash,
-      }).returning();
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "mcp.token_created",
-        targetType: "mcp_token",
-        targetId: row!.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { name: row!.name, tokenPrefix },
+  app.post(
+    "/api/workspaces/:workspaceId/mcp/tokens",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const input = createMcpTokenSchema.parse(request.body);
+      const secret = `concord_mcp_${randomBytes(24).toString("hex")}`;
+      const tokenPrefix = secret.slice(0, 18);
+      const tokenHash = createHash("sha256").update(secret).digest("hex");
+      const created = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(mcpTokens)
+          .values({
+            workspaceId: ctx.workspaceId,
+            userId: ctx.user.id,
+            name: input.name,
+            tokenPrefix,
+            tokenHash,
+          })
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "mcp.token_created",
+          targetType: "mcp_token",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { name: row!.name, tokenPrefix },
+        });
+        return row!;
       });
-      return row!;
-    });
-    return reply.code(201).send(createdMcpTokenSchema.parse({ token: publicMcpToken(created), secret }));
-  });
+      return reply.code(201).send(
+        createdMcpTokenSchema.parse({
+          token: publicMcpToken(created),
+          secret,
+        }),
+      );
+    },
+  );
 
-  app.delete("/api/workspaces/:workspaceId/mcp/tokens/:tokenId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    const tokenId = idSchema.parse((request.params as { tokenId: string }).tokenId);
-    const [existing] = await db.select().from(mcpTokens)
-      .where(and(eq(mcpTokens.id, tokenId), eq(mcpTokens.workspaceId, ctx.workspaceId), eq(mcpTokens.userId, ctx.user.id)))
-      .limit(1);
-    if (!existing) throw new ExtensionHttpError(404, "not_found", "MCP token was not found");
-    await db.transaction(async (tx) => {
-      await tx.update(mcpTokens).set({ revokedAt: new Date() }).where(eq(mcpTokens.id, existing.id));
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "mcp.token_revoked",
-        targetType: "mcp_token",
-        targetId: existing.id,
-        requestId: request.id,
-        outcome: "succeeded",
+  app.delete(
+    "/api/workspaces/:workspaceId/mcp/tokens/:tokenId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const tokenId = idSchema.parse(
+        (request.params as { tokenId: string }).tokenId,
+      );
+      const [existing] = await db
+        .select()
+        .from(mcpTokens)
+        .where(
+          and(
+            eq(mcpTokens.id, tokenId),
+            eq(mcpTokens.workspaceId, ctx.workspaceId),
+            eq(mcpTokens.userId, ctx.user.id),
+          ),
+        )
+        .limit(1);
+      if (!existing)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "MCP token was not found",
+        );
+      await db.transaction(async (tx) => {
+        await tx
+          .update(mcpTokens)
+          .set({ revokedAt: new Date() })
+          .where(eq(mcpTokens.id, existing.id));
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "mcp.token_revoked",
+          targetType: "mcp_token",
+          targetId: existing.id,
+          requestId: request.id,
+          outcome: "succeeded",
+        });
       });
-    });
-    return reply.code(204).send();
-  });
+      return reply.code(204).send();
+    },
+  );
 
   const mcpTools = [
     {
       name: "workspace_overview",
-      description: "Return workspace capabilities, pinned Git source revisions, and optional Penpot design sources.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      description:
+        "Return workspace capabilities, pinned Git source revisions, and optional Penpot design sources.",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
     },
     {
       name: "search_artifacts",
-      description: "Search authoritative canonical product context artifacts (features, stories, requirements).",
+      description:
+        "Search authoritative canonical product context artifacts (features, stories, requirements).",
       inputSchema: {
         type: "object",
         properties: {
-          query: { type: "string", description: "Optional search text matched against title or path" },
-          type: { type: "string", enum: ["feature", "story", "requirement", "decision", "plan"] },
+          query: {
+            type: "string",
+            description: "Optional search text matched against title or path",
+          },
+          type: {
+            type: "string",
+            enum: ["feature", "story", "requirement", "decision", "plan"],
+          },
         },
         additionalProperties: false,
       },
     },
     {
       name: "get_artifact",
-      description: "Read a canonical artifact by stable ID or path, including outgoing relationships and source revision.",
+      description:
+        "Read a canonical artifact by stable ID or path, including outgoing relationships and source revision.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4074,7 +7480,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     },
     {
       name: "search_code",
-      description: "Search indexed application repository file paths with exact pinned code revision.",
+      description:
+        "Search indexed application repository file paths with exact pinned code revision.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4085,12 +7492,18 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     },
     {
       name: "list_sessions",
-      description: "List recent analysis sessions, statuses, and execution provenance for this workspace.",
-      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      description:
+        "List recent analysis sessions, statuses, and execution provenance for this workspace.",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
     },
     {
       name: "list_rev_engine_reviews",
-      description: "List RevEngine automated code reviews, merge advice, and findings for this workspace.",
+      description:
+        "List RevEngine automated code reviews, merge advice, and findings for this workspace.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4101,7 +7514,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     },
     {
       name: "start_analysis_session",
-      description: "Queue a new analysis session against pinned workspace context and code revisions using an optional workspace bot or personal agent profile.",
+      description:
+        "Queue a new analysis session against pinned workspace context and code revisions using an optional workspace bot or personal agent profile.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4116,7 +7530,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     },
     {
       name: "record_rev_engine_review",
-      description: "Record a structured RevEngine code review with merge advice, summary, and line-anchored findings.",
+      description:
+        "Record a structured RevEngine code review with merge advice, summary, and line-anchored findings.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4129,24 +7544,35 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           model: { type: "string" },
           findings: { type: "array", items: { type: "object" } },
         },
-        required: ["baseRevision", "headRevision", "mergeAdvice", "summary", "model"],
+        required: [
+          "baseRevision",
+          "headRevision",
+          "mergeAdvice",
+          "summary",
+          "model",
+        ],
         additionalProperties: false,
       },
     },
     {
       name: "list_skills",
-      description: "List enabled workspace agent skills, optionally filtered by useCase (po, implementation, review, analysis, design).",
+      description:
+        "List enabled workspace agent skills, optionally filtered by useCase (po, implementation, review, analysis, design).",
       inputSchema: {
         type: "object",
         properties: {
-          useCase: { type: "string", enum: ["po", "implementation", "review", "analysis", "design"] },
+          useCase: {
+            type: "string",
+            enum: ["po", "implementation", "review", "analysis", "design"],
+          },
         },
         additionalProperties: false,
       },
     },
     {
       name: "decide_rev_engine_finding",
-      description: "Mark a RevEngine finding as open, fixed, or dismissed with an optional note.",
+      description:
+        "Mark a RevEngine finding as open, fixed, or dismissed with an optional note.",
       inputSchema: {
         type: "object",
         properties: {
@@ -4160,28 +7586,51 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     },
     {
       name: "list_penpot_designs",
-      description: "List synced Penpot design files, boards, elements, and optional story design links in this workspace.",
+      description:
+        "List synced Penpot design files, boards, elements, and optional story design links in this workspace.",
       inputSchema: {
         type: "object",
         properties: {
-          storyArtifactId: { type: "string", description: "Optional story stableId to include linked Penpot boards for that story." },
+          storyArtifactId: {
+            type: "string",
+            description:
+              "Optional story stableId to include linked Penpot boards for that story.",
+          },
         },
         additionalProperties: false,
       },
     },
     {
       name: "create_penpot_mockup",
-      description: "Create or iterate on an editable Penpot mockup board for a story, sync the snapshot, and link the board to the story. Provide either an explicit `board` spec or an `instruction` to generate one from the story.",
+      description:
+        "Create or iterate on an editable Penpot mockup board for a story, sync the snapshot, and link the board to the story. Provide either an explicit `board` spec or an `instruction` to generate one from the story.",
       inputSchema: {
         type: "object",
         properties: {
-          storyArtifactId: { type: "string", description: "Story stableId or path (e.g. story-... or context/product/stories/story.md)." },
-          instruction: { type: "string", description: "Design or iteration instructions (e.g. 'Add a timer and scramble button at the top')." },
-          replaceBoardId: { type: "string", description: "Optional existing Penpot board UUID to replace in-place while iterating." },
-          sourceId: { type: "string", description: "Optional Concord Penpot source UUID (defaults to the workspace's primary Penpot file)." },
+          storyArtifactId: {
+            type: "string",
+            description:
+              "Story stableId or path (e.g. story-... or context/product/stories/story.md).",
+          },
+          instruction: {
+            type: "string",
+            description:
+              "Design or iteration instructions (e.g. 'Add a timer and scramble button at the top').",
+          },
+          replaceBoardId: {
+            type: "string",
+            description:
+              "Optional existing Penpot board UUID to replace in-place while iterating.",
+          },
+          sourceId: {
+            type: "string",
+            description:
+              "Optional Concord Penpot source UUID (defaults to the workspace's primary Penpot file).",
+          },
           board: {
             type: "object",
-            description: "Optional explicit DesignBoard spec ({ name, width, height, fill, elements: [{ kind: 'rectangle'|'text', name, x, y, width, height, fill, text?, fontSize?, fontWeight?, borderRadius?, stroke?, strokeWidth? }] }).",
+            description:
+              "Optional explicit DesignBoard spec ({ name, width, height, fill, elements: [{ kind: 'rectangle'|'text', name, x, y, width, height, fill, text?, fontSize?, fontWeight?, borderRadius?, stroke?, strokeWidth? }] }).",
           },
         },
         required: ["storyArtifactId"],
@@ -4191,25 +7640,59 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   ];
 
   async function latestContextRun(workspaceId: string) {
-    const [current] = await db.select().from(contextIndexRuns)
-      .where(and(eq(contextIndexRuns.workspaceId, workspaceId), eq(contextIndexRuns.current, true)))
+    const [current] = await db
+      .select()
+      .from(contextIndexRuns)
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.current, true),
+        ),
+      )
       .limit(1);
     if (current) return current;
-    const [fallback] = await db.select().from(contextIndexRuns)
-      .where(and(eq(contextIndexRuns.workspaceId, workspaceId), eq(contextIndexRuns.status, "completed")))
-      .orderBy(desc(contextIndexRuns.completedAt), desc(contextIndexRuns.updatedAt))
+    const [fallback] = await db
+      .select()
+      .from(contextIndexRuns)
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.status, "completed"),
+        ),
+      )
+      .orderBy(
+        desc(contextIndexRuns.completedAt),
+        desc(contextIndexRuns.updatedAt),
+      )
       .limit(1);
     return fallback;
   }
 
   async function latestApplicationRun(workspaceId: string) {
-    const [current] = await db.select().from(applicationIndexRuns)
-      .where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.current, true)))
+    const [current] = await db
+      .select()
+      .from(applicationIndexRuns)
+      .where(
+        and(
+          eq(applicationIndexRuns.workspaceId, workspaceId),
+          eq(applicationIndexRuns.current, true),
+        ),
+      )
       .limit(1);
     if (current) return current;
-    const [fallback] = await db.select().from(applicationIndexRuns)
-      .where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.status, "completed")))
-      .orderBy(desc(applicationIndexRuns.completedAt), desc(applicationIndexRuns.updatedAt))
+    const [fallback] = await db
+      .select()
+      .from(applicationIndexRuns)
+      .where(
+        and(
+          eq(applicationIndexRuns.workspaceId, workspaceId),
+          eq(applicationIndexRuns.status, "completed"),
+        ),
+      )
+      .orderBy(
+        desc(applicationIndexRuns.completedAt),
+        desc(applicationIndexRuns.updatedAt),
+      )
       .limit(1);
     return fallback;
   }
@@ -4217,10 +7700,27 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.post("/api/workspaces/:workspaceId/mcp", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply, true);
     if (!ctx) return;
-    const rpc = request.body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
-    if (request.validationError || !rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
-      const id = typeof rpc?.id === "string" || typeof rpc?.id === "number" ? rpc.id : null;
-      return reply.code(400).send({ jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } });
+    const rpc = request.body as {
+      jsonrpc?: string;
+      id?: string | number | null;
+      method?: string;
+      params?: Record<string, unknown>;
+    };
+    if (
+      request.validationError ||
+      !rpc ||
+      rpc.jsonrpc !== "2.0" ||
+      typeof rpc.method !== "string"
+    ) {
+      const id =
+        typeof rpc?.id === "string" || typeof rpc?.id === "number"
+          ? rpc.id
+          : null;
+      return reply.code(400).send({
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
+      });
     }
     const id = rpc.id ?? null;
     if (rpc.method === "initialize") {
@@ -4241,10 +7741,19 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       return { jsonrpc: "2.0", id, result: { tools: mcpTools } };
     }
     if (rpc.method !== "tools/call") {
-      return { jsonrpc: "2.0", id, error: { code: -32601, message: `Method not found: ${rpc.method}` } };
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: -32601, message: `Method not found: ${rpc.method}` },
+      };
     }
-    const toolName = typeof rpc.params?.name === "string" ? rpc.params.name : "";
-    const args = (rpc.params?.arguments && typeof rpc.params.arguments === "object" ? rpc.params.arguments : {}) as Record<string, unknown>;
+    const toolName =
+      typeof rpc.params?.name === "string" ? rpc.params.name : "";
+    const args = (
+      rpc.params?.arguments && typeof rpc.params.arguments === "object"
+        ? rpc.params.arguments
+        : {}
+    ) as Record<string, unknown>;
 
     await db.transaction(async (tx) => {
       await recordAudit(tx, {
@@ -4262,23 +7771,43 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const respond = (data: unknown) => ({
       jsonrpc: "2.0",
       id,
-      result: { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] },
+      result: {
+        content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+      },
     });
 
     if (toolName === "workspace_overview") {
       const [repos, designSources] = await Promise.all([
-        db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, ctx.workspaceId)),
+        db
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.workspaceId, ctx.workspaceId)),
         ctx.access.capabilities.includes("design")
-          ? db.select({ fileId: penpotSources.fileId, name: penpotSources.name, status: penpotSources.status, currentSnapshotId: penpotSources.currentSnapshotId })
-            .from(penpotSources)
-            .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
-            .where(eq(penpotConnections.workspaceId, ctx.workspaceId))
+          ? db
+              .select({
+                fileId: penpotSources.fileId,
+                name: penpotSources.name,
+                status: penpotSources.status,
+                currentSnapshotId: penpotSources.currentSnapshotId,
+              })
+              .from(penpotSources)
+              .innerJoin(
+                penpotConnections,
+                eq(penpotSources.connectionId, penpotConnections.id),
+              )
+              .where(eq(penpotConnections.workspaceId, ctx.workspaceId))
           : Promise.resolve([]),
       ]);
       return respond({
         workspaceId: ctx.workspaceId,
         capabilities: ctx.access.capabilities,
-        repositories: repos.map(r => ({ kind: r.kind, ref: r.ref, status: r.status, revision: r.currentRevision, synchronizedAt: r.synchronizedAt?.toISOString() ?? null })),
+        repositories: repos.map((r) => ({
+          kind: r.kind,
+          ref: r.ref,
+          status: r.status,
+          revision: r.currentRevision,
+          synchronizedAt: r.synchronizedAt?.toISOString() ?? null,
+        })),
         designSources,
       });
     }
@@ -4288,37 +7817,99 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       if (!run) return respond({ revision: null, artifacts: [] });
       const q = typeof args.query === "string" ? args.query.trim() : "";
       const typeFilter = typeof args.type === "string" ? args.type : undefined;
-      const conditions = [eq(indexedContextArtifacts.runId, run.id), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities)];
-      if (q) conditions.push(or(ilike(indexedContextArtifacts.title, `%${q}%`), ilike(indexedContextArtifacts.path, `%${q}%`))!);
-      const rows = await db.select().from(indexedContextArtifacts).where(and(...conditions)).limit(50);
-      const filtered = typeFilter ? rows.filter(r => r.type === typeFilter) : rows;
+      const conditions = [
+        eq(indexedContextArtifacts.runId, run.id),
+        eq(indexedContextArtifacts.authoritative, true),
+        arrayContained(
+          indexedContextArtifacts.capabilities,
+          ctx.access.capabilities,
+        ),
+      ];
+      if (q)
+        conditions.push(
+          or(
+            ilike(indexedContextArtifacts.title, `%${q}%`),
+            ilike(indexedContextArtifacts.path, `%${q}%`),
+          )!,
+        );
+      const rows = await db
+        .select()
+        .from(indexedContextArtifacts)
+        .where(and(...conditions))
+        .limit(50);
+      const filtered = typeFilter
+        ? rows.filter((r) => r.type === typeFilter)
+        : rows;
       return respond({
         revision: run.revision,
-        artifacts: filtered.map(a => ({ id: a.stableId, type: a.type, title: a.title, status: a.status, path: a.path, revision: run.revision })),
+        artifacts: filtered.map((a) => ({
+          id: a.stableId,
+          type: a.type,
+          title: a.title,
+          status: a.status,
+          path: a.path,
+          revision: run.revision,
+        })),
       });
     }
 
     if (toolName === "get_artifact") {
-      const idOrPath = typeof args.idOrPath === "string" ? args.idOrPath.trim() : "";
-      if (!idOrPath) return { jsonrpc: "2.0", id, error: { code: -32602, message: "idOrPath is required" } };
+      const idOrPath =
+        typeof args.idOrPath === "string" ? args.idOrPath.trim() : "";
+      if (!idOrPath)
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "idOrPath is required" },
+        };
       const run = await latestContextRun(ctx.workspaceId);
       if (!run) return respond({ found: false, revision: null, idOrPath });
-      const [artifact] = await db.select().from(indexedContextArtifacts)
-        .where(and(
-          eq(indexedContextArtifacts.runId, run.id),
-          eq(indexedContextArtifacts.authoritative, true),
-          arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities),
-          or(eq(indexedContextArtifacts.stableId, idOrPath), eq(indexedContextArtifacts.path, idOrPath)),
-        ))
+      const [artifact] = await db
+        .select()
+        .from(indexedContextArtifacts)
+        .where(
+          and(
+            eq(indexedContextArtifacts.runId, run.id),
+            eq(indexedContextArtifacts.authoritative, true),
+            arrayContained(
+              indexedContextArtifacts.capabilities,
+              ctx.access.capabilities,
+            ),
+            or(
+              eq(indexedContextArtifacts.stableId, idOrPath),
+              eq(indexedContextArtifacts.path, idOrPath),
+            ),
+          ),
+        )
         .limit(1);
-      if (!artifact) return respond({ found: false, revision: run.revision, idOrPath });
-      const rels = await db.select().from(indexedContextRelationships)
-        .where(and(eq(indexedContextRelationships.runId, run.id), eq(indexedContextRelationships.sourceArtifactId, artifact.id)));
+      if (!artifact)
+        return respond({ found: false, revision: run.revision, idOrPath });
+      const rels = await db
+        .select()
+        .from(indexedContextRelationships)
+        .where(
+          and(
+            eq(indexedContextRelationships.runId, run.id),
+            eq(indexedContextRelationships.sourceArtifactId, artifact.id),
+          ),
+        );
       return respond({
         found: true,
         revision: run.revision,
-        artifact: { id: artifact.stableId, type: artifact.type, title: artifact.title, status: artifact.status, path: artifact.path, owners: artifact.owners, markdown: artifact.markdown },
-        relationships: rels.map(r => ({ type: r.type, target: r.target, targetPath: r.targetPath })),
+        artifact: {
+          id: artifact.stableId,
+          type: artifact.type,
+          title: artifact.title,
+          status: artifact.status,
+          path: artifact.path,
+          owners: artifact.owners,
+          markdown: artifact.markdown,
+        },
+        relationships: rels.map((r) => ({
+          type: r.type,
+          target: r.target,
+          targetPath: r.targetPath,
+        })),
       });
     }
 
@@ -4328,34 +7919,65 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       const q = typeof args.query === "string" ? args.query.trim() : "";
       const conditions = [eq(indexedApplicationFiles.runId, run.id)];
       if (q) conditions.push(ilike(indexedApplicationFiles.path, `%${q}%`));
-      const files = await db.select().from(indexedApplicationFiles).where(and(...conditions)).limit(50);
+      const files = await db
+        .select()
+        .from(indexedApplicationFiles)
+        .where(and(...conditions))
+        .limit(50);
       return respond({
         revision: run.revision,
-        files: files.map(f => ({ path: f.path, language: f.language, byteCount: f.byteCount, revision: run.revision })),
+        files: files.map((f) => ({
+          path: f.path,
+          language: f.language,
+          byteCount: f.byteCount,
+          revision: run.revision,
+        })),
       });
     }
 
     if (toolName === "list_sessions") {
-      const sessions = await db.select().from(analysisSessions)
+      const sessions = await db
+        .select()
+        .from(analysisSessions)
         .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
         .orderBy(desc(analysisSessions.createdAt))
         .limit(30);
       return respond({
-        sessions: sessions.map(s => ({ id: s.id, status: s.status, origin: s.origin, instruction: s.instruction, executionProvenance: s.executionProvenance, createdAt: s.createdAt.toISOString() })),
+        sessions: sessions.map((s) => ({
+          id: s.id,
+          status: s.status,
+          origin: s.origin,
+          instruction: s.instruction,
+          executionProvenance: s.executionProvenance,
+          createdAt: s.createdAt.toISOString(),
+        })),
       });
     }
 
     if (toolName === "list_rev_engine_reviews") {
-      const sessionId = typeof args.sessionId === "string" ? idSchema.parse(args.sessionId) : undefined;
-      const reviews = await db.select().from(revEngineReviews)
-        .where(sessionId
-          ? and(eq(revEngineReviews.workspaceId, ctx.workspaceId), eq(revEngineReviews.analysisSessionId, sessionId))
-          : eq(revEngineReviews.workspaceId, ctx.workspaceId))
+      const sessionId =
+        typeof args.sessionId === "string"
+          ? idSchema.parse(args.sessionId)
+          : undefined;
+      const reviews = await db
+        .select()
+        .from(revEngineReviews)
+        .where(
+          sessionId
+            ? and(
+                eq(revEngineReviews.workspaceId, ctx.workspaceId),
+                eq(revEngineReviews.analysisSessionId, sessionId),
+              )
+            : eq(revEngineReviews.workspaceId, ctx.workspaceId),
+        )
         .orderBy(desc(revEngineReviews.createdAt))
         .limit(20);
-      const findings = await db.select().from(revEngineFindings).where(eq(revEngineFindings.workspaceId, ctx.workspaceId));
+      const findings = await db
+        .select()
+        .from(revEngineFindings)
+        .where(eq(revEngineFindings.workspaceId, ctx.workspaceId));
       return respond({
-        reviews: reviews.map(r => ({
+        reviews: reviews.map((r) => ({
           id: r.id,
           analysisSessionId: r.analysisSessionId,
           mode: r.mode,
@@ -4363,139 +7985,348 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           summary: r.summary,
           baseRevision: r.baseRevision,
           headRevision: r.headRevision,
-          findings: findings.filter(f => f.reviewId === r.id).map(publicRevEngineFinding),
+          findings: findings
+            .filter((f) => f.reviewId === r.id)
+            .map(publicRevEngineFinding),
         })),
       });
     }
 
     if (toolName === "start_analysis_session") {
-      if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-        return { jsonrpc: "2.0", id, error: { code: -32001, message: "engineering.use permission required" } };
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome !== "allow"
+      ) {
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32001,
+            message: "engineering.use permission required",
+          },
+        };
       }
       const originKind = args.originKind === "artifact" ? "artifact" : "task";
-      const reference = typeof args.reference === "string" ? args.reference.trim() : "";
-      const instruction = typeof args.instruction === "string" ? args.instruction.trim() : "";
-      if (!reference || !instruction) return { jsonrpc: "2.0", id, error: { code: -32602, message: "reference and instruction are required" } };
-      const profileId = typeof args.agentProfileId === "string" ? idSchema.parse(args.agentProfileId) : undefined;
+      const reference =
+        typeof args.reference === "string" ? args.reference.trim() : "";
+      const instruction =
+        typeof args.instruction === "string" ? args.instruction.trim() : "";
+      if (!reference || !instruction)
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32602,
+            message: "reference and instruction are required",
+          },
+        };
+      const profileId =
+        typeof args.agentProfileId === "string"
+          ? idSchema.parse(args.agentProfileId)
+          : undefined;
       const created = await db.transaction(async (tx) => {
-        let executionProvenance = { agent: "concord-analysis-agent", adapter: "deterministic-fake-v1", provider: "concord", model: "deterministic-fake" };
+        let executionProvenance = {
+          agent: "concord-analysis-agent",
+          adapter: "deterministic-fake-v1",
+          provider: "concord",
+          model: "deterministic-fake",
+        };
         let resolvedProfileId: string | undefined;
         if (profileId) {
-          const [profile] = await tx.select().from(workspaceAgentProfiles)
-            .where(and(eq(workspaceAgentProfiles.id, profileId), eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId)))
+          const [profile] = await tx
+            .select()
+            .from(workspaceAgentProfiles)
+            .where(
+              and(
+                eq(workspaceAgentProfiles.id, profileId),
+                eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+              ),
+            )
             .limit(1);
-          if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== ctx.user.id)) {
-            throw new ExtensionHttpError(404, "agent_profile_not_found", "Selected agent profile is unavailable");
+          if (
+            !profile ||
+            !profile.enabled ||
+            (profile.scope === "user_agent" &&
+              profile.ownerUserId !== ctx.user.id)
+          ) {
+            throw new ExtensionHttpError(
+              404,
+              "agent_profile_not_found",
+              "Selected agent profile is unavailable",
+            );
           }
           resolvedProfileId = profile.id;
-          executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: profile.model };
+          executionProvenance = {
+            agent: "pi-durable",
+            adapter: "pi-durable-1.6.1",
+            provider: profile.provider,
+            model: profile.model,
+          };
         }
         const operationId = crypto.randomUUID();
-        const origin = originKind === "task" ? { kind: "task" as const, taskId: reference } : { kind: "artifact" as const, artifactId: reference };
-        const [session] = await tx.insert(analysisSessions).values({
-          workspaceId: ctx.workspaceId,
-          requestedByUserId: ctx.user.id,
-          operationId,
-          origin,
-          instruction,
-          capabilities: ctx.access.capabilities,
-          attemptCount: 1,
-          executionProvenance,
-        }).returning();
-        const repos = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
+        const origin =
+          originKind === "task"
+            ? { kind: "task" as const, taskId: reference }
+            : { kind: "artifact" as const, artifactId: reference };
+        const [session] = await tx
+          .insert(analysisSessions)
+          .values({
+            workspaceId: ctx.workspaceId,
+            requestedByUserId: ctx.user.id,
+            operationId,
+            origin,
+            instruction,
+            capabilities: ctx.access.capabilities,
+            attemptCount: 1,
+            executionProvenance,
+          })
+          .returning();
+        const repos = await tx
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
         for (const kind of ["context", "code"] as const) {
           const repoKind = kind === "code" ? "primary_application" : "context";
-          const repo = repos.find(r => r.kind === repoKind && r.currentRevision);
-          await tx.insert(analysisSessionSources).values(repo
-            ? { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, kind, availability: "available", connectionId: repo.id, sourceGeneration: repo.sourceGeneration, revision: repo.currentRevision }
-            : { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, kind, availability: "unavailable", unavailableReason: `No synchronized ${kind} repository` });
+          const repo = repos.find(
+            (r) => r.kind === repoKind && r.currentRevision,
+          );
+          await tx.insert(analysisSessionSources).values(
+            repo
+              ? {
+                  workspaceId: ctx.workspaceId,
+                  analysisSessionId: session!.id,
+                  kind,
+                  availability: "available",
+                  connectionId: repo.id,
+                  sourceGeneration: repo.sourceGeneration,
+                  revision: repo.currentRevision,
+                }
+              : {
+                  workspaceId: ctx.workspaceId,
+                  analysisSessionId: session!.id,
+                  kind,
+                  availability: "unavailable",
+                  unavailableReason: `No synchronized ${kind} repository`,
+                },
+          );
         }
-        const [attempt] = await tx.insert(analysisSessionAttempts).values({ workspaceId: ctx.workspaceId, analysisSessionId: session!.id, attemptNumber: 1, operationId }).returning();
-        await tx.insert(analysisSessionEvents).values({ workspaceId: ctx.workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis queued via MCP" } });
-        await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, attemptNumber: 1, operationId, requestedByUserId: ctx.user.id, action: "engineering.use", ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
+        const [attempt] = await tx
+          .insert(analysisSessionAttempts)
+          .values({
+            workspaceId: ctx.workspaceId,
+            analysisSessionId: session!.id,
+            attemptNumber: 1,
+            operationId,
+          })
+          .returning();
+        await tx.insert(analysisSessionEvents).values({
+          workspaceId: ctx.workspaceId,
+          analysisSessionId: session!.id,
+          attemptId: attempt!.id,
+          sequence: 1,
+          type: "lifecycle",
+          idempotencyKey: `${operationId}:queued`,
+          payload: {
+            type: "lifecycle",
+            status: "queued",
+            message: "Analysis queued via MCP",
+          },
+        });
+        await tx.insert(jobOutbox).values({
+          id: operationId,
+          queue: "analysis-session",
+          payload: {
+            workspaceId: ctx.workspaceId,
+            analysisSessionId: session!.id,
+            attemptId: attempt!.id,
+            attemptNumber: 1,
+            operationId,
+            requestedByUserId: ctx.user.id,
+            action: "engineering.use",
+            ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}),
+          },
+        });
         return session!;
       });
-      return respond({ sessionId: created.id, status: created.status, executionProvenance: created.executionProvenance });
+      return respond({
+        sessionId: created.id,
+        status: created.status,
+        executionProvenance: created.executionProvenance,
+      });
     }
 
     if (toolName === "record_rev_engine_review") {
-      const canRecord = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
-        || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow";
-      if (!canRecord) return { jsonrpc: "2.0", id, error: { code: -32001, message: "Insufficient role to record RevEngine reviews" } };
+      const canRecord =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow";
+      if (!canRecord)
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32001,
+            message: "Insufficient role to record RevEngine reviews",
+          },
+        };
       const input = createRevEngineReviewSchema.parse(args);
       const created = await db.transaction(async (tx) => {
-        const [review] = await tx.insert(revEngineReviews).values({
-          workspaceId: ctx.workspaceId,
-          analysisSessionId: input.analysisSessionId ?? null,
-          mode: input.mode,
-          baseRevision: input.baseRevision,
-          headRevision: input.headRevision,
-          pullRequestNumber: input.pullRequestNumber ?? null,
-          mergeAdvice: input.mergeAdvice,
-          summary: input.summary,
-          model: input.model,
-          verifierModel: input.verifierModel ?? null,
-          status: "completed",
-          createdByUserId: ctx.user.id,
-        }).returning();
-        const findings = input.findings.length
-          ? await tx.insert(revEngineFindings).values(input.findings.map(item => ({
+        const [review] = await tx
+          .insert(revEngineReviews)
+          .values({
             workspaceId: ctx.workspaceId,
-            reviewId: review!.id,
-            filePath: item.filePath,
-            startLine: item.startLine,
-            endLine: Math.max(item.endLine, item.startLine),
-            severity: item.severity,
-            verifiersConfirmed: item.verifiersConfirmed,
-            title: item.title,
-            body: item.body,
-          }))).returning()
+            analysisSessionId: input.analysisSessionId ?? null,
+            mode: input.mode,
+            baseRevision: input.baseRevision,
+            headRevision: input.headRevision,
+            pullRequestNumber: input.pullRequestNumber ?? null,
+            mergeAdvice: input.mergeAdvice,
+            summary: input.summary,
+            model: input.model,
+            verifierModel: input.verifierModel ?? null,
+            status: "completed",
+            createdByUserId: ctx.user.id,
+          })
+          .returning();
+        const findings = input.findings.length
+          ? await tx
+              .insert(revEngineFindings)
+              .values(
+                input.findings.map((item) => ({
+                  workspaceId: ctx.workspaceId,
+                  reviewId: review!.id,
+                  filePath: item.filePath,
+                  startLine: item.startLine,
+                  endLine: Math.max(item.endLine, item.startLine),
+                  severity: item.severity,
+                  verifiersConfirmed: item.verifiersConfirmed,
+                  title: item.title,
+                  body: item.body,
+                })),
+              )
+              .returning()
           : [];
         return { review: review!, findings };
       });
-      return respond({ reviewId: created.review.id, findingsCount: created.findings.length });
+      return respond({
+        reviewId: created.review.id,
+        findingsCount: created.findings.length,
+      });
     }
 
     if (toolName === "list_skills") {
-      const rawUseCase = typeof args.useCase === "string" ? agentSkillUseCaseSchema.parse(args.useCase) : undefined;
-      const rows = await db.select().from(workspaceAgentSkills)
-        .where(and(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId), eq(workspaceAgentSkills.enabled, true)))
+      const rawUseCase =
+        typeof args.useCase === "string"
+          ? agentSkillUseCaseSchema.parse(args.useCase)
+          : undefined;
+      const rows = await db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(
+          and(
+            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
+            eq(workspaceAgentSkills.enabled, true),
+          ),
+        )
         .orderBy(asc(workspaceAgentSkills.name));
-      const filtered = rawUseCase ? rows.filter(r => r.useCases.includes(rawUseCase)) : rows;
+      const filtered = rawUseCase
+        ? rows.filter((r) => r.useCases.includes(rawUseCase))
+        : rows;
       return respond({ skills: filtered.map(publicAgentSkill) });
     }
 
     if (toolName === "decide_rev_engine_finding") {
-      const canDecide = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow"
-        || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
-      if (!canDecide) return { jsonrpc: "2.0", id, error: { code: -32001, message: "Insufficient role to decide RevEngine findings" } };
+      const canDecide =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow" ||
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+        ).outcome === "allow";
+      if (!canDecide)
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32001,
+            message: "Insufficient role to decide RevEngine findings",
+          },
+        };
       const findingId = idSchema.parse(args.findingId);
-      const input = decideRevEngineFindingSchema.parse({ decision: args.decision, note: args.note });
-      const [existing] = await db.select().from(revEngineFindings)
-        .where(and(eq(revEngineFindings.id, findingId), eq(revEngineFindings.workspaceId, ctx.workspaceId)))
+      const input = decideRevEngineFindingSchema.parse({
+        decision: args.decision,
+        note: args.note,
+      });
+      const [existing] = await db
+        .select()
+        .from(revEngineFindings)
+        .where(
+          and(
+            eq(revEngineFindings.id, findingId),
+            eq(revEngineFindings.workspaceId, ctx.workspaceId),
+          ),
+        )
         .limit(1);
-      if (!existing) return { jsonrpc: "2.0", id, error: { code: -32004, message: "RevEngine finding not found" } };
-      const [updated] = await db.update(revEngineFindings).set({
-        decision: input.decision,
-        decisionNote: input.note ?? null,
-        decidedByUserId: input.decision === "open" ? null : ctx.user.id,
-        decidedAt: input.decision === "open" ? null : new Date(),
-      }).where(eq(revEngineFindings.id, existing.id)).returning();
+      if (!existing)
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32004, message: "RevEngine finding not found" },
+        };
+      const [updated] = await db
+        .update(revEngineFindings)
+        .set({
+          decision: input.decision,
+          decisionNote: input.note ?? null,
+          decidedByUserId: input.decision === "open" ? null : ctx.user.id,
+          decidedAt: input.decision === "open" ? null : new Date(),
+        })
+        .where(eq(revEngineFindings.id, existing.id))
+        .returning();
       return respond(publicRevEngineFinding(updated!));
     }
 
     if (toolName === "list_penpot_designs") {
       if (!ctx.access.capabilities.includes("design")) {
-        return { jsonrpc: "2.0", id, error: { code: -32001, message: "Workspace design capability is required" } };
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32001,
+            message: "Workspace design capability is required",
+          },
+        };
       }
-      const storyArtifactId = typeof args.storyArtifactId === "string" && args.storyArtifactId.trim() ? args.storyArtifactId.trim() : undefined;
+      const storyArtifactId =
+        typeof args.storyArtifactId === "string" && args.storyArtifactId.trim()
+          ? args.storyArtifactId.trim()
+          : undefined;
       const [designContext, links] = await Promise.all([
         loadWorkspaceDesignContext(db, ctx.workspaceId),
         storyArtifactId
-          ? db.select().from(storyDesignLinks).where(and(
-              eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-              eq(storyDesignLinks.storyArtifactId, storyArtifactId),
-            ))
+          ? db
+              .select()
+              .from(storyDesignLinks)
+              .where(
+                and(
+                  eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+                  eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+                ),
+              )
           : Promise.resolve([]),
       ]);
       return respond({
@@ -4518,11 +8349,26 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       try {
         authorizeDesignMapping(ctx.access, true);
       } catch {
-        return { jsonrpc: "2.0", id, error: { code: -32001, message: "Insufficient role or design capability to create Penpot mockups" } };
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32001,
+            message:
+              "Insufficient role or design capability to create Penpot mockups",
+          },
+        };
       }
-      const storyArtifactId = typeof args.storyArtifactId === "string" ? args.storyArtifactId.trim() : "";
+      const storyArtifactId =
+        typeof args.storyArtifactId === "string"
+          ? args.storyArtifactId.trim()
+          : "";
       if (!storyArtifactId) {
-        return { jsonrpc: "2.0", id, error: { code: -32602, message: "storyArtifactId is required" } };
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32602, message: "storyArtifactId is required" },
+        };
       }
       try {
         const result = await createOrIterateStoryPenpotMockup(db, {
@@ -4530,19 +8376,43 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId: request.id,
           storyArtifactId,
-          instruction: typeof args.instruction === "string" ? args.instruction : undefined,
-          replaceBoardId: typeof args.replaceBoardId === "string" && args.replaceBoardId ? args.replaceBoardId : undefined,
-          sourceId: typeof args.sourceId === "string" && args.sourceId ? args.sourceId : undefined,
-          board: args.board && typeof args.board === "object" ? args.board as DesignBoard : undefined,
+          instruction:
+            typeof args.instruction === "string" ? args.instruction : undefined,
+          replaceBoardId:
+            typeof args.replaceBoardId === "string" && args.replaceBoardId
+              ? args.replaceBoardId
+              : undefined,
+          sourceId:
+            typeof args.sourceId === "string" && args.sourceId
+              ? args.sourceId
+              : undefined,
+          board:
+            args.board && typeof args.board === "object"
+              ? (args.board as DesignBoard)
+              : undefined,
           encryptionKey: options.encryptionKey,
           penpotBaseUrl: process.env.PENPOT_BASE_URL,
         });
         return respond(result);
       } catch (error) {
-        return { jsonrpc: "2.0", id, error: { code: -32000, message: error instanceof Error ? error.message : "Could not create Penpot mockup" } };
+        return {
+          jsonrpc: "2.0",
+          id,
+          error: {
+            code: -32000,
+            message:
+              error instanceof Error
+                ? error.message
+                : "Could not create Penpot mockup",
+          },
+        };
       }
     }
 
-    return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${toolName}` } };
+    return {
+      jsonrpc: "2.0",
+      id,
+      error: { code: -32602, message: `Unknown tool: ${toolName}` },
+    };
   });
 }

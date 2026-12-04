@@ -20446,11 +20446,10 @@
                       "role": {
                         "type": "string",
                         "enum": [
-                          "owner",
-                          "product_contributor",
+                          "admin",
+                          "product_owner",
                           "designer",
                           "engineer",
-                          "reviewer",
                           "viewer"
                         ]
                       },
@@ -20644,11 +20643,10 @@
                     "role": {
                       "type": "string",
                       "enum": [
-                        "owner",
-                        "product_contributor",
+                        "admin",
+                        "product_owner",
                         "designer",
                         "engineer",
-                        "reviewer",
                         "viewer"
                       ]
                     },
@@ -21395,11 +21393,10 @@
                     "role": {
                       "type": "string",
                       "enum": [
-                        "owner",
-                        "product_contributor",
+                        "admin",
+                        "product_owner",
                         "designer",
                         "engineer",
-                        "reviewer",
                         "viewer"
                       ]
                     },
@@ -21576,11 +21573,10 @@
                       "role": {
                         "type": "string",
                         "enum": [
-                          "owner",
-                          "product_contributor",
+                          "admin",
+                          "product_owner",
                           "designer",
                           "engineer",
-                          "reviewer",
                           "viewer"
                         ]
                       },
@@ -21699,11 +21695,10 @@
                   "role": {
                     "type": "string",
                     "enum": [
-                      "owner",
-                      "product_contributor",
+                      "admin",
+                      "product_owner",
                       "designer",
                       "engineer",
-                      "reviewer",
                       "viewer"
                     ]
                   }
@@ -21756,11 +21751,10 @@
                     "role": {
                       "type": "string",
                       "enum": [
-                        "owner",
-                        "product_contributor",
+                        "admin",
+                        "product_owner",
                         "designer",
                         "engineer",
-                        "reviewer",
                         "viewer"
                       ]
                     },
@@ -21877,11 +21871,10 @@
                       "role": {
                         "type": "string",
                         "enum": [
-                          "owner",
-                          "product_contributor",
+                          "admin",
+                          "product_owner",
                           "designer",
                           "engineer",
-                          "reviewer",
                           "viewer"
                         ]
                       }
@@ -21956,11 +21949,10 @@
                     "role": {
                       "type": "string",
                       "enum": [
-                        "owner",
-                        "product_contributor",
+                        "admin",
+                        "product_owner",
                         "designer",
                         "engineer",
-                        "reviewer",
                         "viewer"
                       ]
                     },

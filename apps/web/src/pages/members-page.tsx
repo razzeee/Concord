@@ -2,25 +2,64 @@ import * as concord from "@/api/generated/concord";
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { SearchIcon, ShieldIcon, Trash2Icon, UserPlusIcon, UsersIcon } from "lucide-react";
-import type { Workspace, WorkspaceRole } from "@concord/contracts";
+import {
+  SearchIcon,
+  ShieldIcon,
+  Trash2Icon,
+  UserPlusIcon,
+  UsersIcon,
+} from "lucide-react";
+import type { WorkspaceRole } from "@concord/contracts";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import { ErrorAlert, pagePad, pageTitle, sessionOptions, WorkspaceShell } from "@/lib/page-primitives";
+import {
+  ErrorAlert,
+  pagePad,
+  pageTitle,
+  sessionOptions,
+  WorkspaceShell,
+} from "@/lib/page-primitives";
 
-const roleOptions: { value: WorkspaceRole; label: string; summary: string }[] = [
-  { value: "owner", label: "Owner", summary: "Full workspace control including sources, policies, agents, and members." },
-  { value: "product_contributor", label: "Product contributor", summary: "Author and publish product stories, requirements, and decisions." },
-  { value: "designer", label: "Designer", summary: "Manage Penpot design mappings and review design impact." },
-  { value: "engineer", label: "Engineer", summary: "Run code analysis, workbench sessions, and implementation workflows." },
-  { value: "reviewer", label: "Reviewer", summary: "Approve command requests, draft reviews, and delivery checks." },
-  { value: "viewer", label: "Viewer", summary: "Read-only access to workspace documents, code index, and activity." },
-];
+const roleOptions: { value: WorkspaceRole; label: string; summary: string }[] =
+  [
+    {
+      value: "admin",
+      label: "Admin",
+      summary:
+        "Full workspace control including sources, policies, agents, and members.",
+    },
+    {
+      value: "product_owner",
+      label: "Product owner",
+      summary:
+        "Author and publish product stories, requirements, and decisions.",
+    },
+    {
+      value: "designer",
+      label: "Designer",
+      summary: "Manage Penpot design mappings and review design impact.",
+    },
+    {
+      value: "engineer",
+      label: "Engineer",
+      summary:
+        "Run code analysis, workbench sessions, implementation workflows, and peer reviews.",
+    },
+    {
+      value: "viewer",
+      label: "Viewer",
+      summary:
+        "Read-only access to workspace documents, code index, and activity.",
+    },
+  ];
 
 const roleSummaryByValue: Record<WorkspaceRole, string> = Object.fromEntries(
   roleOptions.map((r) => [r.value, r.summary]),
@@ -47,48 +86,79 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const session = concord.useGetApiSession(sessionOptions);
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
-  const canManageMembers = workspace?.actions.includes("members.manage") ?? false;
-  const members = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, { query: {
-    enabled: canManageMembers,
-  } });
+  const canManageMembers =
+    workspace?.actions.includes("members.manage") ?? false;
+  const members = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, {
+    query: {
+      enabled: canManageMembers,
+    },
+  });
 
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
 
-  const refreshMembers = () => client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId) });
-  const refreshAccess = () => Promise.all([refreshMembers(), client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesQueryKey() })]);
+  const refreshMembers = () =>
+    client.invalidateQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
+    });
+  const refreshAccess = () =>
+    Promise.all([
+      refreshMembers(),
+      client.invalidateQueries({
+        queryKey: concord.getGetApiWorkspacesQueryKey(),
+      }),
+    ]);
 
-  const add = concord.usePostApiWorkspacesWorkspaceIdMembers({ mutation: {
-    onSuccess: async (_result, input) => {
-      toast.add({ title: `Added ${input.data.email}` });
-      await refreshMembers();
+  const add = concord.usePostApiWorkspacesWorkspaceIdMembers({
+    mutation: {
+      onSuccess: async (_result, input) => {
+        toast.add({ title: `Added ${input.data.email}` });
+        await refreshMembers();
+      },
     },
-  } });
+  });
 
-  const changeRole = concord.usePatchApiWorkspacesWorkspaceIdMembersMemberId({ mutation: {
-    onSuccess: async (member, input) => {
-      toast.add({ title: "Member role updated" });
-      await refreshAccess();
-      if (input.memberId === session.data?.user.id && member.role !== "owner") {
-        await navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
-      }
+  const changeRole = concord.usePatchApiWorkspacesWorkspaceIdMembersMemberId({
+    mutation: {
+      onSuccess: async (member, input) => {
+        toast.add({ title: "Member role updated" });
+        await refreshAccess();
+        if (
+          input.memberId === session.data?.user.id &&
+          member.role !== "admin"
+        ) {
+          await navigate({
+            to: "/workspaces/$workspaceId",
+            params: { workspaceId },
+          });
+        }
+      },
     },
-  } });
-  function submitChangeRole({ userId, role }: { userId: string; role: WorkspaceRole }) {
+  });
+  function submitChangeRole({
+    userId,
+    role,
+  }: {
+    userId: string;
+    role: WorkspaceRole;
+  }) {
     changeRole.mutate({ workspaceId, memberId: userId, data: { role } });
   }
 
-  const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({ mutation: {
-    onSuccess: async (_result, { memberId }) => {
-      toast.add({ title: "Member removed" });
-      await refreshAccess();
-      if (memberId === session.data?.user.id) await navigate({ to: "/" });
+  const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({
+    mutation: {
+      onSuccess: async (_result, { memberId }) => {
+        toast.add({ title: "Member removed" });
+        await refreshAccess();
+        if (memberId === session.data?.user.id) await navigate({ to: "/" });
+      },
     },
-  } });
+  });
 
   const memberList = members.data ?? [];
-  const ownerCount = memberList.filter((m) => m.role === "owner").length;
+  const adminCount = memberList.filter((m) => m.role === "admin").length;
   const currentUserId = session.data?.user.id;
 
   const filteredMembers = useMemo(() => {
@@ -96,7 +166,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     return memberList.filter((member) => {
       if (roleFilter !== "all" && member.role !== roleFilter) return false;
       if (!q) return true;
-      return member.name.toLowerCase().includes(q) || member.email.toLowerCase().includes(q);
+      return (
+        member.name.toLowerCase().includes(q) ||
+        member.email.toLowerCase().includes(q)
+      );
     });
   }, [memberList, searchQuery, roleFilter]);
 
@@ -117,11 +190,12 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
             <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
               <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 font-medium text-foreground tabular-nums">
                 <UsersIcon className="size-3.5 text-muted-foreground" />
-                {memberList.length} {memberList.length === 1 ? "member" : "members"}
+                {memberList.length}{" "}
+                {memberList.length === 1 ? "member" : "members"}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-muted-foreground tabular-nums">
                 <ShieldIcon className="size-3.5" />
-                {ownerCount} {ownerCount === 1 ? "owner" : "owners"}
+                {adminCount} {adminCount === 1 ? "admin" : "admins"}
               </span>
             </div>
           ) : null}
@@ -140,10 +214,16 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
         {canManageMembers ? (
           <div className="space-y-8">
             {/* Add Member Panel */}
-            <section aria-labelledby="add-member-heading" className="rounded-lg border border-border bg-card p-5">
+            <section
+              aria-labelledby="add-member-heading"
+              className="rounded-lg border border-border bg-card p-5"
+            >
               <div className="mb-4 flex items-center gap-2">
                 <UserPlusIcon className="size-4 text-muted-foreground" />
-                <h2 id="add-member-heading" className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+                <h2
+                  id="add-member-heading"
+                  className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+                >
                   Add member
                 </h2>
               </div>
@@ -153,7 +233,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   const form = event.currentTarget;
                   const data = new FormData(form);
                   add.mutate(
-                    { workspaceId, data: { email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole } },
+                    {
+                      workspaceId,
+                      data: {
+                        email: String(data.get("email")),
+                        role: String(data.get("role")) as WorkspaceRole,
+                      },
+                    },
                     {
                       onSuccess: () => {
                         form.reset();
@@ -165,7 +251,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
               >
                 <div className="grid grid-cols-1 items-end gap-3.5 md:grid-cols-[minmax(0,1fr)_220px_auto]">
                   <Field>
-                    <FieldLabel htmlFor="member-email" className="text-xs text-muted-foreground">
+                    <FieldLabel
+                      htmlFor="member-email"
+                      className="text-xs text-muted-foreground"
+                    >
                       Email
                     </FieldLabel>
                     <Input
@@ -177,14 +266,19 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="member-role" className="text-xs text-muted-foreground">
+                    <FieldLabel
+                      htmlFor="member-role"
+                      className="text-xs text-muted-foreground"
+                    >
                       Role
                     </FieldLabel>
                     <NativeSelect
                       id="member-role"
                       name="role"
                       value={inviteRole}
-                      onChange={(e) => setInviteRole(e.target.value as WorkspaceRole)}
+                      onChange={(e) =>
+                        setInviteRole(e.target.value as WorkspaceRole)
+                      }
                       className="w-full"
                     >
                       <RoleOptions />
@@ -202,7 +296,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
             {/* Roster Section */}
             <section aria-labelledby="roster-heading" className="space-y-3.5">
-              <h2 id="roster-heading" className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+              <h2
+                id="roster-heading"
+                className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+              >
                 Workspace roster
               </h2>
               {memberList.length > 1 ? (
@@ -230,14 +327,18 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       All ({memberList.length})
                     </button>
                     {roleOptions.map((role) => {
-                      const count = memberList.filter((m) => m.role === role.value).length;
+                      const count = memberList.filter(
+                        (m) => m.role === role.value,
+                      ).length;
                       if (count === 0) return null;
                       const active = roleFilter === role.value;
                       return (
                         <button
                           key={role.value}
                           type="button"
-                          onClick={() => setRoleFilter(active ? "all" : role.value)}
+                          onClick={() =>
+                            setRoleFilter(active ? "all" : role.value)
+                          }
                           className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
                             active
                               ? "bg-foreground text-background"
@@ -267,7 +368,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   </div>
                 ) : filteredMembers.length === 0 ? (
                   <div className="px-5 py-10 text-center text-sm text-muted-foreground">
-                    {memberList.length === 0 ? "No members in this workspace yet." : "No members match your filter."}
+                    {memberList.length === 0
+                      ? "No members in this workspace yet."
+                      : "No members match your filter."}
                   </div>
                 ) : (
                   <div className="divide-y divide-border/80">
@@ -286,19 +389,26 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                             </Avatar>
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="truncate text-sm font-medium text-foreground">{member.name}</h3>
+                                <h3 className="truncate text-sm font-medium text-foreground">
+                                  {member.name}
+                                </h3>
                                 {isSelf ? (
                                   <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-[0.68rem] font-medium text-muted-foreground">
                                     You
                                   </span>
                                 ) : null}
                               </div>
-                              <p className="truncate text-xs text-muted-foreground">{member.email}</p>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {member.email}
+                              </p>
                             </div>
                           </div>
 
                           <div className="min-w-0">
-                            <label htmlFor={`role-${member.id}`} className="sr-only">
+                            <label
+                              htmlFor={`role-${member.id}`}
+                              className="sr-only"
+                            >
                               Role for {member.email}
                             </label>
                             <NativeSelect
@@ -307,7 +417,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                               value={member.role}
                               disabled={changeRole.isPending}
                               onChange={(event) =>
-                                submitChangeRole({ userId: member.id, role: event.target.value as WorkspaceRole })
+                                submitChangeRole({
+                                  userId: member.id,
+                                  role: event.target.value as WorkspaceRole,
+                                })
                               }
                               className="w-full"
                             >
@@ -321,7 +434,12 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                               variant="ghost"
                               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                               disabled={remove.isPending}
-                              onClick={() => remove.mutate({ workspaceId, memberId: member.id })}
+                              onClick={() =>
+                                remove.mutate({
+                                  workspaceId,
+                                  memberId: member.id,
+                                })
+                              }
                             >
                               <Trash2Icon className="size-3.5" />
                               Remove

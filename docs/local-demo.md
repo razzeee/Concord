@@ -5,11 +5,11 @@ The retained local deployment is at http://localhost:4180. It uses the
 
 ## Accounts
 
-| Email | Role |
-| --- | --- |
-| `admin@demo.local` | Global administrator and workspace owner |
-| `po@demo.local` | Product contributor, can edit and publish product context |
-| `reviewer@demo.local` | Reviewer, can review another user's command requests |
+| Email                 | Role                                                 |
+| --------------------- | ---------------------------------------------------- |
+| `admin@demo.local`    | Global administrator and workspace admin             |
+| `po@demo.local`       | Product owner, can edit and publish product context  |
+| `reviewer@demo.local` | Engineer, can review another user's command requests |
 
 Passwords are the `DEMO_ADMIN_PASSWORD`, `DEMO_PO_PASSWORD`, and
 `DEMO_REVIEWER_PASSWORD` values in the gitignored, mode-600 `.env.local`.
@@ -46,12 +46,12 @@ repository encryption key.
 
 All published ports bind to loopback:
 
-| Service | URL or port |
-| --- | --- |
-| Web | http://localhost:4180 |
-| API | http://127.0.0.1:14100 |
-| Forgejo | http://127.0.0.1:13000 |
-| PostgreSQL | `127.0.0.1:15432` |
+| Service    | URL or port            |
+| ---------- | ---------------------- |
+| Web        | http://localhost:4180  |
+| API        | http://127.0.0.1:14100 |
+| Forgejo    | http://127.0.0.1:13000 |
+| PostgreSQL | `127.0.0.1:15432`      |
 
 ## Verified workflow and current limit
 
@@ -61,7 +61,7 @@ Use the [product owner guide](product-owner-guide.md) for creating, resuming,
 finding, revising, and publishing stories.
 
 - [Product stories](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/modules/product)
-  uses direct publication. `po@demo.local` is the product contributor.
+  uses direct publication. `po@demo.local` is the product owner.
 - [Unlinked story revision receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/5931b8c9-6ab3-400f-a917-ffe4a3e291be).
 - [Linked story revision receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/aec0b8ad-db21-4d75-a330-82407b1a7c84),
   linked to the Retained receipts feature.
@@ -97,7 +97,7 @@ credentials, workspace, feature, and a read-only Git location. The default suite
 does not silently count it as passed.
 
 This invocation reads credentials without printing them. The test disables
-traces and uses the existing contributor and reviewer roles. It performs no
+traces and uses the existing product owner and engineer roles. It performs no
 database setup or cleanup:
 
 ```sh

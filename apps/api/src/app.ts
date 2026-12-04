@@ -5,32 +5,196 @@ import { aiUsageQuerySchema } from "@concord/contracts";
 import { registerApiDocumentation } from "./openapi.js";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
-import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js";
-import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
+import {
+  createWorkspace,
+  addWorkspaceMembership,
+} from "./workspace-creation.js";
+import {
+  acquireMaintenanceOwnership,
+  pilotMaintenanceOptions,
+} from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { commandAccessPolicies, commandPolicyDecisions, commandRequests, interactiveThreads, proposalReviewInputs } from "@concord/database";
+import {
+  commandAccessPolicies,
+  commandPolicyDecisions,
+  commandRequests,
+  interactiveThreads,
+  proposalReviewInputs,
+} from "@concord/database";
 import { removeExpiredWorktrees } from "./interactive-workbench.js";
-import { commandAccessPolicySchema, requestCommandDestinationSchema, requestCommandSecretSchema } from "@concord/contracts";
+import {
+  commandAccessPolicySchema,
+  requestCommandDestinationSchema,
+  requestCommandSecretSchema,
+} from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
-import { analysisSessionJobSchema, contextDraftCollectionSchema, createStoryDraftSchema, draftStatusSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
-import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
+import {
+  analysisSessionJobSchema,
+  contextDraftCollectionSchema,
+  createStoryDraftSchema,
+  draftStatusSchema,
+  startImplementationPlanSchema,
+  storyDraftCollectionSchema,
+} from "@concord/contracts";
+import Fastify, {
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from "fastify";
 import { apiLogger } from "./logging.js";
-import { cancelOidcLogin, registerOidcRoutes, type OidcOptions } from "./oidc.js";
-import { and, arrayContained, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import {
+  cancelOidcLogin,
+  registerOidcRoutes,
+  type OidcOptions,
+} from "./oidc.js";
+import {
+  and,
+  arrayContained,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { auditEvents, piDurableOperations } from "@concord/database";
-import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, updateWorkspaceMemberSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateAvatarSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
-import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, penpotConnections, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentProfiles, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
+import {
+  authenticatePassword,
+  createSession,
+  getSessionUser,
+  loadWorkspaceAccess,
+  revokeSession,
+  sessionCookieName,
+} from "@concord/auth";
+import {
+  addWorkspaceMemberSchema,
+  analysisSessionEvidenceDetailSchema,
+  analysisSessionEvidenceQuerySchema,
+  analysisSessionEventSchema,
+  analysisSessionFindingSchema,
+  analysisSessionResponseSchema,
+  applicationFileDetailSchema,
+  applicationRepositoryPathSchema,
+  applicationSymbolKindSchema,
+  artifactCollectionSchema,
+  artifactDetailSchema,
+  artifactNeighborhoodSchema,
+  artifactRelationshipTypeSchema,
+  artifactSearchFiltersSchema,
+  artifactStatusSchema,
+  artifactTypeSchema,
+  cancelAnalysisSessionRequestSchema,
+  capabilitySchema,
+  updateWorkspaceMemberSchema,
+  codeSearchCollectionSchema,
+  codeSearchScopeSchema,
+  contextDraftPreviewSchema,
+  contextDraftSchema,
+  createAnalysisSessionRequestSchema,
+  createContextDraftSchema,
+  createWorkspaceSchema,
+  draftArtifactInputSchema,
+  forgejoAccountSchema,
+  forgejoConnectionSchema,
+  forgejoRepositorySelectionSchema,
+  forgejoRepositorySummarySchema,
+  idSchema,
+  loginSchema,
+  publishContextDraftSchema,
+  repositoryConnectionSchema,
+  repositoryKindSchema,
+  resolveContextDraftSchema,
+  retryAnalysisSessionRequestSchema,
+  saveForgejoConnectionSchema,
+  saveRepositoryConnectionSchema,
+  testForgejoConnectionSchema,
+  updateAvatarSchema,
+  updateContextDraftSchema,
+  updateThemePreferenceSchema,
+  updateWorkspaceSchema,
+  workspaceModuleSchema,
+  type AnalysisSessionEvent,
+  type AnalysisSessionFinding,
+  type AnalysisSessionPinnedSource,
+  type AnalysisSessionSourceKind,
+  type ApplicationSymbolKind,
+  type ArtifactRelationshipType,
+  type ArtifactSearchFilters,
+  type Capability,
+  type CodeSearchFilters,
+  type DraftArtifactInput,
+  type IndexedContextArtifact,
+  type WorkspaceAction,
+} from "@concord/contracts";
+import {
+  mergeContextDraft,
+  parseContextSnapshot,
+  renderContextArtifact,
+  validateContextDraft,
+} from "@concord/context";
+import {
+  analysisSessionAttempts,
+  analysisSessionEvents,
+  analysisSessionFindings,
+  analysisSessionSources,
+  analysisSessions,
+  applicationIndexRuns,
+  contextDrafts,
+  contextIndexRuns,
+  contextReviews,
+  createDatabase,
+  forgejoConnections,
+  forgejoWebhookDeliveries,
+  indexedApplicationFiles,
+  indexedApplicationSymbols,
+  indexedContextArtifacts,
+  indexedContextLinks,
+  indexedContextRelationships,
+  jobOutbox,
+  loginAttempts,
+  penpotConnections,
+  repositoryConnections,
+  repositoryRevisions,
+  sessionEvents,
+  users,
+  workspaceAgentProfiles,
+  workspaceMemberships,
+  workspaceProvisioning,
+  workspaces,
+} from "@concord/database";
+import {
+  decryptRepositoryCredential,
+  encryptRepositoryCredential,
+  ForgejoError,
+  verifyForgejoWebhook,
+  type ForgejoProvider,
+  type RepositoryDraftPreviewer,
+  type RepositorySnapshotReader,
+} from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
-import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
-import { connectBuiltInPenpotForWorkspace, ensureUserPenpotCounterpart, registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
+import {
+  decideSystemAction,
+  decideWorkspaceAction,
+  getWorkspaceActions,
+} from "@concord/policy";
+import {
+  connectBuiltInPenpotForWorkspace,
+  ensureUserPenpotCounterpart,
+  registerPenpotRoutes,
+  type PenpotApiOptions,
+} from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
-import { cancelPendingCommands, CommandConflict, reviewCommand } from "@concord/commands";
+import {
+  cancelPendingCommands,
+  CommandConflict,
+  reviewCommand,
+} from "@concord/commands";
 import { commandReviewRequestSchema } from "@concord/contracts";
 import { registerCommandVerification } from "./command-verification.js";
 import { requestCommandCancellation } from "@concord/commands/execution";
@@ -63,7 +227,11 @@ export type AppOptions = {
 };
 
 class HttpError extends Error {
-  constructor(public statusCode: number, public errorCode: string, message: string) {
+  constructor(
+    public statusCode: number,
+    public errorCode: string,
+    message: string,
+  ) {
     super(message);
   }
 }
@@ -82,1374 +250,916 @@ const deterministicFakeExecutionProvenance = {
   provider: "concord",
 };
 
-async function authorizeWorkspace(executor: SqlExecutor, userId: string, workspaceId: string, action: WorkspaceAction) {
-  if (!idSchema.safeParse(workspaceId).success) throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
+async function authorizeWorkspace(
+  executor: SqlExecutor,
+  userId: string,
+  workspaceId: string,
+  action: WorkspaceAction,
+) {
+  if (!idSchema.safeParse(workspaceId).success)
+    throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
   const access = await loadWorkspaceAccess(executor, userId, workspaceId);
   if (!access) throw new HttpError(404, "not_found", "Workspace was not found");
-  const decision = decideWorkspaceAction(access.role, access.capabilities, action);
-  if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "You do not have permission to perform this action");
+  const decision = decideWorkspaceAction(
+    access.role,
+    access.capabilities,
+    action,
+  );
+  if (decision.outcome !== "allow")
+    throw new HttpError(
+      403,
+      decision.reason,
+      "You do not have permission to perform this action",
+    );
   return access;
 }
 
 export async function createApp(options: AppOptions) {
-  const maintenance=pilotMaintenanceOptions(process.env.CONCORD_POOL_ID ?? '');
-  if(!maintenance)return createOwnedApp(options);
-  const ownership=await acquireMaintenanceOwnership(maintenance,'normal');
+  const maintenance = pilotMaintenanceOptions(
+    process.env.CONCORD_POOL_ID ?? "",
+  );
+  if (!maintenance) return createOwnedApp(options);
+  const ownership = await acquireMaintenanceOwnership(maintenance, "normal");
   try {
-    const app=await createOwnedApp(options);
-    app.addHook('onClose',async()=>ownership.close());
+    const app = await createOwnedApp(options);
+    app.addHook("onClose", async () => ownership.close());
     return app;
-  } catch(error) {await ownership.close();throw error;}
+  } catch (error) {
+    await ownership.close();
+    throw error;
+  }
 }
 
 async function createOwnedApp(options: AppOptions) {
   const { db, pool } = createDatabase(options.databaseUrl);
-  const publicApiUrl = (options.publicApiUrl ?? options.webOrigin).replace(/\/+$/, "");
-  const app = Fastify({ logger: apiLogger(options.logger), genReqId: () => crypto.randomUUID() });
+  const publicApiUrl = (options.publicApiUrl ?? options.webOrigin).replace(
+    /\/+$/,
+    "",
+  );
+  const app = Fastify({
+    logger: apiLogger(options.logger),
+    genReqId: () => crypto.randomUUID(),
+  });
   try {
-
-  app.removeContentTypeParser("application/json");
-  app.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
-    const rawBody = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    request.rawBody = rawBody;
-    try {
-      done(null, JSON.parse(rawBody.toString("utf8")));
-    } catch (error) {
-      if (request.routeOptions.url === "/api/webhooks/forgejo/:webhookId") done(null, rawBody);
-      else done(new HttpError(400, "invalid_json", "Request body must be valid JSON"));
-    }
-  });
-
-  await app.register(cookie);
-  await app.register(helmet, { contentSecurityPolicy: { directives: { frameSrc: ["'self'", "https:", "http:"] } } });
-  if (options.rateLimitEnabled !== false) {
-    app.addHook("onRoute", (route) => {
-      const methods = Array.isArray(route.method) ? route.method : [route.method];
-      if (!methods.includes("POST")) return;
-      if (route.url.startsWith("/api/webhooks/")) {
-        route.config = { ...route.config, rateLimit: { max: 120 } };
-      } else if (/\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|rev-engine\/run|stories\/implement|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(route.url)) {
-        route.config = { ...route.config, rateLimit: { max: 20, keyGenerator: async request => {
-          const user = await getSessionUser(db, request.cookies[sessionCookieName]);
-          return user ? `user:${user.id}` : `ip:${request.ip}`;
-        } } };
-      }
-    });
-    await app.register(rateLimit, { max: 600, timeWindow: "1 minute" });
-  }
-  await app.register(cors, { origin: options.webOrigin, credentials: true });
-  await registerApiDocumentation(app);
-  registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
-  registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, pinnedAnalysisSource, commandArtifacts: options.commandArtifacts });
-  registerCommandVerification(app, db, options.runnerVerificationToken);
-
-  app.addHook("onRequest", async (request, reply) => {
-    const origin = request.headers.origin;
-    if (origin && origin !== options.webOrigin) {
-      return reply.code(403).send({ error: { code: "invalid_origin", message: "Request origin is not allowed", requestId: request.id } });
-    }
-  });
-
-  app.setErrorHandler((error, request, reply) => {
-    if (request.routeOptions.url === "/api/webhooks/penpot/:webhookId/:secret") request.log.error({ err: { name: "PenpotCallbackError", message: "Penpot callback request failed" } });
-    else request.log.error(error);
-    const knownError = error instanceof Error ? error : new Error("Unknown request error");
-    const cause = "cause" in knownError && typeof knownError.cause === "object" && knownError.cause ? knownError.cause : null;
-    const databaseCode = "code" in knownError ? knownError.code : cause && "code" in cause ? cause.code : undefined;
-    const status = knownError.name === "ZodError" || databaseCode === "22P02" ? 400
-      : databaseCode === "23505" ? 409
-      : "statusCode" in knownError && typeof knownError.statusCode === "number" ? knownError.statusCode
-      : 500;
-    if (status >= 500) reportException(error, { requestId: request.id });
-    const code = "errorCode" in knownError && typeof knownError.errorCode === "string" ? knownError.errorCode
-      : "validationContext" in knownError && knownError.validationContext === "querystring" && request.routeOptions.url === "/api/workspaces/:workspaceId/code" ? "invalid_code_filters"
-      : status === 500 ? "internal_error"
-      : status === 409 ? "conflict"
-      : "request_error";
-    const message = status === 500 ? "The request could not be completed"
-      : databaseCode === "23505" ? "The requested resource already exists"
-      : knownError.message;
-    reply.code(status).send({ error: { code, message, requestId: request.id } });
-  });
-
-  async function requireUser(request: FastifyRequest, reply: FastifyReply) {
-    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
-    if (!user) {
-      await reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
-      return null;
-    }
-    return user;
-  }
-
-  function publicRepository(connection: typeof repositoryConnections.$inferSelect) {
-    return repositoryConnectionSchema.parse({
-      id: connection.id,
-      workspaceId: connection.workspaceId,
-      kind: connection.kind,
-      url: connection.pendingUrl ?? connection.url ?? "",
-      ref: connection.pendingRef ?? connection.ref ?? "",
-      status: connection.status,
-      revision: connection.currentRevision,
-      sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
-      synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
-      errorCode: connection.errorCode,
-      provider: (connection.pendingUrl ? connection.pendingForgejoConnectionId : connection.forgejoConnectionId) ? {
-        type: "forgejo",
-        connectionId: connection.pendingForgejoConnectionId ?? connection.forgejoConnectionId,
-        externalRepositoryId: connection.pendingExternalRepositoryId ?? connection.externalRepositoryId,
-        fullName: connection.pendingFullName ?? connection.fullName,
-        defaultBranch: connection.pendingDefaultBranch ?? connection.defaultBranch,
-      } : null,
-    });
-  }
-
-  function publicForgejoConnection(connection: typeof forgejoConnections.$inferSelect) {
-    return forgejoConnectionSchema.parse({
-      id: connection.id,
-      workspaceId: connection.workspaceId,
-      baseUrl: connection.baseUrl,
-      account: { id: connection.accountId, username: connection.accountUsername },
-      status: connection.status,
-      errorCode: connection.errorCode,
-      credentialConfigured: true,
-      generation: connection.generation,
-      createdAt: connection.createdAt.toISOString(),
-      updatedAt: connection.updatedAt.toISOString(),
-    });
-  }
-
-  function providerHttpError(error: unknown) {
-    const code = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
-    const status = code === "forgejo_rate_limited" ? 429 : 502;
-    return { code, error: new HttpError(status, code, "Forgejo could not complete the request") };
-  }
-
-  async function recordForgejoFailure(userId: string, workspaceId: string, requestId: string, error: unknown): Promise<never> {
-    const failure = providerHttpError(error);
-    await db.transaction(async (tx) => {
-      await tx.update(forgejoConnections).set({ status: "unavailable", errorCode: failure.code, updatedAt: new Date() }).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false)));
-      await recordAudit(tx, { workspaceId, actorId: userId, action: "forgejo.provider_failed", targetType: "forgejo_connection", targetId: workspaceId, requestId, outcome: "failed", metadata: { errorCode: failure.code } });
-    });
-    throw failure.error;
-  }
-
-  async function listForgejoRepositories(userId: string, workspaceId: string, requestId: string) {
-    const [connection] = await db.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1);
-    if (!connection || connection.managed) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
-    const token = decryptRepositoryCredential(connection.apiTokenEncrypted, options.repositoryEncryptionKey).token;
-    try {
-      const repositories = await options.forgejoProviderFactory(connection.baseUrl, token).listRepositories();
-      if (connection.status !== "current" || connection.errorCode !== null) {
-        await db.update(forgejoConnections).set({ status: "current", errorCode: null, updatedAt: new Date() }).where(eq(forgejoConnections.id, connection.id));
-      }
-      return { connection, token, repositories };
-    } catch (error) {
-      return recordForgejoFailure(userId, workspaceId, requestId, error);
-    }
-  }
-
-  function draftAction(path: string): WorkspaceAction {
-    const domain = /^context\/(product|design|delivery)\//.exec(path)?.[1];
-    if (!domain) throw new HttpError(400, "invalid_artifact_path", "Draft path must be in a canonical context directory");
-    return `${domain}.use` as WorkspaceAction;
-  }
-
-  function draftPreviewHash(draft: typeof contextDrafts.$inferSelect) {
-    const hash = createHash("sha256").update(draft.renderedMarkdown);
-    if (draft.artifact.type === "story") hash.update(JSON.stringify([draft.id, draft.baseRevision, draft.baseGeneration, draft.updatedAt.toISOString()]));
-    return hash.digest("hex");
-  }
-
-  async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
-    const [review] = await db.select().from(contextReviews).where(eq(contextReviews.draftId, draft.id)).orderBy(desc(contextReviews.generation)).limit(1);
-    return contextDraftSchema.parse({
-      id: draft.id, workspaceId: draft.workspaceId, path: draft.path, baseRevision: draft.baseRevision, status: draft.status,
-      artifact: draft.artifact, markdown: draft.renderedMarkdown, publicationOperationId: draft.publicationOperationId,
-      conflictRevision: draft.conflictRevision, conflicts: draft.conflicts,
-      branch: draft.branch, publishedRevision: draft.publishedRevision, publishedMarkdown: draft.publishedMarkdown,
-      review: review ? {
-        id: review.id,
-        state: review.state,
-        generation: review.generation,
-        target: { branch: review.targetBranch, revision: review.targetRevision },
-        head: { branch: review.headBranch, revision: review.headRevision },
-        pullRequest: review.externalPullRequestId && review.pullRequestNumber && review.pullRequestUrl
-          ? { id: review.externalPullRequestId, number: review.pullRequestNumber, url: review.pullRequestUrl }
-          : null,
-        approval: review.approvedAt && review.approvedBy ? { approvedAt: review.approvedAt.toISOString(), approvedBy: review.approvedBy } : null,
-        merge: review.mergedAt && review.mergedRevision ? { revision: review.mergedRevision, mergedAt: review.mergedAt.toISOString() } : null,
-        closedAt: review.closedAt?.toISOString() ?? null,
-        error: review.errorCode && review.errorMessage ? { code: review.errorCode, message: review.errorMessage, details: null } : null,
-        createdAt: review.createdAt.toISOString(),
-        updatedAt: review.updatedAt.toISOString(),
-      } : null,
-      createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString(),
-    });
-  }
-
-  async function contextSource(userId: string, workspaceId: string, action: WorkspaceAction) {
-    const access = await authorizeWorkspace(db, userId, workspaceId, action);
-    const [connection] = await db.select().from(repositoryConnections).where(and(
-      eq(repositoryConnections.workspaceId, workspaceId),
-      eq(repositoryConnections.kind, "context"),
-      isNull(repositoryConnections.deletedAt),
-    )).limit(1);
-    if (!connection?.url || !connection.currentRevision) throw new HttpError(409, "context_not_synchronized", "Synchronize a context repository before browsing artifacts");
-    if (!options.repositorySnapshotReader) throw new HttpError(503, "repository_reader_unavailable", "Artifact browsing is temporarily unavailable");
-    const credential = connection.credentialEncrypted ? decryptRepositoryCredential(connection.credentialEncrypted, options.repositoryEncryptionKey) : undefined;
-    let snapshot;
-    try {
-      snapshot = await options.repositorySnapshotReader({ url: connection.url, revision: connection.currentRevision, credential });
-    } catch {
-      throw new HttpError(502, "repository_snapshot_unavailable", "The pinned context revision could not be read");
-    }
-    if (snapshot.revision !== connection.currentRevision) throw new HttpError(502, "revision_mismatch", "The repository returned a different revision");
-    return {
-      revision: connection.currentRevision,
-      sourceStatus: connection.status,
-      sourceErrorCode: connection.errorCode,
-      artifacts: parseContextSnapshot(snapshot.files, access.capabilities as Capability[]).artifacts,
-      files: snapshot.files,
-      connection,
-      capabilities: access.capabilities as Capability[],
-    };
-  }
-
-  function repeatedQueryValue(query: Record<string, unknown>, name: string): string[] {
-    const raw = query[name];
-    const values = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
-    if (values.length > 20 || values.some((value) => typeof value !== "string")) {
-      throw new HttpError(400, "invalid_artifact_filters", `Artifact filter ${name} must be repeated at most 20 times`);
-    }
-    return [...new Set((values as string[]).map((value) => value.trim()).filter(Boolean))];
-  }
-
-  function artifactFilters(query: Record<string, unknown>, enabledCapabilities: readonly Capability[]): ArtifactSearchFilters {
-    if (query.q !== undefined && typeof query.q !== "string") throw new HttpError(400, "invalid_artifact_filters", "Artifact search query must be text");
-    const rawQuery = (query.q as string | undefined) ?? "";
-    if (rawQuery.length > 200) throw new HttpError(400, "invalid_artifact_filters", "Artifact search query must be at most 200 characters");
-    const filters = artifactSearchFiltersSchema.parse({
-      ...(query.feature !== undefined ? { feature: query.feature } : {}),
-      q: rawQuery.trim(),
-      types: repeatedQueryValue(query, "type").map((value) => artifactTypeSchema.parse(value)),
-      statuses: repeatedQueryValue(query, "status").map((value) => artifactStatusSchema.parse(value)),
-      owners: repeatedQueryValue(query, "owner"),
-      capabilities: repeatedQueryValue(query, "capability").map((value) => capabilitySchema.parse(value)),
-    });
-    if (filters.capabilities.some((capability) => !enabledCapabilities.includes(capability))) {
-      throw new HttpError(400, "capability_disabled", "An artifact capability filter is disabled for this workspace");
-    }
-    return filters;
-  }
-
-  function relationshipTypes(query: Record<string, unknown>): ArtifactRelationshipType[] {
-    return repeatedQueryValue(query, "type").map((value) => artifactRelationshipTypeSchema.parse(value));
-  }
-
-  async function indexedContext(userId: string, workspaceId: string) {
-    const access = await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
-    const [run] = await db.select().from(contextIndexRuns).where(and(
-      eq(contextIndexRuns.workspaceId, workspaceId),
-      eq(contextIndexRuns.status, "completed"),
-      eq(contextIndexRuns.current, true),
-    )).limit(1);
-    if (!run) throw new HttpError(409, "context_not_indexed", "The workspace context has not been indexed");
-    const [connection] = await db.select().from(repositoryConnections).where(eq(repositoryConnections.id, run.connectionId)).limit(1);
-    if (!connection) throw new HttpError(409, "context_not_indexed", "The indexed context source is unavailable");
-    const [latestSourceRun] = connection.currentRevision
-      ? await db.select({ status: contextIndexRuns.status }).from(contextIndexRuns).where(and(
-        eq(contextIndexRuns.connectionId, connection.id),
-        eq(contextIndexRuns.revision, connection.currentRevision),
-      )).orderBy(desc(contextIndexRuns.updatedAt)).limit(1)
-      : [];
-    const indexStatus = connection.currentRevision === run.revision && connection.status === "current"
-      ? "current" as const
-      : latestSourceRun?.status === "failed" ? "failed" as const
-      : "stale" as const;
-    return {
-      run,
-      access,
-      visibleArtifacts: and(eq(indexedContextArtifacts.runId, run.id), arrayContained(indexedContextArtifacts.capabilities, access.capabilities)),
-      metadata: {
-        revision: run.revision,
-        indexedRevision: run.revision,
-        sourceRevision: connection.currentRevision,
-        sourceStatus: connection.status,
-        sourceErrorCode: connection.errorCode,
-        indexStatus,
-      },
-    };
-  }
-
-  async function indexedApplication(userId: string, workspaceId: string) {
-    await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
-    const [run] = await db.select().from(applicationIndexRuns).where(and(
-      eq(applicationIndexRuns.workspaceId, workspaceId),
-      eq(applicationIndexRuns.status, "completed"),
-      eq(applicationIndexRuns.current, true),
-    )).orderBy(desc(applicationIndexRuns.completedAt), desc(applicationIndexRuns.createdAt)).limit(1);
-    if (!run) throw new HttpError(409, "application_not_indexed", "The workspace application has not been indexed");
-    return applicationIndexMetadata(workspaceId, run);
-  }
-
-  async function applicationIndexMetadata(workspaceId: string, run: typeof applicationIndexRuns.$inferSelect) {
-    const [connection] = await db.select().from(repositoryConnections).where(and(
-      eq(repositoryConnections.id, run.connectionId),
-      eq(repositoryConnections.workspaceId, workspaceId),
-      eq(repositoryConnections.kind, "primary_application"),
-      isNull(repositoryConnections.deletedAt),
-    )).limit(1);
-    if (!connection?.url || connection.url !== run.sourceUrl || !run.coverage) throw new HttpError(409, "application_not_indexed", "The indexed application source is unavailable");
-    const [latestSourceRun] = connection.currentRevision
-      ? await db.select({ status: applicationIndexRuns.status }).from(applicationIndexRuns).where(and(
-        eq(applicationIndexRuns.workspaceId, workspaceId),
-        eq(applicationIndexRuns.connectionId, connection.id),
-        eq(applicationIndexRuns.revision, connection.currentRevision),
-        eq(applicationIndexRuns.sourceGeneration, connection.sourceGeneration),
-      )).orderBy(desc(applicationIndexRuns.updatedAt), desc(applicationIndexRuns.createdAt)).limit(1)
-      : [];
-    const indexStatus = latestSourceRun?.status === "failed"
-      ? "failed" as const
-      : connection.currentRevision === run.revision && connection.sourceGeneration === run.sourceGeneration && connection.status === "current" ? "current" as const : "stale" as const;
-    return {
-      run,
-      connection,
-      metadata: {
-        repository: { connectionId: run.connectionId, kind: "primary_application" as const, url: run.sourceUrl, ref: run.sourceRef, fullName: run.sourceFullName },
-        indexedRevision: run.revision,
-        sourceRevision: connection.currentRevision,
-        sourceStatus: connection.status,
-        sourceErrorCode: connection.errorCode,
-        indexStatus,
-        coverage: run.coverage,
-      },
-    };
-  }
-
-  function codeFilters(query: Record<string, unknown>): CodeSearchFilters {
-    if (query.q !== undefined && typeof query.q !== "string") throw new HttpError(400, "invalid_code_filters", "Code search query must be text");
-    const q = ((query.q as string | undefined) ?? "").trim();
-    if (q.length > 200) throw new HttpError(400, "invalid_code_filters", "Code search query must be at most 200 characters");
-    if (query.scope !== undefined && typeof query.scope !== "string") throw new HttpError(400, "invalid_code_filters", "Code search scope must be a single value");
-    const scope = codeSearchScopeSchema.safeParse(query.scope ?? "all");
-    if (!scope.success) throw new HttpError(400, "invalid_code_filters", "Code search scope is invalid");
-    const rawKinds = query.symbolKind === undefined ? [] : Array.isArray(query.symbolKind) ? query.symbolKind : [query.symbolKind];
-    if (rawKinds.some((kind) => typeof kind !== "string")) throw new HttpError(400, "invalid_code_filters", "Code symbol kinds must be text");
-    const symbolKinds: ApplicationSymbolKind[] = [];
-    for (const value of rawKinds as string[]) {
-      const kind = applicationSymbolKindSchema.safeParse(value);
-      if (!kind.success) throw new HttpError(400, "invalid_code_filters", "Code symbol kind is invalid");
-      if (!symbolKinds.includes(kind.data)) symbolKinds.push(kind.data);
-    }
-    symbolKinds.sort();
-    return { q, scope: scope.data, symbolKinds };
-  }
-
-  function publicApplicationFile(file: typeof indexedApplicationFiles.$inferSelect, connectionId: string, sourceGeneration: number, revision: string) {
-    return { connectionId, sourceGeneration, revision, path: file.path, checksum: file.checksum, byteCount: file.byteCount, language: file.language };
-  }
-
-  function publicApplicationSymbol(symbol: typeof indexedApplicationSymbols.$inferSelect, path: string, connectionId: string, sourceGeneration: number, revision: string) {
-    return { connectionId, sourceGeneration, revision, path, name: symbol.name, kind: symbol.kind, startLine: symbol.startLine, startColumn: symbol.startColumn, endLine: symbol.endLine, endColumn: symbol.endColumn };
-  }
-
-  async function loadIndexEdges(runId: string, sourceArtifactIds?: readonly string[]) {
-    if (sourceArtifactIds?.length === 0) return { links: [], relationships: [] };
-    const sourceCondition = sourceArtifactIds ? inArray(indexedContextLinks.sourceArtifactId, sourceArtifactIds) : undefined;
-    const relationshipSourceCondition = sourceArtifactIds ? inArray(indexedContextRelationships.sourceArtifactId, sourceArtifactIds) : undefined;
-    const [links, relationships] = await Promise.all([
-      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, runId), sourceCondition)).orderBy(asc(indexedContextLinks.key)),
-      db.select().from(indexedContextRelationships).where(and(eq(indexedContextRelationships.runId, runId), relationshipSourceCondition)).orderBy(asc(indexedContextRelationships.key)),
-    ]);
-    return { links, relationships };
-  }
-
-  function publicIndexedArtifact(
-    artifact: typeof indexedContextArtifacts.$inferSelect,
-    links: readonly (typeof indexedContextLinks.$inferSelect)[],
-    relationships: readonly (typeof indexedContextRelationships.$inferSelect)[],
-  ): IndexedContextArtifact {
-    return {
-      artifactId: artifact.id,
-      path: artifact.path,
-      id: artifact.stableId,
-      type: artifact.type,
-      title: artifact.title,
-      status: artifact.status,
-      owners: artifact.owners,
-      capabilities: artifact.capabilities,
-      properties: artifact.properties,
-      markdown: artifact.markdown,
-      links: links.filter((link) => link.sourceArtifactId === artifact.id).map(({ resolvedTargetArtifactId, kind, label, target, targetPath, start, end }) => ({ resolvedTargetArtifactId, kind, label, target, targetPath, start, end })),
-      relationships: relationships.filter((relationship) => relationship.sourceArtifactId === artifact.id).map(({ resolvedTargetArtifactId, type, target, targetPath }) => ({ resolvedTargetArtifactId, type, target, targetPath })),
-      errors: artifact.validationErrors,
-      authoritative: artifact.authoritative,
-    };
-  }
-
-  async function loadDraft(userId: string, workspaceId: string, draftId: string, executor: SqlExecutor = db) {
-    await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
-    if (!idSchema.safeParse(draftId).success) throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
-    const [draft] = await executor.select().from(contextDrafts).where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, workspaceId))).limit(1);
-    if (!draft) throw new HttpError(404, "draft_not_found", "Context draft was not found");
-    await authorizeWorkspace(executor, userId, workspaceId, draftAction(draft.path));
-    if (draft.artifact.type === "story") await authorizeWorkspace(executor, userId, workspaceId, "product.use");
-    return draft;
-  }
-
-  async function authorizeAnalysisRead(userId: string, workspaceId: string, executor: SqlExecutor = db) {
-    const access = await loadWorkspaceAccess(executor, userId, workspaceId);
-    const action = access && decideWorkspaceAction(access.role, access.capabilities, "reviews.manage").outcome === "allow" ? "reviews.manage" : "engineering.use";
-    await authorizeWorkspace(executor, userId, workspaceId, action);
-  }
-
-  async function loadAnalysisSession(userId: string, workspaceId: string, sessionId: string, executor: SqlExecutor = db, lock = false, readOnly = false) {
-    if (!idSchema.safeParse(sessionId).success) throw new HttpError(400, "invalid_analysis_session_id", "Analysis session ID is invalid");
-    const [ownedProposal] = readOnly ? [] : await executor.select({ id: proposalReviewInputs.sessionId })
-      .from(proposalReviewInputs).innerJoin(analysisSessions, eq(analysisSessions.id, proposalReviewInputs.sessionId))
-      .where(and(eq(analysisSessions.id, sessionId), eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.requestedByUserId, userId)));
-    if (readOnly) await authorizeAnalysisRead(userId, workspaceId, executor);
-    else await authorizeWorkspace(executor, userId, workspaceId, ownedProposal ? "product.use" : "engineering.use");
-    const baseQuery = executor.select().from(analysisSessions).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId))).limit(1);
-    const query = lock ? baseQuery.for("update") : baseQuery;
-    const [session] = await query;
-    if (!session) throw new HttpError(404, "analysis_session_not_found", "Analysis session was not found");
-    return session;
-  }
-
-  async function currentAnalysisSource(workspaceId: string, kind: AnalysisSessionSourceKind, executor: SqlExecutor = db) {
-    const [run] = kind === "context"
-      ? await executor.select().from(contextIndexRuns).where(and(eq(contextIndexRuns.workspaceId, workspaceId), eq(contextIndexRuns.status, "completed"), eq(contextIndexRuns.current, true))).limit(1)
-      : await executor.select().from(applicationIndexRuns).where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.status, "completed"), eq(applicationIndexRuns.current, true))).limit(1);
-    const [connection] = run
-      ? await executor.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.id, run.connectionId), eq(repositoryConnections.kind, kind === "context" ? "context" : "primary_application"), isNull(repositoryConnections.deletedAt))).limit(1)
-      : await executor.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind === "context" ? "context" : "primary_application"), isNull(repositoryConnections.deletedAt))).limit(1);
-    return { run, connection };
-  }
-
-  async function pinnedAnalysisSource(workspaceId: string, kind: AnalysisSessionSourceKind, executor: SqlExecutor): Promise<typeof analysisSessionSources.$inferInsert> {
-    const { run, connection } = await currentAnalysisSource(workspaceId, kind, executor);
-    if (run && connection?.status === "current") return {
-      workspaceId,
-      analysisSessionId: "",
-      kind,
-      availability: "available",
-      connectionId: connection.id,
-      sourceGeneration: kind === "code" && "sourceGeneration" in run ? run.sourceGeneration : connection.sourceGeneration,
-      revision: run.revision,
-      contextIndexRunId: kind === "context" ? run.id : null,
-      applicationIndexRunId: kind === "code" ? run.id : null,
-    };
-    const provenance = connection?.currentRevision ? { connectionId: connection.id, sourceGeneration: connection.sourceGeneration, revision: connection.currentRevision } : {};
-    return {
-      workspaceId,
-      analysisSessionId: "",
-      kind,
-      availability: "unavailable",
-      ...provenance,
-      unavailableReason: analysisSourceUnavailableReason(kind, connection),
-    };
-  }
-
-  function analysisSourceUnavailableReason(kind: AnalysisSessionSourceKind, connection: typeof repositoryConnections.$inferSelect | undefined) {
-    if (!connection) return `${kind} repository is not configured`;
-    if (connection.status !== "current") return `${kind} repository is ${connection.status}`;
-    return `${kind} index is unavailable`;
-  }
-
-  function publicAnalysisSource(source: typeof analysisSessionSources.$inferSelect): AnalysisSessionPinnedSource {
-    if (source.availability === "available") return {
-      kind: source.kind,
-      availability: "available",
-      snapshotId: (source.kind === "context" ? source.contextIndexRunId : source.applicationIndexRunId)!,
-      connectionId: source.connectionId!,
-      sourceGeneration: source.sourceGeneration!,
-      revision: source.revision!,
-    };
-    return {
-      kind: source.kind,
-      availability: "unavailable",
-      connectionId: source.connectionId,
-      sourceGeneration: source.sourceGeneration,
-      revision: source.revision,
-      reason: source.unavailableReason!,
-    };
-  }
-
-  async function analysisSessionIsStale(session: typeof analysisSessions.$inferSelect, sources: readonly (typeof analysisSessionSources.$inferSelect)[]) {
-    if (session.staleAt) return true;
-    let stale = false;
-    for (const source of sources) {
-      const current = await currentAnalysisSource(session.workspaceId, source.kind);
-      const currentIsAvailable = Boolean(current.run && current.connection?.status === "current");
-      if (source.availability === "available") {
-        const snapshotId = source.kind === "context" ? source.contextIndexRunId : source.applicationIndexRunId;
-        if (!current.run || !current.connection || current.run.id !== snapshotId || current.connection.id !== source.connectionId
-          || current.connection.sourceGeneration !== source.sourceGeneration || current.connection.currentRevision !== source.revision
-          || current.connection.status !== "current") stale = true;
-      } else if (currentIsAvailable || analysisSourceUnavailableReason(source.kind, current.connection) !== source.unavailableReason
-        || (source.connectionId !== null && (!current.connection || current.connection.id !== source.connectionId
-          || current.connection.sourceGeneration !== source.sourceGeneration || current.connection.currentRevision !== source.revision))) stale = true;
-      if (stale) break;
-    }
-    if (!stale) return false;
-    await db.update(analysisSessions).set({ staleAt: new Date() }).where(and(
-      eq(analysisSessions.workspaceId, session.workspaceId),
-      eq(analysisSessions.id, session.id),
-      isNull(analysisSessions.staleAt),
-    ));
-    return true;
-  }
-
-  async function publicAnalysisSession(session: typeof analysisSessions.$inferSelect) {
-    const sources = await db.select().from(analysisSessionSources).where(and(eq(analysisSessionSources.workspaceId, session.workspaceId), eq(analysisSessionSources.analysisSessionId, session.id))).orderBy(asc(analysisSessionSources.kind));
-    return analysisSessionResponseSchema.parse({ session: {
-      id: session.id,
-      workspaceId: session.workspaceId,
-      requestedByUserId: session.requestedByUserId,
-      origin: session.origin,
-      instruction: session.instruction,
-      capabilities: session.capabilities,
-      status: session.status,
-      sources: sources.map(publicAnalysisSource).sort((left, right) => left.kind === right.kind ? 0 : left.kind === "context" ? -1 : 1),
-      stale: await analysisSessionIsStale(session, sources),
-      attemptCount: session.attemptCount,
-      cancellation: session.cancellationRequestedAt ? { requestedAt: session.cancellationRequestedAt.toISOString(), requestedByUserId: session.cancellationRequestedByUserId!, reason: session.cancellationReason } : null,
-      error: session.errorCode ? { code: session.errorCode, message: session.errorMessage!, retryable: session.errorRetryable! } : null,
-      executionProvenance: session.executionProvenance,
-      createdAt: session.createdAt.toISOString(),
-      updatedAt: session.updatedAt.toISOString(),
-      startedAt: session.startedAt?.toISOString() ?? null,
-      completedAt: session.completedAt?.toISOString() ?? null,
-    } }).session;
-  }
-
-  async function publicAnalysisFindings(workspaceId: string, sessionId: string): Promise<AnalysisSessionFinding[]> {
-    const rows = await db.select().from(analysisSessionFindings).where(and(eq(analysisSessionFindings.workspaceId, workspaceId), eq(analysisSessionFindings.analysisSessionId, sessionId))).orderBy(asc(analysisSessionFindings.ordinal));
-    return rows.map(({ id, title, summary, evidenceReferences, evidenceCoverage, uncertainty, relationships, executionProvenance }) => analysisSessionFindingSchema.parse({ id, title, summary, evidenceReferences, evidenceCoverage, uncertainty, relationships, executionProvenance }));
-  }
-
-  async function publicAnalysisEvents(workspaceId: string, sessionId: string, afterId = 0, executor: SqlExecutor = db): Promise<AnalysisSessionEvent[]> {
-    const rows = await executor.select().from(analysisSessionEvents).where(and(eq(analysisSessionEvents.workspaceId, workspaceId), eq(analysisSessionEvents.analysisSessionId, sessionId), gt(analysisSessionEvents.id, afterId))).orderBy(asc(analysisSessionEvents.sequence)).limit(100);
-    const attemptIds = [...new Set(rows.flatMap(({ attemptId }) => attemptId ? [attemptId] : []))];
-    const attempts = attemptIds.length ? await executor.select({ id: analysisSessionAttempts.id, attemptNumber: analysisSessionAttempts.attemptNumber }).from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId), inArray(analysisSessionAttempts.id, attemptIds))) : [];
-    const attemptNumbers = new Map(attempts.map(({ id, attemptNumber }) => [id, attemptNumber]));
-    return rows.map((event) => analysisSessionEventSchema.parse({
-      id: event.id,
-      workspaceId: event.workspaceId,
-      analysisSessionId: event.analysisSessionId,
-      sequence: event.sequence,
-      attemptNumber: event.attemptId ? attemptNumbers.get(event.attemptId) ?? null : null,
-      ...event.payload,
-      createdAt: event.createdAt.toISOString(),
-    })) as AnalysisSessionEvent[];
-  }
-
-  async function nextAnalysisEventSequence(executor: SqlExecutor, workspaceId: string, sessionId: string) {
-    const [result] = await executor.select({ sequence: sql<number>`coalesce(max(${analysisSessionEvents.sequence}), 0) + 1` }).from(analysisSessionEvents).where(and(eq(analysisSessionEvents.workspaceId, workspaceId), eq(analysisSessionEvents.analysisSessionId, sessionId)));
-    return Number(result!.sequence);
-  }
-
-  async function prepareDraft(userId: string, workspaceId: string, draft: typeof contextDrafts.$inferSelect) {
-    const source = await contextSource(userId, workspaceId, draftAction(draft.path));
-    if (source.revision !== draft.baseRevision || source.connection.generation !== draft.baseGeneration) {
-      await db.update(contextDrafts).set({ status: "stale", conflictRevision: source.revision, updatedAt: new Date() }).where(and(eq(contextDrafts.id, draft.id), eq(contextDrafts.status, "draft"), eq(contextDrafts.baseRevision, draft.baseRevision), eq(contextDrafts.baseGeneration, draft.baseGeneration), eq(contextDrafts.updatedAt, draft.updatedAt)));
-      throw new HttpError(409, "stale_base", `The context repository changed from ${draft.baseRevision} to ${source.revision}; rebase the preserved draft before publishing`);
-    }
-    if (!options.repositoryDraftPreviewer) throw new HttpError(503, "repository_previewer_unavailable", "Draft preview is temporarily unavailable");
-    const errors = validateContextDraft(source.files, draft.path, draft.renderedMarkdown, source.capabilities)
-      .map(({ path, ...item }) => ({ ...item, field: item.field ? `${path}:${item.field}` : path }));
-    const targets = draft.artifact.relationships.filter(link => link.type === "represented-by" && link.target.startsWith("penpot:")).map(link => link.target);
-    const pins = await reviewedDesignMappings(db, { ...draft, stableId: draft.artifact.id }, targets, draft.id);
-    if (targets.some(target => !pins.some(pin => pin.target === target))) {
-      errors.push({ code: "unsupported_penpot_mapping", field: "relationships", message: "Choose a Penpot object suggested in a retained review of this feature." });
-    }
-    if (!source.capabilities.includes("design") && targets.length) {
-      const previous = source.artifacts.find(artifact => artifact.path === draft.path)?.relationships ?? [];
-      if (targets.some(target => !previous.some(link => link.type === "represented-by" && link.target === target))) {
-        errors.push({ code: "design_disabled", field: "relationships", message: "Design must be enabled to add a Penpot mapping." });
-      }
-    }
-    const { diff } = await options.repositoryDraftPreviewer({ path: draft.path, baseContent: draft.baseContent, content: draft.renderedMarkdown });
-    const contentHash = draftPreviewHash(draft);
-    return contextDraftPreviewSchema.parse({ contentHash, markdown: draft.renderedMarkdown, diff, errors });
-  }
-
-  app.get("/health/live", async () => ({ status: "ok", service: "api" }));
-  app.get("/health/ready", async (_request, reply) => {
-    try {
-      await db.select({ id: workspaces.id }).from(workspaces).limit(1);
-      return { status: "ok", service: "api" };
-    } catch {
-      return reply.code(503).send({ status: "degraded", service: "api" });
-    }
-  });
-
-  app.post("/api/webhooks/forgejo/:webhookId", async (request, reply) => {
-    const { webhookId } = request.params as { webhookId: string };
-    if (!idSchema.safeParse(webhookId).success) throw new HttpError(404, "forgejo_webhook_not_found", "Forgejo webhook was not found");
-    const [connection] = await db.select().from(forgejoConnections).where(eq(forgejoConnections.webhookId, webhookId)).limit(1);
-    if (!connection) throw new HttpError(404, "forgejo_webhook_not_found", "Forgejo webhook was not found");
-    const deliveryHeader = request.headers["x-forgejo-delivery"];
-    const eventHeader = request.headers["x-forgejo-event"];
-    const deliveryId = typeof deliveryHeader === "string" ? deliveryHeader.trim() : "";
-    const event = typeof eventHeader === "string" ? eventHeader.trim() : "";
-    if (!deliveryId || deliveryId.length > 255 || !event || event.length > 255) {
-      throw new HttpError(400, "invalid_forgejo_webhook_headers", "Forgejo delivery and event headers are required and must be at most 255 characters");
-    }
-    const rawBody = request.rawBody;
-    if (!rawBody) throw new HttpError(400, "invalid_forgejo_webhook_payload", "Forgejo webhook payload must be JSON");
-    const secret = decryptRepositoryCredential(connection.webhookSecretEncrypted, options.repositoryEncryptionKey).token;
-    if (!verifyForgejoWebhook(rawBody, request.headers["x-forgejo-signature"] as string | undefined, secret)) {
-      await db.transaction(async (tx) => {
-        await tx.update(forgejoConnections).set({ errorCode: "forgejo_invalid_webhook_signature", updatedAt: new Date() }).where(eq(forgejoConnections.id, connection.id));
-        await recordAudit(tx, { workspaceId: connection.workspaceId, actorId: null, action: "forgejo.webhook_rejected", targetType: "forgejo_connection", targetId: connection.id, requestId: request.id, outcome: "failed", metadata: { errorCode: "forgejo_invalid_webhook_signature" } });
-      });
-      throw new HttpError(401, "forgejo_invalid_webhook_signature", "Forgejo webhook signature is invalid");
-    }
-    await db.transaction(async (tx) => {
-      const [delivery] = await tx.insert(forgejoWebhookDeliveries).values({
-        connectionId: connection.id,
-        deliveryId,
-        event,
-        rawBody: rawBody.toString("utf8"),
-        checksum: createHash("sha256").update(rawBody).digest("hex"),
-      }).onConflictDoNothing({ target: [forgejoWebhookDeliveries.connectionId, forgejoWebhookDeliveries.deliveryId] }).returning({ id: forgejoWebhookDeliveries.id });
-      if (!delivery) return;
-      await tx.insert(jobOutbox).values({ queue: "forgejo-webhook", payload: { connectionId: connection.id, deliveryId } });
-    });
-    return reply.code(202).send({ accepted: true });
-  });
-
-  async function signIn(request: FastifyRequest, reply: FastifyReply, userId: string) {
-    const session = await db.transaction(async tx => {
-      await revokeSession(tx, request.cookies[sessionCookieName]);
-      return createSession(tx, userId);
-    });
-    reply.setCookie(sessionCookieName, session.token, { httpOnly: true, secure: options.cookieSecure, sameSite: "lax", path: "/", expires: session.expiresAt });
-  }
-
-  registerOidcRoutes(app, db, options, signIn);
-  app.post("/api/auth/login", async (request, reply) => {
-    const input = loginSchema.parse(request.body);
-    const attemptKey = `${request.ip}:${input.email.toLowerCase()}`;
-    const [attempt] = await db.select().from(loginAttempts).where(eq(loginAttempts.key, attemptKey)).limit(1);
-    if (attempt?.blockedUntil && attempt.blockedUntil > new Date()) {
-      return reply.code(429).send({ error: { code: "login_throttled", message: "Too many sign-in attempts. Try again later", requestId: request.id } });
-    }
-    const user = await authenticatePassword(db, input.email, input.password);
-    if (!user) {
-      await db.insert(loginAttempts).values({ key: attemptKey, failures: 1 })
-        .onConflictDoUpdate({ target: loginAttempts.key, set: {
-          failures: sql`${loginAttempts.failures} + 1`,
-          blockedUntil: sql`case when ${loginAttempts.failures} + 1 >= 5 then now() + interval '15 minutes' else null end`,
-          updatedAt: new Date(),
-        } });
-      return reply.code(401).send({ error: { code: "invalid_credentials", message: "Email or password is incorrect", requestId: request.id } });
-    }
-    await db.delete(loginAttempts).where(eq(loginAttempts.key, attemptKey));
-    await cancelOidcLogin(db, request, reply);
-    await signIn(request, reply, user.id);
-    return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator, themePreference: user.themePreference, avatarUrl: user.avatarDataUrl ?? null } };
-  });
-
-  app.post("/api/auth/logout", async (request, reply) => {
-    await cancelOidcLogin(db, request, reply);
-    await revokeSession(db, request.cookies[sessionCookieName]);
-    reply.clearCookie(sessionCookieName, { path: "/" });
-    return reply.code(204).send();
-  });
-
-  app.get("/api/session", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    return user ? { user } : undefined;
-  });
-
-  app.get("/api/account/theme", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    return user ? { themePreference: user.themePreference } : undefined;
-  });
-
-  app.patch("/api/account/theme", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const input = updateThemePreferenceSchema.parse(request.body);
-    const [updated] = await db.update(users).set({ themePreference: input.themePreference }).where(eq(users.id, user.id)).returning({ themePreference: users.themePreference });
-    if (!updated) throw new HttpError(404, "user_not_found", "Account was not found");
-    return updated;
-  });
-
-  app.patch("/api/account/avatar", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const input = updateAvatarSchema.parse(request.body);
-    const [updated] = await db.update(users)
-      .set({ avatarDataUrl: input.avatarDataUrl })
-      .where(eq(users.id, user.id))
-      .returning({ avatarUrl: users.avatarDataUrl });
-    if (!updated) throw new HttpError(404, "user_not_found", "Account was not found");
-    return { avatarUrl: updated.avatarUrl ?? null };
-  });
-
-  app.get("/api/workspaces", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const rows = await db.select({
-      id: workspaces.id,
-      name: workspaces.name,
-      slug: workspaces.slug,
-      capabilities: workspaces.capabilities,
-      contextPublicationMode: workspaces.contextPublicationMode,
-      role: workspaceMemberships.role,
-      createdAt: workspaces.createdAt,
-    }).from(workspaces).innerJoin(workspaceMemberships, eq(workspaceMemberships.workspaceId, workspaces.id))
-      .where(eq(workspaceMemberships.userId, user.id)).orderBy(asc(workspaces.name));
-    return rows.map((row) => ({ ...row, actions: getWorkspaceActions(row.role, row.capabilities as Capability[]), createdAt: row.createdAt.toISOString() }));
-  });
-
-  app.post("/api/workspaces", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const input = createWorkspaceSchema.parse(request.body);
-    const workspace = await db.transaction(tx => createWorkspace(tx, input, user.id, request.id, Boolean(options.provisioningEnabled)));
-    if ((workspace.capabilities as Capability[]).includes("design") && options.penpotProviderFactory && process.env.PENPOT_BASE_URL) {
-      try {
-        await connectBuiltInPenpotForWorkspace(db, {
-          workspaceId: workspace.id,
-          user,
-          encryptionKey: options.repositoryEncryptionKey,
-          providerFactory: options.penpotProviderFactory,
-          requestId: request.id,
-          overwriteExisting: false,
-        });
-      } catch (err) {
-        request.log.warn({ err, workspaceId: workspace.id }, "Auto-connecting built-in Penpot skipped; owner can connect later from Sources");
-      }
-    }
-    return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
-  });
-
-  app.post("/api/system/workspaces/:workspaceId/worktrees/cleanup", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const decision = decideSystemAction(user.isAdministrator, "system.operate");
-    if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "Administrator access is required for worktree cleanup");
-    const workspaceId = idSchema.parse((request.params as { workspaceId: string }).workspaceId);
-    return db.transaction(async tx => {
-      await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`worktree-cleanup:${workspaceId}`},0))`);
-      const removed = await removeExpiredWorktrees(workspaceId, async (id, path) => {
-        const [thread] = await tx.select({ id: interactiveThreads.id }).from(interactiveThreads)
-          .where(or(eq(interactiveThreads.id, id), eq(interactiveThreads.worktreePath, path))).limit(1);
-        if (thread) return true;
-        const [capture] = await tx.select({ id: commandRequests.id }).from(commandRequests)
-          .where(and(eq(commandRequests.workspaceId, workspaceId), sql`${commandRequests.workbenchCapture}->>'threadId' = ${id}`)).limit(1);
-        return Boolean(capture);
-      });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workbench.worktrees_cleaned", targetType: "workspace", targetId: workspaceId,
-        requestId: request.id, outcome: "succeeded", metadata: { removed } });
-      return { removed };
-    });
-  });
-
-  app.post("/api/system/workspaces/:workspaceId/provisioning/retry", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const decision = decideSystemAction(user.isAdministrator, "system.operate");
-    if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "You do not have permission to operate the system");
-    const { workspaceId } = request.params as { workspaceId: string };
-    if (!idSchema.safeParse(workspaceId).success) throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
-    const provisioning = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:provisioning`}))`);
-      const [current] = await tx.select().from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, workspaceId)).limit(1).for("update");
-      if (!current) throw new HttpError(404, "workspace_provisioning_not_found", "Workspace provisioning was not found");
-      if (current.status !== "failed") throw new HttpError(409, "workspace_provisioning_not_failed", "Workspace provisioning is not waiting for retry");
-      await tx.update(workspaceProvisioning).set({ status: "provisioning", step: "retry_requested", errorCode: null, retryAt: null, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, workspaceId));
-      await tx.insert(jobOutbox).values({ queue: "workspace-created", payload: { workspaceId, operationId: current.operationId, requestedByUserId: user.id, action: "workspace.setup", systemOperation: true } });
-      await tx.insert(sessionEvents).values({ workspaceId, type: "workspace.provisioning_retry_requested", payload: { operationId: current.operationId } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.provisioning_retry_requested", targetType: "workspace", targetId: workspaceId, requestId: request.id, outcome: "succeeded", metadata: { operationId: current.operationId } });
-      return current;
-    });
-    return reply.code(202).send({ workspaceId, operationId: provisioning.operationId, status: "provisioning" });
-  });
-
-  app.get("/api/workspaces/:workspaceId/command-access-policy", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup");
-    const [policy] = await db.select({ destinations: commandAccessPolicies.destinations, secretNames: commandAccessPolicies.secretNames })
-      .from(commandAccessPolicies).where(eq(commandAccessPolicies.workspaceId, workspaceId));
-    return policy ?? { destinations: [], secretNames: [] };
-  });
-
-  app.put("/api/workspaces/:workspaceId/command-access-policy", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    return db.transaction(async tx => {
-      await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
-      const policy = commandAccessPolicySchema.parse(request.body);
-      await tx.insert(commandAccessPolicies).values({ workspaceId, ...policy })
-        .onConflictDoUpdate({ target: commandAccessPolicies.workspaceId, set: policy });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.command_access_policy_changed", targetType: "workspace",
-        targetId: workspaceId, requestId: request.id, outcome: "succeeded", metadata: { destinations: policy.destinations, secretCount: policy.secretNames.length } });
-      return policy;
-    });
-  });
-
-  app.patch("/api/workspaces/:workspaceId", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const input = updateWorkspaceSchema.parse(request.body);
-    const workspace = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`workspace:${workspaceId}`}))`);
-      const access = await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
-      const [current] = await tx.select().from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
-      if (!current) throw new HttpError(404, "not_found", "Workspace was not found");
-      if (input.contextPublicationMode === "forgejo_review") {
-        const [repository] = await tx.select().from(repositoryConnections).where(and(
-          eq(repositoryConnections.workspaceId, workspaceId),
-          eq(repositoryConnections.kind, "context"),
-          eq(repositoryConnections.status, "current"),
-          isNotNull(repositoryConnections.currentRevision),
-          isNotNull(repositoryConnections.forgejoConnectionId),
-          isNull(repositoryConnections.deletedAt),
-        )).limit(1);
-        const [forgejo] = repository?.forgejoConnectionId
-          ? await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.id, repository.forgejoConnectionId), eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false), eq(forgejoConnections.status, "current"))).limit(1)
-          : [];
-        if (!repository || !forgejo) throw new HttpError(409, "forgejo_review_unavailable", "Attach and synchronize the context repository through the current Forgejo connection before requiring review");
-      }
-      const [updated] = await tx.update(workspaces).set({ contextPublicationMode: input.contextPublicationMode }).where(eq(workspaces.id, workspaceId)).returning();
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.context_publication_mode_changed", targetType: "workspace", targetId: workspaceId, requestId: request.id, outcome: "succeeded", metadata: { oldMode: current.contextPublicationMode, newMode: input.contextPublicationMode } });
-      return { ...updated!, role: access.role, actions: getWorkspaceActions(access.role, access.capabilities as Capability[]), createdAt: updated!.createdAt.toISOString() };
-    });
-    return reply.send(workspace);
-  });
-
-  app.get("/api/workspaces/:workspaceId/members", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
-    return db.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role, aiValidationEnabled: workspaceMemberships.aiValidationEnabled })
-      .from(workspaceMemberships).innerJoin(users, eq(users.id, workspaceMemberships.userId))
-      .where(eq(workspaceMemberships.workspaceId, workspaceId)).orderBy(asc(users.name), asc(users.email));
-  });
-
-  app.post("/api/workspaces/:workspaceId/members", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const input = addWorkspaceMemberSchema.parse(request.body);
-    const member = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
-      const [target] = await tx.select({ id: users.id, email: users.email, name: users.name }).from(users)
-        .where(eq(sql`lower(${users.email})`, input.email)).limit(1);
-      if (!target) throw new HttpError(404, "user_not_found", "No local account has that email address");
-      await addWorkspaceMembership(tx, { workspaceId, userId: target.id, role: input.role, actorId: user.id, requestId: request.id });
-      return { ...target, role: input.role, aiValidationEnabled: true };
-    });
-    if (options.penpotProviderFactory) {
-      try {
-        const [wsPenpot] = await db.select({ baseUrl: penpotConnections.baseUrl })
-          .from(penpotConnections)
-          .where(eq(penpotConnections.workspaceId, workspaceId))
-          .limit(1);
-        const penpotUrl = wsPenpot?.baseUrl ?? process.env.PENPOT_BASE_URL;
-        if (penpotUrl) {
-          await ensureUserPenpotCounterpart(db, member, penpotUrl, options.repositoryEncryptionKey, workspaceId);
+    app.removeContentTypeParser("application/json");
+    app.addContentTypeParser(
+      "application/json",
+      { parseAs: "buffer" },
+      (request, body, done) => {
+        const rawBody = Buffer.isBuffer(body) ? body : Buffer.from(body);
+        request.rawBody = rawBody;
+        try {
+          done(null, JSON.parse(rawBody.toString("utf8")));
+        } catch {
+          if (request.routeOptions.url === "/api/webhooks/forgejo/:webhookId")
+            done(null, rawBody);
+          else
+            done(
+              new HttpError(
+                400,
+                "invalid_json",
+                "Request body must be valid JSON",
+              ),
+            );
         }
-      } catch {
-        request.log.warn("Workspace member can retry Penpot setup from the Design tab");
-      }
-    }
-    return reply.code(201).send(member);
-  });
-
-  app.patch("/api/workspaces/:workspaceId/members/:memberId", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, memberId } = request.params as { workspaceId: string; memberId: string };
-    if (!idSchema.safeParse(memberId).success) throw new HttpError(400, "invalid_user_id", "User ID is invalid");
-    const input = updateWorkspaceMemberSchema.parse(request.body);
-    const member = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
-      const [current] = await tx.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role, aiValidationEnabled: workspaceMemberships.aiValidationEnabled })
-        .from(workspaceMemberships).innerJoin(users, eq(users.id, workspaceMemberships.userId))
-        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId))).limit(1);
-      if (!current) throw new HttpError(404, "member_not_found", "Workspace member was not found");
-      if ("aiValidationEnabled" in input) {
-        if (current.aiValidationEnabled === input.aiValidationEnabled) return current;
-        await tx.update(workspaceMemberships).set(input).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
-        await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_ai_validation_changed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: input });
-        return { ...current, ...input };
-      }
-      if (current.role === input.role) return current;
-      if (current.role === "owner" && input.role !== "owner") {
-        const owners = await tx.execute<{ count: string }>(sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'owner'`);
-        if (Number(owners.rows[0]?.count) <= 1) throw new HttpError(409, "last_owner", "A workspace must retain at least one owner");
-      }
-      await tx.update(workspaceMemberships).set({ role: input.role }).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_role_changed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: { oldRole: current.role, newRole: input.role } });
-      return { ...current, role: input.role };
-    });
-    return member;
-  });
-
-  app.delete("/api/workspaces/:workspaceId/members/:memberId", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, memberId } = request.params as { workspaceId: string; memberId: string };
-    if (!idSchema.safeParse(memberId).success) throw new HttpError(400, "invalid_user_id", "User ID is invalid");
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
-      const [current] = await tx.select({ role: workspaceMemberships.role }).from(workspaceMemberships)
-        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId))).limit(1);
-      if (!current) throw new HttpError(404, "member_not_found", "Workspace member was not found");
-      if (current.role === "owner") {
-        const owners = await tx.execute<{ count: string }>(sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'owner'`);
-        if (Number(owners.rows[0]?.count) <= 1) throw new HttpError(409, "last_owner", "A workspace must retain at least one owner");
-      }
-      await tx.delete(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_removed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: { oldRole: current.role } });
-    });
-    return reply.code(204).send();
-  });
-
-  app.get("/api/workspaces/:workspaceId/modules/:module", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, module } = request.params as { workspaceId: string; module: string };
-    const parsedModule = workspaceModuleSchema.parse(module);
-    const action = `${parsedModule}.use` as WorkspaceAction;
-    await authorizeWorkspace(db, user.id, workspaceId, action);
-    return { module: parsedModule, status: "available" };
-  });
-
-  app.post("/api/workspaces/:workspaceId/forgejo/test", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "repositories.manage");
-    const input = testForgejoConnectionSchema.parse(request.body);
-    try {
-      return forgejoAccountSchema.parse(await options.forgejoProviderFactory(input.baseUrl, input.token).testConnection());
-    } catch (error) {
-      const failure = providerHttpError(error);
-      await db.transaction((tx) => recordAudit(tx, { workspaceId, actorId: user.id, action: "forgejo.provider_failed", targetType: "forgejo_connection", targetId: workspaceId, requestId: request.id, outcome: "failed", metadata: { errorCode: failure.code } }));
-      throw failure.error;
-    }
-  });
-
-  app.put("/api/workspaces/:workspaceId/forgejo", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "repositories.manage");
-    const input = saveForgejoConnectionSchema.parse(request.body);
-    let account;
-    try {
-      account = forgejoAccountSchema.parse(await options.forgejoProviderFactory(input.baseUrl, input.token).testConnection());
-    } catch (error) {
-      const failure = providerHttpError(error);
-      await db.transaction((tx) => recordAudit(tx, { workspaceId, actorId: user.id, action: "forgejo.provider_failed", targetType: "forgejo_connection", targetId: workspaceId, requestId: request.id, outcome: "failed", metadata: { errorCode: failure.code } }));
-      throw failure.error;
-    }
-    const connection = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:forgejo`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [existing] = await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1).for("update");
-      const now = new Date();
-      const providerChanged = Boolean(existing && (existing.baseUrl !== input.baseUrl || existing.accountId !== account.id));
-      const repositoryCredentialEncrypted = encryptRepositoryCredential({ username: account.username, token: input.token }, options.repositoryEncryptionKey);
-      const values = {
-        workspaceId,
-        baseUrl: input.baseUrl,
-        apiTokenEncrypted: encryptRepositoryCredential({ token: input.token }, options.repositoryEncryptionKey),
-        webhookSecretEncrypted: existing?.webhookSecretEncrypted ?? encryptRepositoryCredential({ token: randomBytes(32).toString("base64url") }, options.repositoryEncryptionKey),
-        ...(providerChanged ? { webhookId: crypto.randomUUID() } : {}),
-        accountId: account.id,
-        accountUsername: account.username,
-        managed: false,
-        status: "current" as const,
-        errorCode: null,
-        generation: existing ? providerChanged ? existing.generation + 1 : existing.generation : 1,
-        updatedAt: now,
-      };
-      const [saved] = existing
-        ? await tx.update(forgejoConnections).set(values).where(eq(forgejoConnections.id, existing.id)).returning()
-        : await tx.insert(forgejoConnections).values(values).returning();
-      if (!saved) throw new Error("Forgejo connection was not saved");
-      if (providerChanged) {
-        await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", processedAt: now, updatedAt: now }).where(and(eq(forgejoWebhookDeliveries.connectionId, saved.id), eq(forgejoWebhookDeliveries.status, "pending")));
-        const linkedProvider = eq(repositoryConnections.forgejoConnectionId, saved.id);
-        await tx.update(repositoryConnections).set({ status: "stale", updatedAt: now }).where(and(linkedProvider, isNotNull(repositoryConnections.currentRevision), isNull(repositoryConnections.deletedAt)));
-        await tx.update(repositoryConnections).set({ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, credentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(linkedProvider, isNull(repositoryConnections.deletedAt)));
-        await tx.update(repositoryConnections).set({ pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`, generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(eq(repositoryConnections.pendingForgejoConnectionId, saved.id), isNull(repositoryConnections.deletedAt)));
-      } else if (existing) {
-        await tx.update(repositoryConnections).set({ credentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNotNull(repositoryConnections.url), isNull(repositoryConnections.deletedAt)));
-        await tx.update(repositoryConnections).set({ pendingCredentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.pendingForgejoConnectionId, saved.id), isNotNull(repositoryConnections.pendingUrl), isNull(repositoryConnections.deletedAt)));
-      }
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: existing ? "forgejo.connection_updated" : "forgejo.connection_created", targetType: "forgejo_connection", targetId: saved.id, requestId: request.id, outcome: "succeeded", metadata: { baseUrl: input.baseUrl, accountId: account.id, accountUsername: account.username, generation: saved.generation } });
-      return saved;
-    });
-    return publicForgejoConnection(connection);
-  });
-
-  app.get("/api/workspaces/:workspaceId/forgejo", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-    const [connection] = await db.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1);
-    if (!connection || connection.managed) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
-    return publicForgejoConnection(connection);
-  });
-
-  app.get("/api/workspaces/:workspaceId/forgejo/repositories", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "repositories.manage");
-    const { repositories } = await listForgejoRepositories(user.id, workspaceId, request.id);
-    return repositories.map((repository) => forgejoRepositorySummarySchema.parse({
-      externalRepositoryId: repository.id,
-      fullName: repository.fullName,
-      defaultBranch: repository.defaultBranch,
-    }));
-  });
-
-  app.post("/api/workspaces/:workspaceId/forgejo/repositories", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "repositories.manage");
-    const input = forgejoRepositorySelectionSchema.parse(request.body);
-    const providerState = await listForgejoRepositories(user.id, workspaceId, request.id);
-    const repository = providerState.repositories.find((candidate) => candidate.id === input.externalRepositoryId);
-    if (!repository) throw new HttpError(404, "forgejo_repository_not_found", "Forgejo repository was not found or is not accessible");
-    const webhookSecret = decryptRepositoryCredential(providerState.connection.webhookSecretEncrypted, options.repositoryEncryptionKey).token;
-    try {
-      await options.forgejoProviderFactory(providerState.connection.baseUrl, providerState.token).ensureRepositoryWebhook({
-        fullName: repository.fullName,
-        callbackUrl: `${publicApiUrl}/api/webhooks/forgejo/${providerState.connection.webhookId}`,
-        secret: webhookSecret,
-      });
-    } catch (error) {
-      return recordForgejoFailure(user.id, workspaceId, request.id, error);
-    }
-    const saved = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${input.kind}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [currentForgejo] = await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1).for("update");
-      if (!currentForgejo || currentForgejo.id !== providerState.connection.id || currentForgejo.generation !== providerState.connection.generation) {
-        throw new HttpError(409, "forgejo_connection_changed", "The Forgejo connection changed while selecting the repository");
-      }
-      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, input.kind))).limit(1).for("update");
-      const generation = (existing?.generation ?? 0) + 1;
-      const samePendingSource = existing?.pendingUrl === repository.cloneUrl && existing.pendingRef === repository.defaultBranch && existing.pendingForgejoConnectionId === currentForgejo.id && existing.pendingExternalRepositoryId === repository.id && existing.pendingFullName === repository.fullName;
-      const sameCurrentSource = !existing?.pendingUrl && existing?.url === repository.cloneUrl && existing.ref === repository.defaultBranch && existing.forgejoConnectionId === currentForgejo.id && existing.externalRepositoryId === repository.id && existing.fullName === repository.fullName;
-      const pendingSourceGeneration = samePendingSource ? existing!.pendingSourceGeneration! : sameCurrentSource ? existing!.sourceGeneration : (existing?.sourceGeneration ?? 0) + 1;
-      const values = {
-        workspaceId,
-        forgejoConnectionId: existing?.forgejoConnectionId ?? null,
-        externalRepositoryId: existing?.externalRepositoryId ?? null,
-        fullName: existing?.fullName ?? null,
-        defaultBranch: existing?.defaultBranch ?? null,
-        kind: input.kind,
-        url: existing?.url ?? null,
-        ref: existing?.ref ?? null,
-        credentialEncrypted: existing?.credentialEncrypted ?? null,
-        pendingUrl: repository.cloneUrl,
-        pendingRef: repository.defaultBranch,
-        pendingCredentialEncrypted: encryptRepositoryCredential({ username: currentForgejo.accountUsername, token: decryptRepositoryCredential(currentForgejo.apiTokenEncrypted, options.repositoryEncryptionKey).token }, options.repositoryEncryptionKey),
-        pendingForgejoConnectionId: currentForgejo.id,
-        pendingExternalRepositoryId: repository.id,
-        pendingFullName: repository.fullName,
-        pendingDefaultBranch: repository.defaultBranch,
-        pendingSourceGeneration,
-        generation,
-        status: existing?.currentRevision ? "stale" as const : "never_synchronized" as const,
-        currentRevision: existing?.currentRevision ?? null,
-        sourceTimestamp: existing?.sourceTimestamp ?? null,
-        synchronizedAt: existing?.synchronizedAt ?? null,
-        errorCode: null,
-        deletedAt: null,
-        updatedAt: new Date(),
-      };
-      const [connection] = existing
-        ? await tx.update(repositoryConnections).set(values).where(eq(repositoryConnections.id, existing.id)).returning()
-        : await tx.insert(repositoryConnections).values(values).returning();
-      if (!connection) throw new Error("Repository connection was not saved");
-      const operationId = crypto.randomUUID();
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: existing && !existing.deletedAt ? "repository.update_requested" : "repository.registration_requested", targetType: "repository", targetId: connection.id, requestId: request.id, outcome: "succeeded", metadata: { kind: input.kind, url: repository.cloneUrl, ref: repository.defaultBranch, generation, provider: "forgejo", externalRepositoryId: repository.id, fullName: repository.fullName } });
-      await tx.insert(sessionEvents).values({ workspaceId, type: "repository.synchronization_requested", payload: { connectionId: connection.id, kind: input.kind, generation } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "repository-synchronize", payload: { workspaceId, connectionId: connection.id, generation, operationId, requestedByUserId: user.id, action: "repositories.manage" } });
-      return connection;
-    });
-    return reply.code(202).send(publicRepository(saved));
-  });
-
-  app.get("/api/workspaces/:workspaceId/repositories", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-    const rows = await db.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), isNull(repositoryConnections.deletedAt))).orderBy(asc(repositoryConnections.kind));
-    return rows.map(publicRepository);
-  });
-
-  app.get("/api/workspaces/:workspaceId/code", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const application = await indexedApplication(user.id, workspaceId);
-    const filters = codeFilters(request.query as Record<string, unknown>);
-    const escapedQuery = filters.q.replace(/[\\%_]/g, "\\$&");
-    const containsQuery = `%${escapedQuery}%`;
-    const fileConditions = [eq(indexedApplicationFiles.runId, application.run.id)];
-    if (filters.q) fileConditions.push(or(
-      sql`${indexedApplicationFiles.path} ilike ${containsQuery} escape E'\\\\'`,
-      sql`to_tsvector('simple', ${indexedApplicationFiles.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
-    )!);
-    const symbolConditions = [eq(indexedApplicationSymbols.runId, application.run.id)];
-    if (filters.symbolKinds.length > 0) symbolConditions.push(inArray(indexedApplicationSymbols.kind, filters.symbolKinds));
-    if (filters.q) symbolConditions.push(or(
-      sql`lower(${indexedApplicationSymbols.name}) = lower(${filters.q})`,
-      sql`${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\'`,
-      sql`to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
-    )!);
-    const fileRank = sql<number>`ts_rank(to_tsvector('simple', ${indexedApplicationFiles.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
-    const symbolRank = sql<number>`case when lower(${indexedApplicationSymbols.name}) = lower(${filters.q}) then 2 when ${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\' then 1 else 0 end + ts_rank(to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
-    const [files, symbolRows, [fileCount], [symbolCount]] = await Promise.all([
-      filters.scope === "symbols" ? [] : db.select().from(indexedApplicationFiles).where(and(...fileConditions))
-        .orderBy(...(filters.q ? [desc(fileRank), asc(indexedApplicationFiles.path)] : [asc(indexedApplicationFiles.path)]))
-        .limit(maxApplicationFiles),
-      filters.scope === "files" ? [] : db.select({ symbol: indexedApplicationSymbols, path: indexedApplicationFiles.path }).from(indexedApplicationSymbols)
-        .innerJoin(indexedApplicationFiles, and(eq(indexedApplicationFiles.runId, indexedApplicationSymbols.runId), eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId)))
-        .where(and(...symbolConditions))
-        .orderBy(...(filters.q
-          ? [desc(symbolRank), asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.name), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn)]
-          : [asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.name), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn)]))
-        .limit(maxApplicationSymbols),
-      filters.scope === "symbols" ? [] : db.select({ value: sql<number>`count(*)::integer` }).from(indexedApplicationFiles).where(and(...fileConditions)),
-      filters.scope === "files" ? [] : db.select({ value: sql<number>`count(*)::integer` }).from(indexedApplicationSymbols).where(and(...symbolConditions)),
-    ]);
-    return codeSearchCollectionSchema.parse({
-      ...application.metadata,
-      filters,
-      fileMatchCount: fileCount?.value ?? 0,
-      symbolMatchCount: symbolCount?.value ?? 0,
-      files: files.map((file) => publicApplicationFile(file, application.connection.id, application.run.sourceGeneration, application.run.revision)),
-      symbols: symbolRows.map(({ symbol, path }) => publicApplicationSymbol(symbol, path, application.connection.id, application.run.sourceGeneration, application.run.revision)),
-    });
-  });
-
-  app.get("/api/workspaces/:workspaceId/code/file", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-    const query = request.query as Record<string, unknown>;
-    if (typeof query.connectionId !== "string" || !idSchema.safeParse(query.connectionId).success) throw new HttpError(400, "invalid_code_file_connection", "Code file connection ID is invalid");
-    const sourceGeneration = typeof query.sourceGeneration === "string" && /^\d+$/.test(query.sourceGeneration) ? Number(query.sourceGeneration) : 0;
-    if (!Number.isSafeInteger(sourceGeneration) || sourceGeneration < 1 || sourceGeneration > 2_147_483_647) throw new HttpError(400, "invalid_code_file_generation", "Code file source generation is invalid");
-    if (typeof query.revision !== "string" || !/^[0-9a-f]{40,64}$/.test(query.revision)) throw new HttpError(400, "invalid_code_file_revision", "Code file revision is invalid");
-    if (typeof query.path !== "string" || !applicationRepositoryPathSchema.safeParse(query.path).success) throw new HttpError(400, "invalid_code_file_path", "Code file path is invalid");
-    const [run] = await db.select().from(applicationIndexRuns).where(and(
-      eq(applicationIndexRuns.workspaceId, workspaceId),
-      eq(applicationIndexRuns.connectionId, query.connectionId),
-      eq(applicationIndexRuns.sourceGeneration, sourceGeneration),
-      eq(applicationIndexRuns.revision, query.revision),
-      eq(applicationIndexRuns.status, "completed"),
-    )).orderBy(desc(applicationIndexRuns.completedAt), desc(applicationIndexRuns.createdAt)).limit(1);
-    if (!run) throw new HttpError(409, "application_not_indexed", "The requested application revision has not been indexed");
-    const application = await applicationIndexMetadata(workspaceId, run);
-    const [file] = await db.select().from(indexedApplicationFiles).where(and(
-      eq(indexedApplicationFiles.runId, run.id),
-      eq(indexedApplicationFiles.path, query.path),
-    )).limit(1);
-    if (!file) throw new HttpError(404, "code_file_not_found", "Code file was not found in the indexed revision");
-    const symbols = await db.select().from(indexedApplicationSymbols).where(and(
-      eq(indexedApplicationSymbols.runId, run.id),
-      eq(indexedApplicationSymbols.fileId, file.id),
-    )).orderBy(
-      asc(indexedApplicationSymbols.startLine),
-      asc(indexedApplicationSymbols.startColumn),
-      asc(indexedApplicationSymbols.endLine),
-      asc(indexedApplicationSymbols.endColumn),
-      asc(indexedApplicationSymbols.name),
-      asc(indexedApplicationSymbols.kind),
+      },
     );
-    return applicationFileDetailSchema.parse({
-      ...application.metadata,
-      ...publicApplicationFile(file, application.connection.id, run.sourceGeneration, run.revision),
-      content: file.content,
-      symbols: symbols.map((symbol) => publicApplicationSymbol(symbol, file.path, application.connection.id, run.sourceGeneration, run.revision)),
-    });
-  });
 
-  app.get("/api/workspaces/:workspaceId/artifacts", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const context = await indexedContext(user.id, workspaceId);
-    const filters = artifactFilters(request.query as Record<string, unknown>, context.access.capabilities as Capability[]);
-    const conditions = [context.visibleArtifacts];
-    if (filters.feature) {
-      conditions.push(eq(indexedContextArtifacts.type, "story"));
-      if (filters.feature === "@unlinked") conditions.push(sql`not exists (
-        select 1 from ${indexedContextRelationships} as parent_edge
-        where parent_edge.run_id = ${context.run.id} and parent_edge.source_artifact_id = ${indexedContextArtifacts.id} and parent_edge.type = 'part-of'
-      )`);
-      else conditions.push(sql`exists (
-        select 1 from ${indexedContextRelationships} as parent_edge
-        join ${indexedContextArtifacts} as parent on parent.id = parent_edge.resolved_target_artifact_id and parent.run_id = parent_edge.run_id
-        where parent_edge.run_id = ${context.run.id} and parent_edge.source_artifact_id = ${indexedContextArtifacts.id}
-          and parent_edge.type = 'part-of' and parent.type = 'feature' and parent.authoritative and parent.stable_id = ${filters.feature}
-      )`);
+    await app.register(cookie);
+    await app.register(helmet, {
+      contentSecurityPolicy: {
+        directives: { frameSrc: ["'self'", "https:", "http:"] },
+      },
+    });
+    if (options.rateLimitEnabled !== false) {
+      app.addHook("onRoute", (route) => {
+        const methods = Array.isArray(route.method)
+          ? route.method
+          : [route.method];
+        if (!methods.includes("POST")) return;
+        if (route.url.startsWith("/api/webhooks/")) {
+          route.config = { ...route.config, rateLimit: { max: 120 } };
+        } else if (
+          /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|rev-engine\/run|stories\/implement|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
+            route.url,
+          )
+        ) {
+          route.config = {
+            ...route.config,
+            rateLimit: {
+              max: 20,
+              keyGenerator: async (request) => {
+                const user = await getSessionUser(
+                  db,
+                  request.cookies[sessionCookieName],
+                );
+                return user ? `user:${user.id}` : `ip:${request.ip}`;
+              },
+            },
+          };
+        }
+      });
+      await app.register(rateLimit, { max: 600, timeWindow: "1 minute" });
     }
-    if (filters.types.length > 0) conditions.push(inArray(indexedContextArtifacts.type, filters.types));
-    if (filters.statuses.length > 0) conditions.push(inArray(indexedContextArtifacts.status, filters.statuses));
-    if (filters.owners.length > 0) conditions.push(sql`${indexedContextArtifacts.owners} && ARRAY[${sql.join(filters.owners.map((owner) => sql`${owner}`), sql`, `)}]::text[]`);
-    if (filters.capabilities.length > 0) conditions.push(sql`${indexedContextArtifacts.capabilities} && ARRAY[${sql.join(filters.capabilities.map((capability) => sql`${capability}`), sql`, `)}]::text[]`);
-    const rank = sql<number>`ts_rank(to_tsvector('simple', ${indexedContextArtifacts.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
-    if (filters.q) conditions.push(sql`to_tsvector('simple', ${indexedContextArtifacts.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`);
-    const artifacts = await db.select().from(indexedContextArtifacts).where(and(...conditions))
-      .orderBy(...(filters.q ? [desc(rank), asc(indexedContextArtifacts.path)] : [asc(indexedContextArtifacts.path)]))
-      .limit(maxContextArtifacts + 1);
-    if (artifacts.length > maxContextArtifacts) throw new HttpError(409, "context_artifact_limit", "The context index exceeds its artifact limit");
-    const edges = await loadIndexEdges(context.run.id, artifacts.map(({ id }) => id));
-    return artifactCollectionSchema.parse({
-      ...context.metadata,
-      filters,
-      artifacts: artifacts.map((artifact) => publicIndexedArtifact(artifact, edges.links, edges.relationships)),
+    await app.register(cors, { origin: options.webOrigin, credentials: true });
+    await registerApiDocumentation(app);
+    registerPenpotRoutes(app, db, {
+      encryptionKey: options.repositoryEncryptionKey,
+      publicApiUrl,
+      providerFactory: options.penpotProviderFactory,
     });
-  });
+    registerPlatformExtensionRoutes(app, db, {
+      encryptionKey: options.repositoryEncryptionKey,
+      pinnedAnalysisSource,
+      commandArtifacts: options.commandArtifacts,
+    });
+    registerCommandVerification(app, db, options.runnerVerificationToken);
 
-  app.get("/api/workspaces/:workspaceId/artifact", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const path = (request.query as { path?: unknown }).path;
-    if (typeof path !== "string" || !path) throw new HttpError(400, "invalid_artifact_path", "Artifact path is required");
-    const context = await indexedContext(user.id, workspaceId);
-    const revision = (request.query as { revision?: unknown }).revision;
-    if (revision !== undefined && revision !== context.run.revision) throw new HttpError(409, "indexed_revision_changed", "The indexed revision changed. Open the current artifact explicitly to continue.");
-    const [artifact] = await db.select().from(indexedContextArtifacts).where(and(context.visibleArtifacts, eq(indexedContextArtifacts.path, path))).limit(1);
-    if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
-    const visibleIds = db.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts).where(context.visibleArtifacts);
-    const [ownLinks, backlinksRows, relationships] = await Promise.all([
-      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.sourceArtifactId, artifact.id))).orderBy(asc(indexedContextLinks.key)),
-      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.resolvedTargetArtifactId, artifact.id), inArray(indexedContextLinks.sourceArtifactId, visibleIds))).orderBy(asc(indexedContextLinks.key)),
-      db.select().from(indexedContextRelationships).where(and(
-        eq(indexedContextRelationships.runId, context.run.id),
-        or(eq(indexedContextRelationships.sourceArtifactId, artifact.id), and(eq(indexedContextRelationships.resolvedTargetArtifactId, artifact.id), inArray(indexedContextRelationships.sourceArtifactId, visibleIds))),
-      )).orderBy(asc(indexedContextRelationships.key)),
-    ]);
-    const sourceArtifactIds = [...new Set([...backlinksRows.map(({ sourceArtifactId }) => sourceArtifactId), ...relationships.map(({ sourceArtifactId }) => sourceArtifactId)])];
-    const sourceArtifacts = sourceArtifactIds.length === 0 ? [] : await db.select({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path }).from(indexedContextArtifacts).where(and(
-      eq(indexedContextArtifacts.runId, context.run.id),
-      inArray(indexedContextArtifacts.id, sourceArtifactIds),
-    ));
-    const pathsById = new Map(sourceArtifacts.map((row) => [row.id, row.path]));
-    const backlinks = backlinksRows.map(({ sourceArtifactId, kind, label, target, targetPath, start, end }) => ({ sourceArtifactId, sourcePath: pathsById.get(sourceArtifactId)!, kind, label, target, targetPath, start, end }));
-    const publicRelationship = (relationship: typeof indexedContextRelationships.$inferSelect) => ({
-      sourceArtifactId: relationship.sourceArtifactId,
-      sourcePath: pathsById.get(relationship.sourceArtifactId)!,
-      resolvedTargetArtifactId: relationship.resolvedTargetArtifactId,
-      type: relationship.type,
-      target: relationship.target,
-      targetPath: relationship.targetPath,
+    app.addHook("onRequest", async (request, reply) => {
+      const origin = request.headers.origin;
+      if (origin && origin !== options.webOrigin) {
+        return reply.code(403).send({
+          error: {
+            code: "invalid_origin",
+            message: "Request origin is not allowed",
+            requestId: request.id,
+          },
+        });
+      }
     });
-    return artifactDetailSchema.parse({
-      connectionId: context.run.connectionId,
-      ...context.metadata,
-      artifact: publicIndexedArtifact(artifact, ownLinks, relationships),
-      backlinks,
-      incomingRelationships: relationships.filter((relationship) => relationship.resolvedTargetArtifactId === artifact.id).map(publicRelationship),
-      outgoingRelationships: relationships.filter((relationship) => relationship.sourceArtifactId === artifact.id).map(publicRelationship),
-    });
-  });
 
-  app.get("/api/workspaces/:workspaceId/artifacts/:artifactId/neighborhood", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, artifactId } = request.params as { workspaceId: string; artifactId: string };
-    if (!idSchema.safeParse(artifactId).success) throw new HttpError(400, "invalid_artifact_id", "Artifact ID is invalid");
-    const query = request.query as Record<string, unknown>;
-    const rawDepth = query.depth ?? "1";
-    if (typeof rawDepth !== "string" || !/^[1-3]$/.test(rawDepth)) throw new HttpError(400, "invalid_neighborhood_depth", "Neighborhood depth must be an integer from 1 through 3");
-    const depth = Number(rawDepth);
-    const types = relationshipTypes(query);
-    const context = await indexedContext(user.id, workspaceId);
-    const [root] = await db.select().from(indexedContextArtifacts).where(and(context.visibleArtifacts, eq(indexedContextArtifacts.id, artifactId))).limit(1);
-    if (!root) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
-    const distances = new Map([[root.id, 0]]);
-    const visibleIds = db.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts).where(context.visibleArtifacts);
-    let frontier = [root.id];
-    for (let distance = 1; distance <= depth; distance += 1) {
-      const adjacentConditions = [
-        eq(indexedContextRelationships.runId, context.run.id),
-        isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
-        inArray(indexedContextRelationships.sourceArtifactId, visibleIds),
-        inArray(indexedContextRelationships.resolvedTargetArtifactId, visibleIds),
-        or(
-          inArray(indexedContextRelationships.sourceArtifactId, frontier),
-          inArray(indexedContextRelationships.resolvedTargetArtifactId, frontier),
+    app.setErrorHandler((error, request, reply) => {
+      if (
+        request.routeOptions.url === "/api/webhooks/penpot/:webhookId/:secret"
+      )
+        request.log.error({
+          err: {
+            name: "PenpotCallbackError",
+            message: "Penpot callback request failed",
+          },
+        });
+      else request.log.error(error);
+      const knownError =
+        error instanceof Error ? error : new Error("Unknown request error");
+      const cause =
+        "cause" in knownError &&
+        typeof knownError.cause === "object" &&
+        knownError.cause
+          ? knownError.cause
+          : null;
+      const databaseCode =
+        "code" in knownError
+          ? knownError.code
+          : cause && "code" in cause
+            ? cause.code
+            : undefined;
+      const status =
+        knownError.name === "ZodError" || databaseCode === "22P02"
+          ? 400
+          : databaseCode === "23505"
+            ? 409
+            : "statusCode" in knownError &&
+                typeof knownError.statusCode === "number"
+              ? knownError.statusCode
+              : 500;
+      if (status >= 500) reportException(error, { requestId: request.id });
+      const code =
+        "errorCode" in knownError && typeof knownError.errorCode === "string"
+          ? knownError.errorCode
+          : "validationContext" in knownError &&
+              knownError.validationContext === "querystring" &&
+              request.routeOptions.url === "/api/workspaces/:workspaceId/code"
+            ? "invalid_code_filters"
+            : status === 500
+              ? "internal_error"
+              : status === 409
+                ? "conflict"
+                : "request_error";
+      const message =
+        status === 500
+          ? "The request could not be completed"
+          : databaseCode === "23505"
+            ? "The requested resource already exists"
+            : knownError.message;
+      reply
+        .code(status)
+        .send({ error: { code, message, requestId: request.id } });
+    });
+
+    async function requireUser(request: FastifyRequest, reply: FastifyReply) {
+      const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+      if (!user) {
+        await reply.code(401).send({
+          error: {
+            code: "unauthorized",
+            message: "Sign in to continue",
+            requestId: request.id,
+          },
+        });
+        return null;
+      }
+      return user;
+    }
+
+    function publicRepository(
+      connection: typeof repositoryConnections.$inferSelect,
+    ) {
+      return repositoryConnectionSchema.parse({
+        id: connection.id,
+        workspaceId: connection.workspaceId,
+        kind: connection.kind,
+        url: connection.pendingUrl ?? connection.url ?? "",
+        ref: connection.pendingRef ?? connection.ref ?? "",
+        status: connection.status,
+        revision: connection.currentRevision,
+        sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
+        synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
+        errorCode: connection.errorCode,
+        provider: (
+          connection.pendingUrl
+            ? connection.pendingForgejoConnectionId
+            : connection.forgejoConnectionId
+        )
+          ? {
+              type: "forgejo",
+              connectionId:
+                connection.pendingForgejoConnectionId ??
+                connection.forgejoConnectionId,
+              externalRepositoryId:
+                connection.pendingExternalRepositoryId ??
+                connection.externalRepositoryId,
+              fullName: connection.pendingFullName ?? connection.fullName,
+              defaultBranch:
+                connection.pendingDefaultBranch ?? connection.defaultBranch,
+            }
+          : null,
+      });
+    }
+
+    function publicForgejoConnection(
+      connection: typeof forgejoConnections.$inferSelect,
+    ) {
+      return forgejoConnectionSchema.parse({
+        id: connection.id,
+        workspaceId: connection.workspaceId,
+        baseUrl: connection.baseUrl,
+        account: {
+          id: connection.accountId,
+          username: connection.accountUsername,
+        },
+        status: connection.status,
+        errorCode: connection.errorCode,
+        credentialConfigured: true,
+        generation: connection.generation,
+        createdAt: connection.createdAt.toISOString(),
+        updatedAt: connection.updatedAt.toISOString(),
+      });
+    }
+
+    function providerHttpError(error: unknown) {
+      const code =
+        error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+      const status = code === "forgejo_rate_limited" ? 429 : 502;
+      return {
+        code,
+        error: new HttpError(
+          status,
+          code,
+          "Forgejo could not complete the request",
+        ),
+      };
+    }
+
+    async function recordForgejoFailure(
+      userId: string,
+      workspaceId: string,
+      requestId: string,
+      error: unknown,
+    ): Promise<never> {
+      const failure = providerHttpError(error);
+      await db.transaction(async (tx) => {
+        await tx
+          .update(forgejoConnections)
+          .set({
+            status: "unavailable",
+            errorCode: failure.code,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(forgejoConnections.workspaceId, workspaceId),
+              eq(forgejoConnections.managed, false),
+            ),
+          );
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: userId,
+          action: "forgejo.provider_failed",
+          targetType: "forgejo_connection",
+          targetId: workspaceId,
+          requestId,
+          outcome: "failed",
+          metadata: { errorCode: failure.code },
+        });
+      });
+      throw failure.error;
+    }
+
+    async function listForgejoRepositories(
+      userId: string,
+      workspaceId: string,
+      requestId: string,
+    ) {
+      const [connection] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.workspaceId, workspaceId),
+            eq(forgejoConnections.managed, false),
+          ),
+        )
+        .limit(1);
+      if (!connection || connection.managed)
+        throw new HttpError(
+          404,
+          "forgejo_connection_not_found",
+          "Forgejo connection was not found",
+        );
+      const token = decryptRepositoryCredential(
+        connection.apiTokenEncrypted,
+        options.repositoryEncryptionKey,
+      ).token;
+      try {
+        const repositories = await options
+          .forgejoProviderFactory(connection.baseUrl, token)
+          .listRepositories();
+        if (connection.status !== "current" || connection.errorCode !== null) {
+          await db
+            .update(forgejoConnections)
+            .set({ status: "current", errorCode: null, updatedAt: new Date() })
+            .where(eq(forgejoConnections.id, connection.id));
+        }
+        return { connection, token, repositories };
+      } catch (error) {
+        return recordForgejoFailure(userId, workspaceId, requestId, error);
+      }
+    }
+
+    function draftAction(path: string): WorkspaceAction {
+      const domain = /^context\/(product|design|delivery)\//.exec(path)?.[1];
+      if (!domain)
+        throw new HttpError(
+          400,
+          "invalid_artifact_path",
+          "Draft path must be in a canonical context directory",
+        );
+      return `${domain}.use` as WorkspaceAction;
+    }
+
+    function draftPreviewHash(draft: typeof contextDrafts.$inferSelect) {
+      const hash = createHash("sha256").update(draft.renderedMarkdown);
+      if (draft.artifact.type === "story")
+        hash.update(
+          JSON.stringify([
+            draft.id,
+            draft.baseRevision,
+            draft.baseGeneration,
+            draft.updatedAt.toISOString(),
+          ]),
+        );
+      return hash.digest("hex");
+    }
+
+    async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
+      const [review] = await db
+        .select()
+        .from(contextReviews)
+        .where(eq(contextReviews.draftId, draft.id))
+        .orderBy(desc(contextReviews.generation))
+        .limit(1);
+      return contextDraftSchema.parse({
+        id: draft.id,
+        workspaceId: draft.workspaceId,
+        path: draft.path,
+        baseRevision: draft.baseRevision,
+        status: draft.status,
+        artifact: draft.artifact,
+        markdown: draft.renderedMarkdown,
+        publicationOperationId: draft.publicationOperationId,
+        conflictRevision: draft.conflictRevision,
+        conflicts: draft.conflicts,
+        branch: draft.branch,
+        publishedRevision: draft.publishedRevision,
+        publishedMarkdown: draft.publishedMarkdown,
+        review: review
+          ? {
+              id: review.id,
+              state: review.state,
+              generation: review.generation,
+              target: {
+                branch: review.targetBranch,
+                revision: review.targetRevision,
+              },
+              head: {
+                branch: review.headBranch,
+                revision: review.headRevision,
+              },
+              pullRequest:
+                review.externalPullRequestId &&
+                review.pullRequestNumber &&
+                review.pullRequestUrl
+                  ? {
+                      id: review.externalPullRequestId,
+                      number: review.pullRequestNumber,
+                      url: review.pullRequestUrl,
+                    }
+                  : null,
+              approval:
+                review.approvedAt && review.approvedBy
+                  ? {
+                      approvedAt: review.approvedAt.toISOString(),
+                      approvedBy: review.approvedBy,
+                    }
+                  : null,
+              merge:
+                review.mergedAt && review.mergedRevision
+                  ? {
+                      revision: review.mergedRevision,
+                      mergedAt: review.mergedAt.toISOString(),
+                    }
+                  : null,
+              closedAt: review.closedAt?.toISOString() ?? null,
+              error:
+                review.errorCode && review.errorMessage
+                  ? {
+                      code: review.errorCode,
+                      message: review.errorMessage,
+                      details: null,
+                    }
+                  : null,
+              createdAt: review.createdAt.toISOString(),
+              updatedAt: review.updatedAt.toISOString(),
+            }
+          : null,
+        createdAt: draft.createdAt.toISOString(),
+        updatedAt: draft.updatedAt.toISOString(),
+      });
+    }
+
+    async function contextSource(
+      userId: string,
+      workspaceId: string,
+      action: WorkspaceAction,
+    ) {
+      const access = await authorizeWorkspace(db, userId, workspaceId, action);
+      const [connection] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, workspaceId),
+            eq(repositoryConnections.kind, "context"),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!connection?.url || !connection.currentRevision)
+        throw new HttpError(
+          409,
+          "context_not_synchronized",
+          "Synchronize a context repository before browsing artifacts",
+        );
+      if (!options.repositorySnapshotReader)
+        throw new HttpError(
+          503,
+          "repository_reader_unavailable",
+          "Artifact browsing is temporarily unavailable",
+        );
+      const credential = connection.credentialEncrypted
+        ? decryptRepositoryCredential(
+            connection.credentialEncrypted,
+            options.repositoryEncryptionKey,
+          )
+        : undefined;
+      let snapshot;
+      try {
+        snapshot = await options.repositorySnapshotReader({
+          url: connection.url,
+          revision: connection.currentRevision,
+          credential,
+        });
+      } catch {
+        throw new HttpError(
+          502,
+          "repository_snapshot_unavailable",
+          "The pinned context revision could not be read",
+        );
+      }
+      if (snapshot.revision !== connection.currentRevision)
+        throw new HttpError(
+          502,
+          "revision_mismatch",
+          "The repository returned a different revision",
+        );
+      return {
+        revision: connection.currentRevision,
+        sourceStatus: connection.status,
+        sourceErrorCode: connection.errorCode,
+        artifacts: parseContextSnapshot(
+          snapshot.files,
+          access.capabilities as Capability[],
+        ).artifacts,
+        files: snapshot.files,
+        connection,
+        capabilities: access.capabilities as Capability[],
+      };
+    }
+
+    function repeatedQueryValue(
+      query: Record<string, unknown>,
+      name: string,
+    ): string[] {
+      const raw = query[name];
+      const values = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+      if (
+        values.length > 20 ||
+        values.some((value) => typeof value !== "string")
+      ) {
+        throw new HttpError(
+          400,
+          "invalid_artifact_filters",
+          `Artifact filter ${name} must be repeated at most 20 times`,
+        );
+      }
+      return [
+        ...new Set(
+          (values as string[]).map((value) => value.trim()).filter(Boolean),
         ),
       ];
-      if (types.length > 0) adjacentConditions.push(inArray(indexedContextRelationships.type, types));
-      const adjacent = await db.select().from(indexedContextRelationships).where(and(...adjacentConditions))
-        .orderBy(asc(indexedContextRelationships.key)).limit(maxNeighborhoodEdges + 1);
-      if (adjacent.length > maxNeighborhoodEdges) throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
-      const next = new Set<string>();
-      for (const relationship of adjacent) {
-        const otherId = frontier.includes(relationship.sourceArtifactId) ? relationship.resolvedTargetArtifactId! : relationship.sourceArtifactId;
-        if (!distances.has(otherId)) {
-          distances.set(otherId, distance);
-          next.add(otherId);
-        }
-      }
-      if (distances.size > maxContextArtifacts) throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
-      frontier = [...next];
-      if (frontier.length === 0) break;
     }
-    const artifactIds = [...distances.keys()];
-    const artifacts = await db.select().from(indexedContextArtifacts).where(and(
-      eq(indexedContextArtifacts.runId, context.run.id),
-      inArray(indexedContextArtifacts.id, artifactIds),
-    )).orderBy(asc(indexedContextArtifacts.path)).limit(maxContextArtifacts + 1);
-    const artifactsById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
-    const neighborhoodConditions = [
-      eq(indexedContextRelationships.runId, context.run.id),
-      or(
-        and(isNull(indexedContextRelationships.resolvedTargetArtifactId), inArray(indexedContextRelationships.sourceArtifactId, artifactIds)),
-        and(
-          isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
-          inArray(indexedContextRelationships.sourceArtifactId, artifactIds),
-          inArray(indexedContextRelationships.resolvedTargetArtifactId, artifactIds),
+
+    function artifactFilters(
+      query: Record<string, unknown>,
+      enabledCapabilities: readonly Capability[],
+    ): ArtifactSearchFilters {
+      if (query.q !== undefined && typeof query.q !== "string")
+        throw new HttpError(
+          400,
+          "invalid_artifact_filters",
+          "Artifact search query must be text",
+        );
+      const rawQuery = (query.q as string | undefined) ?? "";
+      if (rawQuery.length > 200)
+        throw new HttpError(
+          400,
+          "invalid_artifact_filters",
+          "Artifact search query must be at most 200 characters",
+        );
+      const filters = artifactSearchFiltersSchema.parse({
+        ...(query.feature !== undefined ? { feature: query.feature } : {}),
+        q: rawQuery.trim(),
+        types: repeatedQueryValue(query, "type").map((value) =>
+          artifactTypeSchema.parse(value),
         ),
-      ),
-    ];
-    if (types.length > 0) neighborhoodConditions.push(inArray(indexedContextRelationships.type, types));
-    const relationships = await db.select().from(indexedContextRelationships).where(and(...neighborhoodConditions))
-      .orderBy(asc(indexedContextRelationships.key)).limit(maxNeighborhoodEdges + 1);
-    if (relationships.length > maxNeighborhoodEdges) throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
-    const links = await db.select().from(indexedContextLinks).where(and(
-      eq(indexedContextLinks.runId, context.run.id),
-      inArray(indexedContextLinks.sourceArtifactId, artifactIds),
-    )).orderBy(asc(indexedContextLinks.key));
-    const index: ContextIndex = {
-      artifacts: artifacts.map((artifact) => ({
-        key: artifact.id,
-        searchDocument: artifact.searchDocument,
+        statuses: repeatedQueryValue(query, "status").map((value) =>
+          artifactStatusSchema.parse(value),
+        ),
+        owners: repeatedQueryValue(query, "owner"),
+        capabilities: repeatedQueryValue(query, "capability").map((value) =>
+          capabilitySchema.parse(value),
+        ),
+      });
+      if (
+        filters.capabilities.some(
+          (capability) => !enabledCapabilities.includes(capability),
+        )
+      ) {
+        throw new HttpError(
+          400,
+          "capability_disabled",
+          "An artifact capability filter is disabled for this workspace",
+        );
+      }
+      return filters;
+    }
+
+    function relationshipTypes(
+      query: Record<string, unknown>,
+    ): ArtifactRelationshipType[] {
+      return repeatedQueryValue(query, "type").map((value) =>
+        artifactRelationshipTypeSchema.parse(value),
+      );
+    }
+
+    async function indexedContext(userId: string, workspaceId: string) {
+      const access = await authorizeWorkspace(
+        db,
+        userId,
+        workspaceId,
+        "workspace.view",
+      );
+      const [run] = await db
+        .select()
+        .from(contextIndexRuns)
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, workspaceId),
+            eq(contextIndexRuns.status, "completed"),
+            eq(contextIndexRuns.current, true),
+          ),
+        )
+        .limit(1);
+      if (!run)
+        throw new HttpError(
+          409,
+          "context_not_indexed",
+          "The workspace context has not been indexed",
+        );
+      const [connection] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, run.connectionId))
+        .limit(1);
+      if (!connection)
+        throw new HttpError(
+          409,
+          "context_not_indexed",
+          "The indexed context source is unavailable",
+        );
+      const [latestSourceRun] = connection.currentRevision
+        ? await db
+            .select({ status: contextIndexRuns.status })
+            .from(contextIndexRuns)
+            .where(
+              and(
+                eq(contextIndexRuns.connectionId, connection.id),
+                eq(contextIndexRuns.revision, connection.currentRevision),
+              ),
+            )
+            .orderBy(desc(contextIndexRuns.updatedAt))
+            .limit(1)
+        : [];
+      const indexStatus =
+        connection.currentRevision === run.revision &&
+        connection.status === "current"
+          ? ("current" as const)
+          : latestSourceRun?.status === "failed"
+            ? ("failed" as const)
+            : ("stale" as const);
+      return {
+        run,
+        access,
+        visibleArtifacts: and(
+          eq(indexedContextArtifacts.runId, run.id),
+          arrayContained(
+            indexedContextArtifacts.capabilities,
+            access.capabilities,
+          ),
+        ),
+        metadata: {
+          revision: run.revision,
+          indexedRevision: run.revision,
+          sourceRevision: connection.currentRevision,
+          sourceStatus: connection.status,
+          sourceErrorCode: connection.errorCode,
+          indexStatus,
+        },
+      };
+    }
+
+    async function indexedApplication(userId: string, workspaceId: string) {
+      await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
+      const [run] = await db
+        .select()
+        .from(applicationIndexRuns)
+        .where(
+          and(
+            eq(applicationIndexRuns.workspaceId, workspaceId),
+            eq(applicationIndexRuns.status, "completed"),
+            eq(applicationIndexRuns.current, true),
+          ),
+        )
+        .orderBy(
+          desc(applicationIndexRuns.completedAt),
+          desc(applicationIndexRuns.createdAt),
+        )
+        .limit(1);
+      if (!run)
+        throw new HttpError(
+          409,
+          "application_not_indexed",
+          "The workspace application has not been indexed",
+        );
+      return applicationIndexMetadata(workspaceId, run);
+    }
+
+    async function applicationIndexMetadata(
+      workspaceId: string,
+      run: typeof applicationIndexRuns.$inferSelect,
+    ) {
+      const [connection] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.id, run.connectionId),
+            eq(repositoryConnections.workspaceId, workspaceId),
+            eq(repositoryConnections.kind, "primary_application"),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!connection?.url || connection.url !== run.sourceUrl || !run.coverage)
+        throw new HttpError(
+          409,
+          "application_not_indexed",
+          "The indexed application source is unavailable",
+        );
+      const [latestSourceRun] = connection.currentRevision
+        ? await db
+            .select({ status: applicationIndexRuns.status })
+            .from(applicationIndexRuns)
+            .where(
+              and(
+                eq(applicationIndexRuns.workspaceId, workspaceId),
+                eq(applicationIndexRuns.connectionId, connection.id),
+                eq(applicationIndexRuns.revision, connection.currentRevision),
+                eq(
+                  applicationIndexRuns.sourceGeneration,
+                  connection.sourceGeneration,
+                ),
+              ),
+            )
+            .orderBy(
+              desc(applicationIndexRuns.updatedAt),
+              desc(applicationIndexRuns.createdAt),
+            )
+            .limit(1)
+        : [];
+      const indexStatus =
+        latestSourceRun?.status === "failed"
+          ? ("failed" as const)
+          : connection.currentRevision === run.revision &&
+              connection.sourceGeneration === run.sourceGeneration &&
+              connection.status === "current"
+            ? ("current" as const)
+            : ("stale" as const);
+      return {
+        run,
+        connection,
+        metadata: {
+          repository: {
+            connectionId: run.connectionId,
+            kind: "primary_application" as const,
+            url: run.sourceUrl,
+            ref: run.sourceRef,
+            fullName: run.sourceFullName,
+          },
+          indexedRevision: run.revision,
+          sourceRevision: connection.currentRevision,
+          sourceStatus: connection.status,
+          sourceErrorCode: connection.errorCode,
+          indexStatus,
+          coverage: run.coverage,
+        },
+      };
+    }
+
+    function codeFilters(query: Record<string, unknown>): CodeSearchFilters {
+      if (query.q !== undefined && typeof query.q !== "string")
+        throw new HttpError(
+          400,
+          "invalid_code_filters",
+          "Code search query must be text",
+        );
+      const q = ((query.q as string | undefined) ?? "").trim();
+      if (q.length > 200)
+        throw new HttpError(
+          400,
+          "invalid_code_filters",
+          "Code search query must be at most 200 characters",
+        );
+      if (query.scope !== undefined && typeof query.scope !== "string")
+        throw new HttpError(
+          400,
+          "invalid_code_filters",
+          "Code search scope must be a single value",
+        );
+      const scope = codeSearchScopeSchema.safeParse(query.scope ?? "all");
+      if (!scope.success)
+        throw new HttpError(
+          400,
+          "invalid_code_filters",
+          "Code search scope is invalid",
+        );
+      const rawKinds =
+        query.symbolKind === undefined
+          ? []
+          : Array.isArray(query.symbolKind)
+            ? query.symbolKind
+            : [query.symbolKind];
+      if (rawKinds.some((kind) => typeof kind !== "string"))
+        throw new HttpError(
+          400,
+          "invalid_code_filters",
+          "Code symbol kinds must be text",
+        );
+      const symbolKinds: ApplicationSymbolKind[] = [];
+      for (const value of rawKinds as string[]) {
+        const kind = applicationSymbolKindSchema.safeParse(value);
+        if (!kind.success)
+          throw new HttpError(
+            400,
+            "invalid_code_filters",
+            "Code symbol kind is invalid",
+          );
+        if (!symbolKinds.includes(kind.data)) symbolKinds.push(kind.data);
+      }
+      symbolKinds.sort();
+      return { q, scope: scope.data, symbolKinds };
+    }
+
+    function publicApplicationFile(
+      file: typeof indexedApplicationFiles.$inferSelect,
+      connectionId: string,
+      sourceGeneration: number,
+      revision: string,
+    ) {
+      return {
+        connectionId,
+        sourceGeneration,
+        revision,
+        path: file.path,
+        checksum: file.checksum,
+        byteCount: file.byteCount,
+        language: file.language,
+      };
+    }
+
+    function publicApplicationSymbol(
+      symbol: typeof indexedApplicationSymbols.$inferSelect,
+      path: string,
+      connectionId: string,
+      sourceGeneration: number,
+      revision: string,
+    ) {
+      return {
+        connectionId,
+        sourceGeneration,
+        revision,
+        path,
+        name: symbol.name,
+        kind: symbol.kind,
+        startLine: symbol.startLine,
+        startColumn: symbol.startColumn,
+        endLine: symbol.endLine,
+        endColumn: symbol.endColumn,
+      };
+    }
+
+    async function loadIndexEdges(
+      runId: string,
+      sourceArtifactIds?: readonly string[],
+    ) {
+      if (sourceArtifactIds?.length === 0)
+        return { links: [], relationships: [] };
+      const sourceCondition = sourceArtifactIds
+        ? inArray(indexedContextLinks.sourceArtifactId, sourceArtifactIds)
+        : undefined;
+      const relationshipSourceCondition = sourceArtifactIds
+        ? inArray(
+            indexedContextRelationships.sourceArtifactId,
+            sourceArtifactIds,
+          )
+        : undefined;
+      const [links, relationships] = await Promise.all([
+        db
+          .select()
+          .from(indexedContextLinks)
+          .where(and(eq(indexedContextLinks.runId, runId), sourceCondition))
+          .orderBy(asc(indexedContextLinks.key)),
+        db
+          .select()
+          .from(indexedContextRelationships)
+          .where(
+            and(
+              eq(indexedContextRelationships.runId, runId),
+              relationshipSourceCondition,
+            ),
+          )
+          .orderBy(asc(indexedContextRelationships.key)),
+      ]);
+      return { links, relationships };
+    }
+
+    function publicIndexedArtifact(
+      artifact: typeof indexedContextArtifacts.$inferSelect,
+      links: readonly (typeof indexedContextLinks.$inferSelect)[],
+      relationships: readonly (typeof indexedContextRelationships.$inferSelect)[],
+    ): IndexedContextArtifact {
+      return {
+        artifactId: artifact.id,
         path: artifact.path,
         id: artifact.stableId,
         type: artifact.type,
@@ -1459,989 +1169,5878 @@ async function createOwnedApp(options: AppOptions) {
         capabilities: artifact.capabilities,
         properties: artifact.properties,
         markdown: artifact.markdown,
+        links: links
+          .filter((link) => link.sourceArtifactId === artifact.id)
+          .map(
+            ({
+              resolvedTargetArtifactId,
+              kind,
+              label,
+              target,
+              targetPath,
+              start,
+              end,
+            }) => ({
+              resolvedTargetArtifactId,
+              kind,
+              label,
+              target,
+              targetPath,
+              start,
+              end,
+            }),
+          ),
+        relationships: relationships
+          .filter(
+            (relationship) => relationship.sourceArtifactId === artifact.id,
+          )
+          .map(({ resolvedTargetArtifactId, type, target, targetPath }) => ({
+            resolvedTargetArtifactId,
+            type,
+            target,
+            targetPath,
+          })),
         errors: artifact.validationErrors,
         authoritative: artifact.authoritative,
-      })),
-      links: [],
-      relationships: relationships.map((relationship) => ({
-        key: relationship.key,
-        sourceArtifactKey: relationship.sourceArtifactId,
-        sourcePath: artifactsById.get(relationship.sourceArtifactId)!.path,
-        resolvedTargetArtifactKey: relationship.resolvedTargetArtifactId,
-        resolvedTargetPath: relationship.resolvedTargetArtifactId ? artifactsById.get(relationship.resolvedTargetArtifactId)!.path : null,
+      };
+    }
+
+    async function loadDraft(
+      userId: string,
+      workspaceId: string,
+      draftId: string,
+      executor: SqlExecutor = db,
+    ) {
+      await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
+      if (!idSchema.safeParse(draftId).success)
+        throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
+      const [draft] = await executor
+        .select()
+        .from(contextDrafts)
+        .where(
+          and(
+            eq(contextDrafts.id, draftId),
+            eq(contextDrafts.workspaceId, workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!draft)
+        throw new HttpError(
+          404,
+          "draft_not_found",
+          "Context draft was not found",
+        );
+      await authorizeWorkspace(
+        executor,
+        userId,
+        workspaceId,
+        draftAction(draft.path),
+      );
+      if (draft.artifact.type === "story")
+        await authorizeWorkspace(executor, userId, workspaceId, "product.use");
+      return draft;
+    }
+
+    async function authorizeAnalysisRead(
+      userId: string,
+      workspaceId: string,
+      executor: SqlExecutor = db,
+    ) {
+      const access = await loadWorkspaceAccess(executor, userId, workspaceId);
+      const action =
+        access &&
+        decideWorkspaceAction(
+          access.role,
+          access.capabilities,
+          "reviews.manage",
+        ).outcome === "allow"
+          ? "reviews.manage"
+          : "engineering.use";
+      await authorizeWorkspace(executor, userId, workspaceId, action);
+    }
+
+    async function loadAnalysisSession(
+      userId: string,
+      workspaceId: string,
+      sessionId: string,
+      executor: SqlExecutor = db,
+      lock = false,
+      readOnly = false,
+    ) {
+      if (!idSchema.safeParse(sessionId).success)
+        throw new HttpError(
+          400,
+          "invalid_analysis_session_id",
+          "Analysis session ID is invalid",
+        );
+      const [ownedProposal] = readOnly
+        ? []
+        : await executor
+            .select({ id: proposalReviewInputs.sessionId })
+            .from(proposalReviewInputs)
+            .innerJoin(
+              analysisSessions,
+              eq(analysisSessions.id, proposalReviewInputs.sessionId),
+            )
+            .where(
+              and(
+                eq(analysisSessions.id, sessionId),
+                eq(analysisSessions.workspaceId, workspaceId),
+                eq(analysisSessions.requestedByUserId, userId),
+              ),
+            );
+      if (readOnly) await authorizeAnalysisRead(userId, workspaceId, executor);
+      else
+        await authorizeWorkspace(
+          executor,
+          userId,
+          workspaceId,
+          ownedProposal ? "product.use" : "engineering.use",
+        );
+      const baseQuery = executor
+        .select()
+        .from(analysisSessions)
+        .where(
+          and(
+            eq(analysisSessions.workspaceId, workspaceId),
+            eq(analysisSessions.id, sessionId),
+          ),
+        )
+        .limit(1);
+      const query = lock ? baseQuery.for("update") : baseQuery;
+      const [session] = await query;
+      if (!session)
+        throw new HttpError(
+          404,
+          "analysis_session_not_found",
+          "Analysis session was not found",
+        );
+      return session;
+    }
+
+    async function currentAnalysisSource(
+      workspaceId: string,
+      kind: AnalysisSessionSourceKind,
+      executor: SqlExecutor = db,
+    ) {
+      const [run] =
+        kind === "context"
+          ? await executor
+              .select()
+              .from(contextIndexRuns)
+              .where(
+                and(
+                  eq(contextIndexRuns.workspaceId, workspaceId),
+                  eq(contextIndexRuns.status, "completed"),
+                  eq(contextIndexRuns.current, true),
+                ),
+              )
+              .limit(1)
+          : await executor
+              .select()
+              .from(applicationIndexRuns)
+              .where(
+                and(
+                  eq(applicationIndexRuns.workspaceId, workspaceId),
+                  eq(applicationIndexRuns.status, "completed"),
+                  eq(applicationIndexRuns.current, true),
+                ),
+              )
+              .limit(1);
+      const [connection] = run
+        ? await executor
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.id, run.connectionId),
+                eq(
+                  repositoryConnections.kind,
+                  kind === "context" ? "context" : "primary_application",
+                ),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .limit(1)
+        : await executor
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(
+                  repositoryConnections.kind,
+                  kind === "context" ? "context" : "primary_application",
+                ),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .limit(1);
+      return { run, connection };
+    }
+
+    async function pinnedAnalysisSource(
+      workspaceId: string,
+      kind: AnalysisSessionSourceKind,
+      executor: SqlExecutor,
+    ): Promise<typeof analysisSessionSources.$inferInsert> {
+      const { run, connection } = await currentAnalysisSource(
+        workspaceId,
+        kind,
+        executor,
+      );
+      if (run && connection?.status === "current")
+        return {
+          workspaceId,
+          analysisSessionId: "",
+          kind,
+          availability: "available",
+          connectionId: connection.id,
+          sourceGeneration:
+            kind === "code" && "sourceGeneration" in run
+              ? run.sourceGeneration
+              : connection.sourceGeneration,
+          revision: run.revision,
+          contextIndexRunId: kind === "context" ? run.id : null,
+          applicationIndexRunId: kind === "code" ? run.id : null,
+        };
+      const provenance = connection?.currentRevision
+        ? {
+            connectionId: connection.id,
+            sourceGeneration: connection.sourceGeneration,
+            revision: connection.currentRevision,
+          }
+        : {};
+      return {
+        workspaceId,
+        analysisSessionId: "",
+        kind,
+        availability: "unavailable",
+        ...provenance,
+        unavailableReason: analysisSourceUnavailableReason(kind, connection),
+      };
+    }
+
+    function analysisSourceUnavailableReason(
+      kind: AnalysisSessionSourceKind,
+      connection: typeof repositoryConnections.$inferSelect | undefined,
+    ) {
+      if (!connection) return `${kind} repository is not configured`;
+      if (connection.status !== "current")
+        return `${kind} repository is ${connection.status}`;
+      return `${kind} index is unavailable`;
+    }
+
+    function publicAnalysisSource(
+      source: typeof analysisSessionSources.$inferSelect,
+    ): AnalysisSessionPinnedSource {
+      if (source.availability === "available")
+        return {
+          kind: source.kind,
+          availability: "available",
+          snapshotId: (source.kind === "context"
+            ? source.contextIndexRunId
+            : source.applicationIndexRunId)!,
+          connectionId: source.connectionId!,
+          sourceGeneration: source.sourceGeneration!,
+          revision: source.revision!,
+        };
+      return {
+        kind: source.kind,
+        availability: "unavailable",
+        connectionId: source.connectionId,
+        sourceGeneration: source.sourceGeneration,
+        revision: source.revision,
+        reason: source.unavailableReason!,
+      };
+    }
+
+    async function analysisSessionIsStale(
+      session: typeof analysisSessions.$inferSelect,
+      sources: readonly (typeof analysisSessionSources.$inferSelect)[],
+    ) {
+      if (session.staleAt) return true;
+      let stale = false;
+      for (const source of sources) {
+        const current = await currentAnalysisSource(
+          session.workspaceId,
+          source.kind,
+        );
+        const currentIsAvailable = Boolean(
+          current.run && current.connection?.status === "current",
+        );
+        if (source.availability === "available") {
+          const snapshotId =
+            source.kind === "context"
+              ? source.contextIndexRunId
+              : source.applicationIndexRunId;
+          if (
+            !current.run ||
+            !current.connection ||
+            current.run.id !== snapshotId ||
+            current.connection.id !== source.connectionId ||
+            current.connection.sourceGeneration !== source.sourceGeneration ||
+            current.connection.currentRevision !== source.revision ||
+            current.connection.status !== "current"
+          )
+            stale = true;
+        } else if (
+          currentIsAvailable ||
+          analysisSourceUnavailableReason(source.kind, current.connection) !==
+            source.unavailableReason ||
+          (source.connectionId !== null &&
+            (!current.connection ||
+              current.connection.id !== source.connectionId ||
+              current.connection.sourceGeneration !== source.sourceGeneration ||
+              current.connection.currentRevision !== source.revision))
+        )
+          stale = true;
+        if (stale) break;
+      }
+      if (!stale) return false;
+      await db
+        .update(analysisSessions)
+        .set({ staleAt: new Date() })
+        .where(
+          and(
+            eq(analysisSessions.workspaceId, session.workspaceId),
+            eq(analysisSessions.id, session.id),
+            isNull(analysisSessions.staleAt),
+          ),
+        );
+      return true;
+    }
+
+    async function publicAnalysisSession(
+      session: typeof analysisSessions.$inferSelect,
+    ) {
+      const sources = await db
+        .select()
+        .from(analysisSessionSources)
+        .where(
+          and(
+            eq(analysisSessionSources.workspaceId, session.workspaceId),
+            eq(analysisSessionSources.analysisSessionId, session.id),
+          ),
+        )
+        .orderBy(asc(analysisSessionSources.kind));
+      return analysisSessionResponseSchema.parse({
+        session: {
+          id: session.id,
+          workspaceId: session.workspaceId,
+          requestedByUserId: session.requestedByUserId,
+          origin: session.origin,
+          instruction: session.instruction,
+          capabilities: session.capabilities,
+          status: session.status,
+          sources: sources
+            .map(publicAnalysisSource)
+            .sort((left, right) =>
+              left.kind === right.kind ? 0 : left.kind === "context" ? -1 : 1,
+            ),
+          stale: await analysisSessionIsStale(session, sources),
+          attemptCount: session.attemptCount,
+          cancellation: session.cancellationRequestedAt
+            ? {
+                requestedAt: session.cancellationRequestedAt.toISOString(),
+                requestedByUserId: session.cancellationRequestedByUserId!,
+                reason: session.cancellationReason,
+              }
+            : null,
+          error: session.errorCode
+            ? {
+                code: session.errorCode,
+                message: session.errorMessage!,
+                retryable: session.errorRetryable!,
+              }
+            : null,
+          executionProvenance: session.executionProvenance,
+          createdAt: session.createdAt.toISOString(),
+          updatedAt: session.updatedAt.toISOString(),
+          startedAt: session.startedAt?.toISOString() ?? null,
+          completedAt: session.completedAt?.toISOString() ?? null,
+        },
+      }).session;
+    }
+
+    async function publicAnalysisFindings(
+      workspaceId: string,
+      sessionId: string,
+    ): Promise<AnalysisSessionFinding[]> {
+      const rows = await db
+        .select()
+        .from(analysisSessionFindings)
+        .where(
+          and(
+            eq(analysisSessionFindings.workspaceId, workspaceId),
+            eq(analysisSessionFindings.analysisSessionId, sessionId),
+          ),
+        )
+        .orderBy(asc(analysisSessionFindings.ordinal));
+      return rows.map(
+        ({
+          id,
+          title,
+          summary,
+          evidenceReferences,
+          evidenceCoverage,
+          uncertainty,
+          relationships,
+          executionProvenance,
+        }) =>
+          analysisSessionFindingSchema.parse({
+            id,
+            title,
+            summary,
+            evidenceReferences,
+            evidenceCoverage,
+            uncertainty,
+            relationships,
+            executionProvenance,
+          }),
+      );
+    }
+
+    async function publicAnalysisEvents(
+      workspaceId: string,
+      sessionId: string,
+      afterId = 0,
+      executor: SqlExecutor = db,
+    ): Promise<AnalysisSessionEvent[]> {
+      const rows = await executor
+        .select()
+        .from(analysisSessionEvents)
+        .where(
+          and(
+            eq(analysisSessionEvents.workspaceId, workspaceId),
+            eq(analysisSessionEvents.analysisSessionId, sessionId),
+            gt(analysisSessionEvents.id, afterId),
+          ),
+        )
+        .orderBy(asc(analysisSessionEvents.sequence))
+        .limit(100);
+      const attemptIds = [
+        ...new Set(
+          rows.flatMap(({ attemptId }) => (attemptId ? [attemptId] : [])),
+        ),
+      ];
+      const attempts = attemptIds.length
+        ? await executor
+            .select({
+              id: analysisSessionAttempts.id,
+              attemptNumber: analysisSessionAttempts.attemptNumber,
+            })
+            .from(analysisSessionAttempts)
+            .where(
+              and(
+                eq(analysisSessionAttempts.workspaceId, workspaceId),
+                eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                inArray(analysisSessionAttempts.id, attemptIds),
+              ),
+            )
+        : [];
+      const attemptNumbers = new Map(
+        attempts.map(({ id, attemptNumber }) => [id, attemptNumber]),
+      );
+      return rows.map((event) =>
+        analysisSessionEventSchema.parse({
+          id: event.id,
+          workspaceId: event.workspaceId,
+          analysisSessionId: event.analysisSessionId,
+          sequence: event.sequence,
+          attemptNumber: event.attemptId
+            ? (attemptNumbers.get(event.attemptId) ?? null)
+            : null,
+          ...event.payload,
+          createdAt: event.createdAt.toISOString(),
+        }),
+      ) as AnalysisSessionEvent[];
+    }
+
+    async function nextAnalysisEventSequence(
+      executor: SqlExecutor,
+      workspaceId: string,
+      sessionId: string,
+    ) {
+      const [result] = await executor
+        .select({
+          sequence: sql<number>`coalesce(max(${analysisSessionEvents.sequence}), 0) + 1`,
+        })
+        .from(analysisSessionEvents)
+        .where(
+          and(
+            eq(analysisSessionEvents.workspaceId, workspaceId),
+            eq(analysisSessionEvents.analysisSessionId, sessionId),
+          ),
+        );
+      return Number(result!.sequence);
+    }
+
+    async function prepareDraft(
+      userId: string,
+      workspaceId: string,
+      draft: typeof contextDrafts.$inferSelect,
+    ) {
+      const source = await contextSource(
+        userId,
+        workspaceId,
+        draftAction(draft.path),
+      );
+      if (
+        source.revision !== draft.baseRevision ||
+        source.connection.generation !== draft.baseGeneration
+      ) {
+        await db
+          .update(contextDrafts)
+          .set({
+            status: "stale",
+            conflictRevision: source.revision,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(contextDrafts.id, draft.id),
+              eq(contextDrafts.status, "draft"),
+              eq(contextDrafts.baseRevision, draft.baseRevision),
+              eq(contextDrafts.baseGeneration, draft.baseGeneration),
+              eq(contextDrafts.updatedAt, draft.updatedAt),
+            ),
+          );
+        throw new HttpError(
+          409,
+          "stale_base",
+          `The context repository changed from ${draft.baseRevision} to ${source.revision}; rebase the preserved draft before publishing`,
+        );
+      }
+      if (!options.repositoryDraftPreviewer)
+        throw new HttpError(
+          503,
+          "repository_previewer_unavailable",
+          "Draft preview is temporarily unavailable",
+        );
+      const errors = validateContextDraft(
+        source.files,
+        draft.path,
+        draft.renderedMarkdown,
+        source.capabilities,
+      ).map(({ path, ...item }) => ({
+        ...item,
+        field: item.field ? `${path}:${item.field}` : path,
+      }));
+      const targets = draft.artifact.relationships
+        .filter(
+          (link) =>
+            link.type === "represented-by" && link.target.startsWith("penpot:"),
+        )
+        .map((link) => link.target);
+      const pins = await reviewedDesignMappings(
+        db,
+        { ...draft, stableId: draft.artifact.id },
+        targets,
+        draft.id,
+      );
+      if (
+        targets.some((target) => !pins.some((pin) => pin.target === target))
+      ) {
+        errors.push({
+          code: "unsupported_penpot_mapping",
+          field: "relationships",
+          message:
+            "Choose a Penpot object suggested in a retained review of this feature.",
+        });
+      }
+      if (!source.capabilities.includes("design") && targets.length) {
+        const previous =
+          source.artifacts.find((artifact) => artifact.path === draft.path)
+            ?.relationships ?? [];
+        if (
+          targets.some(
+            (target) =>
+              !previous.some(
+                (link) =>
+                  link.type === "represented-by" && link.target === target,
+              ),
+          )
+        ) {
+          errors.push({
+            code: "design_disabled",
+            field: "relationships",
+            message: "Design must be enabled to add a Penpot mapping.",
+          });
+        }
+      }
+      const { diff } = await options.repositoryDraftPreviewer({
+        path: draft.path,
+        baseContent: draft.baseContent,
+        content: draft.renderedMarkdown,
+      });
+      const contentHash = draftPreviewHash(draft);
+      return contextDraftPreviewSchema.parse({
+        contentHash,
+        markdown: draft.renderedMarkdown,
+        diff,
+        errors,
+      });
+    }
+
+    app.get("/health/live", async () => ({ status: "ok", service: "api" }));
+    app.get("/health/ready", async (_request, reply) => {
+      try {
+        await db.select({ id: workspaces.id }).from(workspaces).limit(1);
+        return { status: "ok", service: "api" };
+      } catch {
+        return reply.code(503).send({ status: "degraded", service: "api" });
+      }
+    });
+
+    app.post("/api/webhooks/forgejo/:webhookId", async (request, reply) => {
+      const { webhookId } = request.params as { webhookId: string };
+      if (!idSchema.safeParse(webhookId).success)
+        throw new HttpError(
+          404,
+          "forgejo_webhook_not_found",
+          "Forgejo webhook was not found",
+        );
+      const [connection] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(eq(forgejoConnections.webhookId, webhookId))
+        .limit(1);
+      if (!connection)
+        throw new HttpError(
+          404,
+          "forgejo_webhook_not_found",
+          "Forgejo webhook was not found",
+        );
+      const deliveryHeader = request.headers["x-forgejo-delivery"];
+      const eventHeader = request.headers["x-forgejo-event"];
+      const deliveryId =
+        typeof deliveryHeader === "string" ? deliveryHeader.trim() : "";
+      const event = typeof eventHeader === "string" ? eventHeader.trim() : "";
+      if (
+        !deliveryId ||
+        deliveryId.length > 255 ||
+        !event ||
+        event.length > 255
+      ) {
+        throw new HttpError(
+          400,
+          "invalid_forgejo_webhook_headers",
+          "Forgejo delivery and event headers are required and must be at most 255 characters",
+        );
+      }
+      const rawBody = request.rawBody;
+      if (!rawBody)
+        throw new HttpError(
+          400,
+          "invalid_forgejo_webhook_payload",
+          "Forgejo webhook payload must be JSON",
+        );
+      const secret = decryptRepositoryCredential(
+        connection.webhookSecretEncrypted,
+        options.repositoryEncryptionKey,
+      ).token;
+      if (
+        !verifyForgejoWebhook(
+          rawBody,
+          request.headers["x-forgejo-signature"] as string | undefined,
+          secret,
+        )
+      ) {
+        await db.transaction(async (tx) => {
+          await tx
+            .update(forgejoConnections)
+            .set({
+              errorCode: "forgejo_invalid_webhook_signature",
+              updatedAt: new Date(),
+            })
+            .where(eq(forgejoConnections.id, connection.id));
+          await recordAudit(tx, {
+            workspaceId: connection.workspaceId,
+            actorId: null,
+            action: "forgejo.webhook_rejected",
+            targetType: "forgejo_connection",
+            targetId: connection.id,
+            requestId: request.id,
+            outcome: "failed",
+            metadata: { errorCode: "forgejo_invalid_webhook_signature" },
+          });
+        });
+        throw new HttpError(
+          401,
+          "forgejo_invalid_webhook_signature",
+          "Forgejo webhook signature is invalid",
+        );
+      }
+      await db.transaction(async (tx) => {
+        const [delivery] = await tx
+          .insert(forgejoWebhookDeliveries)
+          .values({
+            connectionId: connection.id,
+            deliveryId,
+            event,
+            rawBody: rawBody.toString("utf8"),
+            checksum: createHash("sha256").update(rawBody).digest("hex"),
+          })
+          .onConflictDoNothing({
+            target: [
+              forgejoWebhookDeliveries.connectionId,
+              forgejoWebhookDeliveries.deliveryId,
+            ],
+          })
+          .returning({ id: forgejoWebhookDeliveries.id });
+        if (!delivery) return;
+        await tx.insert(jobOutbox).values({
+          queue: "forgejo-webhook",
+          payload: { connectionId: connection.id, deliveryId },
+        });
+      });
+      return reply.code(202).send({ accepted: true });
+    });
+
+    async function signIn(
+      request: FastifyRequest,
+      reply: FastifyReply,
+      userId: string,
+    ) {
+      const session = await db.transaction(async (tx) => {
+        await revokeSession(tx, request.cookies[sessionCookieName]);
+        return createSession(tx, userId);
+      });
+      reply.setCookie(sessionCookieName, session.token, {
+        httpOnly: true,
+        secure: options.cookieSecure,
+        sameSite: "lax",
+        path: "/",
+        expires: session.expiresAt,
+      });
+    }
+
+    registerOidcRoutes(app, db, options, signIn);
+    app.post("/api/auth/login", async (request, reply) => {
+      const input = loginSchema.parse(request.body);
+      const attemptKey = `${request.ip}:${input.email.toLowerCase()}`;
+      const [attempt] = await db
+        .select()
+        .from(loginAttempts)
+        .where(eq(loginAttempts.key, attemptKey))
+        .limit(1);
+      if (attempt?.blockedUntil && attempt.blockedUntil > new Date()) {
+        return reply.code(429).send({
+          error: {
+            code: "login_throttled",
+            message: "Too many sign-in attempts. Try again later",
+            requestId: request.id,
+          },
+        });
+      }
+      const user = await authenticatePassword(db, input.email, input.password);
+      if (!user) {
+        await db
+          .insert(loginAttempts)
+          .values({ key: attemptKey, failures: 1 })
+          .onConflictDoUpdate({
+            target: loginAttempts.key,
+            set: {
+              failures: sql`${loginAttempts.failures} + 1`,
+              blockedUntil: sql`case when ${loginAttempts.failures} + 1 >= 5 then now() + interval '15 minutes' else null end`,
+              updatedAt: new Date(),
+            },
+          });
+        return reply.code(401).send({
+          error: {
+            code: "invalid_credentials",
+            message: "Email or password is incorrect",
+            requestId: request.id,
+          },
+        });
+      }
+      await db.delete(loginAttempts).where(eq(loginAttempts.key, attemptKey));
+      await cancelOidcLogin(db, request, reply);
+      await signIn(request, reply, user.id);
+      return {
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          isAdministrator: user.isAdministrator,
+          themePreference: user.themePreference,
+          avatarUrl: user.avatarDataUrl ?? null,
+        },
+      };
+    });
+
+    app.post("/api/auth/logout", async (request, reply) => {
+      await cancelOidcLogin(db, request, reply);
+      await revokeSession(db, request.cookies[sessionCookieName]);
+      reply.clearCookie(sessionCookieName, { path: "/" });
+      return reply.code(204).send();
+    });
+
+    app.get("/api/session", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      return user ? { user } : undefined;
+    });
+
+    app.get("/api/account/theme", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      return user ? { themePreference: user.themePreference } : undefined;
+    });
+
+    app.patch("/api/account/theme", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = updateThemePreferenceSchema.parse(request.body);
+      const [updated] = await db
+        .update(users)
+        .set({ themePreference: input.themePreference })
+        .where(eq(users.id, user.id))
+        .returning({ themePreference: users.themePreference });
+      if (!updated)
+        throw new HttpError(404, "user_not_found", "Account was not found");
+      return updated;
+    });
+
+    app.patch("/api/account/avatar", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = updateAvatarSchema.parse(request.body);
+      const [updated] = await db
+        .update(users)
+        .set({ avatarDataUrl: input.avatarDataUrl })
+        .where(eq(users.id, user.id))
+        .returning({ avatarUrl: users.avatarDataUrl });
+      if (!updated)
+        throw new HttpError(404, "user_not_found", "Account was not found");
+      return { avatarUrl: updated.avatarUrl ?? null };
+    });
+
+    app.get("/api/workspaces", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const rows = await db
+        .select({
+          id: workspaces.id,
+          name: workspaces.name,
+          slug: workspaces.slug,
+          capabilities: workspaces.capabilities,
+          contextPublicationMode: workspaces.contextPublicationMode,
+          role: workspaceMemberships.role,
+          createdAt: workspaces.createdAt,
+        })
+        .from(workspaces)
+        .innerJoin(
+          workspaceMemberships,
+          eq(workspaceMemberships.workspaceId, workspaces.id),
+        )
+        .where(eq(workspaceMemberships.userId, user.id))
+        .orderBy(asc(workspaces.name));
+      return rows.map((row) => ({
+        ...row,
+        actions: getWorkspaceActions(
+          row.role,
+          row.capabilities as Capability[],
+        ),
+        createdAt: row.createdAt.toISOString(),
+      }));
+    });
+
+    app.post("/api/workspaces", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = createWorkspaceSchema.parse(request.body);
+      const workspace = await db.transaction((tx) =>
+        createWorkspace(
+          tx,
+          input,
+          user.id,
+          request.id,
+          Boolean(options.provisioningEnabled),
+        ),
+      );
+      if (
+        (workspace.capabilities as Capability[]).includes("design") &&
+        options.penpotProviderFactory &&
+        process.env.PENPOT_BASE_URL
+      ) {
+        try {
+          await connectBuiltInPenpotForWorkspace(db, {
+            workspaceId: workspace.id,
+            user,
+            encryptionKey: options.repositoryEncryptionKey,
+            providerFactory: options.penpotProviderFactory,
+            requestId: request.id,
+            overwriteExisting: false,
+          });
+        } catch (err) {
+          request.log.warn(
+            { err, workspaceId: workspace.id },
+            "Auto-connecting built-in Penpot skipped; admin can connect later from Sources",
+          );
+        }
+      }
+      return reply.code(201).send({
+        ...workspace,
+        role: "admin",
+        actions: getWorkspaceActions(
+          "admin",
+          workspace.capabilities as Capability[],
+        ),
+        createdAt: workspace.createdAt.toISOString(),
+      });
+    });
+
+    app.post(
+      "/api/system/workspaces/:workspaceId/worktrees/cleanup",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const decision = decideSystemAction(
+          user.isAdministrator,
+          "system.operate",
+        );
+        if (decision.outcome !== "allow")
+          throw new HttpError(
+            403,
+            decision.reason,
+            "Administrator access is required for worktree cleanup",
+          );
+        const workspaceId = idSchema.parse(
+          (request.params as { workspaceId: string }).workspaceId,
+        );
+        return db.transaction(async (tx) => {
+          await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`worktree-cleanup:${workspaceId}`},0))`,
+          );
+          const removed = await removeExpiredWorktrees(
+            workspaceId,
+            async (id, path) => {
+              const [thread] = await tx
+                .select({ id: interactiveThreads.id })
+                .from(interactiveThreads)
+                .where(
+                  or(
+                    eq(interactiveThreads.id, id),
+                    eq(interactiveThreads.worktreePath, path),
+                  ),
+                )
+                .limit(1);
+              if (thread) return true;
+              const [capture] = await tx
+                .select({ id: commandRequests.id })
+                .from(commandRequests)
+                .where(
+                  and(
+                    eq(commandRequests.workspaceId, workspaceId),
+                    sql`${commandRequests.workbenchCapture}->>'threadId' = ${id}`,
+                  ),
+                )
+                .limit(1);
+              return Boolean(capture);
+            },
+          );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workbench.worktrees_cleaned",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { removed },
+          });
+          return { removed };
+        });
+      },
+    );
+
+    app.post(
+      "/api/system/workspaces/:workspaceId/provisioning/retry",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const decision = decideSystemAction(
+          user.isAdministrator,
+          "system.operate",
+        );
+        if (decision.outcome !== "allow")
+          throw new HttpError(
+            403,
+            decision.reason,
+            "You do not have permission to operate the system",
+          );
+        const { workspaceId } = request.params as { workspaceId: string };
+        if (!idSchema.safeParse(workspaceId).success)
+          throw new HttpError(
+            400,
+            "invalid_workspace_id",
+            "Workspace ID is invalid",
+          );
+        const provisioning = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:provisioning`}))`,
+          );
+          const [current] = await tx
+            .select()
+            .from(workspaceProvisioning)
+            .where(eq(workspaceProvisioning.workspaceId, workspaceId))
+            .limit(1)
+            .for("update");
+          if (!current)
+            throw new HttpError(
+              404,
+              "workspace_provisioning_not_found",
+              "Workspace provisioning was not found",
+            );
+          if (current.status !== "failed")
+            throw new HttpError(
+              409,
+              "workspace_provisioning_not_failed",
+              "Workspace provisioning is not waiting for retry",
+            );
+          await tx
+            .update(workspaceProvisioning)
+            .set({
+              status: "provisioning",
+              step: "retry_requested",
+              errorCode: null,
+              retryAt: null,
+              updatedAt: new Date(),
+            })
+            .where(eq(workspaceProvisioning.workspaceId, workspaceId));
+          await tx.insert(jobOutbox).values({
+            queue: "workspace-created",
+            payload: {
+              workspaceId,
+              operationId: current.operationId,
+              requestedByUserId: user.id,
+              action: "workspace.setup",
+              systemOperation: true,
+            },
+          });
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "workspace.provisioning_retry_requested",
+            payload: { operationId: current.operationId },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.provisioning_retry_requested",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { operationId: current.operationId },
+          });
+          return current;
+        });
+        return reply.code(202).send({
+          workspaceId,
+          operationId: provisioning.operationId,
+          status: "provisioning",
+        });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/command-access-policy",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup");
+        const [policy] = await db
+          .select({
+            destinations: commandAccessPolicies.destinations,
+            secretNames: commandAccessPolicies.secretNames,
+          })
+          .from(commandAccessPolicies)
+          .where(eq(commandAccessPolicies.workspaceId, workspaceId));
+        return policy ?? { destinations: [], secretNames: [] };
+      },
+    );
+
+    app.put(
+      "/api/workspaces/:workspaceId/command-access-policy",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        return db.transaction(async (tx) => {
+          await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
+          const policy = commandAccessPolicySchema.parse(request.body);
+          await tx
+            .insert(commandAccessPolicies)
+            .values({ workspaceId, ...policy })
+            .onConflictDoUpdate({
+              target: commandAccessPolicies.workspaceId,
+              set: policy,
+            });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.command_access_policy_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              destinations: policy.destinations,
+              secretCount: policy.secretNames.length,
+            },
+          });
+          return policy;
+        });
+      },
+    );
+
+    app.patch("/api/workspaces/:workspaceId", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const input = updateWorkspaceSchema.parse(request.body);
+      const workspace = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext(${`workspace:${workspaceId}`}))`,
+        );
+        const access = await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          "workspace.setup",
+        );
+        const [current] = await tx
+          .select()
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId))
+          .limit(1);
+        if (!current)
+          throw new HttpError(404, "not_found", "Workspace was not found");
+        if (input.contextPublicationMode === "forgejo_review") {
+          const [repository] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, "context"),
+                eq(repositoryConnections.status, "current"),
+                isNotNull(repositoryConnections.currentRevision),
+                isNotNull(repositoryConnections.forgejoConnectionId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .limit(1);
+          const [forgejo] = repository?.forgejoConnectionId
+            ? await tx
+                .select()
+                .from(forgejoConnections)
+                .where(
+                  and(
+                    eq(forgejoConnections.id, repository.forgejoConnectionId),
+                    eq(forgejoConnections.workspaceId, workspaceId),
+                    eq(forgejoConnections.managed, false),
+                    eq(forgejoConnections.status, "current"),
+                  ),
+                )
+                .limit(1)
+            : [];
+          if (!repository || !forgejo)
+            throw new HttpError(
+              409,
+              "forgejo_review_unavailable",
+              "Attach and synchronize the context repository through the current Forgejo connection before requiring review",
+            );
+        }
+        const [updated] = await tx
+          .update(workspaces)
+          .set({ contextPublicationMode: input.contextPublicationMode })
+          .where(eq(workspaces.id, workspaceId))
+          .returning();
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: user.id,
+          action: "workspace.context_publication_mode_changed",
+          targetType: "workspace",
+          targetId: workspaceId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            oldMode: current.contextPublicationMode,
+            newMode: input.contextPublicationMode,
+          },
+        });
+        return {
+          ...updated!,
+          role: access.role,
+          actions: getWorkspaceActions(
+            access.role,
+            access.capabilities as Capability[],
+          ),
+          createdAt: updated!.createdAt.toISOString(),
+        };
+      });
+      return reply.send(workspace);
+    });
+
+    app.get("/api/workspaces/:workspaceId/members", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
+      return db
+        .select({
+          id: users.id,
+          email: users.email,
+          name: users.name,
+          role: workspaceMemberships.role,
+          aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
+        })
+        .from(workspaceMemberships)
+        .innerJoin(users, eq(users.id, workspaceMemberships.userId))
+        .where(eq(workspaceMemberships.workspaceId, workspaceId))
+        .orderBy(asc(users.name), asc(users.email));
+    });
+
+    app.post("/api/workspaces/:workspaceId/members", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const input = addWorkspaceMemberSchema.parse(request.body);
+      const member = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`,
+        );
+        await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+        const [target] = await tx
+          .select({ id: users.id, email: users.email, name: users.name })
+          .from(users)
+          .where(eq(sql`lower(${users.email})`, input.email))
+          .limit(1);
+        if (!target)
+          throw new HttpError(
+            404,
+            "user_not_found",
+            "No local account has that email address",
+          );
+        await addWorkspaceMembership(tx, {
+          workspaceId,
+          userId: target.id,
+          role: input.role,
+          actorId: user.id,
+          requestId: request.id,
+        });
+        return { ...target, role: input.role, aiValidationEnabled: true };
+      });
+      if (options.penpotProviderFactory) {
+        try {
+          const [wsPenpot] = await db
+            .select({ baseUrl: penpotConnections.baseUrl })
+            .from(penpotConnections)
+            .where(eq(penpotConnections.workspaceId, workspaceId))
+            .limit(1);
+          const penpotUrl = wsPenpot?.baseUrl ?? process.env.PENPOT_BASE_URL;
+          if (penpotUrl) {
+            await ensureUserPenpotCounterpart(
+              db,
+              member,
+              penpotUrl,
+              options.repositoryEncryptionKey,
+              workspaceId,
+            );
+          }
+        } catch {
+          request.log.warn(
+            "Workspace member can retry Penpot setup from the Design tab",
+          );
+        }
+      }
+      return reply.code(201).send(member);
+    });
+
+    async function ensureAnotherAdminRemains(
+      executor: SqlExecutor,
+      workspaceId: string,
+    ) {
+      const admins = await executor.execute<{ count: string }>(
+        sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'admin'`,
+      );
+      if (Number(admins.rows[0]?.count) <= 1)
+        throw new HttpError(
+          409,
+          "last_admin",
+          "A workspace must retain at least one admin",
+        );
+    }
+
+    app.patch(
+      "/api/workspaces/:workspaceId/members/:memberId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, memberId } = request.params as {
+          workspaceId: string;
+          memberId: string;
+        };
+        if (!idSchema.safeParse(memberId).success)
+          throw new HttpError(400, "invalid_user_id", "User ID is invalid");
+        const input = updateWorkspaceMemberSchema.parse(request.body);
+        const member = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`,
+          );
+          await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+          const [current] = await tx
+            .select({
+              id: users.id,
+              email: users.email,
+              name: users.name,
+              role: workspaceMemberships.role,
+              aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
+            })
+            .from(workspaceMemberships)
+            .innerJoin(users, eq(users.id, workspaceMemberships.userId))
+            .where(
+              and(
+                eq(workspaceMemberships.workspaceId, workspaceId),
+                eq(workspaceMemberships.userId, memberId),
+              ),
+            )
+            .limit(1);
+          if (!current)
+            throw new HttpError(
+              404,
+              "member_not_found",
+              "Workspace member was not found",
+            );
+          if ("aiValidationEnabled" in input) {
+            if (current.aiValidationEnabled === input.aiValidationEnabled)
+              return current;
+            await tx
+              .update(workspaceMemberships)
+              .set(input)
+              .where(
+                and(
+                  eq(workspaceMemberships.workspaceId, workspaceId),
+                  eq(workspaceMemberships.userId, memberId),
+                ),
+              );
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "workspace.member_ai_validation_changed",
+              targetType: "user",
+              targetId: memberId,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: input,
+            });
+            return { ...current, ...input };
+          }
+          if (current.role === input.role) return current;
+          if (current.role === "admin" && input.role !== "admin") {
+            await ensureAnotherAdminRemains(tx, workspaceId);
+          }
+          await tx
+            .update(workspaceMemberships)
+            .set({ role: input.role })
+            .where(
+              and(
+                eq(workspaceMemberships.workspaceId, workspaceId),
+                eq(workspaceMemberships.userId, memberId),
+              ),
+            );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.member_role_changed",
+            targetType: "user",
+            targetId: memberId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { oldRole: current.role, newRole: input.role },
+          });
+          return { ...current, role: input.role };
+        });
+        return member;
+      },
+    );
+
+    app.delete(
+      "/api/workspaces/:workspaceId/members/:memberId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, memberId } = request.params as {
+          workspaceId: string;
+          memberId: string;
+        };
+        if (!idSchema.safeParse(memberId).success)
+          throw new HttpError(400, "invalid_user_id", "User ID is invalid");
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`,
+          );
+          await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+          const [current] = await tx
+            .select({ role: workspaceMemberships.role })
+            .from(workspaceMemberships)
+            .where(
+              and(
+                eq(workspaceMemberships.workspaceId, workspaceId),
+                eq(workspaceMemberships.userId, memberId),
+              ),
+            )
+            .limit(1);
+          if (!current)
+            throw new HttpError(
+              404,
+              "member_not_found",
+              "Workspace member was not found",
+            );
+          if (current.role === "admin") {
+            await ensureAnotherAdminRemains(tx, workspaceId);
+          }
+          await tx
+            .delete(workspaceMemberships)
+            .where(
+              and(
+                eq(workspaceMemberships.workspaceId, workspaceId),
+                eq(workspaceMemberships.userId, memberId),
+              ),
+            );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.member_removed",
+            targetType: "user",
+            targetId: memberId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { oldRole: current.role },
+          });
+        });
+        return reply.code(204).send();
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/modules/:module",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, module } = request.params as {
+          workspaceId: string;
+          module: string;
+        };
+        const parsedModule = workspaceModuleSchema.parse(module);
+        const action = `${parsedModule}.use` as WorkspaceAction;
+        await authorizeWorkspace(db, user.id, workspaceId, action);
+        return { module: parsedModule, status: "available" };
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/forgejo/test",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        const input = testForgejoConnectionSchema.parse(request.body);
+        try {
+          return forgejoAccountSchema.parse(
+            await options
+              .forgejoProviderFactory(input.baseUrl, input.token)
+              .testConnection(),
+          );
+        } catch (error) {
+          const failure = providerHttpError(error);
+          await db.transaction((tx) =>
+            recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "forgejo.provider_failed",
+              targetType: "forgejo_connection",
+              targetId: workspaceId,
+              requestId: request.id,
+              outcome: "failed",
+              metadata: { errorCode: failure.code },
+            }),
+          );
+          throw failure.error;
+        }
+      },
+    );
+
+    app.put("/api/workspaces/:workspaceId/forgejo", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      await authorizeWorkspace(db, user.id, workspaceId, "repositories.manage");
+      const input = saveForgejoConnectionSchema.parse(request.body);
+      let account;
+      try {
+        account = forgejoAccountSchema.parse(
+          await options
+            .forgejoProviderFactory(input.baseUrl, input.token)
+            .testConnection(),
+        );
+      } catch (error) {
+        const failure = providerHttpError(error);
+        await db.transaction((tx) =>
+          recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "forgejo.provider_failed",
+            targetType: "forgejo_connection",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "failed",
+            metadata: { errorCode: failure.code },
+          }),
+        );
+        throw failure.error;
+      }
+      const connection = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:forgejo`}))`,
+        );
+        await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        const [existing] = await tx
+          .select()
+          .from(forgejoConnections)
+          .where(
+            and(
+              eq(forgejoConnections.workspaceId, workspaceId),
+              eq(forgejoConnections.managed, false),
+            ),
+          )
+          .limit(1)
+          .for("update");
+        const now = new Date();
+        const providerChanged = Boolean(
+          existing &&
+          (existing.baseUrl !== input.baseUrl ||
+            existing.accountId !== account.id),
+        );
+        const repositoryCredentialEncrypted = encryptRepositoryCredential(
+          { username: account.username, token: input.token },
+          options.repositoryEncryptionKey,
+        );
+        const values = {
+          workspaceId,
+          baseUrl: input.baseUrl,
+          apiTokenEncrypted: encryptRepositoryCredential(
+            { token: input.token },
+            options.repositoryEncryptionKey,
+          ),
+          webhookSecretEncrypted:
+            existing?.webhookSecretEncrypted ??
+            encryptRepositoryCredential(
+              { token: randomBytes(32).toString("base64url") },
+              options.repositoryEncryptionKey,
+            ),
+          ...(providerChanged ? { webhookId: crypto.randomUUID() } : {}),
+          accountId: account.id,
+          accountUsername: account.username,
+          managed: false,
+          status: "current" as const,
+          errorCode: null,
+          generation: existing
+            ? providerChanged
+              ? existing.generation + 1
+              : existing.generation
+            : 1,
+          updatedAt: now,
+        };
+        const [saved] = existing
+          ? await tx
+              .update(forgejoConnections)
+              .set(values)
+              .where(eq(forgejoConnections.id, existing.id))
+              .returning()
+          : await tx.insert(forgejoConnections).values(values).returning();
+        if (!saved) throw new Error("Forgejo connection was not saved");
+        if (providerChanged) {
+          await tx
+            .update(forgejoWebhookDeliveries)
+            .set({ status: "ignored", processedAt: now, updatedAt: now })
+            .where(
+              and(
+                eq(forgejoWebhookDeliveries.connectionId, saved.id),
+                eq(forgejoWebhookDeliveries.status, "pending"),
+              ),
+            );
+          const linkedProvider = eq(
+            repositoryConnections.forgejoConnectionId,
+            saved.id,
+          );
+          await tx
+            .update(repositoryConnections)
+            .set({ status: "stale", updatedAt: now })
+            .where(
+              and(
+                linkedProvider,
+                isNotNull(repositoryConnections.currentRevision),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            );
+          await tx
+            .update(repositoryConnections)
+            .set({
+              forgejoConnectionId: null,
+              externalRepositoryId: null,
+              fullName: null,
+              defaultBranch: null,
+              credentialEncrypted: null,
+              pendingUrl: null,
+              pendingRef: null,
+              pendingCredentialEncrypted: null,
+              pendingForgejoConnectionId: null,
+              pendingExternalRepositoryId: null,
+              pendingFullName: null,
+              pendingDefaultBranch: null,
+              pendingSourceGeneration: null,
+              generation: sql`${repositoryConnections.generation} + 1`,
+              updatedAt: now,
+            })
+            .where(
+              and(linkedProvider, isNull(repositoryConnections.deletedAt)),
+            );
+          await tx
+            .update(repositoryConnections)
+            .set({
+              pendingUrl: null,
+              pendingRef: null,
+              pendingCredentialEncrypted: null,
+              pendingForgejoConnectionId: null,
+              pendingExternalRepositoryId: null,
+              pendingFullName: null,
+              pendingDefaultBranch: null,
+              pendingSourceGeneration: null,
+              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`,
+              generation: sql`${repositoryConnections.generation} + 1`,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(repositoryConnections.pendingForgejoConnectionId, saved.id),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            );
+        } else if (existing) {
+          await tx
+            .update(repositoryConnections)
+            .set({
+              credentialEncrypted: repositoryCredentialEncrypted,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(repositoryConnections.forgejoConnectionId, saved.id),
+                isNotNull(repositoryConnections.url),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            );
+          await tx
+            .update(repositoryConnections)
+            .set({
+              pendingCredentialEncrypted: repositoryCredentialEncrypted,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(repositoryConnections.pendingForgejoConnectionId, saved.id),
+                isNotNull(repositoryConnections.pendingUrl),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            );
+        }
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: user.id,
+          action: existing
+            ? "forgejo.connection_updated"
+            : "forgejo.connection_created",
+          targetType: "forgejo_connection",
+          targetId: saved.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            baseUrl: input.baseUrl,
+            accountId: account.id,
+            accountUsername: account.username,
+            generation: saved.generation,
+          },
+        });
+        return saved;
+      });
+      return publicForgejoConnection(connection);
+    });
+
+    app.get("/api/workspaces/:workspaceId/forgejo", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+      const [connection] = await db
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.workspaceId, workspaceId),
+            eq(forgejoConnections.managed, false),
+          ),
+        )
+        .limit(1);
+      if (!connection || connection.managed)
+        throw new HttpError(
+          404,
+          "forgejo_connection_not_found",
+          "Forgejo connection was not found",
+        );
+      return publicForgejoConnection(connection);
+    });
+
+    app.get(
+      "/api/workspaces/:workspaceId/forgejo/repositories",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        const { repositories } = await listForgejoRepositories(
+          user.id,
+          workspaceId,
+          request.id,
+        );
+        return repositories.map((repository) =>
+          forgejoRepositorySummarySchema.parse({
+            externalRepositoryId: repository.id,
+            fullName: repository.fullName,
+            defaultBranch: repository.defaultBranch,
+          }),
+        );
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/forgejo/repositories",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        const input = forgejoRepositorySelectionSchema.parse(request.body);
+        const providerState = await listForgejoRepositories(
+          user.id,
+          workspaceId,
+          request.id,
+        );
+        const repository = providerState.repositories.find(
+          (candidate) => candidate.id === input.externalRepositoryId,
+        );
+        if (!repository)
+          throw new HttpError(
+            404,
+            "forgejo_repository_not_found",
+            "Forgejo repository was not found or is not accessible",
+          );
+        const webhookSecret = decryptRepositoryCredential(
+          providerState.connection.webhookSecretEncrypted,
+          options.repositoryEncryptionKey,
+        ).token;
+        try {
+          await options
+            .forgejoProviderFactory(
+              providerState.connection.baseUrl,
+              providerState.token,
+            )
+            .ensureRepositoryWebhook({
+              fullName: repository.fullName,
+              callbackUrl: `${publicApiUrl}/api/webhooks/forgejo/${providerState.connection.webhookId}`,
+              secret: webhookSecret,
+            });
+        } catch (error) {
+          return recordForgejoFailure(user.id, workspaceId, request.id, error);
+        }
+        const saved = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${input.kind}`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [currentForgejo] = await tx
+            .select()
+            .from(forgejoConnections)
+            .where(
+              and(
+                eq(forgejoConnections.workspaceId, workspaceId),
+                eq(forgejoConnections.managed, false),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          if (
+            !currentForgejo ||
+            currentForgejo.id !== providerState.connection.id ||
+            currentForgejo.generation !== providerState.connection.generation
+          ) {
+            throw new HttpError(
+              409,
+              "forgejo_connection_changed",
+              "The Forgejo connection changed while selecting the repository",
+            );
+          }
+          const [existing] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, input.kind),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          const generation = (existing?.generation ?? 0) + 1;
+          const samePendingSource =
+            existing?.pendingUrl === repository.cloneUrl &&
+            existing.pendingRef === repository.defaultBranch &&
+            existing.pendingForgejoConnectionId === currentForgejo.id &&
+            existing.pendingExternalRepositoryId === repository.id &&
+            existing.pendingFullName === repository.fullName;
+          const sameCurrentSource =
+            !existing?.pendingUrl &&
+            existing?.url === repository.cloneUrl &&
+            existing.ref === repository.defaultBranch &&
+            existing.forgejoConnectionId === currentForgejo.id &&
+            existing.externalRepositoryId === repository.id &&
+            existing.fullName === repository.fullName;
+          const pendingSourceGeneration = samePendingSource
+            ? existing!.pendingSourceGeneration!
+            : sameCurrentSource
+              ? existing!.sourceGeneration
+              : (existing?.sourceGeneration ?? 0) + 1;
+          const values = {
+            workspaceId,
+            forgejoConnectionId: existing?.forgejoConnectionId ?? null,
+            externalRepositoryId: existing?.externalRepositoryId ?? null,
+            fullName: existing?.fullName ?? null,
+            defaultBranch: existing?.defaultBranch ?? null,
+            kind: input.kind,
+            url: existing?.url ?? null,
+            ref: existing?.ref ?? null,
+            credentialEncrypted: existing?.credentialEncrypted ?? null,
+            pendingUrl: repository.cloneUrl,
+            pendingRef: repository.defaultBranch,
+            pendingCredentialEncrypted: encryptRepositoryCredential(
+              {
+                username: currentForgejo.accountUsername,
+                token: decryptRepositoryCredential(
+                  currentForgejo.apiTokenEncrypted,
+                  options.repositoryEncryptionKey,
+                ).token,
+              },
+              options.repositoryEncryptionKey,
+            ),
+            pendingForgejoConnectionId: currentForgejo.id,
+            pendingExternalRepositoryId: repository.id,
+            pendingFullName: repository.fullName,
+            pendingDefaultBranch: repository.defaultBranch,
+            pendingSourceGeneration,
+            generation,
+            status: existing?.currentRevision
+              ? ("stale" as const)
+              : ("never_synchronized" as const),
+            currentRevision: existing?.currentRevision ?? null,
+            sourceTimestamp: existing?.sourceTimestamp ?? null,
+            synchronizedAt: existing?.synchronizedAt ?? null,
+            errorCode: null,
+            deletedAt: null,
+            updatedAt: new Date(),
+          };
+          const [connection] = existing
+            ? await tx
+                .update(repositoryConnections)
+                .set(values)
+                .where(eq(repositoryConnections.id, existing.id))
+                .returning()
+            : await tx.insert(repositoryConnections).values(values).returning();
+          if (!connection)
+            throw new Error("Repository connection was not saved");
+          const operationId = crypto.randomUUID();
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action:
+              existing && !existing.deletedAt
+                ? "repository.update_requested"
+                : "repository.registration_requested",
+            targetType: "repository",
+            targetId: connection.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              kind: input.kind,
+              url: repository.cloneUrl,
+              ref: repository.defaultBranch,
+              generation,
+              provider: "forgejo",
+              externalRepositoryId: repository.id,
+              fullName: repository.fullName,
+            },
+          });
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "repository.synchronization_requested",
+            payload: {
+              connectionId: connection.id,
+              kind: input.kind,
+              generation,
+            },
+          });
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "repository-synchronize",
+            payload: {
+              workspaceId,
+              connectionId: connection.id,
+              generation,
+              operationId,
+              requestedByUserId: user.id,
+              action: "repositories.manage",
+            },
+          });
+          return connection;
+        });
+        return reply.code(202).send(publicRepository(saved));
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/repositories",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const rows = await db
+          .select()
+          .from(repositoryConnections)
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, workspaceId),
+              isNull(repositoryConnections.deletedAt),
+            ),
+          )
+          .orderBy(asc(repositoryConnections.kind));
+        return rows.map(publicRepository);
+      },
+    );
+
+    app.get("/api/workspaces/:workspaceId/code", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const application = await indexedApplication(user.id, workspaceId);
+      const filters = codeFilters(request.query as Record<string, unknown>);
+      const escapedQuery = filters.q.replace(/[\\%_]/g, "\\$&");
+      const containsQuery = `%${escapedQuery}%`;
+      const fileConditions = [
+        eq(indexedApplicationFiles.runId, application.run.id),
+      ];
+      if (filters.q)
+        fileConditions.push(
+          or(
+            sql`${indexedApplicationFiles.path} ilike ${containsQuery} escape E'\\\\'`,
+            sql`to_tsvector('simple', ${indexedApplicationFiles.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
+          )!,
+        );
+      const symbolConditions = [
+        eq(indexedApplicationSymbols.runId, application.run.id),
+      ];
+      if (filters.symbolKinds.length > 0)
+        symbolConditions.push(
+          inArray(indexedApplicationSymbols.kind, filters.symbolKinds),
+        );
+      if (filters.q)
+        symbolConditions.push(
+          or(
+            sql`lower(${indexedApplicationSymbols.name}) = lower(${filters.q})`,
+            sql`${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\'`,
+            sql`to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
+          )!,
+        );
+      const fileRank = sql<number>`ts_rank(to_tsvector('simple', ${indexedApplicationFiles.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
+      const symbolRank = sql<number>`case when lower(${indexedApplicationSymbols.name}) = lower(${filters.q}) then 2 when ${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\' then 1 else 0 end + ts_rank(to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
+      const [files, symbolRows, [fileCount], [symbolCount]] = await Promise.all(
+        [
+          filters.scope === "symbols"
+            ? []
+            : db
+                .select()
+                .from(indexedApplicationFiles)
+                .where(and(...fileConditions))
+                .orderBy(
+                  ...(filters.q
+                    ? [desc(fileRank), asc(indexedApplicationFiles.path)]
+                    : [asc(indexedApplicationFiles.path)]),
+                )
+                .limit(maxApplicationFiles),
+          filters.scope === "files"
+            ? []
+            : db
+                .select({
+                  symbol: indexedApplicationSymbols,
+                  path: indexedApplicationFiles.path,
+                })
+                .from(indexedApplicationSymbols)
+                .innerJoin(
+                  indexedApplicationFiles,
+                  and(
+                    eq(
+                      indexedApplicationFiles.runId,
+                      indexedApplicationSymbols.runId,
+                    ),
+                    eq(
+                      indexedApplicationFiles.id,
+                      indexedApplicationSymbols.fileId,
+                    ),
+                  ),
+                )
+                .where(and(...symbolConditions))
+                .orderBy(
+                  ...(filters.q
+                    ? [
+                        desc(symbolRank),
+                        asc(indexedApplicationFiles.path),
+                        asc(indexedApplicationSymbols.name),
+                        asc(indexedApplicationSymbols.startLine),
+                        asc(indexedApplicationSymbols.startColumn),
+                      ]
+                    : [
+                        asc(indexedApplicationFiles.path),
+                        asc(indexedApplicationSymbols.name),
+                        asc(indexedApplicationSymbols.startLine),
+                        asc(indexedApplicationSymbols.startColumn),
+                      ]),
+                )
+                .limit(maxApplicationSymbols),
+          filters.scope === "symbols"
+            ? []
+            : db
+                .select({ value: sql<number>`count(*)::integer` })
+                .from(indexedApplicationFiles)
+                .where(and(...fileConditions)),
+          filters.scope === "files"
+            ? []
+            : db
+                .select({ value: sql<number>`count(*)::integer` })
+                .from(indexedApplicationSymbols)
+                .where(and(...symbolConditions)),
+        ],
+      );
+      return codeSearchCollectionSchema.parse({
+        ...application.metadata,
+        filters,
+        fileMatchCount: fileCount?.value ?? 0,
+        symbolMatchCount: symbolCount?.value ?? 0,
+        files: files.map((file) =>
+          publicApplicationFile(
+            file,
+            application.connection.id,
+            application.run.sourceGeneration,
+            application.run.revision,
+          ),
+        ),
+        symbols: symbolRows.map(({ symbol, path }) =>
+          publicApplicationSymbol(
+            symbol,
+            path,
+            application.connection.id,
+            application.run.sourceGeneration,
+            application.run.revision,
+          ),
+        ),
+      });
+    });
+
+    app.get(
+      "/api/workspaces/:workspaceId/code/file",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const query = request.query as Record<string, unknown>;
+        if (
+          typeof query.connectionId !== "string" ||
+          !idSchema.safeParse(query.connectionId).success
+        )
+          throw new HttpError(
+            400,
+            "invalid_code_file_connection",
+            "Code file connection ID is invalid",
+          );
+        const sourceGeneration =
+          typeof query.sourceGeneration === "string" &&
+          /^\d+$/.test(query.sourceGeneration)
+            ? Number(query.sourceGeneration)
+            : 0;
+        if (
+          !Number.isSafeInteger(sourceGeneration) ||
+          sourceGeneration < 1 ||
+          sourceGeneration > 2_147_483_647
+        )
+          throw new HttpError(
+            400,
+            "invalid_code_file_generation",
+            "Code file source generation is invalid",
+          );
+        if (
+          typeof query.revision !== "string" ||
+          !/^[0-9a-f]{40,64}$/.test(query.revision)
+        )
+          throw new HttpError(
+            400,
+            "invalid_code_file_revision",
+            "Code file revision is invalid",
+          );
+        if (
+          typeof query.path !== "string" ||
+          !applicationRepositoryPathSchema.safeParse(query.path).success
+        )
+          throw new HttpError(
+            400,
+            "invalid_code_file_path",
+            "Code file path is invalid",
+          );
+        const [run] = await db
+          .select()
+          .from(applicationIndexRuns)
+          .where(
+            and(
+              eq(applicationIndexRuns.workspaceId, workspaceId),
+              eq(applicationIndexRuns.connectionId, query.connectionId),
+              eq(applicationIndexRuns.sourceGeneration, sourceGeneration),
+              eq(applicationIndexRuns.revision, query.revision),
+              eq(applicationIndexRuns.status, "completed"),
+            ),
+          )
+          .orderBy(
+            desc(applicationIndexRuns.completedAt),
+            desc(applicationIndexRuns.createdAt),
+          )
+          .limit(1);
+        if (!run)
+          throw new HttpError(
+            409,
+            "application_not_indexed",
+            "The requested application revision has not been indexed",
+          );
+        const application = await applicationIndexMetadata(workspaceId, run);
+        const [file] = await db
+          .select()
+          .from(indexedApplicationFiles)
+          .where(
+            and(
+              eq(indexedApplicationFiles.runId, run.id),
+              eq(indexedApplicationFiles.path, query.path),
+            ),
+          )
+          .limit(1);
+        if (!file)
+          throw new HttpError(
+            404,
+            "code_file_not_found",
+            "Code file was not found in the indexed revision",
+          );
+        const symbols = await db
+          .select()
+          .from(indexedApplicationSymbols)
+          .where(
+            and(
+              eq(indexedApplicationSymbols.runId, run.id),
+              eq(indexedApplicationSymbols.fileId, file.id),
+            ),
+          )
+          .orderBy(
+            asc(indexedApplicationSymbols.startLine),
+            asc(indexedApplicationSymbols.startColumn),
+            asc(indexedApplicationSymbols.endLine),
+            asc(indexedApplicationSymbols.endColumn),
+            asc(indexedApplicationSymbols.name),
+            asc(indexedApplicationSymbols.kind),
+          );
+        return applicationFileDetailSchema.parse({
+          ...application.metadata,
+          ...publicApplicationFile(
+            file,
+            application.connection.id,
+            run.sourceGeneration,
+            run.revision,
+          ),
+          content: file.content,
+          symbols: symbols.map((symbol) =>
+            publicApplicationSymbol(
+              symbol,
+              file.path,
+              application.connection.id,
+              run.sourceGeneration,
+              run.revision,
+            ),
+          ),
+        });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/artifacts",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const context = await indexedContext(user.id, workspaceId);
+        const filters = artifactFilters(
+          request.query as Record<string, unknown>,
+          context.access.capabilities as Capability[],
+        );
+        const conditions = [context.visibleArtifacts];
+        if (filters.feature) {
+          conditions.push(eq(indexedContextArtifacts.type, "story"));
+          if (filters.feature === "@unlinked")
+            conditions.push(sql`not exists (
+        select 1 from ${indexedContextRelationships} as parent_edge
+        where parent_edge.run_id = ${context.run.id} and parent_edge.source_artifact_id = ${indexedContextArtifacts.id} and parent_edge.type = 'part-of'
+      )`);
+          else
+            conditions.push(sql`exists (
+        select 1 from ${indexedContextRelationships} as parent_edge
+        join ${indexedContextArtifacts} as parent on parent.id = parent_edge.resolved_target_artifact_id and parent.run_id = parent_edge.run_id
+        where parent_edge.run_id = ${context.run.id} and parent_edge.source_artifact_id = ${indexedContextArtifacts.id}
+          and parent_edge.type = 'part-of' and parent.type = 'feature' and parent.authoritative and parent.stable_id = ${filters.feature}
+      )`);
+        }
+        if (filters.types.length > 0)
+          conditions.push(inArray(indexedContextArtifacts.type, filters.types));
+        if (filters.statuses.length > 0)
+          conditions.push(
+            inArray(indexedContextArtifacts.status, filters.statuses),
+          );
+        if (filters.owners.length > 0)
+          conditions.push(
+            sql`${indexedContextArtifacts.owners} && ARRAY[${sql.join(
+              filters.owners.map((owner) => sql`${owner}`),
+              sql`, `,
+            )}]::text[]`,
+          );
+        if (filters.capabilities.length > 0)
+          conditions.push(
+            sql`${indexedContextArtifacts.capabilities} && ARRAY[${sql.join(
+              filters.capabilities.map((capability) => sql`${capability}`),
+              sql`, `,
+            )}]::text[]`,
+          );
+        const rank = sql<number>`ts_rank(to_tsvector('simple', ${indexedContextArtifacts.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
+        if (filters.q)
+          conditions.push(
+            sql`to_tsvector('simple', ${indexedContextArtifacts.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
+          );
+        const artifacts = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(and(...conditions))
+          .orderBy(
+            ...(filters.q
+              ? [desc(rank), asc(indexedContextArtifacts.path)]
+              : [asc(indexedContextArtifacts.path)]),
+          )
+          .limit(maxContextArtifacts + 1);
+        if (artifacts.length > maxContextArtifacts)
+          throw new HttpError(
+            409,
+            "context_artifact_limit",
+            "The context index exceeds its artifact limit",
+          );
+        const edges = await loadIndexEdges(
+          context.run.id,
+          artifacts.map(({ id }) => id),
+        );
+        return artifactCollectionSchema.parse({
+          ...context.metadata,
+          filters,
+          artifacts: artifacts.map((artifact) =>
+            publicIndexedArtifact(artifact, edges.links, edges.relationships),
+          ),
+        });
+      },
+    );
+
+    app.get("/api/workspaces/:workspaceId/artifact", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const path = (request.query as { path?: unknown }).path;
+      if (typeof path !== "string" || !path)
+        throw new HttpError(
+          400,
+          "invalid_artifact_path",
+          "Artifact path is required",
+        );
+      const context = await indexedContext(user.id, workspaceId);
+      const revision = (request.query as { revision?: unknown }).revision;
+      if (revision !== undefined && revision !== context.run.revision)
+        throw new HttpError(
+          409,
+          "indexed_revision_changed",
+          "The indexed revision changed. Open the current artifact explicitly to continue.",
+        );
+      const [artifact] = await db
+        .select()
+        .from(indexedContextArtifacts)
+        .where(
+          and(context.visibleArtifacts, eq(indexedContextArtifacts.path, path)),
+        )
+        .limit(1);
+      if (!artifact)
+        throw new HttpError(
+          404,
+          "artifact_not_found",
+          "Artifact was not found in the indexed revision",
+        );
+      const visibleIds = db
+        .select({ id: indexedContextArtifacts.id })
+        .from(indexedContextArtifacts)
+        .where(context.visibleArtifacts);
+      const [ownLinks, backlinksRows, relationships] = await Promise.all([
+        db
+          .select()
+          .from(indexedContextLinks)
+          .where(
+            and(
+              eq(indexedContextLinks.runId, context.run.id),
+              eq(indexedContextLinks.sourceArtifactId, artifact.id),
+            ),
+          )
+          .orderBy(asc(indexedContextLinks.key)),
+        db
+          .select()
+          .from(indexedContextLinks)
+          .where(
+            and(
+              eq(indexedContextLinks.runId, context.run.id),
+              eq(indexedContextLinks.resolvedTargetArtifactId, artifact.id),
+              inArray(indexedContextLinks.sourceArtifactId, visibleIds),
+            ),
+          )
+          .orderBy(asc(indexedContextLinks.key)),
+        db
+          .select()
+          .from(indexedContextRelationships)
+          .where(
+            and(
+              eq(indexedContextRelationships.runId, context.run.id),
+              or(
+                eq(indexedContextRelationships.sourceArtifactId, artifact.id),
+                and(
+                  eq(
+                    indexedContextRelationships.resolvedTargetArtifactId,
+                    artifact.id,
+                  ),
+                  inArray(
+                    indexedContextRelationships.sourceArtifactId,
+                    visibleIds,
+                  ),
+                ),
+              ),
+            ),
+          )
+          .orderBy(asc(indexedContextRelationships.key)),
+      ]);
+      const sourceArtifactIds = [
+        ...new Set([
+          ...backlinksRows.map(({ sourceArtifactId }) => sourceArtifactId),
+          ...relationships.map(({ sourceArtifactId }) => sourceArtifactId),
+        ]),
+      ];
+      const sourceArtifacts =
+        sourceArtifactIds.length === 0
+          ? []
+          : await db
+              .select({
+                id: indexedContextArtifacts.id,
+                path: indexedContextArtifacts.path,
+              })
+              .from(indexedContextArtifacts)
+              .where(
+                and(
+                  eq(indexedContextArtifacts.runId, context.run.id),
+                  inArray(indexedContextArtifacts.id, sourceArtifactIds),
+                ),
+              );
+      const pathsById = new Map(
+        sourceArtifacts.map((row) => [row.id, row.path]),
+      );
+      const backlinks = backlinksRows.map(
+        ({
+          sourceArtifactId,
+          kind,
+          label,
+          target,
+          targetPath,
+          start,
+          end,
+        }) => ({
+          sourceArtifactId,
+          sourcePath: pathsById.get(sourceArtifactId)!,
+          kind,
+          label,
+          target,
+          targetPath,
+          start,
+          end,
+        }),
+      );
+      const publicRelationship = (
+        relationship: typeof indexedContextRelationships.$inferSelect,
+      ) => ({
+        sourceArtifactId: relationship.sourceArtifactId,
+        sourcePath: pathsById.get(relationship.sourceArtifactId)!,
+        resolvedTargetArtifactId: relationship.resolvedTargetArtifactId,
         type: relationship.type,
         target: relationship.target,
         targetPath: relationship.targetPath,
-      })),
-    };
-    try {
-      const neighborhood = traverseContextNeighborhood(index, root.path, { depth, relationshipTypes: types.length > 0 ? types : undefined });
-      return artifactNeighborhoodSchema.parse({
+      });
+      return artifactDetailSchema.parse({
+        connectionId: context.run.connectionId,
         ...context.metadata,
-        rootArtifactId: artifactId,
-        depth,
-        relationshipTypes: types,
-        nodes: neighborhood.nodes.map((node) => ({ artifact: publicIndexedArtifact(artifactsById.get(node.artifact.key)!, links, relationships), distance: node.distance })),
-        edges: neighborhood.edges.map((relationship) => ({
-          key: relationship.key,
-          sourceArtifactId: relationship.sourceArtifactKey,
-          sourcePath: relationship.sourcePath,
-          resolvedTargetArtifactId: relationship.resolvedTargetArtifactKey,
-          type: relationship.type,
-          target: relationship.target,
-          targetPath: relationship.targetPath,
-        })),
+        artifact: publicIndexedArtifact(artifact, ownLinks, relationships),
+        backlinks,
+        incomingRelationships: relationships
+          .filter(
+            (relationship) =>
+              relationship.resolvedTargetArtifactId === artifact.id,
+          )
+          .map(publicRelationship),
+        outgoingRelationships: relationships
+          .filter(
+            (relationship) => relationship.sourceArtifactId === artifact.id,
+          )
+          .map(publicRelationship),
       });
-    } catch (error) {
-      if (error instanceof Error && /(?:500 node|1,000 edge) limit/.test(error.message)) {
-        throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
-      }
-      throw error;
-    }
-  });
-
-  function withDraftStaleness(draft: typeof contextDrafts.$inferSelect, connections: Array<typeof repositoryConnections.$inferSelect>) {
-    const connection = connections.find((item) => item.id === draft.connectionId);
-    const stale = draft.status === "draft" && (!connection || connection.deletedAt || connection.currentRevision !== draft.baseRevision || connection.generation !== draft.baseGeneration);
-    return stale ? { ...draft, status: "stale" as const, conflictRevision: connection?.currentRevision ?? null } : draft;
-  }
-
-  app.get("/api/workspaces/:workspaceId/stories/drafts", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "product.use");
-    const rows = await db.select().from(contextDrafts).where(and(eq(contextDrafts.workspaceId, workspaceId), sql`${contextDrafts.path} like 'context/product/stories/%'`, sql`${contextDrafts.artifact}->>'type' = 'story'`)).orderBy(desc(contextDrafts.updatedAt));
-    const connections = await db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId));
-    return storyDraftCollectionSchema.parse({ drafts: await Promise.all(rows.map((draft) => publicDraft(withDraftStaleness(draft, connections)))) });
-  });
-
-  app.post("/api/workspaces/:workspaceId/stories/drafts", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const input = createStoryDraftSchema.parse(request.body);
-    await authorizeWorkspace(db, user.id, workspaceId, "product.use");
-    const draft = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${input.requestId}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
-      const [existing] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, input.requestId)).limit(1);
-      if (existing) {
-        if (existing.workspaceId !== workspaceId || existing.createdByUserId !== user.id || existing.artifact.type !== "story") throw new HttpError(409, "request_id_conflict", "Start a new story request");
-        return existing;
-      }
-      const source = await contextSource(user.id, workspaceId, "product.use");
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`story-create:${workspaceId}`}))`);
-      const baseSlug = input.artifact.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 64) || "story";
-      let id: string;
-      let path: string;
-      let collision: boolean;
-      let suffix = 0;
-      do {
-        id = `story-${randomUUID()}`;
-        path = suffix === 0
-          ? `context/product/stories/${baseSlug}.md`
-          : `context/product/stories/${baseSlug}-${suffix + 1}.md`;
-        const [reserved] = await tx.select({ id: contextDrafts.id }).from(contextDrafts).where(and(eq(contextDrafts.workspaceId, workspaceId), eq(contextDrafts.path, path))).limit(1);
-        collision = Boolean(reserved) || source.files.some((file) => file.path === path) || source.artifacts.some((artifact) => artifact.id === id);
-        suffix += 1;
-      } while (collision);
-      const artifact: DraftArtifactInput = { ...input.artifact, id, type: "story", capabilities: ["product"] };
-      const renderedMarkdown = renderContextArtifact("", artifact);
-      const [created] = await tx.insert(contextDrafts).values({ id: input.requestId, workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path, baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: null, artifact, renderedMarkdown }).returning();
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created!.id, requestId: request.id, outcome: "succeeded", metadata: { path, baseRevision: source.revision } });
-      return created!;
     });
-    return reply.code(201).send(await publicDraft(draft));
-  });
 
-  app.post("/api/workspaces/:workspaceId/implementation-plans", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const input = startImplementationPlanSchema.parse(request.body);
-    const source = await contextSource(user.id, workspaceId, "delivery.use");
-    if (source.revision !== input.baseRevision || source.sourceStatus !== "current") throw new HttpError(409, "stale_base", "Reload the current requirement before starting a plan.");
-    const requirement = source.artifacts.find(item => item.path === input.requirementPath && item.type === "requirement" && item.authoritative);
-    if (!requirement?.id || requirement.status !== "approved") throw new HttpError(409, "approved_requirement_required", "Start planning from an approved canonical requirement.");
-    const design = input.designPath ? source.artifacts.find(item => item.path === input.designPath && item.path.startsWith("context/design/") && item.authoritative) : undefined;
-    if (input.designPath && !design?.id) throw new HttpError(409, "design_unavailable", "The selected design is not available at this revision.");
-    const id = `plan-${randomUUID()}`;
-    const path = `context/delivery/plans/${id}.md`;
-    const capabilities = [...new Set<Capability>(["core", "delivery", ...requirement.capabilities, ...(design?.capabilities ?? [])])];
-    const code = await pinnedAnalysisSource(workspaceId, "code", db);
-    const work = await implementationPlanEvidence(db, workspaceId, requirement.id, source.revision, source.connection.id, design?.path, capabilities,
-      { ...code, runId: code.applicationIndexRunId }, options.webOrigin);
-    const missingDesign = source.capabilities.includes("design")
-      ? "No design selected."
-      : "Design evidence is unavailable because Design is disabled in this workspace.";
-    const artifact = draftArtifactInputSchema.parse({
-      id, type: "plan", status: "proposed", title: `Implementation plan: ${requirement.title}`, owners: requirement.owners,
-      capabilities,
-      relationships: [{ type: "implements", target: requirement.id }, ...(design ? [{ type: "depends-on", target: design.id }] : [])],
-      markdown: [`## Approved requirement`, `${requirement.path} @ ${source.revision}`, requirement.markdown.trim(),
-        "## Design context", ...(design ? [`${design.path} @ ${source.revision}`, design.markdown.trim()] : [missingDesign]),
-        work].join("\n\n"),
-    });
-    const draft = await db.transaction(async tx => {
-      const access = await authorizeWorkspace(tx, user.id, workspaceId, "delivery.use");
-      if (artifact.capabilities.some(cap => !access.capabilities.includes(cap))) throw new HttpError(403, "capability_disabled", "Plan evidence is outside the available capabilities.");
-      const [connection] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, source.connection.id)).for("share");
-      if (connection?.currentRevision !== input.baseRevision || connection.status !== "current" || connection.deletedAt || connection.generation !== source.connection.generation) throw new HttpError(409, "stale_base", "Reload the current requirement before starting a plan.");
-      const [created] = await tx.insert(contextDrafts).values({ workspaceId, connectionId: connection.id, createdByUserId: user.id, path,
-        baseRevision: source.revision, baseGeneration: connection.generation, artifact, baseContent: null, renderedMarkdown: renderContextArtifact("", artifact) }).returning();
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created!.id,
-        requestId: request.id, outcome: "succeeded", metadata: { path, baseRevision: source.revision, requirementPath: input.requirementPath, designPath: input.designPath ?? null } });
-      return created!;
-    });
-    return reply.code(201).send(await publicDraft(draft));
-  });
-
-  app.get("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const access = await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-    const draftDomainDecisions = (["product", "design", "delivery"] as const).map((domain) => ({
-      domain,
-      decision: decideWorkspaceAction(access.role, access.capabilities, `${domain}.use`),
-    }));
-    const allowedDomains = draftDomainDecisions
-      .filter(({ decision }) => decision.outcome === "allow")
-      .map(({ domain }) => domain);
-    if (allowedDomains.length === 0) {
-      const reason = draftDomainDecisions.some(({ decision }) => decision.outcome === "deny" && decision.reason === "capability_disabled")
-        ? "capability_disabled"
-        : "role_forbidden";
-      throw new HttpError(403, reason, "You do not have permission to perform this action");
-    }
-    const query = request.query as Record<string, unknown>;
-    const types = repeatedQueryValue(query, "type").map((value) => artifactTypeSchema.parse(value));
-    const statuses = repeatedQueryValue(query, "status").map((value) => draftStatusSchema.parse(value));
-    const domainConditions = allowedDomains.map((domain) => sql`${contextDrafts.path} like ${`context/${domain}/%`}`);
-    const conditions = [
-      eq(contextDrafts.workspaceId, workspaceId),
-      domainConditions.length === 1 ? domainConditions[0]! : or(...domainConditions)!,
-    ];
-    if (!allowedDomains.includes("product")) {
-      conditions.push(sql`${contextDrafts.artifact}->>'type' <> 'story'`);
-    }
-    if (types.length > 0) {
-      conditions.push(sql`${contextDrafts.artifact}->>'type' in (${sql.join(types.map((t) => sql`${t}`), sql`, `)})`);
-    }
-    const rows = await db.select().from(contextDrafts).where(and(...conditions)).orderBy(desc(contextDrafts.updatedAt));
-    const connections = await db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId));
-    const effective = rows.map((draft) => withDraftStaleness(draft, connections));
-    const filtered = statuses.length > 0 ? effective.filter((draft) => statuses.includes(draft.status)) : effective;
-    return contextDraftCollectionSchema.parse({ drafts: await Promise.all(filtered.map((draft) => publicDraft(draft))) });
-  });
-
-  app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const input = createContextDraftSchema.parse(request.body);
-    if (input.artifact?.type === "story") await authorizeWorkspace(db, user.id, workspaceId, "product.use");
-    const source = await contextSource(user.id, workspaceId, draftAction(input.path));
-    if (input.baseRevision && input.baseRevision !== source.revision) throw new HttpError(409, "stale_base", "The displayed artifact revision has changed. Reload current context before starting a revision.");
-    const baseFile = source.files.find((file) => file.path === input.path);
-    const parsed = source.artifacts.find((artifact) => artifact.path === input.path);
-    const previous = input.sourceDraftId ? await loadDraft(user.id, workspaceId, input.sourceDraftId) : undefined;
-    if (previous) {
-      const [review] = await db.select().from(contextReviews).where(eq(contextReviews.draftId, previous.id)).orderBy(desc(contextReviews.generation)).limit(1);
-      if (input.artifact || previous.path !== input.path || previous.artifact.type !== "story" || previous.status !== "reviewing" || !review || !["closed", "stale"].includes(review.state)) throw new HttpError(409, "invalid_review_restart", "Start a new story draft from a closed or stale review of this path");
-      if (baseFile && (parsed?.id !== previous.artifact.id || parsed.properties.type !== "story")) throw new HttpError(409, "story_source_replaced", "This path no longer identifies the original story. The reviewed proposal is preserved; open the replacement separately.");
-      if (!baseFile && previous.baseContent !== null && !input.restoreDeleted) throw new HttpError(409, "restore_confirmation_required", "The reviewed story was deleted from current context. Explicitly restore the preserved proposal to start a new draft.");
-    }
-    if (baseFile && input.artifact) throw new HttpError(409, "artifact_exists", "An artifact already exists at this path");
-    if (baseFile && (!parsed || !parsed.id || !parsed.type || !parsed.title || !parsed.status)) throw new HttpError(409, "artifact_invalid", "The existing artifact must have valid canonical fields before it can be edited in the form");
-    if (!baseFile && !input.artifact && !previous) throw new HttpError(400, "artifact_required", "Canonical artifact fields are required for a new draft");
-    const artifact: DraftArtifactInput = input.artifact ?? (!baseFile && previous ? previous.artifact : draftArtifactInputSchema.parse({ id: parsed!.id, type: parsed!.type, title: parsed!.title, status: parsed!.status, owners: parsed!.owners, capabilities: parsed!.capabilities, relationships: parsed!.relationships.map(({ type, target }) => ({ type, target })), markdown: parsed!.markdown }));
-    const renderedMarkdown = renderContextArtifact(baseFile?.content ?? previous?.renderedMarkdown ?? "", artifact);
-    const [draft] = await db.transaction(async (tx) => {
-      await authorizeWorkspace(tx, user.id, workspaceId, draftAction(input.path));
-      if (artifact.type === "story") await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
-      const rows = await tx.insert(contextDrafts).values({ workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path: input.path, baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: baseFile?.content ?? null, artifact, renderedMarkdown }).returning();
-      const created = rows[0];
-      if (!created) throw new Error("Draft was not created");
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { path: input.path, baseRevision: source.revision, ...(previous ? { sourceDraftId: previous.id, restored: !baseFile && previous.baseContent !== null } : {}) } });
-      return rows;
-    });
-    return reply.code(201).send(await publicDraft(draft!));
-  });
-
-  app.get("/api/workspaces/:workspaceId/drafts/:draftId", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    let draft = await loadDraft(user.id, workspaceId, draftId);
-    if (draft.status === "draft") {
-      const [connection] = await db.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1);
-      if (!connection || connection.deletedAt || connection.currentRevision !== draft.baseRevision || connection.generation !== draft.baseGeneration) {
-        draft = { ...draft, status: "stale", conflictRevision: connection?.currentRevision ?? null };
-      }
-    }
-    return publicDraft(draft);
-  });
-
-  app.patch("/api/workspaces/:workspaceId/drafts/:draftId", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    const artifact = updateContextDraftSchema.parse(request.body);
-    const current = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
-      const draft = await loadDraft(user.id, workspaceId, draftId, tx);
-      if (draft.status !== "draft") throw new HttpError(409, "draft_not_editable", "Only unpublished drafts can be edited");
-      if (artifact.type === "story") await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
-      if (draft.artifact.type === "story" && (artifact.id !== draft.artifact.id || artifact.type !== "story")) throw new HttpError(409, "story_identity_immutable", "A story keeps its original identity and type");
-      const renderedMarkdown = renderContextArtifact(draft.renderedMarkdown, artifact);
-      const [updated] = await tx.update(contextDrafts).set({ artifact, renderedMarkdown, updatedAt: new Date(Math.max(Date.now(), draft.updatedAt.getTime() + 1)) }).where(eq(contextDrafts.id, draft.id)).returning();
-      return updated!;
-    });
-    return publicDraft(current);
-  });
-
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/preview", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    const draft = await loadDraft(user.id, workspaceId, draftId);
-    return prepareDraft(user.id, workspaceId, draft);
-  });
-
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/publish", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    const input = publishContextDraftSchema.parse(request.body);
-    const draft = await loadDraft(user.id, workspaceId, draftId);
-    if (draft.status === "publishing" || draft.status === "published") return reply.code(202).send(await publicDraft(draft));
-    if (draft.status === "reviewing") {
-      const current = await db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
-        const action = draftAction(draft.path) as "product.use" | "design.use" | "delivery.use";
-        await authorizeWorkspace(tx, user.id, workspaceId, action);
-        const [lockedDraft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, draft.id), eq(contextDrafts.workspaceId, workspaceId))).limit(1).for("update");
-        if (!lockedDraft || lockedDraft.status !== "reviewing") return lockedDraft ?? draft;
-        const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.draftId, lockedDraft.id)).orderBy(desc(contextReviews.generation)).limit(1).for("update");
-        if (review?.state !== "unavailable") return lockedDraft;
-        if (review.externalPullRequestId === null) {
-          const payload = { workspaceId, draftId: lockedDraft.id, reviewId: review.id, generation: review.generation, operationId: review.operationId, requestedByUserId: user.id, action };
-          await tx.insert(jobOutbox).values({ id: review.id, queue: "context-review-open", payload }).onConflictDoUpdate({ target: jobOutbox.id, set: { queue: "context-review-open", payload, dispatchedAt: null } });
-        } else {
-          const deliveryId = typeof review.errorDetails?.deliveryId === "string" ? review.errorDetails.deliveryId : null;
-          if (deliveryId) {
-            await tx.update(forgejoWebhookDeliveries).set({ status: "pending", attempts: 0, errorCode: null, processedAt: null, updatedAt: new Date() }).where(and(eq(forgejoWebhookDeliveries.connectionId, review.forgejoConnectionId), eq(forgejoWebhookDeliveries.deliveryId, deliveryId), eq(forgejoWebhookDeliveries.status, "failed")));
-            const queued = await tx.update(jobOutbox).set({ dispatchedAt: null }).where(and(eq(jobOutbox.queue, "forgejo-webhook"), sql`${jobOutbox.payload} ->> 'connectionId' = ${review.forgejoConnectionId}`, sql`${jobOutbox.payload} ->> 'deliveryId' = ${deliveryId}`)).returning({ id: jobOutbox.id });
-            if (queued.length === 0) await tx.insert(jobOutbox).values({ queue: "forgejo-webhook", payload: { connectionId: review.forgejoConnectionId, deliveryId } });
-          }
-        }
-        await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_review.retry_requested", targetType: "context_review", targetId: review.id, requestId: request.id, outcome: "succeeded", metadata: { operationId: review.operationId } });
-        return lockedDraft;
-      });
-      return reply.code(202).send(await publicDraft(current));
-    }
-    if (draft.status === "stale" || draft.status === "conflicted") throw new HttpError(409, "stale_base", "Rebase and resolve the draft before publication");
-    if (draft.status === "abandoned") throw new HttpError(409, "draft_abandoned", "An abandoned draft cannot be published");
-    if (draftPreviewHash(draft) !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed after this preview; review the latest preview");
-    const preview = await prepareDraft(user.id, workspaceId, draft);
-    if (preview.errors.length > 0) throw new HttpError(422, "validation_failed", "Resolve all context validation errors before publication");
-    if (!preview.diff) throw new HttpError(422, "no_changes", "Change the artifact before publication");
-    const operationId = crypto.randomUUID();
-    const requestedAt = new Date();
-    const action = draftAction(draft.path) as "product.use" | "design.use" | "delivery.use";
-    const updated = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, action);
-      const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draft.id)).limit(1);
-      if (current && (current.status === "publishing" || current.status === "reviewing" || current.status === "published")) return current;
-      if (!current || current.status !== "draft" || draftPreviewHash(current) !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed while publication was being prepared; review the latest preview");
-      const [publishing] = await tx.update(contextDrafts).set({ status: "publishing", publicationOperationId: operationId, publishRequestedAt: requestedAt, updatedAt: requestedAt }).where(eq(contextDrafts.id, draft.id)).returning();
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "context-draft-publish", payload: { workspaceId, draftId: draft.id, operationId, requestedByUserId: user.id, action } });
-      await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.publication_requested", payload: { draftId: draft.id, operationId, path: draft.path } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.publication_requested", targetType: "context_draft", targetId: draft.id, requestId: request.id, outcome: "succeeded", metadata: { operationId, path: draft.path, baseRevision: draft.baseRevision } });
-      return publishing!;
-    });
-    return reply.code(202).send(await publicDraft(updated));
-  });
-
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/rebase", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    const draft = await loadDraft(user.id, workspaceId, draftId);
-    if (draft.status === "publishing" || draft.status === "published" || draft.status === "abandoned" || draft.status === "reviewing") throw new HttpError(409, "draft_not_rebasable", "This draft cannot be rebased in its current state. Start a new draft from current context after a closed or stale review.");
-    const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
-    const currentContent = source.files.find((file) => file.path === draft.path)?.content ?? null;
-    const currentArtifact = source.artifacts.find((artifact) => artifact.path === draft.path);
-    if (currentContent !== null && draft.artifact.type === "story" && (currentArtifact?.id !== draft.artifact.id || currentArtifact.properties.type !== "story")) throw new HttpError(409, "story_source_replaced", "This path no longer identifies the original story. Your draft is preserved. Abandon it or restore the original source before rebasing.");
-    const merge = mergeContextDraft(draft.path, draft.baseContent, draft.artifact, currentContent, source.capabilities, draft.renderedMarkdown);
-    // Rebase records a new base for saved work; story publication still requires full validation.
-    if (merge.artifact) draftArtifactInputSchema.parse(merge.artifact);
-    if (merge.markdown && draft.artifact.type !== "story") {
-      const errors = validateContextDraft(source.files, draft.path, merge.markdown, source.capabilities);
-      if (errors.length > 0) throw new HttpError(422, "validation_failed", "The rebased draft does not pass full context validation");
-    }
-    const updated = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
-      const current = await loadDraft(user.id, workspaceId, draftId, tx);
-      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, current.connectionId), isNull(repositoryConnections.deletedAt))).limit(1);
-      if (current.updatedAt.getTime() !== draft.updatedAt.getTime()) throw new HttpError(409, "draft_changed", "The draft changed while the rebase was being prepared");
-      if (connection?.currentRevision !== source.revision || connection.generation !== source.connection.generation) throw new HttpError(409, "target_changed", "The context repository changed while the rebase was being prepared");
-      const now = new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1));
-      const [result] = merge.conflicts.length > 0
-        ? await tx.update(contextDrafts).set({ status: "conflicted", artifact: merge.artifact, conflictRevision: source.revision, conflictContent: currentContent, conflicts: merge.conflicts, updatedAt: now }).where(eq(contextDrafts.id, draftId)).returning()
-        : await tx.update(contextDrafts).set({ status: "draft", baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: currentContent, artifact: merge.artifact!, renderedMarkdown: merge.markdown!, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: now }).where(eq(contextDrafts.id, draftId)).returning();
-      await tx.insert(sessionEvents).values({ workspaceId, type: merge.conflicts.length > 0 ? "context_draft.conflicted" : "context_draft.rebased", payload: { draftId, fromRevision: draft.baseRevision, toRevision: source.revision, conflictFields: merge.conflicts.map(({ field }) => field) } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: merge.conflicts.length > 0 ? "context_draft.conflicted" : "context_draft.rebased", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { fromRevision: draft.baseRevision, toRevision: source.revision, conflictFields: merge.conflicts.map(({ field }) => field) } });
-      return result!;
-    });
-    return publicDraft(updated);
-  });
-
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/resolve", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    const input = resolveContextDraftSchema.parse(request.body);
-    const draft = await loadDraft(user.id, workspaceId, draftId);
-    if (draft.status !== "conflicted" || draft.conflictRevision !== input.targetRevision) throw new HttpError(409, "conflict_changed", "Rebase again before resolving this conflict");
-    if (draft.artifact.type === "story") {
-      if (input.artifact.id !== draft.artifact.id || input.artifact.type !== "story") throw new HttpError(409, "story_identity_immutable", "A story keeps its original identity and type");
-      if (draft.baseContent !== null && draft.conflictContent === null && !input.restoreDeleted) throw new HttpError(409, "restore_confirmation_required", "This story was deleted upstream. Explicitly choose to restore it or abandon the draft.");
-    }
-    const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
-    if (source.revision !== input.targetRevision) throw new HttpError(409, "target_changed", "The context repository changed after this conflict was recorded");
-    let renderedMarkdown: string;
-    try {
-      renderedMarkdown = renderContextArtifact(draft.conflictContent ?? (draft.artifact.type === "story" && input.restoreDeleted ? draft.renderedMarkdown : ""), input.artifact);
-    } catch {
-      renderedMarkdown = renderContextArtifact("", input.artifact);
-    }
-    if (validateContextDraft(source.files, draft.path, renderedMarkdown, source.capabilities).length > 0) throw new HttpError(422, "validation_failed", "The resolved draft does not pass full context validation");
-    const updated = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, draftAction(draft.path));
-      const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draftId)).limit(1);
-      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, draft.connectionId), isNull(repositoryConnections.deletedAt))).limit(1);
-      if (current?.status !== "conflicted" || current.conflictRevision !== input.targetRevision || connection?.currentRevision !== input.targetRevision || connection.generation !== source.connection.generation) throw new HttpError(409, "target_changed", "The draft or context repository changed while the resolution was being prepared");
-      const [result] = await tx.update(contextDrafts).set({ status: "draft", baseRevision: input.targetRevision, baseGeneration: source.connection.generation, baseContent: draft.conflictContent, artifact: input.artifact, renderedMarkdown, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)) }).where(eq(contextDrafts.id, draftId)).returning();
-      await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.resolved", payload: { draftId, revision: input.targetRevision } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.resolved", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { revision: input.targetRevision } });
-      return result!;
-    });
-    return publicDraft(updated);
-  });
-
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/abandon", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    const updated = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
-      const draft = await loadDraft(user.id, workspaceId, draftId, tx);
-      if (draft.status === "publishing" || draft.status === "published") throw new HttpError(409, "draft_not_abandonable", "A publishing or published draft cannot be abandoned");
-      if (draft.status === "abandoned") return draft;
-      const [result] = await tx.update(contextDrafts).set({ status: "abandoned", updatedAt: new Date() }).where(eq(contextDrafts.id, draftId)).returning();
-      await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.abandoned", payload: { draftId, path: draft.path } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.abandoned", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { path: draft.path, baseRevision: draft.baseRevision } });
-      return result!;
-    });
-    return publicDraft(updated);
-  });
-
-  app.put("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
-    const kind = repositoryKindSchema.parse(rawKind);
-    const input = saveRepositoryConnectionSchema.parse(request.body);
-    const connection = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind))).limit(1).for("update");
-      const reusableCredential = existing?.pendingUrl === input.url ? existing.pendingCredentialEncrypted
-        : !existing?.managed && existing?.url === input.url ? existing.credentialEncrypted
-        : null;
-      const pendingCredentialEncrypted = input.credential ? encryptRepositoryCredential(input.credential, options.repositoryEncryptionKey)
-        : input.clearCredential ? null
-        : reusableCredential;
-      const generation = (existing?.generation ?? 0) + 1;
-      const selectedUrl = existing?.pendingUrl ?? existing?.url;
-      const selectedRef = existing?.pendingRef ?? existing?.ref;
-      const directSourceSelected = existing && !existing.forgejoConnectionId && !existing.pendingForgejoConnectionId && !existing.fullName && !existing.pendingFullName;
-      const pendingSourceGeneration = directSourceSelected && selectedUrl === input.url && selectedRef === input.ref ? existing.pendingSourceGeneration ?? existing.sourceGeneration : (existing?.sourceGeneration ?? 0) + 1;
-      const values = {
-        workspaceId,
-        forgejoConnectionId: existing?.forgejoConnectionId ?? null,
-        externalRepositoryId: existing?.externalRepositoryId ?? null,
-        fullName: existing?.fullName ?? null,
-        defaultBranch: existing?.defaultBranch ?? null,
-        kind,
-        managed: existing?.managed ?? false,
-        url: existing?.url ?? null,
-        ref: existing?.ref ?? null,
-        credentialEncrypted: existing?.credentialEncrypted ?? null,
-        pendingUrl: input.url,
-        pendingRef: input.ref,
-        pendingCredentialEncrypted,
-        pendingForgejoConnectionId: null,
-        pendingExternalRepositoryId: null,
-        pendingFullName: null,
-        pendingDefaultBranch: null,
-        pendingSourceGeneration,
-        generation,
-        status: existing?.currentRevision ? "stale" as const : "never_synchronized" as const,
-        currentRevision: existing?.currentRevision ?? null,
-        sourceTimestamp: existing?.sourceTimestamp ?? null,
-        synchronizedAt: existing?.synchronizedAt ?? null,
-        errorCode: null,
-        deletedAt: null,
-        updatedAt: new Date(),
-      };
-      const [saved] = existing
-        ? await tx.update(repositoryConnections).set(values).where(eq(repositoryConnections.id, existing.id)).returning()
-        : await tx.insert(repositoryConnections).values(values).returning();
-      if (!saved) throw new Error("Repository connection was not saved");
-      const operationId = crypto.randomUUID();
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: existing && !existing.deletedAt ? "repository.update_requested" : "repository.registration_requested", targetType: "repository", targetId: saved.id, requestId: request.id, outcome: "succeeded", metadata: { kind, url: input.url, ref: input.ref, generation } });
-      await tx.insert(sessionEvents).values({ workspaceId, type: "repository.synchronization_requested", payload: { connectionId: saved.id, kind, generation } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "repository-synchronize", payload: { workspaceId, connectionId: saved.id, generation, operationId, requestedByUserId: user.id, action: "repositories.manage" } });
-      return saved;
-    });
-    return reply.code(202).send(publicRepository(connection));
-  });
-
-  app.get("/api/workspaces/:workspaceId/repositories/:kind/revisions", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
-    const kind = repositoryKindSchema.parse(rawKind);
-    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-    const [connection] = await db.select({ id: repositoryConnections.id }).from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind))).limit(1);
-    if (!connection) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
-    const revisions = await db.select().from(repositoryRevisions).where(eq(repositoryRevisions.connectionId, connection.id)).orderBy(desc(repositoryRevisions.synchronizedAt));
-    return revisions.map((revision) => ({ id: revision.id, connectionId: revision.connectionId, revision: revision.revision, url: revision.url, ref: revision.ref, sourceTimestamp: revision.sourceTimestamp.toISOString(), synchronizedAt: revision.synchronizedAt.toISOString() }));
-  });
-
-  app.post("/api/workspaces/:workspaceId/repositories/:kind/synchronize", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
-    const kind = repositoryKindSchema.parse(rawKind);
-    const connection = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
-      if (!current) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
-      const operationId = crypto.randomUUID();
-      const status = current.currentRevision ? "stale" as const : "never_synchronized" as const;
-      const generation = current.generation + 1;
-      const [updated] = await tx.update(repositoryConnections).set({ status, generation, errorCode: null, updatedAt: new Date() }).where(eq(repositoryConnections.id, current.id)).returning();
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "repository-synchronize", payload: { workspaceId, connectionId: current.id, generation, operationId, requestedByUserId: user.id, action: "repositories.manage" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "repository.synchronization_requested", targetType: "repository", targetId: current.id, requestId: request.id, outcome: "succeeded", metadata: { kind, generation } });
-      return updated!;
-    });
-    return reply.code(202).send(publicRepository(connection));
-  });
-
-  app.delete("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
-    const kind = repositoryKindSchema.parse(rawKind);
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
-      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [connection] = await tx.update(repositoryConnections).set({ credentialEncrypted: null, pendingCredentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, deletedAt: new Date(), generation: sql`${repositoryConnections.generation} + 1`, updatedAt: new Date() }).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).returning();
-      if (!connection) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
-      if (kind === "primary_application") await tx.update(applicationIndexRuns).set({ current: false, updatedAt: new Date() }).where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.current, true)));
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "repository.removed", targetType: "repository", targetId: connection.id, requestId: request.id, outcome: "succeeded", metadata: { kind } });
-    });
-    return reply.code(204).send();
-  });
-
-  app.post("/api/workspaces/:workspaceId/analysis-sessions", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    const input = createAnalysisSessionRequestSchema.parse(request.body);
-    const session = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:analysis-sessions`}))`);
-      let authorizedAction: "engineering.use" | "product.use" = "engineering.use";
-      let access: Awaited<ReturnType<typeof authorizeWorkspace>>;
-      try {
-        access = await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
-      } catch (err) {
-        if (input.origin.kind === "artifact" && err instanceof HttpError && err.errorCode === "role_forbidden") {
-          access = await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
-          authorizedAction = "product.use";
-        } else {
-          throw err;
-        }
-      }
-      if (input.capabilities.some((capability) => !(access.capabilities as Capability[]).includes(capability))) {
-        throw new HttpError(400, "capability_disabled", "A requested analysis capability is disabled for this workspace");
-      }
-      let executionProvenance = deterministicFakeExecutionProvenance;
-      let resolvedProfileId: string | undefined;
-      if (input.agentProfileId) {
-        const [profile] = await tx.select().from(workspaceAgentProfiles)
-          .where(and(eq(workspaceAgentProfiles.id, input.agentProfileId), eq(workspaceAgentProfiles.workspaceId, workspaceId)))
+    app.get(
+      "/api/workspaces/:workspaceId/artifacts/:artifactId/neighborhood",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, artifactId } = request.params as {
+          workspaceId: string;
+          artifactId: string;
+        };
+        if (!idSchema.safeParse(artifactId).success)
+          throw new HttpError(
+            400,
+            "invalid_artifact_id",
+            "Artifact ID is invalid",
+          );
+        const query = request.query as Record<string, unknown>;
+        const rawDepth = query.depth ?? "1";
+        if (typeof rawDepth !== "string" || !/^[1-3]$/.test(rawDepth))
+          throw new HttpError(
+            400,
+            "invalid_neighborhood_depth",
+            "Neighborhood depth must be an integer from 1 through 3",
+          );
+        const depth = Number(rawDepth);
+        const types = relationshipTypes(query);
+        const context = await indexedContext(user.id, workspaceId);
+        const [root] = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              context.visibleArtifacts,
+              eq(indexedContextArtifacts.id, artifactId),
+            ),
+          )
           .limit(1);
-        if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== user.id)) {
-          throw new HttpError(404, "agent_profile_not_found", "Selected agent profile is unavailable");
+        if (!root)
+          throw new HttpError(
+            404,
+            "artifact_not_found",
+            "Artifact was not found in the indexed revision",
+          );
+        const distances = new Map([[root.id, 0]]);
+        const visibleIds = db
+          .select({ id: indexedContextArtifacts.id })
+          .from(indexedContextArtifacts)
+          .where(context.visibleArtifacts);
+        let frontier = [root.id];
+        for (let distance = 1; distance <= depth; distance += 1) {
+          const adjacentConditions = [
+            eq(indexedContextRelationships.runId, context.run.id),
+            isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
+            inArray(indexedContextRelationships.sourceArtifactId, visibleIds),
+            inArray(
+              indexedContextRelationships.resolvedTargetArtifactId,
+              visibleIds,
+            ),
+            or(
+              inArray(indexedContextRelationships.sourceArtifactId, frontier),
+              inArray(
+                indexedContextRelationships.resolvedTargetArtifactId,
+                frontier,
+              ),
+            ),
+          ];
+          if (types.length > 0)
+            adjacentConditions.push(
+              inArray(indexedContextRelationships.type, types),
+            );
+          const adjacent = await db
+            .select()
+            .from(indexedContextRelationships)
+            .where(and(...adjacentConditions))
+            .orderBy(asc(indexedContextRelationships.key))
+            .limit(maxNeighborhoodEdges + 1);
+          if (adjacent.length > maxNeighborhoodEdges)
+            throw new HttpError(
+              409,
+              "context_neighborhood_limit",
+              "The context neighborhood exceeds its traversal limit",
+            );
+          const next = new Set<string>();
+          for (const relationship of adjacent) {
+            const otherId = frontier.includes(relationship.sourceArtifactId)
+              ? relationship.resolvedTargetArtifactId!
+              : relationship.sourceArtifactId;
+            if (!distances.has(otherId)) {
+              distances.set(otherId, distance);
+              next.add(otherId);
+            }
+          }
+          if (distances.size > maxContextArtifacts)
+            throw new HttpError(
+              409,
+              "context_neighborhood_limit",
+              "The context neighborhood exceeds its traversal limit",
+            );
+          frontier = [...next];
+          if (frontier.length === 0) break;
         }
-        if (input.capabilities.some((capability) => !(profile.allowedCapabilities as Capability[]).includes(capability))) {
-          throw new HttpError(403, "agent_capability_forbidden", "Selected agent profile does not permit one of the requested capabilities");
+        const artifactIds = [...distances.keys()];
+        const artifacts = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              eq(indexedContextArtifacts.runId, context.run.id),
+              inArray(indexedContextArtifacts.id, artifactIds),
+            ),
+          )
+          .orderBy(asc(indexedContextArtifacts.path))
+          .limit(maxContextArtifacts + 1);
+        const artifactsById = new Map(
+          artifacts.map((artifact) => [artifact.id, artifact]),
+        );
+        const neighborhoodConditions = [
+          eq(indexedContextRelationships.runId, context.run.id),
+          or(
+            and(
+              isNull(indexedContextRelationships.resolvedTargetArtifactId),
+              inArray(
+                indexedContextRelationships.sourceArtifactId,
+                artifactIds,
+              ),
+            ),
+            and(
+              isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
+              inArray(
+                indexedContextRelationships.sourceArtifactId,
+                artifactIds,
+              ),
+              inArray(
+                indexedContextRelationships.resolvedTargetArtifactId,
+                artifactIds,
+              ),
+            ),
+          ),
+        ];
+        if (types.length > 0)
+          neighborhoodConditions.push(
+            inArray(indexedContextRelationships.type, types),
+          );
+        const relationships = await db
+          .select()
+          .from(indexedContextRelationships)
+          .where(and(...neighborhoodConditions))
+          .orderBy(asc(indexedContextRelationships.key))
+          .limit(maxNeighborhoodEdges + 1);
+        if (relationships.length > maxNeighborhoodEdges)
+          throw new HttpError(
+            409,
+            "context_neighborhood_limit",
+            "The context neighborhood exceeds its traversal limit",
+          );
+        const links = await db
+          .select()
+          .from(indexedContextLinks)
+          .where(
+            and(
+              eq(indexedContextLinks.runId, context.run.id),
+              inArray(indexedContextLinks.sourceArtifactId, artifactIds),
+            ),
+          )
+          .orderBy(asc(indexedContextLinks.key));
+        const index: ContextIndex = {
+          artifacts: artifacts.map((artifact) => ({
+            key: artifact.id,
+            searchDocument: artifact.searchDocument,
+            path: artifact.path,
+            id: artifact.stableId,
+            type: artifact.type,
+            title: artifact.title,
+            status: artifact.status,
+            owners: artifact.owners,
+            capabilities: artifact.capabilities,
+            properties: artifact.properties,
+            markdown: artifact.markdown,
+            errors: artifact.validationErrors,
+            authoritative: artifact.authoritative,
+          })),
+          links: [],
+          relationships: relationships.map((relationship) => ({
+            key: relationship.key,
+            sourceArtifactKey: relationship.sourceArtifactId,
+            sourcePath: artifactsById.get(relationship.sourceArtifactId)!.path,
+            resolvedTargetArtifactKey: relationship.resolvedTargetArtifactId,
+            resolvedTargetPath: relationship.resolvedTargetArtifactId
+              ? artifactsById.get(relationship.resolvedTargetArtifactId)!.path
+              : null,
+            type: relationship.type,
+            target: relationship.target,
+            targetPath: relationship.targetPath,
+          })),
+        };
+        try {
+          const neighborhood = traverseContextNeighborhood(index, root.path, {
+            depth,
+            relationshipTypes: types.length > 0 ? types : undefined,
+          });
+          return artifactNeighborhoodSchema.parse({
+            ...context.metadata,
+            rootArtifactId: artifactId,
+            depth,
+            relationshipTypes: types,
+            nodes: neighborhood.nodes.map((node) => ({
+              artifact: publicIndexedArtifact(
+                artifactsById.get(node.artifact.key)!,
+                links,
+                relationships,
+              ),
+              distance: node.distance,
+            })),
+            edges: neighborhood.edges.map((relationship) => ({
+              key: relationship.key,
+              sourceArtifactId: relationship.sourceArtifactKey,
+              sourcePath: relationship.sourcePath,
+              resolvedTargetArtifactId: relationship.resolvedTargetArtifactKey,
+              type: relationship.type,
+              target: relationship.target,
+              targetPath: relationship.targetPath,
+            })),
+          });
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            /(?:500 node|1,000 edge) limit/.test(error.message)
+          ) {
+            throw new HttpError(
+              409,
+              "context_neighborhood_limit",
+              "The context neighborhood exceeds its traversal limit",
+            );
+          }
+          throw error;
         }
-        resolvedProfileId = profile.id;
-        executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: input.model?.trim() || profile.model };
-      } else {
-        const candidates = await tx.select().from(workspaceAgentProfiles)
-          .where(and(eq(workspaceAgentProfiles.workspaceId, workspaceId), eq(workspaceAgentProfiles.enabled, true)));
-        const eligible = candidates
-          .filter((p) => (p.scope === "workspace_bot" || p.ownerUserId === user.id)
-            && input.capabilities.every((capability) => (p.allowedCapabilities as Capability[]).includes(capability)))
-          .sort((a, b) => (a.scope === "workspace_bot" ? -1 : 1) - (b.scope === "workspace_bot" ? -1 : 1));
-        const defaultProfile = eligible[0];
-        if (defaultProfile) {
-          resolvedProfileId = defaultProfile.id;
-          executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: defaultProfile.provider, model: input.model?.trim() || defaultProfile.model };
-        } else if (options.allowDeterministicFallback === false) {
-          throw new HttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP before starting a session.");
-        }
-      }
-      const operationId = crypto.randomUUID();
-      const [created] = await tx.insert(analysisSessions).values({
-        workspaceId,
-        requestedByUserId: user.id,
-        operationId,
-        origin: input.origin,
-        instruction: input.instruction,
-        capabilities: input.capabilities,
-        attemptCount: 1,
-        executionProvenance,
-      }).returning();
-      if (!created) throw new Error("Analysis session was not created");
-      const pinnedSources = [
-        await pinnedAnalysisSource(workspaceId, "context", tx),
-        await pinnedAnalysisSource(workspaceId, "code", tx),
-      ];
-      await tx.insert(analysisSessionSources).values(pinnedSources.map((source) => ({ ...source, analysisSessionId: created.id })));
-      const [attempt] = await tx.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: created.id, attemptNumber: 1, operationId }).returning();
-      if (!attempt) throw new Error("Analysis attempt was not created");
-      await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: created.id, attemptId: attempt.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.created", targetType: "analysis_session", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities, origin: input.origin, ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: created.id, attemptId: attempt.id, attemptNumber: 1, operationId, requestedByUserId: user.id, action: authorizedAction, ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
-      return created;
-    });
-    return reply.code(202).send({ session: await publicAnalysisSession(session) });
-  });
-
-  app.get("/api/workspaces/:workspaceId/analysis-sessions", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeAnalysisRead(user.id, workspaceId);
-    const rows = await db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId)).orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
-    return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
-  });
-
-  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/evidence", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const session = await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
-    const { source: sourceKind, reference } = analysisSessionEvidenceQuerySchema.parse(request.query);
-    const [source] = await db.select().from(analysisSessionSources).where(and(
-      eq(analysisSessionSources.workspaceId, workspaceId),
-      eq(analysisSessionSources.analysisSessionId, sessionId),
-      eq(analysisSessionSources.kind, sourceKind),
-    )).limit(1);
-    if (!source || source.availability !== "available") throw new HttpError(404, "analysis_evidence_not_found", "Evidence was not found in the pinned analysis source");
-
-    if (sourceKind === "context") {
-      const [artifact] = await db.select().from(indexedContextArtifacts).where(and(
-        eq(indexedContextArtifacts.runId, source.contextIndexRunId!),
-        eq(indexedContextArtifacts.path, reference),
-      )).limit(1);
-      if (!artifact || artifact.capabilities.some((capability) => !(session.capabilities as Capability[]).includes(capability as Capability))) {
-        throw new HttpError(404, "analysis_evidence_not_found", "Evidence was not found in the pinned analysis source");
-      }
-      return analysisSessionEvidenceDetailSchema.parse({
-        source: sourceKind,
-        revision: source.revision!,
-        reference,
-        content: artifact.markdown,
-        metadata: {
-          snapshotId: source.contextIndexRunId!,
-          connectionId: source.connectionId!,
-          sourceGeneration: source.sourceGeneration!,
-          path: artifact.path,
-          artifactId: artifact.stableId,
-          type: artifact.type,
-          title: artifact.title,
-          status: artifact.status,
-          authoritative: artifact.authoritative,
-        },
-      });
-    }
-
-    let path = reference;
-    let location: { startLine: number; startColumn: number; endLine: number; endColumn: number } | null = null;
-    let [file] = applicationRepositoryPathSchema.safeParse(path).success
-      ? await db.select().from(indexedApplicationFiles).where(and(eq(indexedApplicationFiles.runId, source.applicationIndexRunId!), eq(indexedApplicationFiles.path, path))).limit(1)
-      : [];
-    if (!file) {
-      const match = /^(.+?):(\d+)(?::(\d+))?-(\d+)(?::(\d+))?$/.exec(reference);
-      if (match && applicationRepositoryPathSchema.safeParse(match[1]).success) {
-        const startLine = Number(match[2]);
-        const startColumn = Number(match[3] ?? 1);
-        const endLine = Number(match[4]);
-        const endColumn = Number(match[5] ?? 1);
-        if ([startLine, startColumn, endLine, endColumn].every((value) => Number.isSafeInteger(value) && value > 0)
-          && (endLine > startLine || (endLine === startLine && endColumn >= startColumn))) {
-          path = match[1]!;
-          location = { startLine, startColumn, endLine, endColumn };
-          [file] = await db.select().from(indexedApplicationFiles).where(and(eq(indexedApplicationFiles.runId, source.applicationIndexRunId!), eq(indexedApplicationFiles.path, path))).limit(1);
-        }
-      }
-    }
-    if (!file) throw new HttpError(404, "analysis_evidence_not_found", "Evidence was not found in the pinned analysis source");
-    return analysisSessionEvidenceDetailSchema.parse({
-      source: sourceKind,
-      revision: source.revision!,
-      reference,
-      content: file.content,
-      metadata: {
-        snapshotId: source.applicationIndexRunId!,
-        connectionId: source.connectionId!,
-        sourceGeneration: source.sourceGeneration!,
-        path: file.path,
-        language: file.language,
-        byteCount: file.byteCount,
-        checksum: file.checksum,
-        location,
       },
-    });
-  });
+    );
 
-  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/diagnostics", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const decision = decideSystemAction(user.isAdministrator, "system.operate");
-    if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "Administrator access is required to inspect job attempts");
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    return db.transaction(async tx => {
-      await tx.execute(sql`set transaction isolation level repeatable read, read only`);
-      await loadAnalysisSession(user.id, workspaceId, sessionId, tx, false, true);
-      const rows = await tx.select({ attemptNumber: analysisSessionAttempts.attemptNumber, operationId: analysisSessionAttempts.operationId,
-        jobId: analysisSessionAttempts.jobId, status: analysisSessionAttempts.status, errorCode: analysisSessionAttempts.errorCode,
-        errorMessage: analysisSessionAttempts.errorMessage, version: piDurableOperations.version, requestHash: piDurableOperations.requestHash,
-        phase: sql<string | null>`${piDurableOperations.checkpoint}->>'phase'`,
-      }).from(analysisSessionAttempts).leftJoin(piDurableOperations, and(eq(piDurableOperations.operationId, analysisSessionAttempts.operationId),
-        eq(piDurableOperations.workspaceId, workspaceId), eq(piDurableOperations.analysisSessionId, sessionId)))
-        .where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId)))
-        .orderBy(asc(analysisSessionAttempts.attemptNumber));
-      const audit = await tx.select({ action: auditEvents.action, outcome: auditEvents.outcome, actorId: auditEvents.actorId,
-        at: auditEvents.createdAt, requestId: auditEvents.requestId, reason: sql<string | null>`${auditEvents.metadata}->>'reason'`,
-        attemptNumber: sql<number | null>`(${auditEvents.metadata}->>'attemptNumber')::int` }).from(auditEvents)
-        .where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.targetType, "analysis_session"), eq(auditEvents.targetId, sessionId)))
-        .orderBy(asc(auditEvents.id));
-      return { attempts: rows.map(({ version, phase, requestHash, ...attempt }) => ({ ...attempt,
-        checkpoint: version === null ? null : { version, phase, requestHash } })), audit: audit.map(event => ({ ...event, at: event.at.toISOString() })) };
-    });
-  });
+    function withDraftStaleness(
+      draft: typeof contextDrafts.$inferSelect,
+      connections: Array<typeof repositoryConnections.$inferSelect>,
+    ) {
+      const connection = connections.find(
+        (item) => item.id === draft.connectionId,
+      );
+      const stale =
+        draft.status === "draft" &&
+        (!connection ||
+          connection.deletedAt ||
+          connection.currentRevision !== draft.baseRevision ||
+          connection.generation !== draft.baseGeneration);
+      return stale
+        ? {
+            ...draft,
+            status: "stale" as const,
+            conflictRevision: connection?.currentRevision ?? null,
+          }
+        : draft;
+    }
 
-  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/usage", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
-    const { scope } = aiUsageQuerySchema.parse(request.query);
-    return readAiUsage(db, workspaceId, scope === "workspace_bot" ? null : user.id, sessionId, "analysis");
-  });
+    app.get(
+      "/api/workspaces/:workspaceId/stories/drafts",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        const rows = await db
+          .select()
+          .from(contextDrafts)
+          .where(
+            and(
+              eq(contextDrafts.workspaceId, workspaceId),
+              sql`${contextDrafts.path} like 'context/product/stories/%'`,
+              sql`${contextDrafts.artifact}->>'type' = 'story'`,
+            ),
+          )
+          .orderBy(desc(contextDrafts.updatedAt));
+        const connections = await db
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.workspaceId, workspaceId));
+        return storyDraftCollectionSchema.parse({
+          drafts: await Promise.all(
+            rows.map((draft) =>
+              publicDraft(withDraftStaleness(draft, connections)),
+            ),
+          ),
+        });
+      },
+    );
 
-  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const session = await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
-    const [findings, events] = await Promise.all([publicAnalysisFindings(workspaceId, sessionId), publicAnalysisEvents(workspaceId, sessionId)]);
-    return { session: await publicAnalysisSession(session), findings, events, commands: await readCommandReceipts(db, workspaceId, sessionId) };
-  });
+    app.post(
+      "/api/workspaces/:workspaceId/stories/drafts",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = createStoryDraftSchema.parse(request.body);
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        const draft = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${input.requestId}`}))`,
+          );
+          await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+          const [existing] = await tx
+            .select()
+            .from(contextDrafts)
+            .where(eq(contextDrafts.id, input.requestId))
+            .limit(1);
+          if (existing) {
+            if (
+              existing.workspaceId !== workspaceId ||
+              existing.createdByUserId !== user.id ||
+              existing.artifact.type !== "story"
+            )
+              throw new HttpError(
+                409,
+                "request_id_conflict",
+                "Start a new story request",
+              );
+            return existing;
+          }
+          const source = await contextSource(
+            user.id,
+            workspaceId,
+            "product.use",
+          );
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`story-create:${workspaceId}`}))`,
+          );
+          const baseSlug =
+            input.artifact.title
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-+|-+$/g, "")
+              .slice(0, 64) || "story";
+          let id: string;
+          let path: string;
+          let collision: boolean;
+          let suffix = 0;
+          do {
+            id = `story-${randomUUID()}`;
+            path =
+              suffix === 0
+                ? `context/product/stories/${baseSlug}.md`
+                : `context/product/stories/${baseSlug}-${suffix + 1}.md`;
+            const [reserved] = await tx
+              .select({ id: contextDrafts.id })
+              .from(contextDrafts)
+              .where(
+                and(
+                  eq(contextDrafts.workspaceId, workspaceId),
+                  eq(contextDrafts.path, path),
+                ),
+              )
+              .limit(1);
+            collision =
+              Boolean(reserved) ||
+              source.files.some((file) => file.path === path) ||
+              source.artifacts.some((artifact) => artifact.id === id);
+            suffix += 1;
+          } while (collision);
+          const artifact: DraftArtifactInput = {
+            ...input.artifact,
+            id,
+            type: "story",
+            capabilities: ["product"],
+          };
+          const renderedMarkdown = renderContextArtifact("", artifact);
+          const [created] = await tx
+            .insert(contextDrafts)
+            .values({
+              id: input.requestId,
+              workspaceId,
+              connectionId: source.connection.id,
+              createdByUserId: user.id,
+              path,
+              baseRevision: source.revision,
+              baseGeneration: source.connection.generation,
+              baseContent: null,
+              artifact,
+              renderedMarkdown,
+            })
+            .returning();
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.created",
+            targetType: "context_draft",
+            targetId: created!.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { path, baseRevision: source.revision },
+          });
+          return created!;
+        });
+        return reply.code(201).send(await publicDraft(draft));
+      },
+    );
 
-  for (const kind of ["destination", "secret"] as const) app.post(`/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${kind}`, async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId, commandId } = request.params as { workspaceId: string; sessionId: string; commandId: string };
-    const input = (kind === "destination" ? requestCommandDestinationSchema : requestCommandSecretSchema).parse(request.body);
-    const { expectedDigest, ...scope } = input;
-    const requestedDestination = "destination" in input ? input.destination : null;
-    const requestedSecretName = "secretName" in input ? input.secretName : null;
-    await db.transaction(async tx => {
-      await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
-      const session = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
-      const [command] = await tx.select().from(commandRequests).where(and(eq(commandRequests.workspaceId, workspaceId),
-        eq(commandRequests.analysisSessionId, sessionId), eq(commandRequests.id, commandId), eq(commandRequests.requestedByUserId, user.id))).for("update");
-      if (!command) throw new HttpError(404, "command_not_found", "Command not found");
-      const [decision] = await tx.select().from(commandPolicyDecisions).where(and(eq(commandPolicyDecisions.commandId, commandId),
-        sql`${commandPolicyDecisions.expiresAt} > clock_timestamp()`));
-      if (session.status !== "waiting_for_approval" || session.staleAt || session.cancellationRequestedAt || command.status !== "waiting_for_approval"
-        || command.digest !== expectedDigest || decision?.outcome !== "approval_required"
-        || (command.requestedDestination && command.requestedDestination !== requestedDestination)
-        || (command.requestedSecretName && command.requestedSecretName !== requestedSecretName))
-        throw new HttpError(409, "command_state_changed", "This command no longer accepts access requests");
-      const [policy] = await tx.select().from(commandAccessPolicies).where(eq(commandAccessPolicies.workspaceId, workspaceId)).for("share");
-      if (requestedDestination && !policy?.destinations.includes(requestedDestination)) throw new HttpError(403, "command_destination_denied", "The workspace policy does not allow this destination");
-      if (requestedSecretName && !policy?.secretNames.includes(requestedSecretName)) throw new HttpError(403, "command_secret_denied", "The workspace policy does not allow this secret name");
-      if (command.requestedDestination || command.requestedSecretName) return;
-      await tx.update(commandRequests).set({ requestedDestination, requestedSecretName }).where(eq(commandRequests.id, commandId));
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: `command.${kind}_requested`, targetType: "command", targetId: commandId,
-        outcome: "succeeded", requestId: request.id, metadata: { commandDigest: expectedDigest, ...scope, policyDecisionId: decision.id } });
-    });
-    return scope;
-  });
+    app.post(
+      "/api/workspaces/:workspaceId/implementation-plans",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = startImplementationPlanSchema.parse(request.body);
+        const source = await contextSource(
+          user.id,
+          workspaceId,
+          "delivery.use",
+        );
+        if (
+          source.revision !== input.baseRevision ||
+          source.sourceStatus !== "current"
+        )
+          throw new HttpError(
+            409,
+            "stale_base",
+            "Reload the current requirement before starting a plan.",
+          );
+        const requirement = source.artifacts.find(
+          (item) =>
+            item.path === input.requirementPath &&
+            item.type === "requirement" &&
+            item.authoritative,
+        );
+        if (!requirement?.id || requirement.status !== "approved")
+          throw new HttpError(
+            409,
+            "approved_requirement_required",
+            "Start planning from an approved canonical requirement.",
+          );
+        const design = input.designPath
+          ? source.artifacts.find(
+              (item) =>
+                item.path === input.designPath &&
+                item.path.startsWith("context/design/") &&
+                item.authoritative,
+            )
+          : undefined;
+        if (input.designPath && !design?.id)
+          throw new HttpError(
+            409,
+            "design_unavailable",
+            "The selected design is not available at this revision.",
+          );
+        const id = `plan-${randomUUID()}`;
+        const path = `context/delivery/plans/${id}.md`;
+        const capabilities = [
+          ...new Set<Capability>([
+            "core",
+            "delivery",
+            ...requirement.capabilities,
+            ...(design?.capabilities ?? []),
+          ]),
+        ];
+        const code = await pinnedAnalysisSource(workspaceId, "code", db);
+        const work = await implementationPlanEvidence(
+          db,
+          workspaceId,
+          requirement.id,
+          source.revision,
+          source.connection.id,
+          design?.path,
+          capabilities,
+          { ...code, runId: code.applicationIndexRunId },
+          options.webOrigin,
+        );
+        const missingDesign = source.capabilities.includes("design")
+          ? "No design selected."
+          : "Design evidence is unavailable because Design is disabled in this workspace.";
+        const artifact = draftArtifactInputSchema.parse({
+          id,
+          type: "plan",
+          status: "proposed",
+          title: `Implementation plan: ${requirement.title}`,
+          owners: requirement.owners,
+          capabilities,
+          relationships: [
+            { type: "implements", target: requirement.id },
+            ...(design ? [{ type: "depends-on", target: design.id }] : []),
+          ],
+          markdown: [
+            `## Approved requirement`,
+            `${requirement.path} @ ${source.revision}`,
+            requirement.markdown.trim(),
+            "## Design context",
+            ...(design
+              ? [`${design.path} @ ${source.revision}`, design.markdown.trim()]
+              : [missingDesign]),
+            work,
+          ].join("\n\n"),
+        });
+        const draft = await db.transaction(async (tx) => {
+          const access = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "delivery.use",
+          );
+          if (
+            artifact.capabilities.some(
+              (cap) => !access.capabilities.includes(cap),
+            )
+          )
+            throw new HttpError(
+              403,
+              "capability_disabled",
+              "Plan evidence is outside the available capabilities.",
+            );
+          const [connection] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, source.connection.id))
+            .for("share");
+          if (
+            connection?.currentRevision !== input.baseRevision ||
+            connection.status !== "current" ||
+            connection.deletedAt ||
+            connection.generation !== source.connection.generation
+          )
+            throw new HttpError(
+              409,
+              "stale_base",
+              "Reload the current requirement before starting a plan.",
+            );
+          const [created] = await tx
+            .insert(contextDrafts)
+            .values({
+              workspaceId,
+              connectionId: connection.id,
+              createdByUserId: user.id,
+              path,
+              baseRevision: source.revision,
+              baseGeneration: connection.generation,
+              artifact,
+              baseContent: null,
+              renderedMarkdown: renderContextArtifact("", artifact),
+            })
+            .returning();
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.created",
+            targetType: "context_draft",
+            targetId: created!.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              path,
+              baseRevision: source.revision,
+              requirementPath: input.requirementPath,
+              designPath: input.designPath ?? null,
+            },
+          });
+          return created!;
+        });
+        return reply.code(201).send(await publicDraft(draft));
+      },
+    );
 
-  for (const action of ["approve", "deny"] as const) {
-    app.post(`/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${action}`, async (request, reply) => {
+    app.get("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
-      if (request.headers.origin !== options.webOrigin) throw new HttpError(403, "invalid_origin", "Request origin is required");
-      const params = request.params as { workspaceId: string; sessionId: string; commandId: string };
-      const workspaceId = idSchema.parse(params.workspaceId);
-      const analysisSessionId = idSchema.parse(params.sessionId);
-      const commandId = idSchema.parse(params.commandId);
-      const input = commandReviewRequestSchema.parse(request.body ?? {});
-      try {
-        const review = await reviewCommand(db, { workspaceId, analysisSessionId, commandId, reviewerUserId: user.id, outcome: action === "approve" ? "approved" : "denied", ...input, requestId: request.id });
-        return { review: { id: review.id, commandId: review.commandId, policyDecisionId: review.policyDecisionId, commandDigest: review.commandDigest, reviewerUserId: review.reviewerUserId, outcome: review.outcome, note: review.note, decidedAt: review.decidedAt.toISOString() } };
-      } catch (error) {
-        if (error instanceof CommandConflict) throw new HttpError(error.code === "command_not_found" ? 404 : error.code === "command_forbidden" ? 403 : 409, error.code, "Command review could not be recorded");
-        throw error;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const access = await authorizeWorkspace(
+        db,
+        user.id,
+        workspaceId,
+        "workspace.view",
+      );
+      const draftDomainDecisions = (
+        ["product", "design", "delivery"] as const
+      ).map((domain) => ({
+        domain,
+        decision: decideWorkspaceAction(
+          access.role,
+          access.capabilities,
+          `${domain}.use`,
+        ),
+      }));
+      const allowedDomains = draftDomainDecisions
+        .filter(({ decision }) => decision.outcome === "allow")
+        .map(({ domain }) => domain);
+      if (allowedDomains.length === 0) {
+        const reason = draftDomainDecisions.some(
+          ({ decision }) =>
+            decision.outcome === "deny" &&
+            decision.reason === "capability_disabled",
+        )
+          ? "capability_disabled"
+          : "role_forbidden";
+        throw new HttpError(
+          403,
+          reason,
+          "You do not have permission to perform this action",
+        );
       }
-    });
-  }
-
-  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/artifacts/:name", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId, commandId, name } = request.params as { workspaceId: string; sessionId: string; commandId: string; name: string };
-    await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
-    const command = (await readCommandReceipts(db, workspaceId, sessionId)).find((receipt) => receipt.id === commandId);
-    const result = command?.execution?.result;
-    const artifact = name === "stdout" ? result?.stdout.artifact : name === "stderr" ? result?.stderr.artifact : name === "diff" ? result?.diff : undefined;
-    if (!artifact) throw new HttpError(404, "command_artifact_not_found", "Command artifact was not found");
-    try {
-      if (!options.commandArtifacts) throw new Error("unavailable");
-      const bytes = await options.commandArtifacts.get(artifact);
-      return reply.header("Content-Disposition", `attachment; filename="${name}.bin"`).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "private, no-store").type("application/octet-stream").send(bytes);
-    } catch { throw new HttpError(503, "command_artifact_unavailable", "Command artifact could not be verified"); }
-  });
-
-  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/cancel", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const input = cancelAnalysisSessionRequestSchema.parse(request.body ?? {});
-    const session = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
-      const current = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
-      if (!["queued", "running", "waiting_for_approval"].includes(current.status) || current.cancellationRequestedAt) throw new HttpError(409, "analysis_session_not_cancellable", "Analysis session is not cancellable");
-      const now = new Date();
-      const pending = current.status !== "running";
-      const [updated] = await tx.update(analysisSessions).set(pending
-        ? { status: "cancelled", cancellationRequestedAt: now, cancellationRequestedByUserId: user.id, cancellationReason: input.reason ?? null, completedAt: now, updatedAt: now }
-        : { cancellationRequestedAt: now, cancellationRequestedByUserId: user.id, cancellationReason: input.reason ?? null, updatedAt: now })
-        .where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId), eq(analysisSessions.status, current.status), isNull(analysisSessions.cancellationRequestedAt))).returning();
-      if (!updated) throw new HttpError(409, "analysis_session_state_changed", "Analysis session state changed");
-      const [attempt] = pending
-        ? await tx.update(analysisSessionAttempts).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, current.attemptCount), eq(analysisSessionAttempts.status, current.status))).returning({ id: analysisSessionAttempts.id, operationId: analysisSessionAttempts.operationId })
-        : await tx.select({ id: analysisSessionAttempts.id, operationId: analysisSessionAttempts.operationId }).from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, current.attemptCount), eq(analysisSessionAttempts.status, "running"))).limit(1);
-      if (!attempt) throw new HttpError(409, "analysis_session_state_changed", "Analysis session attempt state changed");
-      if (pending) await cancelPendingCommands(tx, workspaceId, sessionId, user.id, request.id, now);
-      else await requestCommandCancellation(tx, workspaceId, sessionId);
-      const sequence = await nextAnalysisEventSequence(tx, workspaceId, sessionId);
-      await tx.insert(analysisSessionEvents).values(pending
-        ? { workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:cancelled`, payload: { type: "lifecycle", status: "cancelled", message: "Analysis cancelled" } }
-        : { workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "progress", idempotencyKey: `${attempt.operationId}:cancellation-requested`, payload: { type: "progress", message: "Cancellation requested" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: pending ? "analysis_session.cancelled" : "analysis_session.cancellation_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { reason: input.reason ?? null } });
-      return updated;
-    });
-    return { session: await publicAnalysisSession(session) };
-  });
-
-  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/restart", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    if (decideSystemAction(user.isAdministrator, "system.operate").outcome !== "allow")
-      throw new HttpError(403, "administrator_required", "Administrator access is required to restart an interrupted analysis");
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const replacement = await db.transaction(async tx => {
-      const failed = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
-      if (failed.status !== "failed" || failed.errorCode !== "pi_durable_dispatch_unconfirmed" || failed.executionProvenance.agent !== "pi-durable")
-        throw new HttpError(409, "analysis_session_not_restartable", "The session has no unconfirmed analysis dispatch");
-      const [attempt] = await tx.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, failed.attemptCount)));
-      const [dispatch] = attempt ? await tx.select().from(jobOutbox).where(and(eq(jobOutbox.id, attempt.operationId), eq(jobOutbox.queue, "analysis-session"))) : [];
-      const original = analysisSessionJobSchema.safeParse(dispatch?.payload);
-      if (!attempt || !original.success || original.data.workspaceId !== workspaceId || original.data.analysisSessionId !== sessionId || !original.data.agentProfileId)
-        throw new HttpError(409, "analysis_inputs_unavailable", "The recorded dispatch is unavailable");
-      await authorizeWorkspace(tx, user.id, workspaceId, original.data.action);
-      const [existing] = await tx.select({ session: analysisSessions }).from(auditEvents).innerJoin(analysisSessions, eq(auditEvents.targetId, sql`${analysisSessions.id}::text`))
-        .where(and(eq(auditEvents.workspaceId, workspaceId), eq(analysisSessions.workspaceId, workspaceId), eq(auditEvents.action, "analysis_session.restarted"), sql`${auditEvents.metadata}->>'sourceOperationId' = ${attempt.operationId}`));
-      if (existing) return existing.session;
-      const operationId = randomUUID();
-      const [created] = await tx.insert(analysisSessions).values({ workspaceId, requestedByUserId: user.id, operationId,
-        origin: failed.origin, instruction: failed.instruction, capabilities: failed.capabilities, executionProvenance: failed.executionProvenance, attemptCount: 1 }).returning();
-      if (!created) throw new Error("Replacement session was not created");
-      const sources = await tx.select().from(analysisSessionSources).where(eq(analysisSessionSources.analysisSessionId, sessionId));
-      await tx.insert(analysisSessionSources).values(sources.map(({ id, createdAt, ...source }) => ({ ...source, analysisSessionId: created.id })));
-      const [first] = await tx.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: created.id, attemptNumber: 1, operationId }).returning();
-      if (!first) throw new Error("Replacement attempt was not created");
-      await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: created.id, attemptId: first.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis restarted from recorded inputs" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.restarted", targetType: "analysis_session", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { sourceSessionId: sessionId, sourceOperationId: attempt.operationId } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { ...original.data, analysisSessionId: created.id, requestedByUserId: user.id, attemptId: first.id, attemptNumber: 1, operationId, restartedFrom: { sessionId, operationId: attempt.operationId } } });
-      return created;
-    });
-    return reply.code(202).send({ session: await publicAnalysisSession(replacement) });
-  });
-
-  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/retry", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const input = retryAnalysisSessionRequestSchema.parse(request.body ?? {});
-    const redrive = "reason" in input ? input : null;
-    if (redrive && decideSystemAction(user.isAdministrator, "system.operate").outcome !== "allow")
-      throw new HttpError(403, "administrator_required", "Administrator access is required to redrive a job");
-    const session = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
-      const current = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
-      if (current.status !== "failed" || current.errorRetryable !== true) throw new HttpError(409, "analysis_session_not_retryable", "Analysis session is not retryable");
-      if (user.isAdministrator && current.requestedByUserId !== user.id && !redrive)
-        throw new HttpError(400, "redrive_reason_required", "A reason and the displayed attempt number are required to redrive another member's job");
-      if (redrive && redrive.expectedAttemptNumber !== current.attemptCount)
-        throw new HttpError(409, "analysis_session_state_changed", "The displayed attempt is no longer current");
-      const [original] = await tx.select({ payload: jobOutbox.payload }).from(jobOutbox)
-        .where(and(eq(jobOutbox.id, current.operationId), eq(jobOutbox.queue, "analysis-session")));
-      const originalJob = analysisSessionJobSchema.safeParse(original?.payload);
-      if (!originalJob.success || originalJob.data.workspaceId !== workspaceId || originalJob.data.analysisSessionId !== sessionId) {
-        throw new HttpError(409, "analysis_session_not_retryable", "The original dispatch settings are unavailable");
+      const query = request.query as Record<string, unknown>;
+      const types = repeatedQueryValue(query, "type").map((value) =>
+        artifactTypeSchema.parse(value),
+      );
+      const statuses = repeatedQueryValue(query, "status").map((value) =>
+        draftStatusSchema.parse(value),
+      );
+      const domainConditions = allowedDomains.map(
+        (domain) => sql`${contextDrafts.path} like ${`context/${domain}/%`}`,
+      );
+      const conditions = [
+        eq(contextDrafts.workspaceId, workspaceId),
+        domainConditions.length === 1
+          ? domainConditions[0]!
+          : or(...domainConditions)!,
+      ];
+      if (!allowedDomains.includes("product")) {
+        conditions.push(sql`${contextDrafts.artifact}->>'type' <> 'story'`);
       }
-      const access = await authorizeWorkspace(tx, user.id, workspaceId, originalJob.data.action);
-      if (originalJob.data.action === "product.use" && !access.aiValidationEnabled)
-        throw new HttpError(403, "ai_validation_disabled", "AI validation is disabled for your workspace membership.");
-      const operationId = crypto.randomUUID();
-      const attemptNumber = current.attemptCount + 1;
-      const now = new Date();
-      const [updated] = await tx.update(analysisSessions).set({ status: "queued", attemptCount: attemptNumber, errorCode: null, errorMessage: null, errorRetryable: null, startedAt: null, completedAt: null, updatedAt: now }).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId), eq(analysisSessions.status, "failed"), eq(analysisSessions.errorRetryable, true))).returning();
-      if (!updated) throw new HttpError(409, "analysis_session_state_changed", "Analysis session state changed");
-      const [attempt] = await tx.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: sessionId, attemptNumber, operationId }).returning();
-      if (!attempt) throw new Error("Analysis retry attempt was not created");
-      const sequence = await nextAnalysisEventSequence(tx, workspaceId, sessionId);
-      await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis retry queued" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.retry_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { attemptNumber, ...(redrive && { reason: redrive.reason }) } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { ...originalJob.data, attemptId: attempt.id, attemptNumber, operationId, requestedByUserId: redrive ? current.requestedByUserId : user.id } });
-      return updated;
-    });
-    return reply.code(202).send({ session: await publicAnalysisSession(session) });
-  });
-
-  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/events", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
-    const lastEventId = Number(request.headers["last-event-id"] ?? 0);
-    if (!Number.isSafeInteger(lastEventId) || lastEventId < 0) throw new HttpError(400, "invalid_event_id", "Last-Event-ID must be a non-negative integer");
-    reply.hijack();
-    reply.raw.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
-    let cursor = lastEventId;
-    let interval: NodeJS.Timeout | undefined;
-    let heartbeat: NodeJS.Timeout | undefined;
-    const stopStream = () => {
-      if (interval) clearInterval(interval);
-      if (heartbeat) clearInterval(heartbeat);
-      if (!reply.raw.writableEnded) reply.raw.end();
-    };
-    const writeEvents = async () => {
-      return db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`);
-        const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
-        if (!access || (decideWorkspaceAction(access.role, access.capabilities, "engineering.use").outcome !== "allow" && decideWorkspaceAction(access.role, access.capabilities, "reviews.manage").outcome !== "allow")) return false;
-        const [session] = await tx.select({ id: analysisSessions.id }).from(analysisSessions).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId))).limit(1);
-        if (!session) return false;
-        const events = await publicAnalysisEvents(workspaceId, sessionId, cursor, tx);
-        for (const event of events) {
-          cursor = event.id;
-          reply.raw.write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-        }
-        return true;
+      if (types.length > 0) {
+        conditions.push(
+          sql`${contextDrafts.artifact}->>'type' in (${sql.join(
+            types.map((t) => sql`${t}`),
+            sql`, `,
+          )})`,
+        );
+      }
+      const rows = await db
+        .select()
+        .from(contextDrafts)
+        .where(and(...conditions))
+        .orderBy(desc(contextDrafts.updatedAt));
+      const connections = await db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      const effective = rows.map((draft) =>
+        withDraftStaleness(draft, connections),
+      );
+      const filtered =
+        statuses.length > 0
+          ? effective.filter((draft) => statuses.includes(draft.status))
+          : effective;
+      return contextDraftCollectionSchema.parse({
+        drafts: await Promise.all(filtered.map((draft) => publicDraft(draft))),
       });
-    };
-    if (!await writeEvents()) return stopStream();
-    let writing = false;
-    interval = setInterval(() => {
-      if (writing) return;
-      writing = true;
-      void writeEvents().then((allowed) => { if (!allowed) stopStream(); }).catch((error) => request.log.error(error)).finally(() => { writing = false; });
-    }, 1000);
-    heartbeat = setInterval(() => reply.raw.write(": keepalive\n\n"), 15_000);
-    request.raw.on("close", stopStream);
-  });
+    });
 
-  app.get("/api/workspaces/:workspaceId/events", async (request, reply) => {
-    const user = await requireUser(request, reply);
-    if (!user) return;
-    const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+    app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      const input = createContextDraftSchema.parse(request.body);
+      if (input.artifact?.type === "story")
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+      const source = await contextSource(
+        user.id,
+        workspaceId,
+        draftAction(input.path),
+      );
+      if (input.baseRevision && input.baseRevision !== source.revision)
+        throw new HttpError(
+          409,
+          "stale_base",
+          "The displayed artifact revision has changed. Reload current context before starting a revision.",
+        );
+      const baseFile = source.files.find((file) => file.path === input.path);
+      const parsed = source.artifacts.find(
+        (artifact) => artifact.path === input.path,
+      );
+      const previous = input.sourceDraftId
+        ? await loadDraft(user.id, workspaceId, input.sourceDraftId)
+        : undefined;
+      if (previous) {
+        const [review] = await db
+          .select()
+          .from(contextReviews)
+          .where(eq(contextReviews.draftId, previous.id))
+          .orderBy(desc(contextReviews.generation))
+          .limit(1);
+        if (
+          input.artifact ||
+          previous.path !== input.path ||
+          previous.artifact.type !== "story" ||
+          previous.status !== "reviewing" ||
+          !review ||
+          !["closed", "stale"].includes(review.state)
+        )
+          throw new HttpError(
+            409,
+            "invalid_review_restart",
+            "Start a new story draft from a closed or stale review of this path",
+          );
+        if (
+          baseFile &&
+          (parsed?.id !== previous.artifact.id ||
+            parsed.properties.type !== "story")
+        )
+          throw new HttpError(
+            409,
+            "story_source_replaced",
+            "This path no longer identifies the original story. The reviewed proposal is preserved; open the replacement separately.",
+          );
+        if (!baseFile && previous.baseContent !== null && !input.restoreDeleted)
+          throw new HttpError(
+            409,
+            "restore_confirmation_required",
+            "The reviewed story was deleted from current context. Explicitly restore the preserved proposal to start a new draft.",
+          );
+      }
+      if (baseFile && input.artifact)
+        throw new HttpError(
+          409,
+          "artifact_exists",
+          "An artifact already exists at this path",
+        );
+      if (
+        baseFile &&
+        (!parsed ||
+          !parsed.id ||
+          !parsed.type ||
+          !parsed.title ||
+          !parsed.status)
+      )
+        throw new HttpError(
+          409,
+          "artifact_invalid",
+          "The existing artifact must have valid canonical fields before it can be edited in the form",
+        );
+      if (!baseFile && !input.artifact && !previous)
+        throw new HttpError(
+          400,
+          "artifact_required",
+          "Canonical artifact fields are required for a new draft",
+        );
+      const artifact: DraftArtifactInput =
+        input.artifact ??
+        (!baseFile && previous
+          ? previous.artifact
+          : draftArtifactInputSchema.parse({
+              id: parsed!.id,
+              type: parsed!.type,
+              title: parsed!.title,
+              status: parsed!.status,
+              owners: parsed!.owners,
+              capabilities: parsed!.capabilities,
+              relationships: parsed!.relationships.map(({ type, target }) => ({
+                type,
+                target,
+              })),
+              markdown: parsed!.markdown,
+            }));
+      const renderedMarkdown = renderContextArtifact(
+        baseFile?.content ?? previous?.renderedMarkdown ?? "",
+        artifact,
+      );
+      const [draft] = await db.transaction(async (tx) => {
+        await authorizeWorkspace(
+          tx,
+          user.id,
+          workspaceId,
+          draftAction(input.path),
+        );
+        if (artifact.type === "story")
+          await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+        const rows = await tx
+          .insert(contextDrafts)
+          .values({
+            workspaceId,
+            connectionId: source.connection.id,
+            createdByUserId: user.id,
+            path: input.path,
+            baseRevision: source.revision,
+            baseGeneration: source.connection.generation,
+            baseContent: baseFile?.content ?? null,
+            artifact,
+            renderedMarkdown,
+          })
+          .returning();
+        const created = rows[0];
+        if (!created) throw new Error("Draft was not created");
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: user.id,
+          action: "context_draft.created",
+          targetType: "context_draft",
+          targetId: created.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            path: input.path,
+            baseRevision: source.revision,
+            ...(previous
+              ? {
+                  sourceDraftId: previous.id,
+                  restored: !baseFile && previous.baseContent !== null,
+                }
+              : {}),
+          },
+        });
+        return rows;
+      });
+      return reply.code(201).send(await publicDraft(draft!));
+    });
 
-    const lastEventId = Number(request.headers["last-event-id"] ?? 0);
-    if (!Number.isSafeInteger(lastEventId) || lastEventId < 0) {
-      return reply.code(400).send({ error: { code: "invalid_event_id", message: "Last-Event-ID must be a non-negative integer", requestId: request.id } });
+    app.get(
+      "/api/workspaces/:workspaceId/drafts/:draftId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        let draft = await loadDraft(user.id, workspaceId, draftId);
+        if (draft.status === "draft") {
+          const [connection] = await db
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, draft.connectionId))
+            .limit(1);
+          if (
+            !connection ||
+            connection.deletedAt ||
+            connection.currentRevision !== draft.baseRevision ||
+            connection.generation !== draft.baseGeneration
+          ) {
+            draft = {
+              ...draft,
+              status: "stale",
+              conflictRevision: connection?.currentRevision ?? null,
+            };
+          }
+        }
+        return publicDraft(draft);
+      },
+    );
+
+    app.patch(
+      "/api/workspaces/:workspaceId/drafts/:draftId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const artifact = updateContextDraftSchema.parse(request.body);
+        const current = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
+          );
+          const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+          if (draft.status !== "draft")
+            throw new HttpError(
+              409,
+              "draft_not_editable",
+              "Only unpublished drafts can be edited",
+            );
+          if (artifact.type === "story")
+            await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+          if (
+            draft.artifact.type === "story" &&
+            (artifact.id !== draft.artifact.id || artifact.type !== "story")
+          )
+            throw new HttpError(
+              409,
+              "story_identity_immutable",
+              "A story keeps its original identity and type",
+            );
+          const renderedMarkdown = renderContextArtifact(
+            draft.renderedMarkdown,
+            artifact,
+          );
+          const [updated] = await tx
+            .update(contextDrafts)
+            .set({
+              artifact,
+              renderedMarkdown,
+              updatedAt: new Date(
+                Math.max(Date.now(), draft.updatedAt.getTime() + 1),
+              ),
+            })
+            .where(eq(contextDrafts.id, draft.id))
+            .returning();
+          return updated!;
+        });
+        return publicDraft(current);
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/drafts/:draftId/preview",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const draft = await loadDraft(user.id, workspaceId, draftId);
+        return prepareDraft(user.id, workspaceId, draft);
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/drafts/:draftId/publish",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const input = publishContextDraftSchema.parse(request.body);
+        const draft = await loadDraft(user.id, workspaceId, draftId);
+        if (draft.status === "publishing" || draft.status === "published")
+          return reply.code(202).send(await publicDraft(draft));
+        if (draft.status === "reviewing") {
+          const current = await db.transaction(async (tx) => {
+            await tx.execute(
+              sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`,
+            );
+            const action = draftAction(draft.path) as
+              "product.use" | "design.use" | "delivery.use";
+            await authorizeWorkspace(tx, user.id, workspaceId, action);
+            const [lockedDraft] = await tx
+              .select()
+              .from(contextDrafts)
+              .where(
+                and(
+                  eq(contextDrafts.id, draft.id),
+                  eq(contextDrafts.workspaceId, workspaceId),
+                ),
+              )
+              .limit(1)
+              .for("update");
+            if (!lockedDraft || lockedDraft.status !== "reviewing")
+              return lockedDraft ?? draft;
+            const [review] = await tx
+              .select()
+              .from(contextReviews)
+              .where(eq(contextReviews.draftId, lockedDraft.id))
+              .orderBy(desc(contextReviews.generation))
+              .limit(1)
+              .for("update");
+            if (review?.state !== "unavailable") return lockedDraft;
+            if (review.externalPullRequestId === null) {
+              const payload = {
+                workspaceId,
+                draftId: lockedDraft.id,
+                reviewId: review.id,
+                generation: review.generation,
+                operationId: review.operationId,
+                requestedByUserId: user.id,
+                action,
+              };
+              await tx
+                .insert(jobOutbox)
+                .values({
+                  id: review.id,
+                  queue: "context-review-open",
+                  payload,
+                })
+                .onConflictDoUpdate({
+                  target: jobOutbox.id,
+                  set: {
+                    queue: "context-review-open",
+                    payload,
+                    dispatchedAt: null,
+                  },
+                });
+            } else {
+              const deliveryId =
+                typeof review.errorDetails?.deliveryId === "string"
+                  ? review.errorDetails.deliveryId
+                  : null;
+              if (deliveryId) {
+                await tx
+                  .update(forgejoWebhookDeliveries)
+                  .set({
+                    status: "pending",
+                    attempts: 0,
+                    errorCode: null,
+                    processedAt: null,
+                    updatedAt: new Date(),
+                  })
+                  .where(
+                    and(
+                      eq(
+                        forgejoWebhookDeliveries.connectionId,
+                        review.forgejoConnectionId,
+                      ),
+                      eq(forgejoWebhookDeliveries.deliveryId, deliveryId),
+                      eq(forgejoWebhookDeliveries.status, "failed"),
+                    ),
+                  );
+                const queued = await tx
+                  .update(jobOutbox)
+                  .set({ dispatchedAt: null })
+                  .where(
+                    and(
+                      eq(jobOutbox.queue, "forgejo-webhook"),
+                      sql`${jobOutbox.payload} ->> 'connectionId' = ${review.forgejoConnectionId}`,
+                      sql`${jobOutbox.payload} ->> 'deliveryId' = ${deliveryId}`,
+                    ),
+                  )
+                  .returning({ id: jobOutbox.id });
+                if (queued.length === 0)
+                  await tx.insert(jobOutbox).values({
+                    queue: "forgejo-webhook",
+                    payload: {
+                      connectionId: review.forgejoConnectionId,
+                      deliveryId,
+                    },
+                  });
+              }
+            }
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "context_review.retry_requested",
+              targetType: "context_review",
+              targetId: review.id,
+              requestId: request.id,
+              outcome: "succeeded",
+              metadata: { operationId: review.operationId },
+            });
+            return lockedDraft;
+          });
+          return reply.code(202).send(await publicDraft(current));
+        }
+        if (draft.status === "stale" || draft.status === "conflicted")
+          throw new HttpError(
+            409,
+            "stale_base",
+            "Rebase and resolve the draft before publication",
+          );
+        if (draft.status === "abandoned")
+          throw new HttpError(
+            409,
+            "draft_abandoned",
+            "An abandoned draft cannot be published",
+          );
+        if (draftPreviewHash(draft) !== input.contentHash)
+          throw new HttpError(
+            409,
+            "draft_changed",
+            "The draft changed after this preview; review the latest preview",
+          );
+        const preview = await prepareDraft(user.id, workspaceId, draft);
+        if (preview.errors.length > 0)
+          throw new HttpError(
+            422,
+            "validation_failed",
+            "Resolve all context validation errors before publication",
+          );
+        if (!preview.diff)
+          throw new HttpError(
+            422,
+            "no_changes",
+            "Change the artifact before publication",
+          );
+        const operationId = crypto.randomUUID();
+        const requestedAt = new Date();
+        const action = draftAction(draft.path) as
+          "product.use" | "design.use" | "delivery.use";
+        const updated = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`,
+          );
+          await authorizeWorkspace(tx, user.id, workspaceId, action);
+          const [current] = await tx
+            .select()
+            .from(contextDrafts)
+            .where(eq(contextDrafts.id, draft.id))
+            .limit(1);
+          if (
+            current &&
+            (current.status === "publishing" ||
+              current.status === "reviewing" ||
+              current.status === "published")
+          )
+            return current;
+          if (
+            !current ||
+            current.status !== "draft" ||
+            draftPreviewHash(current) !== input.contentHash
+          )
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "The draft changed while publication was being prepared; review the latest preview",
+            );
+          const [publishing] = await tx
+            .update(contextDrafts)
+            .set({
+              status: "publishing",
+              publicationOperationId: operationId,
+              publishRequestedAt: requestedAt,
+              updatedAt: requestedAt,
+            })
+            .where(eq(contextDrafts.id, draft.id))
+            .returning();
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "context-draft-publish",
+            payload: {
+              workspaceId,
+              draftId: draft.id,
+              operationId,
+              requestedByUserId: user.id,
+              action,
+            },
+          });
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "context_draft.publication_requested",
+            payload: { draftId: draft.id, operationId, path: draft.path },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.publication_requested",
+            targetType: "context_draft",
+            targetId: draft.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              operationId,
+              path: draft.path,
+              baseRevision: draft.baseRevision,
+            },
+          });
+          return publishing!;
+        });
+        return reply.code(202).send(await publicDraft(updated));
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/drafts/:draftId/rebase",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const draft = await loadDraft(user.id, workspaceId, draftId);
+        if (
+          draft.status === "publishing" ||
+          draft.status === "published" ||
+          draft.status === "abandoned" ||
+          draft.status === "reviewing"
+        )
+          throw new HttpError(
+            409,
+            "draft_not_rebasable",
+            "This draft cannot be rebased in its current state. Start a new draft from current context after a closed or stale review.",
+          );
+        const source = await contextSource(
+          user.id,
+          workspaceId,
+          draftAction(draft.path),
+        );
+        const currentContent =
+          source.files.find((file) => file.path === draft.path)?.content ??
+          null;
+        const currentArtifact = source.artifacts.find(
+          (artifact) => artifact.path === draft.path,
+        );
+        if (
+          currentContent !== null &&
+          draft.artifact.type === "story" &&
+          (currentArtifact?.id !== draft.artifact.id ||
+            currentArtifact.properties.type !== "story")
+        )
+          throw new HttpError(
+            409,
+            "story_source_replaced",
+            "This path no longer identifies the original story. Your draft is preserved. Abandon it or restore the original source before rebasing.",
+          );
+        const merge = mergeContextDraft(
+          draft.path,
+          draft.baseContent,
+          draft.artifact,
+          currentContent,
+          source.capabilities,
+          draft.renderedMarkdown,
+        );
+        // Rebase records a new base for saved work; story publication still requires full validation.
+        if (merge.artifact) draftArtifactInputSchema.parse(merge.artifact);
+        if (merge.markdown && draft.artifact.type !== "story") {
+          const errors = validateContextDraft(
+            source.files,
+            draft.path,
+            merge.markdown,
+            source.capabilities,
+          );
+          if (errors.length > 0)
+            throw new HttpError(
+              422,
+              "validation_failed",
+              "The rebased draft does not pass full context validation",
+            );
+        }
+        const updated = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
+          );
+          const current = await loadDraft(user.id, workspaceId, draftId, tx);
+          const [connection] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.id, current.connectionId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .limit(1);
+          if (current.updatedAt.getTime() !== draft.updatedAt.getTime())
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "The draft changed while the rebase was being prepared",
+            );
+          if (
+            connection?.currentRevision !== source.revision ||
+            connection.generation !== source.connection.generation
+          )
+            throw new HttpError(
+              409,
+              "target_changed",
+              "The context repository changed while the rebase was being prepared",
+            );
+          const now = new Date(
+            Math.max(Date.now(), current.updatedAt.getTime() + 1),
+          );
+          const [result] =
+            merge.conflicts.length > 0
+              ? await tx
+                  .update(contextDrafts)
+                  .set({
+                    status: "conflicted",
+                    artifact: merge.artifact,
+                    conflictRevision: source.revision,
+                    conflictContent: currentContent,
+                    conflicts: merge.conflicts,
+                    updatedAt: now,
+                  })
+                  .where(eq(contextDrafts.id, draftId))
+                  .returning()
+              : await tx
+                  .update(contextDrafts)
+                  .set({
+                    status: "draft",
+                    baseRevision: source.revision,
+                    baseGeneration: source.connection.generation,
+                    baseContent: currentContent,
+                    artifact: merge.artifact!,
+                    renderedMarkdown: merge.markdown!,
+                    conflictRevision: null,
+                    conflictContent: null,
+                    conflicts: [],
+                    publicationOperationId: null,
+                    publishRequestedAt: null,
+                    updatedAt: now,
+                  })
+                  .where(eq(contextDrafts.id, draftId))
+                  .returning();
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type:
+              merge.conflicts.length > 0
+                ? "context_draft.conflicted"
+                : "context_draft.rebased",
+            payload: {
+              draftId,
+              fromRevision: draft.baseRevision,
+              toRevision: source.revision,
+              conflictFields: merge.conflicts.map(({ field }) => field),
+            },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action:
+              merge.conflicts.length > 0
+                ? "context_draft.conflicted"
+                : "context_draft.rebased",
+            targetType: "context_draft",
+            targetId: draftId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              fromRevision: draft.baseRevision,
+              toRevision: source.revision,
+              conflictFields: merge.conflicts.map(({ field }) => field),
+            },
+          });
+          return result!;
+        });
+        return publicDraft(updated);
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/drafts/:draftId/resolve",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const input = resolveContextDraftSchema.parse(request.body);
+        const draft = await loadDraft(user.id, workspaceId, draftId);
+        if (
+          draft.status !== "conflicted" ||
+          draft.conflictRevision !== input.targetRevision
+        )
+          throw new HttpError(
+            409,
+            "conflict_changed",
+            "Rebase again before resolving this conflict",
+          );
+        if (draft.artifact.type === "story") {
+          if (
+            input.artifact.id !== draft.artifact.id ||
+            input.artifact.type !== "story"
+          )
+            throw new HttpError(
+              409,
+              "story_identity_immutable",
+              "A story keeps its original identity and type",
+            );
+          if (
+            draft.baseContent !== null &&
+            draft.conflictContent === null &&
+            !input.restoreDeleted
+          )
+            throw new HttpError(
+              409,
+              "restore_confirmation_required",
+              "This story was deleted upstream. Explicitly choose to restore it or abandon the draft.",
+            );
+        }
+        const source = await contextSource(
+          user.id,
+          workspaceId,
+          draftAction(draft.path),
+        );
+        if (source.revision !== input.targetRevision)
+          throw new HttpError(
+            409,
+            "target_changed",
+            "The context repository changed after this conflict was recorded",
+          );
+        let renderedMarkdown: string;
+        try {
+          renderedMarkdown = renderContextArtifact(
+            draft.conflictContent ??
+              (draft.artifact.type === "story" && input.restoreDeleted
+                ? draft.renderedMarkdown
+                : ""),
+            input.artifact,
+          );
+        } catch {
+          renderedMarkdown = renderContextArtifact("", input.artifact);
+        }
+        if (
+          validateContextDraft(
+            source.files,
+            draft.path,
+            renderedMarkdown,
+            source.capabilities,
+          ).length > 0
+        )
+          throw new HttpError(
+            422,
+            "validation_failed",
+            "The resolved draft does not pass full context validation",
+          );
+        const updated = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            draftAction(draft.path),
+          );
+          const [current] = await tx
+            .select()
+            .from(contextDrafts)
+            .where(eq(contextDrafts.id, draftId))
+            .limit(1);
+          const [connection] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.id, draft.connectionId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .limit(1);
+          if (
+            current?.status !== "conflicted" ||
+            current.conflictRevision !== input.targetRevision ||
+            connection?.currentRevision !== input.targetRevision ||
+            connection.generation !== source.connection.generation
+          )
+            throw new HttpError(
+              409,
+              "target_changed",
+              "The draft or context repository changed while the resolution was being prepared",
+            );
+          const [result] = await tx
+            .update(contextDrafts)
+            .set({
+              status: "draft",
+              baseRevision: input.targetRevision,
+              baseGeneration: source.connection.generation,
+              baseContent: draft.conflictContent,
+              artifact: input.artifact,
+              renderedMarkdown,
+              conflictRevision: null,
+              conflictContent: null,
+              conflicts: [],
+              publicationOperationId: null,
+              publishRequestedAt: null,
+              updatedAt: new Date(
+                Math.max(Date.now(), current.updatedAt.getTime() + 1),
+              ),
+            })
+            .where(eq(contextDrafts.id, draftId))
+            .returning();
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "context_draft.resolved",
+            payload: { draftId, revision: input.targetRevision },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.resolved",
+            targetType: "context_draft",
+            targetId: draftId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { revision: input.targetRevision },
+          });
+          return result!;
+        });
+        return publicDraft(updated);
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/drafts/:draftId/abandon",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const updated = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
+          );
+          const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+          if (draft.status === "publishing" || draft.status === "published")
+            throw new HttpError(
+              409,
+              "draft_not_abandonable",
+              "A publishing or published draft cannot be abandoned",
+            );
+          if (draft.status === "abandoned") return draft;
+          const [result] = await tx
+            .update(contextDrafts)
+            .set({ status: "abandoned", updatedAt: new Date() })
+            .where(eq(contextDrafts.id, draftId))
+            .returning();
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "context_draft.abandoned",
+            payload: { draftId, path: draft.path },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.abandoned",
+            targetType: "context_draft",
+            targetId: draftId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { path: draft.path, baseRevision: draft.baseRevision },
+          });
+          return result!;
+        });
+        return publicDraft(updated);
+      },
+    );
+
+    app.put(
+      "/api/workspaces/:workspaceId/repositories/:kind",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, kind: rawKind } = request.params as {
+          workspaceId: string;
+          kind: string;
+        };
+        const kind = repositoryKindSchema.parse(rawKind);
+        const input = saveRepositoryConnectionSchema.parse(request.body);
+        const connection = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [existing] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, kind),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          const reusableCredential =
+            existing?.pendingUrl === input.url
+              ? existing.pendingCredentialEncrypted
+              : !existing?.managed && existing?.url === input.url
+                ? existing.credentialEncrypted
+                : null;
+          const pendingCredentialEncrypted = input.credential
+            ? encryptRepositoryCredential(
+                input.credential,
+                options.repositoryEncryptionKey,
+              )
+            : input.clearCredential
+              ? null
+              : reusableCredential;
+          const generation = (existing?.generation ?? 0) + 1;
+          const selectedUrl = existing?.pendingUrl ?? existing?.url;
+          const selectedRef = existing?.pendingRef ?? existing?.ref;
+          const directSourceSelected =
+            existing &&
+            !existing.forgejoConnectionId &&
+            !existing.pendingForgejoConnectionId &&
+            !existing.fullName &&
+            !existing.pendingFullName;
+          const pendingSourceGeneration =
+            directSourceSelected &&
+            selectedUrl === input.url &&
+            selectedRef === input.ref
+              ? (existing.pendingSourceGeneration ?? existing.sourceGeneration)
+              : (existing?.sourceGeneration ?? 0) + 1;
+          const values = {
+            workspaceId,
+            forgejoConnectionId: existing?.forgejoConnectionId ?? null,
+            externalRepositoryId: existing?.externalRepositoryId ?? null,
+            fullName: existing?.fullName ?? null,
+            defaultBranch: existing?.defaultBranch ?? null,
+            kind,
+            managed: existing?.managed ?? false,
+            url: existing?.url ?? null,
+            ref: existing?.ref ?? null,
+            credentialEncrypted: existing?.credentialEncrypted ?? null,
+            pendingUrl: input.url,
+            pendingRef: input.ref,
+            pendingCredentialEncrypted,
+            pendingForgejoConnectionId: null,
+            pendingExternalRepositoryId: null,
+            pendingFullName: null,
+            pendingDefaultBranch: null,
+            pendingSourceGeneration,
+            generation,
+            status: existing?.currentRevision
+              ? ("stale" as const)
+              : ("never_synchronized" as const),
+            currentRevision: existing?.currentRevision ?? null,
+            sourceTimestamp: existing?.sourceTimestamp ?? null,
+            synchronizedAt: existing?.synchronizedAt ?? null,
+            errorCode: null,
+            deletedAt: null,
+            updatedAt: new Date(),
+          };
+          const [saved] = existing
+            ? await tx
+                .update(repositoryConnections)
+                .set(values)
+                .where(eq(repositoryConnections.id, existing.id))
+                .returning()
+            : await tx.insert(repositoryConnections).values(values).returning();
+          if (!saved) throw new Error("Repository connection was not saved");
+          const operationId = crypto.randomUUID();
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action:
+              existing && !existing.deletedAt
+                ? "repository.update_requested"
+                : "repository.registration_requested",
+            targetType: "repository",
+            targetId: saved.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { kind, url: input.url, ref: input.ref, generation },
+          });
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "repository.synchronization_requested",
+            payload: { connectionId: saved.id, kind, generation },
+          });
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "repository-synchronize",
+            payload: {
+              workspaceId,
+              connectionId: saved.id,
+              generation,
+              operationId,
+              requestedByUserId: user.id,
+              action: "repositories.manage",
+            },
+          });
+          return saved;
+        });
+        return reply.code(202).send(publicRepository(connection));
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/repositories/:kind/revisions",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, kind: rawKind } = request.params as {
+          workspaceId: string;
+          kind: string;
+        };
+        const kind = repositoryKindSchema.parse(rawKind);
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const [connection] = await db
+          .select({ id: repositoryConnections.id })
+          .from(repositoryConnections)
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, workspaceId),
+              eq(repositoryConnections.kind, kind),
+            ),
+          )
+          .limit(1);
+        if (!connection)
+          throw new HttpError(
+            404,
+            "repository_not_found",
+            "Repository connection was not found",
+          );
+        const revisions = await db
+          .select()
+          .from(repositoryRevisions)
+          .where(eq(repositoryRevisions.connectionId, connection.id))
+          .orderBy(desc(repositoryRevisions.synchronizedAt));
+        return revisions.map((revision) => ({
+          id: revision.id,
+          connectionId: revision.connectionId,
+          revision: revision.revision,
+          url: revision.url,
+          ref: revision.ref,
+          sourceTimestamp: revision.sourceTimestamp.toISOString(),
+          synchronizedAt: revision.synchronizedAt.toISOString(),
+        }));
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/repositories/:kind/synchronize",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, kind: rawKind } = request.params as {
+          workspaceId: string;
+          kind: string;
+        };
+        const kind = repositoryKindSchema.parse(rawKind);
+        const connection = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [current] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, kind),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          if (!current)
+            throw new HttpError(
+              404,
+              "repository_not_found",
+              "Repository connection was not found",
+            );
+          const operationId = crypto.randomUUID();
+          const status = current.currentRevision
+            ? ("stale" as const)
+            : ("never_synchronized" as const);
+          const generation = current.generation + 1;
+          const [updated] = await tx
+            .update(repositoryConnections)
+            .set({ status, generation, errorCode: null, updatedAt: new Date() })
+            .where(eq(repositoryConnections.id, current.id))
+            .returning();
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "repository-synchronize",
+            payload: {
+              workspaceId,
+              connectionId: current.id,
+              generation,
+              operationId,
+              requestedByUserId: user.id,
+              action: "repositories.manage",
+            },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "repository.synchronization_requested",
+            targetType: "repository",
+            targetId: current.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { kind, generation },
+          });
+          return updated!;
+        });
+        return reply.code(202).send(publicRepository(connection));
+      },
+    );
+
+    app.delete(
+      "/api/workspaces/:workspaceId/repositories/:kind",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, kind: rawKind } = request.params as {
+          workspaceId: string;
+          kind: string;
+        };
+        const kind = repositoryKindSchema.parse(rawKind);
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [connection] = await tx
+            .update(repositoryConnections)
+            .set({
+              credentialEncrypted: null,
+              pendingCredentialEncrypted: null,
+              pendingUrl: null,
+              pendingRef: null,
+              pendingForgejoConnectionId: null,
+              pendingExternalRepositoryId: null,
+              pendingFullName: null,
+              pendingDefaultBranch: null,
+              pendingSourceGeneration: null,
+              deletedAt: new Date(),
+              generation: sql`${repositoryConnections.generation} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, kind),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .returning();
+          if (!connection)
+            throw new HttpError(
+              404,
+              "repository_not_found",
+              "Repository connection was not found",
+            );
+          if (kind === "primary_application")
+            await tx
+              .update(applicationIndexRuns)
+              .set({ current: false, updatedAt: new Date() })
+              .where(
+                and(
+                  eq(applicationIndexRuns.workspaceId, workspaceId),
+                  eq(applicationIndexRuns.current, true),
+                ),
+              );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "repository.removed",
+            targetType: "repository",
+            targetId: connection.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { kind },
+          });
+        });
+        return reply.code(204).send();
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/analysis-sessions",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = createAnalysisSessionRequestSchema.parse(request.body);
+        const session = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:analysis-sessions`}))`,
+          );
+          let authorizedAction: "engineering.use" | "product.use" =
+            "engineering.use";
+          let access: Awaited<ReturnType<typeof authorizeWorkspace>>;
+          try {
+            access = await authorizeWorkspace(
+              tx,
+              user.id,
+              workspaceId,
+              "engineering.use",
+            );
+          } catch (err) {
+            if (
+              input.origin.kind === "artifact" &&
+              err instanceof HttpError &&
+              err.errorCode === "role_forbidden"
+            ) {
+              access = await authorizeWorkspace(
+                tx,
+                user.id,
+                workspaceId,
+                "product.use",
+              );
+              authorizedAction = "product.use";
+            } else {
+              throw err;
+            }
+          }
+          if (
+            input.capabilities.some(
+              (capability) =>
+                !(access.capabilities as Capability[]).includes(capability),
+            )
+          ) {
+            throw new HttpError(
+              400,
+              "capability_disabled",
+              "A requested analysis capability is disabled for this workspace",
+            );
+          }
+          let executionProvenance = deterministicFakeExecutionProvenance;
+          let resolvedProfileId: string | undefined;
+          if (input.agentProfileId) {
+            const [profile] = await tx
+              .select()
+              .from(workspaceAgentProfiles)
+              .where(
+                and(
+                  eq(workspaceAgentProfiles.id, input.agentProfileId),
+                  eq(workspaceAgentProfiles.workspaceId, workspaceId),
+                ),
+              )
+              .limit(1);
+            if (
+              !profile ||
+              !profile.enabled ||
+              (profile.scope === "user_agent" &&
+                profile.ownerUserId !== user.id)
+            ) {
+              throw new HttpError(
+                404,
+                "agent_profile_not_found",
+                "Selected agent profile is unavailable",
+              );
+            }
+            if (
+              input.capabilities.some(
+                (capability) =>
+                  !(profile.allowedCapabilities as Capability[]).includes(
+                    capability,
+                  ),
+              )
+            ) {
+              throw new HttpError(
+                403,
+                "agent_capability_forbidden",
+                "Selected agent profile does not permit one of the requested capabilities",
+              );
+            }
+            resolvedProfileId = profile.id;
+            executionProvenance = {
+              agent: "pi-durable",
+              adapter: "pi-durable-1.6.1",
+              provider: profile.provider,
+              model: input.model?.trim() || profile.model,
+            };
+          } else {
+            const candidates = await tx
+              .select()
+              .from(workspaceAgentProfiles)
+              .where(
+                and(
+                  eq(workspaceAgentProfiles.workspaceId, workspaceId),
+                  eq(workspaceAgentProfiles.enabled, true),
+                ),
+              );
+            const eligible = candidates
+              .filter(
+                (p) =>
+                  (p.scope === "workspace_bot" || p.ownerUserId === user.id) &&
+                  input.capabilities.every((capability) =>
+                    (p.allowedCapabilities as Capability[]).includes(
+                      capability,
+                    ),
+                  ),
+              )
+              .sort(
+                (a, b) =>
+                  (a.scope === "workspace_bot" ? -1 : 1) -
+                  (b.scope === "workspace_bot" ? -1 : 1),
+              );
+            const defaultProfile = eligible[0];
+            if (defaultProfile) {
+              resolvedProfileId = defaultProfile.id;
+              executionProvenance = {
+                agent: "pi-durable",
+                adapter: "pi-durable-1.6.1",
+                provider: defaultProfile.provider,
+                model: input.model?.trim() || defaultProfile.model,
+              };
+            } else if (options.allowDeterministicFallback === false) {
+              throw new HttpError(
+                400,
+                "agent_profile_required",
+                "Configure and enable a workspace bot or personal agent in Agents & MCP before starting a session.",
+              );
+            }
+          }
+          const operationId = crypto.randomUUID();
+          const [created] = await tx
+            .insert(analysisSessions)
+            .values({
+              workspaceId,
+              requestedByUserId: user.id,
+              operationId,
+              origin: input.origin,
+              instruction: input.instruction,
+              capabilities: input.capabilities,
+              attemptCount: 1,
+              executionProvenance,
+            })
+            .returning();
+          if (!created) throw new Error("Analysis session was not created");
+          const pinnedSources = [
+            await pinnedAnalysisSource(workspaceId, "context", tx),
+            await pinnedAnalysisSource(workspaceId, "code", tx),
+          ];
+          await tx.insert(analysisSessionSources).values(
+            pinnedSources.map((source) => ({
+              ...source,
+              analysisSessionId: created.id,
+            })),
+          );
+          const [attempt] = await tx
+            .insert(analysisSessionAttempts)
+            .values({
+              workspaceId,
+              analysisSessionId: created.id,
+              attemptNumber: 1,
+              operationId,
+            })
+            .returning();
+          if (!attempt) throw new Error("Analysis attempt was not created");
+          await tx.insert(analysisSessionEvents).values({
+            workspaceId,
+            analysisSessionId: created.id,
+            attemptId: attempt.id,
+            sequence: 1,
+            type: "lifecycle",
+            idempotencyKey: `${operationId}:queued`,
+            payload: {
+              type: "lifecycle",
+              status: "queued",
+              message: "Analysis queued",
+            },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "analysis_session.created",
+            targetType: "analysis_session",
+            targetId: created.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              capabilities: input.capabilities,
+              origin: input.origin,
+              ...(resolvedProfileId
+                ? { agentProfileId: resolvedProfileId }
+                : {}),
+            },
+          });
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "analysis-session",
+            payload: {
+              workspaceId,
+              analysisSessionId: created.id,
+              attemptId: attempt.id,
+              attemptNumber: 1,
+              operationId,
+              requestedByUserId: user.id,
+              action: authorizedAction,
+              ...(resolvedProfileId
+                ? { agentProfileId: resolvedProfileId }
+                : {}),
+            },
+          });
+          return created;
+        });
+        return reply
+          .code(202)
+          .send({ session: await publicAnalysisSession(session) });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeAnalysisRead(user.id, workspaceId);
+        const rows = await db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.workspaceId, workspaceId))
+          .orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
+        return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/evidence",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        const session = await loadAnalysisSession(
+          user.id,
+          workspaceId,
+          sessionId,
+          db,
+          false,
+          true,
+        );
+        const { source: sourceKind, reference } =
+          analysisSessionEvidenceQuerySchema.parse(request.query);
+        const [source] = await db
+          .select()
+          .from(analysisSessionSources)
+          .where(
+            and(
+              eq(analysisSessionSources.workspaceId, workspaceId),
+              eq(analysisSessionSources.analysisSessionId, sessionId),
+              eq(analysisSessionSources.kind, sourceKind),
+            ),
+          )
+          .limit(1);
+        if (!source || source.availability !== "available")
+          throw new HttpError(
+            404,
+            "analysis_evidence_not_found",
+            "Evidence was not found in the pinned analysis source",
+          );
+
+        if (sourceKind === "context") {
+          const [artifact] = await db
+            .select()
+            .from(indexedContextArtifacts)
+            .where(
+              and(
+                eq(indexedContextArtifacts.runId, source.contextIndexRunId!),
+                eq(indexedContextArtifacts.path, reference),
+              ),
+            )
+            .limit(1);
+          if (
+            !artifact ||
+            artifact.capabilities.some(
+              (capability) =>
+                !(session.capabilities as Capability[]).includes(
+                  capability as Capability,
+                ),
+            )
+          ) {
+            throw new HttpError(
+              404,
+              "analysis_evidence_not_found",
+              "Evidence was not found in the pinned analysis source",
+            );
+          }
+          return analysisSessionEvidenceDetailSchema.parse({
+            source: sourceKind,
+            revision: source.revision!,
+            reference,
+            content: artifact.markdown,
+            metadata: {
+              snapshotId: source.contextIndexRunId!,
+              connectionId: source.connectionId!,
+              sourceGeneration: source.sourceGeneration!,
+              path: artifact.path,
+              artifactId: artifact.stableId,
+              type: artifact.type,
+              title: artifact.title,
+              status: artifact.status,
+              authoritative: artifact.authoritative,
+            },
+          });
+        }
+
+        let path = reference;
+        let location: {
+          startLine: number;
+          startColumn: number;
+          endLine: number;
+          endColumn: number;
+        } | null = null;
+        let [file] = applicationRepositoryPathSchema.safeParse(path).success
+          ? await db
+              .select()
+              .from(indexedApplicationFiles)
+              .where(
+                and(
+                  eq(
+                    indexedApplicationFiles.runId,
+                    source.applicationIndexRunId!,
+                  ),
+                  eq(indexedApplicationFiles.path, path),
+                ),
+              )
+              .limit(1)
+          : [];
+        if (!file) {
+          const match = /^(.+?):(\d+)(?::(\d+))?-(\d+)(?::(\d+))?$/.exec(
+            reference,
+          );
+          if (
+            match &&
+            applicationRepositoryPathSchema.safeParse(match[1]).success
+          ) {
+            const startLine = Number(match[2]);
+            const startColumn = Number(match[3] ?? 1);
+            const endLine = Number(match[4]);
+            const endColumn = Number(match[5] ?? 1);
+            if (
+              [startLine, startColumn, endLine, endColumn].every(
+                (value) => Number.isSafeInteger(value) && value > 0,
+              ) &&
+              (endLine > startLine ||
+                (endLine === startLine && endColumn >= startColumn))
+            ) {
+              path = match[1]!;
+              location = { startLine, startColumn, endLine, endColumn };
+              [file] = await db
+                .select()
+                .from(indexedApplicationFiles)
+                .where(
+                  and(
+                    eq(
+                      indexedApplicationFiles.runId,
+                      source.applicationIndexRunId!,
+                    ),
+                    eq(indexedApplicationFiles.path, path),
+                  ),
+                )
+                .limit(1);
+            }
+          }
+        }
+        if (!file)
+          throw new HttpError(
+            404,
+            "analysis_evidence_not_found",
+            "Evidence was not found in the pinned analysis source",
+          );
+        return analysisSessionEvidenceDetailSchema.parse({
+          source: sourceKind,
+          revision: source.revision!,
+          reference,
+          content: file.content,
+          metadata: {
+            snapshotId: source.applicationIndexRunId!,
+            connectionId: source.connectionId!,
+            sourceGeneration: source.sourceGeneration!,
+            path: file.path,
+            language: file.language,
+            byteCount: file.byteCount,
+            checksum: file.checksum,
+            location,
+          },
+        });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/diagnostics",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const decision = decideSystemAction(
+          user.isAdministrator,
+          "system.operate",
+        );
+        if (decision.outcome !== "allow")
+          throw new HttpError(
+            403,
+            decision.reason,
+            "Administrator access is required to inspect job attempts",
+          );
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        return db.transaction(async (tx) => {
+          await tx.execute(
+            sql`set transaction isolation level repeatable read, read only`,
+          );
+          await loadAnalysisSession(
+            user.id,
+            workspaceId,
+            sessionId,
+            tx,
+            false,
+            true,
+          );
+          const rows = await tx
+            .select({
+              attemptNumber: analysisSessionAttempts.attemptNumber,
+              operationId: analysisSessionAttempts.operationId,
+              jobId: analysisSessionAttempts.jobId,
+              status: analysisSessionAttempts.status,
+              errorCode: analysisSessionAttempts.errorCode,
+              errorMessage: analysisSessionAttempts.errorMessage,
+              version: piDurableOperations.version,
+              requestHash: piDurableOperations.requestHash,
+              phase: sql<
+                string | null
+              >`${piDurableOperations.checkpoint}->>'phase'`,
+            })
+            .from(analysisSessionAttempts)
+            .leftJoin(
+              piDurableOperations,
+              and(
+                eq(
+                  piDurableOperations.operationId,
+                  analysisSessionAttempts.operationId,
+                ),
+                eq(piDurableOperations.workspaceId, workspaceId),
+                eq(piDurableOperations.analysisSessionId, sessionId),
+              ),
+            )
+            .where(
+              and(
+                eq(analysisSessionAttempts.workspaceId, workspaceId),
+                eq(analysisSessionAttempts.analysisSessionId, sessionId),
+              ),
+            )
+            .orderBy(asc(analysisSessionAttempts.attemptNumber));
+          const audit = await tx
+            .select({
+              action: auditEvents.action,
+              outcome: auditEvents.outcome,
+              actorId: auditEvents.actorId,
+              at: auditEvents.createdAt,
+              requestId: auditEvents.requestId,
+              reason: sql<string | null>`${auditEvents.metadata}->>'reason'`,
+              attemptNumber: sql<
+                number | null
+              >`(${auditEvents.metadata}->>'attemptNumber')::int`,
+            })
+            .from(auditEvents)
+            .where(
+              and(
+                eq(auditEvents.workspaceId, workspaceId),
+                eq(auditEvents.targetType, "analysis_session"),
+                eq(auditEvents.targetId, sessionId),
+              ),
+            )
+            .orderBy(asc(auditEvents.id));
+          return {
+            attempts: rows.map(
+              ({ version, phase, requestHash, ...attempt }) => ({
+                ...attempt,
+                checkpoint:
+                  version === null ? null : { version, phase, requestHash },
+              }),
+            ),
+            audit: audit.map((event) => ({
+              ...event,
+              at: event.at.toISOString(),
+            })),
+          };
+        });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/usage",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        await loadAnalysisSession(
+          user.id,
+          workspaceId,
+          sessionId,
+          db,
+          false,
+          true,
+        );
+        const { scope } = aiUsageQuerySchema.parse(request.query);
+        return readAiUsage(
+          db,
+          workspaceId,
+          scope === "workspace_bot" ? null : user.id,
+          sessionId,
+          "analysis",
+        );
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        const session = await loadAnalysisSession(
+          user.id,
+          workspaceId,
+          sessionId,
+          db,
+          false,
+          true,
+        );
+        const [findings, events] = await Promise.all([
+          publicAnalysisFindings(workspaceId, sessionId),
+          publicAnalysisEvents(workspaceId, sessionId),
+        ]);
+        return {
+          session: await publicAnalysisSession(session),
+          findings,
+          events,
+          commands: await readCommandReceipts(db, workspaceId, sessionId),
+        };
+      },
+    );
+
+    for (const kind of ["destination", "secret"] as const)
+      app.post(
+        `/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${kind}`,
+        async (request, reply) => {
+          const user = await requireUser(request, reply);
+          if (!user) return;
+          const { workspaceId, sessionId, commandId } = request.params as {
+            workspaceId: string;
+            sessionId: string;
+            commandId: string;
+          };
+          const input = (
+            kind === "destination"
+              ? requestCommandDestinationSchema
+              : requestCommandSecretSchema
+          ).parse(request.body);
+          const { expectedDigest, ...scope } = input;
+          const requestedDestination =
+            "destination" in input ? input.destination : null;
+          const requestedSecretName =
+            "secretName" in input ? input.secretName : null;
+          await db.transaction(async (tx) => {
+            await authorizeWorkspace(
+              tx,
+              user.id,
+              workspaceId,
+              "engineering.use",
+            );
+            await tx.execute(
+              sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`,
+            );
+            const session = await loadAnalysisSession(
+              user.id,
+              workspaceId,
+              sessionId,
+              tx,
+              true,
+            );
+            const [command] = await tx
+              .select()
+              .from(commandRequests)
+              .where(
+                and(
+                  eq(commandRequests.workspaceId, workspaceId),
+                  eq(commandRequests.analysisSessionId, sessionId),
+                  eq(commandRequests.id, commandId),
+                  eq(commandRequests.requestedByUserId, user.id),
+                ),
+              )
+              .for("update");
+            if (!command)
+              throw new HttpError(
+                404,
+                "command_not_found",
+                "Command not found",
+              );
+            const [decision] = await tx
+              .select()
+              .from(commandPolicyDecisions)
+              .where(
+                and(
+                  eq(commandPolicyDecisions.commandId, commandId),
+                  sql`${commandPolicyDecisions.expiresAt} > clock_timestamp()`,
+                ),
+              );
+            if (
+              session.status !== "waiting_for_approval" ||
+              session.staleAt ||
+              session.cancellationRequestedAt ||
+              command.status !== "waiting_for_approval" ||
+              command.digest !== expectedDigest ||
+              decision?.outcome !== "approval_required" ||
+              (command.requestedDestination &&
+                command.requestedDestination !== requestedDestination) ||
+              (command.requestedSecretName &&
+                command.requestedSecretName !== requestedSecretName)
+            )
+              throw new HttpError(
+                409,
+                "command_state_changed",
+                "This command no longer accepts access requests",
+              );
+            const [policy] = await tx
+              .select()
+              .from(commandAccessPolicies)
+              .where(eq(commandAccessPolicies.workspaceId, workspaceId))
+              .for("share");
+            if (
+              requestedDestination &&
+              !policy?.destinations.includes(requestedDestination)
+            )
+              throw new HttpError(
+                403,
+                "command_destination_denied",
+                "The workspace policy does not allow this destination",
+              );
+            if (
+              requestedSecretName &&
+              !policy?.secretNames.includes(requestedSecretName)
+            )
+              throw new HttpError(
+                403,
+                "command_secret_denied",
+                "The workspace policy does not allow this secret name",
+              );
+            if (command.requestedDestination || command.requestedSecretName)
+              return;
+            await tx
+              .update(commandRequests)
+              .set({ requestedDestination, requestedSecretName })
+              .where(eq(commandRequests.id, commandId));
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: `command.${kind}_requested`,
+              targetType: "command",
+              targetId: commandId,
+              outcome: "succeeded",
+              requestId: request.id,
+              metadata: {
+                commandDigest: expectedDigest,
+                ...scope,
+                policyDecisionId: decision.id,
+              },
+            });
+          });
+          return scope;
+        },
+      );
+
+    for (const action of ["approve", "deny"] as const) {
+      app.post(
+        `/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${action}`,
+        async (request, reply) => {
+          const user = await requireUser(request, reply);
+          if (!user) return;
+          if (request.headers.origin !== options.webOrigin)
+            throw new HttpError(
+              403,
+              "invalid_origin",
+              "Request origin is required",
+            );
+          const params = request.params as {
+            workspaceId: string;
+            sessionId: string;
+            commandId: string;
+          };
+          const workspaceId = idSchema.parse(params.workspaceId);
+          const analysisSessionId = idSchema.parse(params.sessionId);
+          const commandId = idSchema.parse(params.commandId);
+          const input = commandReviewRequestSchema.parse(request.body ?? {});
+          try {
+            const review = await reviewCommand(db, {
+              workspaceId,
+              analysisSessionId,
+              commandId,
+              reviewerUserId: user.id,
+              outcome: action === "approve" ? "approved" : "denied",
+              ...input,
+              requestId: request.id,
+            });
+            return {
+              review: {
+                id: review.id,
+                commandId: review.commandId,
+                policyDecisionId: review.policyDecisionId,
+                commandDigest: review.commandDigest,
+                reviewerUserId: review.reviewerUserId,
+                outcome: review.outcome,
+                note: review.note,
+                decidedAt: review.decidedAt.toISOString(),
+              },
+            };
+          } catch (error) {
+            if (error instanceof CommandConflict)
+              throw new HttpError(
+                error.code === "command_not_found"
+                  ? 404
+                  : error.code === "command_forbidden"
+                    ? 403
+                    : 409,
+                error.code,
+                "Command review could not be recorded",
+              );
+            throw error;
+          }
+        },
+      );
     }
-    reply.hijack();
-    reply.raw.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
-    let cursor = lastEventId;
-    let interval: NodeJS.Timeout | undefined;
-    let heartbeat: NodeJS.Timeout | undefined;
-    const stopStream = () => {
-      if (interval) clearInterval(interval);
-      if (heartbeat) clearInterval(heartbeat);
-      if (!reply.raw.writableEnded) reply.raw.end();
-    };
-    const writeEvents = async () => {
-      return db.transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`);
-        const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
-        if (!access || decideWorkspaceAction(access.role, access.capabilities, "workspace.view").outcome !== "allow") return false;
-        const events = await tx.select().from(sessionEvents).where(and(eq(sessionEvents.workspaceId, workspaceId), gt(sessionEvents.id, cursor))).orderBy(asc(sessionEvents.id)).limit(100);
-        for (const event of events) {
-          cursor = event.id;
-          reply.raw.write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify({ ...event, createdAt: event.createdAt.toISOString() })}\n\n`);
-        }
-        return true;
-      });
-    };
-    if (!await writeEvents()) return stopStream();
-    let writing = false;
-    interval = setInterval(() => {
-      if (writing) return;
-      writing = true;
-      void writeEvents().then((allowed) => { if (!allowed) stopStream(); }).catch((error) => request.log.error(error)).finally(() => { writing = false; });
-    }, 1000);
-    heartbeat = setInterval(() => reply.raw.write(": keepalive\n\n"), 15_000);
-    request.raw.on("close", stopStream);
-  });
 
-  app.addHook("onClose", async () => pool.end());
-  return app;
-  } catch(error) {await app.close();await pool.end();throw error;}
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/artifacts/:name",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId, commandId, name } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+          commandId: string;
+          name: string;
+        };
+        await loadAnalysisSession(
+          user.id,
+          workspaceId,
+          sessionId,
+          db,
+          false,
+          true,
+        );
+        const command = (
+          await readCommandReceipts(db, workspaceId, sessionId)
+        ).find((receipt) => receipt.id === commandId);
+        const result = command?.execution?.result;
+        const artifact =
+          name === "stdout"
+            ? result?.stdout.artifact
+            : name === "stderr"
+              ? result?.stderr.artifact
+              : name === "diff"
+                ? result?.diff
+                : undefined;
+        if (!artifact)
+          throw new HttpError(
+            404,
+            "command_artifact_not_found",
+            "Command artifact was not found",
+          );
+        try {
+          if (!options.commandArtifacts) throw new Error("unavailable");
+          const bytes = await options.commandArtifacts.get(artifact);
+          return reply
+            .header("Content-Disposition", `attachment; filename="${name}.bin"`)
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Cache-Control", "private, no-store")
+            .type("application/octet-stream")
+            .send(bytes);
+        } catch {
+          throw new HttpError(
+            503,
+            "command_artifact_unavailable",
+            "Command artifact could not be verified",
+          );
+        }
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/cancel",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        const input = cancelAnalysisSessionRequestSchema.parse(
+          request.body ?? {},
+        );
+        const session = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`,
+          );
+          const current = await loadAnalysisSession(
+            user.id,
+            workspaceId,
+            sessionId,
+            tx,
+            true,
+          );
+          if (
+            !["queued", "running", "waiting_for_approval"].includes(
+              current.status,
+            ) ||
+            current.cancellationRequestedAt
+          )
+            throw new HttpError(
+              409,
+              "analysis_session_not_cancellable",
+              "Analysis session is not cancellable",
+            );
+          const now = new Date();
+          const pending = current.status !== "running";
+          const [updated] = await tx
+            .update(analysisSessions)
+            .set(
+              pending
+                ? {
+                    status: "cancelled",
+                    cancellationRequestedAt: now,
+                    cancellationRequestedByUserId: user.id,
+                    cancellationReason: input.reason ?? null,
+                    completedAt: now,
+                    updatedAt: now,
+                  }
+                : {
+                    cancellationRequestedAt: now,
+                    cancellationRequestedByUserId: user.id,
+                    cancellationReason: input.reason ?? null,
+                    updatedAt: now,
+                  },
+            )
+            .where(
+              and(
+                eq(analysisSessions.workspaceId, workspaceId),
+                eq(analysisSessions.id, sessionId),
+                eq(analysisSessions.status, current.status),
+                isNull(analysisSessions.cancellationRequestedAt),
+              ),
+            )
+            .returning();
+          if (!updated)
+            throw new HttpError(
+              409,
+              "analysis_session_state_changed",
+              "Analysis session state changed",
+            );
+          const [attempt] = pending
+            ? await tx
+                .update(analysisSessionAttempts)
+                .set({ status: "cancelled", completedAt: now, updatedAt: now })
+                .where(
+                  and(
+                    eq(analysisSessionAttempts.workspaceId, workspaceId),
+                    eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                    eq(
+                      analysisSessionAttempts.attemptNumber,
+                      current.attemptCount,
+                    ),
+                    eq(analysisSessionAttempts.status, current.status),
+                  ),
+                )
+                .returning({
+                  id: analysisSessionAttempts.id,
+                  operationId: analysisSessionAttempts.operationId,
+                })
+            : await tx
+                .select({
+                  id: analysisSessionAttempts.id,
+                  operationId: analysisSessionAttempts.operationId,
+                })
+                .from(analysisSessionAttempts)
+                .where(
+                  and(
+                    eq(analysisSessionAttempts.workspaceId, workspaceId),
+                    eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                    eq(
+                      analysisSessionAttempts.attemptNumber,
+                      current.attemptCount,
+                    ),
+                    eq(analysisSessionAttempts.status, "running"),
+                  ),
+                )
+                .limit(1);
+          if (!attempt)
+            throw new HttpError(
+              409,
+              "analysis_session_state_changed",
+              "Analysis session attempt state changed",
+            );
+          if (pending)
+            await cancelPendingCommands(
+              tx,
+              workspaceId,
+              sessionId,
+              user.id,
+              request.id,
+              now,
+            );
+          else await requestCommandCancellation(tx, workspaceId, sessionId);
+          const sequence = await nextAnalysisEventSequence(
+            tx,
+            workspaceId,
+            sessionId,
+          );
+          await tx.insert(analysisSessionEvents).values(
+            pending
+              ? {
+                  workspaceId,
+                  analysisSessionId: sessionId,
+                  attemptId: attempt.id,
+                  sequence,
+                  type: "lifecycle",
+                  idempotencyKey: `${attempt.operationId}:cancelled`,
+                  payload: {
+                    type: "lifecycle",
+                    status: "cancelled",
+                    message: "Analysis cancelled",
+                  },
+                }
+              : {
+                  workspaceId,
+                  analysisSessionId: sessionId,
+                  attemptId: attempt.id,
+                  sequence,
+                  type: "progress",
+                  idempotencyKey: `${attempt.operationId}:cancellation-requested`,
+                  payload: {
+                    type: "progress",
+                    message: "Cancellation requested",
+                  },
+                },
+          );
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: pending
+              ? "analysis_session.cancelled"
+              : "analysis_session.cancellation_requested",
+            targetType: "analysis_session",
+            targetId: sessionId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { reason: input.reason ?? null },
+          });
+          return updated;
+        });
+        return { session: await publicAnalysisSession(session) };
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/restart",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        if (
+          decideSystemAction(user.isAdministrator, "system.operate").outcome !==
+          "allow"
+        )
+          throw new HttpError(
+            403,
+            "administrator_required",
+            "Administrator access is required to restart an interrupted analysis",
+          );
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        const replacement = await db.transaction(async (tx) => {
+          const failed = await loadAnalysisSession(
+            user.id,
+            workspaceId,
+            sessionId,
+            tx,
+            true,
+          );
+          if (
+            failed.status !== "failed" ||
+            failed.errorCode !== "pi_durable_dispatch_unconfirmed" ||
+            failed.executionProvenance.agent !== "pi-durable"
+          )
+            throw new HttpError(
+              409,
+              "analysis_session_not_restartable",
+              "The session has no unconfirmed analysis dispatch",
+            );
+          const [attempt] = await tx
+            .select()
+            .from(analysisSessionAttempts)
+            .where(
+              and(
+                eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                eq(analysisSessionAttempts.attemptNumber, failed.attemptCount),
+              ),
+            );
+          const [dispatch] = attempt
+            ? await tx
+                .select()
+                .from(jobOutbox)
+                .where(
+                  and(
+                    eq(jobOutbox.id, attempt.operationId),
+                    eq(jobOutbox.queue, "analysis-session"),
+                  ),
+                )
+            : [];
+          const original = analysisSessionJobSchema.safeParse(
+            dispatch?.payload,
+          );
+          if (
+            !attempt ||
+            !original.success ||
+            original.data.workspaceId !== workspaceId ||
+            original.data.analysisSessionId !== sessionId ||
+            !original.data.agentProfileId
+          )
+            throw new HttpError(
+              409,
+              "analysis_inputs_unavailable",
+              "The recorded dispatch is unavailable",
+            );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            original.data.action,
+          );
+          const [existing] = await tx
+            .select({ session: analysisSessions })
+            .from(auditEvents)
+            .innerJoin(
+              analysisSessions,
+              eq(auditEvents.targetId, sql`${analysisSessions.id}::text`),
+            )
+            .where(
+              and(
+                eq(auditEvents.workspaceId, workspaceId),
+                eq(analysisSessions.workspaceId, workspaceId),
+                eq(auditEvents.action, "analysis_session.restarted"),
+                sql`${auditEvents.metadata}->>'sourceOperationId' = ${attempt.operationId}`,
+              ),
+            );
+          if (existing) return existing.session;
+          const operationId = randomUUID();
+          const [created] = await tx
+            .insert(analysisSessions)
+            .values({
+              workspaceId,
+              requestedByUserId: user.id,
+              operationId,
+              origin: failed.origin,
+              instruction: failed.instruction,
+              capabilities: failed.capabilities,
+              executionProvenance: failed.executionProvenance,
+              attemptCount: 1,
+            })
+            .returning();
+          if (!created) throw new Error("Replacement session was not created");
+          const sources = await tx
+            .select()
+            .from(analysisSessionSources)
+            .where(eq(analysisSessionSources.analysisSessionId, sessionId));
+          await tx.insert(analysisSessionSources).values(
+            sources.map(({ id: _id, createdAt: _createdAt, ...source }) => ({
+              ...source,
+              analysisSessionId: created.id,
+            })),
+          );
+          const [first] = await tx
+            .insert(analysisSessionAttempts)
+            .values({
+              workspaceId,
+              analysisSessionId: created.id,
+              attemptNumber: 1,
+              operationId,
+            })
+            .returning();
+          if (!first) throw new Error("Replacement attempt was not created");
+          await tx.insert(analysisSessionEvents).values({
+            workspaceId,
+            analysisSessionId: created.id,
+            attemptId: first.id,
+            sequence: 1,
+            type: "lifecycle",
+            idempotencyKey: `${operationId}:queued`,
+            payload: {
+              type: "lifecycle",
+              status: "queued",
+              message: "Analysis restarted from recorded inputs",
+            },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "analysis_session.restarted",
+            targetType: "analysis_session",
+            targetId: created.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              sourceSessionId: sessionId,
+              sourceOperationId: attempt.operationId,
+            },
+          });
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "analysis-session",
+            payload: {
+              ...original.data,
+              analysisSessionId: created.id,
+              requestedByUserId: user.id,
+              attemptId: first.id,
+              attemptNumber: 1,
+              operationId,
+              restartedFrom: { sessionId, operationId: attempt.operationId },
+            },
+          });
+          return created;
+        });
+        return reply
+          .code(202)
+          .send({ session: await publicAnalysisSession(replacement) });
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/retry",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        const input = retryAnalysisSessionRequestSchema.parse(
+          request.body ?? {},
+        );
+        const redrive = "reason" in input ? input : null;
+        if (
+          redrive &&
+          decideSystemAction(user.isAdministrator, "system.operate").outcome !==
+            "allow"
+        )
+          throw new HttpError(
+            403,
+            "administrator_required",
+            "Administrator access is required to redrive a job",
+          );
+        const session = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`,
+          );
+          const current = await loadAnalysisSession(
+            user.id,
+            workspaceId,
+            sessionId,
+            tx,
+            true,
+          );
+          if (current.status !== "failed" || current.errorRetryable !== true)
+            throw new HttpError(
+              409,
+              "analysis_session_not_retryable",
+              "Analysis session is not retryable",
+            );
+          if (
+            user.isAdministrator &&
+            current.requestedByUserId !== user.id &&
+            !redrive
+          )
+            throw new HttpError(
+              400,
+              "redrive_reason_required",
+              "A reason and the displayed attempt number are required to redrive another member's job",
+            );
+          if (redrive && redrive.expectedAttemptNumber !== current.attemptCount)
+            throw new HttpError(
+              409,
+              "analysis_session_state_changed",
+              "The displayed attempt is no longer current",
+            );
+          const [original] = await tx
+            .select({ payload: jobOutbox.payload })
+            .from(jobOutbox)
+            .where(
+              and(
+                eq(jobOutbox.id, current.operationId),
+                eq(jobOutbox.queue, "analysis-session"),
+              ),
+            );
+          const originalJob = analysisSessionJobSchema.safeParse(
+            original?.payload,
+          );
+          if (
+            !originalJob.success ||
+            originalJob.data.workspaceId !== workspaceId ||
+            originalJob.data.analysisSessionId !== sessionId
+          ) {
+            throw new HttpError(
+              409,
+              "analysis_session_not_retryable",
+              "The original dispatch settings are unavailable",
+            );
+          }
+          const access = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            originalJob.data.action,
+          );
+          if (
+            originalJob.data.action === "product.use" &&
+            !access.aiValidationEnabled
+          )
+            throw new HttpError(
+              403,
+              "ai_validation_disabled",
+              "AI validation is disabled for your workspace membership.",
+            );
+          const operationId = crypto.randomUUID();
+          const attemptNumber = current.attemptCount + 1;
+          const now = new Date();
+          const [updated] = await tx
+            .update(analysisSessions)
+            .set({
+              status: "queued",
+              attemptCount: attemptNumber,
+              errorCode: null,
+              errorMessage: null,
+              errorRetryable: null,
+              startedAt: null,
+              completedAt: null,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(analysisSessions.workspaceId, workspaceId),
+                eq(analysisSessions.id, sessionId),
+                eq(analysisSessions.status, "failed"),
+                eq(analysisSessions.errorRetryable, true),
+              ),
+            )
+            .returning();
+          if (!updated)
+            throw new HttpError(
+              409,
+              "analysis_session_state_changed",
+              "Analysis session state changed",
+            );
+          const [attempt] = await tx
+            .insert(analysisSessionAttempts)
+            .values({
+              workspaceId,
+              analysisSessionId: sessionId,
+              attemptNumber,
+              operationId,
+            })
+            .returning();
+          if (!attempt)
+            throw new Error("Analysis retry attempt was not created");
+          const sequence = await nextAnalysisEventSequence(
+            tx,
+            workspaceId,
+            sessionId,
+          );
+          await tx.insert(analysisSessionEvents).values({
+            workspaceId,
+            analysisSessionId: sessionId,
+            attemptId: attempt.id,
+            sequence,
+            type: "lifecycle",
+            idempotencyKey: `${operationId}:queued`,
+            payload: {
+              type: "lifecycle",
+              status: "queued",
+              message: "Analysis retry queued",
+            },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "analysis_session.retry_requested",
+            targetType: "analysis_session",
+            targetId: sessionId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              attemptNumber,
+              ...(redrive && { reason: redrive.reason }),
+            },
+          });
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "analysis-session",
+            payload: {
+              ...originalJob.data,
+              attemptId: attempt.id,
+              attemptNumber,
+              operationId,
+              requestedByUserId: redrive ? current.requestedByUserId : user.id,
+            },
+          });
+          return updated;
+        });
+        return reply
+          .code(202)
+          .send({ session: await publicAnalysisSession(session) });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/events",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, sessionId } = request.params as {
+          workspaceId: string;
+          sessionId: string;
+        };
+        await loadAnalysisSession(
+          user.id,
+          workspaceId,
+          sessionId,
+          db,
+          false,
+          true,
+        );
+        const lastEventId = Number(request.headers["last-event-id"] ?? 0);
+        if (!Number.isSafeInteger(lastEventId) || lastEventId < 0)
+          throw new HttpError(
+            400,
+            "invalid_event_id",
+            "Last-Event-ID must be a non-negative integer",
+          );
+        reply.hijack();
+        reply.raw.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        });
+        let cursor = lastEventId;
+        let interval: NodeJS.Timeout | undefined;
+        let heartbeat: NodeJS.Timeout | undefined;
+        const stopStream = () => {
+          if (interval) clearInterval(interval);
+          if (heartbeat) clearInterval(heartbeat);
+          if (!reply.raw.writableEnded) reply.raw.end();
+        };
+        const writeEvents = async () => {
+          return db.transaction(async (tx) => {
+            await tx.execute(
+              sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`,
+            );
+            const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
+            if (
+              !access ||
+              (decideWorkspaceAction(
+                access.role,
+                access.capabilities,
+                "engineering.use",
+              ).outcome !== "allow" &&
+                decideWorkspaceAction(
+                  access.role,
+                  access.capabilities,
+                  "reviews.manage",
+                ).outcome !== "allow")
+            )
+              return false;
+            const [session] = await tx
+              .select({ id: analysisSessions.id })
+              .from(analysisSessions)
+              .where(
+                and(
+                  eq(analysisSessions.workspaceId, workspaceId),
+                  eq(analysisSessions.id, sessionId),
+                ),
+              )
+              .limit(1);
+            if (!session) return false;
+            const events = await publicAnalysisEvents(
+              workspaceId,
+              sessionId,
+              cursor,
+              tx,
+            );
+            for (const event of events) {
+              cursor = event.id;
+              reply.raw.write(
+                `id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`,
+              );
+            }
+            return true;
+          });
+        };
+        if (!(await writeEvents())) return stopStream();
+        let writing = false;
+        interval = setInterval(() => {
+          if (writing) return;
+          writing = true;
+          void writeEvents()
+            .then((allowed) => {
+              if (!allowed) stopStream();
+            })
+            .catch((error) => request.log.error(error))
+            .finally(() => {
+              writing = false;
+            });
+        }, 1000);
+        heartbeat = setInterval(
+          () => reply.raw.write(": keepalive\n\n"),
+          15_000,
+        );
+        request.raw.on("close", stopStream);
+      },
+    );
+
+    app.get("/api/workspaces/:workspaceId/events", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const { workspaceId } = request.params as { workspaceId: string };
+      await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+
+      const lastEventId = Number(request.headers["last-event-id"] ?? 0);
+      if (!Number.isSafeInteger(lastEventId) || lastEventId < 0) {
+        return reply.code(400).send({
+          error: {
+            code: "invalid_event_id",
+            message: "Last-Event-ID must be a non-negative integer",
+            requestId: request.id,
+          },
+        });
+      }
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      let cursor = lastEventId;
+      let interval: NodeJS.Timeout | undefined;
+      let heartbeat: NodeJS.Timeout | undefined;
+      const stopStream = () => {
+        if (interval) clearInterval(interval);
+        if (heartbeat) clearInterval(heartbeat);
+        if (!reply.raw.writableEnded) reply.raw.end();
+      };
+      const writeEvents = async () => {
+        return db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`,
+          );
+          const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
+          if (
+            !access ||
+            decideWorkspaceAction(
+              access.role,
+              access.capabilities,
+              "workspace.view",
+            ).outcome !== "allow"
+          )
+            return false;
+          const events = await tx
+            .select()
+            .from(sessionEvents)
+            .where(
+              and(
+                eq(sessionEvents.workspaceId, workspaceId),
+                gt(sessionEvents.id, cursor),
+              ),
+            )
+            .orderBy(asc(sessionEvents.id))
+            .limit(100);
+          for (const event of events) {
+            cursor = event.id;
+            reply.raw.write(
+              `id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify({ ...event, createdAt: event.createdAt.toISOString() })}\n\n`,
+            );
+          }
+          return true;
+        });
+      };
+      if (!(await writeEvents())) return stopStream();
+      let writing = false;
+      interval = setInterval(() => {
+        if (writing) return;
+        writing = true;
+        void writeEvents()
+          .then((allowed) => {
+            if (!allowed) stopStream();
+          })
+          .catch((error) => request.log.error(error))
+          .finally(() => {
+            writing = false;
+          });
+      }, 1000);
+      heartbeat = setInterval(() => reply.raw.write(": keepalive\n\n"), 15_000);
+      request.raw.on("close", stopStream);
+    });
+
+    app.addHook("onClose", async () => pool.end());
+    return app;
+  } catch (error) {
+    await app.close();
+    await pool.end();
+    throw error;
+  }
 }

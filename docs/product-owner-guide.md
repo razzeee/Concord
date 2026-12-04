@@ -2,7 +2,7 @@
 
 Open your workspace and choose **Stories**. The Overview offers **Write a story**,
 **Continue a draft**, and **Browse stories**. You need its Product capability and
-a product-contributor or owner role. The Owner field records responsibility for
+a product-owner or admin role. The Owner field records responsibility for
 the story; changing it does not grant workspace permissions.
 
 ## Create and resume
@@ -73,7 +73,7 @@ branch back does not restart a failed delivery automatically. A new Forgejo PR
 delivery can reconcile it, or you can start a new draft from current context.
 
 Retry **Check changes** after a network error. If access is denied, the editor and cached
-preview are cleared. Ask a workspace owner to restore the appropriate role,
+preview are cleared. Ask a workspace admin to restore the appropriate role,
 then reload.
 
 ## Story, feature, requirement, and status
@@ -164,7 +164,7 @@ configure the target branch in Forgejo to require a reviewer.
 
 With an enabled agent profile that allows Product, open the saved draft and choose **Review with AI**.
 
-Workspace owners can turn **AI validation** off or on for an individual
+Workspace admins can turn **AI validation** off or on for an individual
 contributor under **Members**. When it is off, the contributor can still
 edit and save Product drafts. New validations and retries are denied.
 For a linked story, **Review inputs** shows the parent feature selected in

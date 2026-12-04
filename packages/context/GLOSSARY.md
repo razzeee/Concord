@@ -22,7 +22,7 @@ _Avoid_: Estimates, implementation steps
 
 **Story owner**:
 A person accountable for the story's product intent. Ownership does not itself grant workspace permissions.
-_Avoid_: Workspace owner as a synonym
+_Avoid_: Product owner or workspace admin as a synonym
 
 **Part-of relationship**:
 The association of a story with its parent feature. A story has at most one parent feature; a feature can contain many stories.
