@@ -13,7 +13,8 @@ const thread = object({ id: c.idSchema, title: string, branch: string, baseBranc
   storyArtifactId: nullableString.optional(), storyPath: nullableString.optional() });
 const threadDetail = thread.extend({ workspaceId: c.idSchema, agentProfileId: c.idSchema, activeProvider: nullableString,
   activeModel: nullableString, modelOverride: nullableString, createdBy: actor.optional(), pullRequestNumber: number.nullable(),
-  pullRequestUrl: nullableString, createdAt: string, updatedAt: string });
+  pullRequestUrl: nullableString, pendingQuestionCount: number.int().nonnegative(), pendingApprovalCount: number.int().nonnegative(),
+  createdAt: string, updatedAt: string });
 const penpotLogin = object({ email: string, password: nullableString, baseUrl: string });
 const sourceResponse = object({ source: c.penpotSourceSchema });
 const deleted = object({ deleted: z.literal(true) });

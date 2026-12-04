@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, arrayContained, asc, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, arrayContained, asc, desc, eq, gt, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
@@ -44,6 +44,7 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  commandPolicyDecisions,
   commandRequests,
   commandReviews,
   contextDrafts,
@@ -85,6 +86,7 @@ import {
   createSessionWorktree,
   forkSessionWorktree,
   getOrOpenInteractiveSession,
+  readThreadPendingQuestionCount,
   readWorktreeDiff,
   removeSessionWorktree,
   syncAnalysisSessionToAgentsView,
@@ -3012,22 +3014,74 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     };
   }
 
+  async function countPendingWorkbenchApprovals(workspaceId: string, threadId?: string): Promise<Map<string, number>> {
+    const rows = await db.select({
+      taskId: sql<string>`${analysisSessions.origin}->>'taskId'`,
+    })
+      .from(commandRequests)
+      .innerJoin(
+        analysisSessions,
+        and(
+          eq(commandRequests.analysisSessionId, analysisSessions.id),
+          eq(commandRequests.workspaceId, analysisSessions.workspaceId),
+        ),
+      )
+      .innerJoin(
+        commandPolicyDecisions,
+        eq(commandPolicyDecisions.commandId, commandRequests.id),
+      )
+      .leftJoin(
+        commandReviews,
+        eq(commandReviews.commandId, commandRequests.id),
+      )
+      .where(and(
+        eq(commandRequests.workspaceId, workspaceId),
+        eq(commandRequests.status, "waiting_for_approval"),
+        eq(analysisSessions.status, "waiting_for_approval"),
+        isNull(analysisSessions.staleAt),
+        isNull(analysisSessions.cancellationRequestedAt),
+        isNull(commandReviews.id),
+        or(isNull(commandPolicyDecisions.expiresAt), gt(commandPolicyDecisions.expiresAt, new Date())),
+        sql`${analysisSessions.origin}->>'kind' = 'task'`,
+        threadId
+          ? sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${threadId}`}`
+          : sql`${analysisSessions.origin}->>'taskId' like 'workbench:%'`,
+      ));
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (!row.taskId?.startsWith("workbench:")) continue;
+      const id = row.taskId.slice("workbench:".length);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    return counts;
+  }
+
   app.get("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const rows = await db.select({
-      thread: interactiveThreads,
-      creatorName: users.name,
-      creatorEmail: users.email,
-      profileProvider: workspaceAgentProfiles.provider,
-      profileModel: workspaceAgentProfiles.model,
-    })
-      .from(interactiveThreads)
-      .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
-      .leftJoin(workspaceAgentProfiles, eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id))
-      .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
-      .orderBy(desc(interactiveThreads.updatedAt))
-      .limit(30);
+    const [rows, pendingApprovalsByThread] = await Promise.all([
+      db.select({
+        thread: interactiveThreads,
+        creatorName: users.name,
+        creatorEmail: users.email,
+        profileProvider: workspaceAgentProfiles.provider,
+        profileModel: workspaceAgentProfiles.model,
+      })
+        .from(interactiveThreads)
+        .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+        .leftJoin(workspaceAgentProfiles, eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id))
+        .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
+        .orderBy(desc(interactiveThreads.updatedAt))
+        .limit(30),
+      countPendingWorkbenchApprovals(ctx.workspaceId),
+    ]);
+    const pendingQuestionsByThread = new Map<string, number>(
+      await Promise.all(
+        rows
+          .filter(({ thread: r }) => r.status === "active")
+          .map(async ({ thread: r }) => [r.id, await readThreadPendingQuestionCount(r.id, r.storagePath)] as const),
+      ),
+    );
     return rows.map(({ thread: r, creatorName, creatorEmail, profileProvider, profileModel }) => ({
       id: r.id,
       workspaceId: r.workspaceId,
@@ -3043,6 +3097,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       pullRequestNumber: r.pullRequestNumber,
       pullRequestUrl: r.pullRequestUrl,
       status: r.status,
+      pendingQuestionCount: pendingQuestionsByThread.get(r.id) ?? 0,
+      pendingApprovalCount: pendingApprovalsByThread.get(r.id) ?? 0,
       createdBy: {
         id: r.createdByUserId,
         name: creatorName ?? "Member",
@@ -3226,7 +3282,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
 
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const [view, diff, [profileRow], linkedCommandSessions] = await Promise.all([
+    const [view, diff, [profileRow], linkedCommandSessions, pendingApprovalsByThread] = await Promise.all([
       handle.snapshot(),
       readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
       db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
@@ -3241,6 +3297,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         ))
         .orderBy(desc(analysisSessions.createdAt))
         .limit(10),
+      countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
     ]);
     const commands: CommandReceipt[] = [];
     for (const s of linkedCommandSessions) {
@@ -3274,6 +3331,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         pullRequestNumber: thread.pullRequestNumber,
         pullRequestUrl: thread.pullRequestUrl,
         status: thread.status,
+        pendingQuestionCount: view.pendingQuestions.length,
+        pendingApprovalCount: pendingApprovalsByThread.get(thread.id) ?? 0,
         createdAt: thread.createdAt.toISOString(),
         updatedAt: thread.updatedAt.toISOString(),
       },

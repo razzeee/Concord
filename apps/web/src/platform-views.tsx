@@ -1,12 +1,13 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { RelativeTime } from "@/components/relative-time";
 import { DeliveryRevision } from "./delivery-revisions";
+import { browserForgejoUrl } from "@/lib/forgejo";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
 import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type WorkspacePromptKey } from "@concord/contracts";
@@ -169,10 +170,6 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
 }
 
 type WorkspacePullRequest = DeliveryPullRequests["pullRequests"][number];
-
-function browserForgejoUrl(url: string): string {
-  return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
-}
 
 const eyebrow = "text-xs font-medium text-muted-foreground";
 const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
@@ -1272,12 +1269,23 @@ function DeliveryPrDiffPanel({
   );
 }
 
-export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
+export function DeliveryHubView({
+  workspaceId,
+  canEdit,
+  initialPrNumber,
+}: {
+  workspaceId: string;
+  canEdit: boolean;
+  initialPrNumber?: number;
+}) {
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [expandedDiffPrs, setExpandedDiffPrs] = useState<Record<number, boolean>>({});
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
+  const scrolledPrRef = useRef<number | null>(null);
+  const isDiffExpanded = (prNumber: number, state: Record<number, boolean> = expandedDiffPrs) =>
+    state[prNumber] ?? (initialPrNumber === prNumber);
 
   const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
     retry: false,
@@ -1331,6 +1339,16 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
 
+  useEffect(() => {
+    if (!initialPrNumber || scrolledPrRef.current === initialPrNumber) return;
+    if (!prs.some((pr) => pr.number === initialPrNumber)) return;
+    const el = document.getElementById(`delivery-pr-${initialPrNumber}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      scrolledPrRef.current = initialPrNumber;
+    }
+  }, [initialPrNumber, prs]);
+
   const reviewsByPr = new Map<number, RevEngineReview[]>();
   const unattachedReviews: RevEngineReview[] = [];
   const knownPrNumbers = new Set(prs.map((p) => p.number));
@@ -1360,7 +1378,7 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
   const renderReviewBlock = (review: RevEngineReview, prNumber?: number) => {
     const openCount = review.findings.filter((f) => f.decision === "open").length;
     const fixedCount = review.findings.filter((f) => f.decision === "fixed").length;
-    const diffExpanded = prNumber ? Boolean(expandedDiffPrs[prNumber]) : false;
+    const diffExpanded = prNumber ? isDiffExpanded(prNumber) : false;
     return (
       <div key={review.id} className="flex flex-col gap-2.5 rounded-md border bg-muted/30 p-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1458,21 +1476,34 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
     const attached = reviewsByPr.get(pr.number) ?? [];
     const latestReview = attached[0] ?? null;
     const openCount = latestReview ? latestReview.findings.filter((f) => f.decision === "open").length : 0;
-    const diffExpanded = Boolean(expandedDiffPrs[pr.number]);
+    const diffExpanded = isDiffExpanded(pr.number);
+    const isFocusedPr = initialPrNumber === pr.number;
     return (
-      <div key={pr.number} className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm">
+      <div
+        key={pr.number}
+        id={`delivery-pr-${pr.number}`}
+        className={`scroll-mt-6 flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm ${isFocusedPr ? "border-primary/60 ring-1 ring-primary/20" : ""}`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-semibold text-foreground hover:text-primary hover:underline">
+              <span className="font-semibold text-foreground">
                 #{pr.number} {pr.title}
-              </a>
+              </span>
               <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
               {openCount > 0 ? (
                 <Badge variant="destructive" className="tabular-nums">
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
+              <a
+                href={browserForgejoUrl(pr.url)}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                Open in Forgejo
+              </a>
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
@@ -1483,7 +1514,7 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
               size="sm"
               variant={diffExpanded ? "secondary" : "outline"}
               aria-expanded={diffExpanded}
-              onClick={() => setExpandedDiffPrs((curr) => ({ ...curr, [pr.number]: !curr[pr.number] }))}
+              onClick={() => setExpandedDiffPrs((curr) => ({ ...curr, [pr.number]: !isDiffExpanded(pr.number, curr) }))}
             >
               <FileDiffIcon data-icon="inline-start" />
               {diffExpanded ? "Hide diff" : latestReview ? "Inspect diff & findings" : "Inspect diff"}
