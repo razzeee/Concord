@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: GitHub Story import into canonical context
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] Users can select **Jira Cloud** (Atlassian site URL, project key, account email + API token via HTTP Basic) or **Jira Data Center / Server** (self-hosted base URL, project key, PAT via `Authorization: Bearer`) in the Import Stories form.
 - [ ] The Jira Cloud adapter queries `POST /rest/api/3/search/jql` with bounded JQL, explicit `fields`, cursor pagination (`nextPageToken` + `isLast`), unified `fields.parent` hierarchy, and converts Atlassian Document Format (ADF) JSON descriptions to normalized Markdown (demoting `#`/`##` headings to `###`+, closing fences, preserving absolute links).

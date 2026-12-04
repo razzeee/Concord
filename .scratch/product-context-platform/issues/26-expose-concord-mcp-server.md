@@ -4,7 +4,7 @@
 
 **Blocked by:** 11: Search and navigate traceability; 12: Index application code symbols.
 
-**Status:** needs-triage
+**Status:** completed
 
 ## Acceptance criteria
 

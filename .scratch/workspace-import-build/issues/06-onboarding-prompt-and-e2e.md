@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Destructive Code replacement, cancellation, and retry recovery; 04: Jira Cloud & Data Center Story import; 05: GitLab Story import
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] Newly provisioned Workspace Overview pages (when the managed primary application repo is seed-only and/or 0 stories are published) show a dismissible "Import existing code or stories" callout linking to `/workspaces/:workspaceId/import`, respecting `repositories.manage` and `product.use` visibility.
 - [ ] Playwright E2E tests (`pnpm test:e2e`) run on both desktop and narrow viewports against local mock Git and issue-tracker fixtures (no live external SaaS accounts required in CI).

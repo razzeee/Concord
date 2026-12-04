@@ -4,7 +4,7 @@
 
 **Blocked by:** `02: Run a Schedule on demand in a Workbench thread with Run history and no-op cleanup`
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] A periodic `pg-boss` sweep in the worker claims due active **Schedules** (`nextRunAt <= now`) with concurrency-safe row locking so multiple worker instances cannot double-fire the same tick, advances `nextRunAt`, and dispatches **Run** execution through the single-owner API Workbench boundary.
 - [ ] The due-schedule sweep accepts an injectable clock (`now`) and deterministic tick trigger so tests verify timing transitions without sleeping.

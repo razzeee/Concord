@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: GitHub Story import into canonical context
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] Users can select **GitLab** (base URL defaulting to `https://gitlab.com`, project ID or path, and one-time PAT sent via `PRIVATE-TOKEN`) in the Import Stories form.
 - [ ] The GitLab adapter fetches `GET /projects/:id/issues?per_page=100` (including both `opened` and `closed`), prefers keyset pagination (`pagination=keyset&order_by=id&sort=asc`) with automatic fallback to offset pagination (`Link` `rel="next"` / `x-next-page`) for older self-hosted instances, and handles large collections where `x-total` is omitted.

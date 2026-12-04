@@ -4,7 +4,7 @@
 
 **Blocked by:** 16: Run Pi Durable against pinned repositories.
 
-**Status:** needs-triage
+**Status:** completed
 
 ## Acceptance criteria
 

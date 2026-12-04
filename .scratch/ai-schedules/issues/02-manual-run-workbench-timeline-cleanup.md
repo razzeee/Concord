@@ -4,7 +4,7 @@
 
 **Blocked by:** `01: Create, view, and manage workspace Schedules`
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] Clicking **Run now** (or calling the manual run endpoint) creates a **Run** (`triggerSource: "manual"`, audited with `triggeredByUserId`) and starts a fresh **Workbench thread** branched from the Schedule's configured base branch (defaulting to the primary repo's default branch) onto `concord/schedule-<slug>-<shortId>` using the Schedule's `workspace_bot` profile and optional model override.
 - [ ] Firing fails closed (does not start a thread and surfaces a clear reason) if the workspace is archived or the Schedule's `workspace_bot` profile is disabled or missing.

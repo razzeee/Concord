@@ -4,7 +4,7 @@
 
 **Blocked by:** 16: Run Pi Durable against pinned repositories; 27: Configure workspace bot and user-specific AI agents.
 
-**Status:** needs-triage
+**Status:** completed
 
 ## Acceptance criteria
 

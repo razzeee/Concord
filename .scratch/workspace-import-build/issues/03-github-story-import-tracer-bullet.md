@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: End-to-end Code import into a seed-only managed Forgejo repo
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] A workspace member with `product.use` can open the **Import Stories** section on `/workspaces/:workspaceId/import` (reachable from **Sources**, **Stories**, and `⌘K` even without `workspace.setup` / `repositories.manage`) and start a GitHub import by providing base URL (defaulting to GitHub.com), `owner/repo`, and a one-time PAT; requests without `product.use` or with disabled `product` capability fail closed server-side.
 - [ ] Preconditions fail closed when the workspace `context` repository is not synchronized (`context_repository_not_ready`) or when `contextPublicationMode === "forgejo_review"` lacks an active Forgejo connection (`forgejo_review_unavailable`), and at most one active Story import is allowed per workspace (`409 import_already_running`, running independently of Code import).

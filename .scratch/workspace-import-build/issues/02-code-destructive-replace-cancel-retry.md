@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: End-to-end Code import into a seed-only managed Forgejo repo
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] A lightweight live pre-flight check informs the Import view upfront whether the managed Forgejo repository is `seed_only` or `has_existing_commits`, while the worker still re-verifies fail-closed under the repository advisory lock (returning `repository_not_empty` if a commit landed after submission).
 - [ ] When `has_existing_commits` is detected, the UI requires explicit destructive-replace confirmation before submitting `replaceExisting: true`.

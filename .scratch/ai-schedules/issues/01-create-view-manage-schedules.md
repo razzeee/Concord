@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] A new `schedules.manage` workspace action under the `core` capability is granted to `admin`, `product_owner`, `designer`, and `engineer`, denied to `viewer` (who retains read-only access via `workspace.view`), and denied fail-closed when the workspace is archived.
 - [ ] Non-viewers can create a recurring **Schedule** (Hourly, Daily, Weekly presets, or custom cron) or a one-off **Schedule** (future date and time) with Name, skill-aware Prompt (`/skill` autocomplete), explicit IANA timezone (defaulting to the creator's browser timezone), enabled `workspace_bot` agent profile, optional model override, and optional base branch.

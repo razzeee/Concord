@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] A workspace member with `repositories.manage` can open `/workspaces/:workspaceId/import` (reachable from **Sources** and `⌘K`) and start a Code import from an external `https://` Git URL with optional username and token; members without `repositories.manage` cannot access or invoke Code import (enforced server-side).
 - [ ] Preconditions fail closed when workspace provisioning is not ready (`provisioning_not_ready`) or the primary application repository is not managed (`managed_repository_required`), and at most one active (`queued` / `running`) Code import is allowed per workspace (`409 import_already_running`).

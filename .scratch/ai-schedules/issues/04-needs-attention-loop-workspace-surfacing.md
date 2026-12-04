@@ -4,7 +4,7 @@
 
 **Blocked by:** `02: Run a Schedule on demand in a Workbench thread with Run history and no-op cleanup`
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [ ] When a scheduled **Workbench thread** parks on a `question` tool call or creates a `waiting_for_approval` command request, the linked **Run** transitions to `waiting_for_attention` with a clear reason (parked question vs pending command approval) and returns to `running` once answered or approved.
 - [ ] Any non-viewer (`schedules.manage`) can answer a parked `question` on a scheduled **Workbench thread**, while command execution approvals (`reviews.manage`) and push/PR actions remain restricted to `admin` and `engineer`.
