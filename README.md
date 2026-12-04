@@ -27,6 +27,8 @@ For local development:
 6. Start the API, worker, runner, and web app with `pnpm dev`.
 7. Open `http://localhost:5173`.
 
+To run Oxlint on staged files before each commit, enable the tracked hook with `git config core.hooksPath .githooks`.
+
 To run the full Compose stack instead, set `REPOSITORY_ENCRYPTION_KEY` and `RUNNER_TOKEN` in `.env`, then run `docker compose up --build`. Bootstrap the first admin account from the API container:
 
 ```sh

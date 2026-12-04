@@ -12,7 +12,7 @@
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
     "test": "pnpm test:runner-host && pnpm test:scripts && pnpm -r test",
     "test:runner-host": "node --test scripts/check-runner-host.test.mjs scripts/check-command-runtime-config.test.mjs scripts/command-acceptance-fixtures.test.mjs scripts/command-runtime-cutover.test.mjs",
-    "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs",
+    "test:scripts": "node --test scripts/upload-pr-evidence.test.mjs scripts/oxlint-concord-plugin.test.mjs",
     "test:isolation": "vitest run tests/isolation/command-runtime.test.ts --maxWorkers=1 --no-file-parallelism",
     "test:integration": "pnpm --filter @concord/api test && pnpm --filter @concord/worker test",
     "test:e2e": "playwright test",

@@ -1,45 +1,121 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { lstatSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
+const repoRoot = resolve(import.meta.dirname, "..");
+const regularFileModes = new Set(["100644", "100755"]);
+const maxBlobBytes = 64 * 1024 * 1024;
 
 const checks = {
-  lint: [
-    "oxlint",
-    "--deny-warnings",
-    "--no-error-on-unmatched-pattern",
-    "--ignore-pattern",
-    "apps/web/src/api/generated/**",
-  ],
+  lint: {
+    command: "oxlint",
+    options: [
+      "--deny-warnings",
+      "--no-error-on-unmatched-pattern",
+      "--config",
+      join(repoRoot, ".oxlintrc.json"),
+    ],
+    extensions: /\.(?:[cm]?[jt]sx?)$/,
+    ignoredPrefixes: ["apps/web/src/api/generated/"],
+  },
 };
 
-const [check, suppliedBase] = process.argv.slice(2);
+const [checkName, target] = process.argv.slice(2);
+const checkConfig = checks[checkName];
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
-const base = suppliedBase || git("merge-base", "HEAD", "origin/main").trim();
-// GitHub uses an all-zero before SHA for the first push to a branch.
-const comparison = /^0{40}$/.test(base)
-  ? git("hash-object", "-t", "tree", "--stdin").trim()
-  : git("rev-parse", "--verify", "--end-of-options", `${base}^{commit}`).trim();
 
-const files = git(
-  "diff",
-  "--name-only",
-  "-z",
-  "--no-renames",
-  "--diff-filter=AMT",
-  comparison,
-  "--",
-)
-  .split("\0")
-  .filter(Boolean)
-  .map((file) => `./${file}`)
-  .filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile());
+function runCheck(targetFiles, cwd) {
+  const result = spawnSync(
+    checkConfig.command,
+    [...checkConfig.options, "--", ...targetFiles],
+    { cwd, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
+}
+
+function listStagedFiles() {
+  const raw = git(
+    "diff",
+    "--cached",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--diff-filter=AMT",
+    "--",
+  );
+  const tokens = raw.split("\0").filter(Boolean);
+  const files = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const mode = tokens[i].split(" ")[1];
+    const file = tokens[i + 1];
+    if (
+      regularFileModes.has(mode) &&
+      checkConfig.extensions.test(file) &&
+      !checkConfig.ignoredPrefixes.some((prefix) => file.startsWith(prefix))
+    ) {
+      files.push(file);
+    }
+  }
+  return files;
+}
+
+function listWorkingTreeFiles(baseArg) {
+  const base = baseArg || git("merge-base", "HEAD", "origin/main").trim();
+  // GitHub uses an all-zero before SHA for the first push to a branch.
+  const comparison = /^0{40}$/.test(base)
+    ? git("hash-object", "-t", "tree", "--stdin").trim()
+    : git(
+        "rev-parse",
+        "--verify",
+        "--end-of-options",
+        `${base}^{commit}`,
+      ).trim();
+
+  return git(
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--diff-filter=AMT",
+    comparison,
+    "--",
+  )
+    .split("\0")
+    .filter(Boolean)
+    .map((file) => `./${file}`)
+    .filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile());
+}
+
+const files =
+  target === "--staged" ? listStagedFiles() : listWorkingTreeFiles(target);
 
 if (files.length === 0) {
   console.log("No changed files to check.");
+} else if (target === "--staged") {
+  const tempDir = mkdtempSync(join(tmpdir(), "concord-staged-lint-"));
+  try {
+    const stagedPaths = [];
+    for (const file of files) {
+      const content = execFileSync("git", ["show", `:${file}`], {
+        maxBuffer: maxBlobBytes,
+      });
+      const dest = join(tempDir, file);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, content);
+      stagedPaths.push(`./${file}`);
+    }
+    runCheck(stagedPaths, tempDir);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 } else {
-  const [command, ...options] = checks[check];
-  const result = spawnSync(command, [...options, "--", ...files], {
-    stdio: "inherit",
-  });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 1;
+  runCheck(files, process.cwd());
 }
