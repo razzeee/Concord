@@ -4502,7 +4502,7 @@ integration("walking-skeleton API", () => {
 
     const listed = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/code?q=%20Settlement%20&scope=all&symbolKind=function&symbolKind=class&symbolKind=function`,
+      url: `/api/workspaces/${workspaceId}/code?q=%20Settlement%20`,
       headers: { cookie },
     });
     expect(listed.statusCode, listed.body).toBe(200);
@@ -4522,8 +4522,6 @@ integration("walking-skeleton API", () => {
       coverage,
       filters: {
         q: "Settlement",
-        scope: "all",
-        symbolKinds: ["class", "function"],
       },
     });
     expect(
@@ -4537,36 +4535,12 @@ integration("walking-skeleton API", () => {
         path: readme!.path,
       }),
     ]);
-    expect(
-      listed.json<{
-        symbols: {
-          connectionId: string;
-          revision: string;
-          path: string;
-          name: string;
-        }[];
-      }>().symbols,
-    ).toEqual([
-      expect.objectContaining({
-        connectionId: connection!.id,
-        revision: pinnedRevision,
-        path: payment!.path,
-        name: "SettlementHandler",
-      }),
-    ]);
 
     const cases = [
-      ["q=ACCOUNT_100%25&scope=files", [literalPath!.path], []],
-      ["q=export%20function&scope=files", [payment!.path], []],
-      ["q=Handler&scope=symbols", [], ["SettlementHandler"]],
-      ["q=settleInvoice&scope=symbols", [], ["settleInvoice"]],
-      [
-        "scope=symbols&symbolKind=class",
-        [],
-        ["AccountController", "SettlementHandler"],
-      ],
+      ["q=ACCOUNT_100%25", [literalPath!.path]],
+      ["q=export%20function", [payment!.path]],
     ] as const;
-    for (const [query, paths, names] of cases) {
+    for (const [query, paths] of cases) {
       const response = await app.inject({
         method: "GET",
         url: `/api/workspaces/${workspaceId}/code?${query}`,
@@ -4578,11 +4552,6 @@ integration("walking-skeleton API", () => {
           .json<{ files: { path: string }[] }>()
           .files.map(({ path }) => path),
       ).toEqual(paths);
-      expect(
-        response
-          .json<{ symbols: { name: string }[] }>()
-          .symbols.map(({ name }) => name),
-      ).toEqual(names);
     }
 
     const unfiltered = await app.inject({
@@ -4592,14 +4561,9 @@ integration("walking-skeleton API", () => {
     });
     expect(
       unfiltered
-        .json<{ files: { path: string }[]; symbols: { name: string }[] }>()
+        .json<{ files: { path: string }[] }>()
         .files.map(({ path }) => path),
     ).toEqual(["README.md", "src/account_100%.ts", "src/payment.ts"]);
-    expect(
-      unfiltered
-        .json<{ symbols: { name: string }[] }>()
-        .symbols.map(({ name }) => name),
-    ).toEqual(["AccountController", "SettlementHandler", "settleInvoice"]);
 
     await database.db
       .update(repositoryConnections)
@@ -4623,12 +4587,7 @@ integration("walking-skeleton API", () => {
       .set({ sourceGeneration: 1 })
       .where(eq(repositoryConnections.id, connection!.id));
 
-    for (const query of [
-      `q=${"x".repeat(201)}`,
-      "scope=other",
-      "symbolKind=namespace",
-      "q=one&q=two",
-    ]) {
+    for (const query of [`q=${"x".repeat(201)}`, "q=one&q=two"]) {
       const invalid = await app.inject({
         method: "GET",
         url: `/api/workspaces/${workspaceId}/code?${query}`,
@@ -4863,11 +4822,6 @@ integration("walking-skeleton API", () => {
       coverage,
     });
     expect(
-      detail
-        .json<{ symbols: { name: string }[] }>()
-        .symbols.map(({ name }) => name),
-    ).toEqual(["first", "later"]);
-    expect(
       (
         await app.inject({
           method: "GET",
@@ -5071,18 +5025,16 @@ integration("walking-skeleton API", () => {
 
     const fileResults = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/code?scope=files`,
+      url: `/api/workspaces/${workspaceId}/code`,
       headers: { cookie },
     });
     expect(fileResults.statusCode, fileResults.body).toBe(200);
     expect(
       fileResults.json<{
         fileMatchCount: number;
-        symbolMatchCount: number;
         files: { path: string }[];
-        symbols: unknown[];
       }>(),
-    ).toMatchObject({ fileMatchCount: 501, symbolMatchCount: 0, symbols: [] });
+    ).toMatchObject({ fileMatchCount: 501 });
     expect(
       fileResults.json<{ files: { path: string }[] }>().files,
     ).toHaveLength(500);
@@ -5090,30 +5042,9 @@ integration("walking-skeleton API", () => {
       fileResults.json<{ files: { path: string }[] }>().files.at(-1)?.path,
     ).toBe("src/file-499.ts");
 
-    const symbolResults = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/code?scope=symbols`,
-      headers: { cookie },
-    });
-    expect(symbolResults.statusCode, symbolResults.body).toBe(200);
-    expect(
-      symbolResults.json<{
-        fileMatchCount: number;
-        symbolMatchCount: number;
-        files: unknown[];
-      }>(),
-    ).toMatchObject({ fileMatchCount: 0, symbolMatchCount: 1_001, files: [] });
-    expect(
-      symbolResults.json<{ symbols: { name: string }[] }>().symbols,
-    ).toHaveLength(1_000);
-    expect(
-      symbolResults.json<{ symbols: { name: string }[] }>().symbols.at(-1)
-        ?.name,
-    ).toBe("symbol0999");
-
     const narrowed = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/code?q=file-500&scope=files`,
+      url: `/api/workspaces/${workspaceId}/code?q=file-500`,
       headers: { cookie },
     });
     expect(
@@ -5121,6 +5052,164 @@ integration("walking-skeleton API", () => {
     ).toMatchObject({
       fileMatchCount: 1,
       files: [expect.objectContaining({ path: "src/file-500.ts" })],
+    });
+  });
+
+  test("code mentions return indexed files and symbols for autocomplete and empty list when unindexed", async () => {
+    const cookie = await signIn();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Code mentions",
+          slug: "code-mentions",
+          capabilities: ["core"],
+        },
+      })
+    ).json<{ id: string }>().id;
+
+    const unindexed = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code/mentions?q=search`,
+      headers: { cookie },
+    });
+    expect(unindexed.statusCode, unindexed.body).toBe(200);
+    expect(unindexed.json()).toEqual({ items: [] });
+
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        url: "https://git.example.test/team/mentions.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const coverage = {
+      totalFileCount: 2,
+      indexedFileCount: 2,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const [run] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: pinnedRevision,
+        sourceUrl: connection!.url!,
+        sourceRef: connection!.ref!,
+        sourceFullName: connection!.fullName,
+        jobId: "mentions-index",
+        status: "completed",
+        current: true,
+        fileCount: 2,
+        symbolCount: 2,
+        coverage,
+        completedAt: new Date(),
+      })
+      .returning();
+    const [searchFile] = await database.db
+      .insert(indexedApplicationFiles)
+      .values([
+        {
+          runId: run!.id,
+          path: "src/search.ts",
+          language: "typescript",
+          content: "export function searchIndex() {}",
+          byteCount: 32,
+          checksum: "7".repeat(64),
+          searchDocument: "src/search.ts searchIndex",
+        },
+        {
+          runId: run!.id,
+          path: "src/other.ts",
+          language: "typescript",
+          content: "export const other = 1;",
+          byteCount: 23,
+          checksum: "8".repeat(64),
+          searchDocument: "src/other.ts other",
+        },
+      ])
+      .returning();
+    await database.db.insert(indexedApplicationSymbols).values([
+      {
+        runId: run!.id,
+        fileId: searchFile!.id,
+        name: "searchIndex",
+        kind: "function",
+        startLine: 1,
+        startColumn: 1,
+        endLine: 1,
+        endColumn: 32,
+        searchDocument: "searchIndex function src/search.ts",
+      },
+      {
+        runId: run!.id,
+        fileId: searchFile!.id,
+        name: "SearchOptions",
+        kind: "interface",
+        startLine: 3,
+        startColumn: 1,
+        endLine: 5,
+        endColumn: 2,
+        searchDocument: "SearchOptions interface src/search.ts",
+      },
+    ]);
+
+    const matched = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code/mentions?q=search&limit=10`,
+      headers: { cookie },
+    });
+    expect(matched.statusCode, matched.body).toBe(200);
+    expect(matched.json()).toEqual({
+      items: [
+        { kind: "file", path: "src/search.ts", language: "typescript" },
+        {
+          kind: "symbol",
+          name: "searchIndex",
+          symbolKind: "function",
+          path: "src/search.ts",
+          startLine: 1,
+        },
+        {
+          kind: "symbol",
+          name: "SearchOptions",
+          symbolKind: "interface",
+          path: "src/search.ts",
+          startLine: 3,
+        },
+      ],
+    });
+
+    const limited = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code/mentions?q=search&limit=2`,
+      headers: { cookie },
+    });
+    expect(limited.statusCode, limited.body).toBe(200);
+    expect(limited.json<{ items: unknown[] }>().items).toHaveLength(2);
+
+    const invalid = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code/mentions?q=${"x".repeat(201)}`,
+      headers: { cookie },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json()).toMatchObject({
+      error: { code: "invalid_code_filters" },
     });
   });
 

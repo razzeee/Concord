@@ -10,7 +10,6 @@ import type { GetApiWorkspacesWorkspaceIdCode200Filters } from './getApiWorkspac
 import type { GetApiWorkspacesWorkspaceIdCode200IndexStatus } from './getApiWorkspacesWorkspaceIdCode200IndexStatus';
 import type { GetApiWorkspacesWorkspaceIdCode200Repository } from './getApiWorkspacesWorkspaceIdCode200Repository';
 import type { GetApiWorkspacesWorkspaceIdCode200SourceStatus } from './getApiWorkspacesWorkspaceIdCode200SourceStatus';
-import type { GetApiWorkspacesWorkspaceIdCode200SymbolsItem } from './getApiWorkspacesWorkspaceIdCode200SymbolsItem';
 
 export type GetApiWorkspacesWorkspaceIdCode200 = {
   repository: GetApiWorkspacesWorkspaceIdCode200Repository;
@@ -28,13 +27,6 @@ export type GetApiWorkspacesWorkspaceIdCode200 = {
      * @maximum 9007199254740991
      */
   fileMatchCount: number;
-  /**
-     * @minimum 0
-     * @maximum 9007199254740991
-     */
-  symbolMatchCount: number;
   /** @maxItems 500 */
   files: GetApiWorkspacesWorkspaceIdCode200FilesItem[];
-  /** @maxItems 1000 */
-  symbols: GetApiWorkspacesWorkspaceIdCode200SymbolsItem[];
 };

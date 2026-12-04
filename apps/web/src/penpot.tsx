@@ -287,8 +287,8 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
           <EmptyHeader>
             <EmptyTitle>No Penpot instance connected</EmptyTitle>
             <EmptyDescription>
-              Connect a Penpot instance in Workspace settings to open or embed
-              it here and import design snapshots.
+              Connect a Penpot instance in Sources to open or embed it here and
+              import design snapshots.
             </EmptyDescription>
           </EmptyHeader>
           {canManage ? (
@@ -340,7 +340,7 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
               params={{ workspaceId: workspace.id }}
               className="text-sm text-primary underline"
             >
-              Add files or manage webhooks in Connected sources
+              Add files or manage webhooks in Sources
             </Link>
           ) : null}
         </div>
@@ -358,8 +358,8 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
             <EmptyHeader>
               <EmptyTitle>No design sources</EmptyTitle>
               <EmptyDescription>
-                Add a Penpot file UUID under Connected sources to start
-                importing snapshots.
+                Add a Penpot file UUID under Sources to start importing
+                snapshots.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>

@@ -4,10 +4,24 @@ import { useNavigate, useParams } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
 import type { Capability, WorkspaceAction } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import {
+  Command,
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
+import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 
-const destinations: Array<{ label: string; path: string; capability?: Capability; actions?: WorkspaceAction[] }> = [
+const destinations: Array<{
+  label: string;
+  path: string;
+  capability?: Capability;
+  actions?: WorkspaceAction[];
+}> = [
   { label: "Overview", path: "" },
   { label: "Stories", path: "/modules/product", capability: "product" },
   { label: "Design", path: "/modules/design", capability: "design" },
@@ -15,12 +29,14 @@ const destinations: Array<{ label: string; path: string; capability?: Capability
   { label: "Code", path: "/code" },
   { label: "Workbench", path: "/workbench" },
   { label: "Delivery", path: "/modules/delivery", capability: "delivery" },
-  { label: "Analysis sessions", path: "/sessions" },
   { label: "AgentsView", path: "/agentsview" },
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
-  { label: "Agents & skills", path: "/agents", actions: ["engineering.use", "product.use", "workspace.setup"] },
+  {
+    label: "Agents & skills",
+    path: "/agents",
+    actions: ["engineering.use", "product.use", "workspace.setup"],
+  },
   { label: "Members", path: "/members", actions: ["members.manage"] },
-  { label: "New story", path: "/modules/product#start-story", actions: ["product.use"] },
 ];
 
 export function CommandPalette({ openSettings }: { openSettings: () => void }) {
@@ -28,65 +44,140 @@ export function CommandPalette({ openSettings }: { openSettings: () => void }) {
   const { workspaceId } = useParams({ strict: false });
   const navigate = useNavigate();
   const base = `/workspaces/${workspaceId}`;
-  const workspaces = concord.useGetApiWorkspaces({ query: {
-    enabled: open,
-  } });
-  const workspace = workspaces.data?.find(w => w.id === workspaceId);
+  const workspaces = concord.useGetApiWorkspaces({
+    query: {
+      enabled: open,
+    },
+  });
+  const workspace = workspaces.data?.find((w) => w.id === workspaceId);
   const canListStories = !!workspace?.capabilities.includes("product");
-  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId ?? "", { type: "story" }, { query: {
-    enabled: open && canListStories,
-  } });
-  const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId ?? "", { query: {
-    enabled: open && !!workspace,
-  } });
+  const canCreateStory =
+    canListStories && !!workspace?.actions.includes("product.use");
+  const createStory = useCreateStoryDraft(workspace?.id);
+  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId ?? "",
+    { type: "story" },
+    {
+      query: {
+        enabled: open && canListStories,
+      },
+    },
+  );
+  const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+    workspaceId ?? "",
+    {
+      query: {
+        enabled: open && !!workspace,
+      },
+    },
+  );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setOpen(value => !value);
+        setOpen((value) => !value);
       }
     }
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
   function item(label: string, href: string) {
-    return <CommandItem key={href} value={`${label} ${href}`} onSelect={() => { setOpen(false); void navigate({ href }); }}>{label}</CommandItem>;
+    return (
+      <CommandItem
+        key={href}
+        value={`${label} ${href}`}
+        onSelect={() => {
+          setOpen(false);
+          void navigate({ href });
+        }}
+      >
+        {label}
+      </CommandItem>
+    );
   }
-  const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
-  return <>
-    <Button
-      variant="outline"
-      size="sm"
-      aria-label="Search or jump to commands"
-      onClick={() => setOpen(true)}
-      className="h-8 gap-2 bg-background/60 px-2.5 text-muted-foreground hover:text-foreground sm:w-56 sm:justify-between"
-    >
-      <span className="flex items-center gap-2 truncate">
-        <SearchIcon className="size-3.5 shrink-0" />
-        <span className="hidden text-xs font-normal sm:inline">Search or jump to…</span>
-      </span>
-      <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
-    </Button>
-    <CommandDialog open={open} onOpenChange={setOpen}>
-      <Command><CommandInput placeholder="Search pages, stories and threads…" /><CommandList>
-        <CommandEmpty>No matches.</CommandEmpty>
-        <CommandGroup heading="Actions">
-          {item("Switch workspace", "/")}
-          <CommandItem onSelect={() => { setOpen(false); openSettings(); }}>Account settings</CommandItem>
-        </CommandGroup>
-        {workspace && (
-          <CommandGroup heading={workspace.name}>
-            {destinations
-              .filter(({ capability, actions }) =>
-                (!capability || workspace.capabilities.includes(capability))
-                && (!actions || actions.some(a => workspace.actions.includes(a))),
-              )
-              .map(({ label, path }) => item(label, base + path))}
-          </CommandGroup>
-        )}
-        {canListStories && !!stories.data?.artifacts.length && <CommandGroup heading="Published stories">{stories.data.artifacts.map(story => item(story.title ?? story.path, `${base}/artifact?path=${encodeURIComponent(story.path)}`))}</CommandGroup>}
-        {!!threads.data?.length && <CommandGroup heading="Workbench threads">{threads.data.filter(thread => thread.status === "active").map(thread => item(thread.title, `${base}/workbench?thread=${thread.id}`))}</CommandGroup>}
-      </CommandList></Command>
-    </CommandDialog>
-  </>;
+  const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform)
+    ? "⌘K"
+    : "Ctrl K";
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label="Search or jump to commands"
+        onClick={() => setOpen(true)}
+        className="h-8 gap-2 bg-background/60 px-2.5 text-muted-foreground hover:text-foreground sm:w-56 sm:justify-between"
+      >
+        <span className="flex items-center gap-2 truncate">
+          <SearchIcon className="size-3.5 shrink-0" />
+          <span className="hidden text-xs font-normal sm:inline">
+            Search or jump to…
+          </span>
+        </span>
+        <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
+      </Button>
+      <CommandDialog open={open} onOpenChange={setOpen}>
+        <Command>
+          <CommandInput placeholder="Search pages, stories and threads…" />
+          <CommandList>
+            <CommandEmpty>No matches.</CommandEmpty>
+            <CommandGroup heading="Actions">
+              {item("Switch workspace", "/")}
+              <CommandItem
+                onSelect={() => {
+                  setOpen(false);
+                  openSettings();
+                }}
+              >
+                Account settings
+              </CommandItem>
+            </CommandGroup>
+            {workspace && (
+              <CommandGroup heading={workspace.name}>
+                {destinations
+                  .filter(
+                    ({ capability, actions }) =>
+                      (!capability ||
+                        workspace.capabilities.includes(capability)) &&
+                      (!actions ||
+                        actions.some((a) => workspace.actions.includes(a))),
+                  )
+                  .map(({ label, path }) => item(label, base + path))}
+                {canCreateStory && (
+                  <CommandItem
+                    value="New story create draft"
+                    disabled={!createStory.canCreate || createStory.isPending}
+                    onSelect={() => {
+                      setOpen(false);
+                      createStory.create();
+                    }}
+                  >
+                    New story
+                  </CommandItem>
+                )}
+              </CommandGroup>
+            )}
+            {canListStories && !!stories.data?.artifacts.length && (
+              <CommandGroup heading="Published stories">
+                {stories.data.artifacts.map((story) =>
+                  item(
+                    story.title ?? story.path,
+                    `${base}/artifact?path=${encodeURIComponent(story.path)}`,
+                  ),
+                )}
+              </CommandGroup>
+            )}
+            {!!threads.data?.length && (
+              <CommandGroup heading="Workbench threads">
+                {threads.data
+                  .filter((thread) => thread.status === "active")
+                  .map((thread) =>
+                    item(thread.title, `${base}/workbench?thread=${thread.id}`),
+                  )}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </>
+  );
 }
