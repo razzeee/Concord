@@ -3,11 +3,28 @@ import { work } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
-import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSchema, commandSchema, commandTerminalStatusSchema, idSchema, type CommandJob } from "@concord/contracts";
+import {
+  commandJobSchema,
+  commandLimits,
+  commandRequestSchema,
+  commandResultSchema,
+  commandSchema,
+  commandTerminalStatusSchema,
+  idSchema,
+  type CommandJob,
+} from "@concord/contracts";
 import { commandExecutions, commandSourceTargets } from "@concord/database";
-import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
+import {
+  processCommandExecution,
+  processCommandCancellation,
+  processCommandSourceReconciliation,
+  type CommandRunnerClient,
+} from "./commands.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
-import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
+import {
+  loadWorkspaceDesignContext,
+  reviewedDesignMappings,
+} from "@concord/penpot/design-context";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { reconcileStaleCommands } from "@concord/commands/execution";
@@ -15,43 +32,149 @@ import { commandReviewExpiryJobSchema } from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import { PgBoss } from "pg-boss";
-import { createWorkerQueues, forgejoWebhookRetryLimit, workspaceProvisioningRetryLimit, contextIndexRetryDelaySeconds } from "./queue-bootstrap.js";
-import { assertPilotRecovery, lockPilotState } from "@concord/commands/maintenance";
-import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
+import {
+  createWorkerQueues,
+  forgejoWebhookRetryLimit,
+  workspaceProvisioningRetryLimit,
+  contextIndexRetryDelaySeconds,
+} from "./queue-bootstrap.js";
+import {
+  assertPilotRecovery,
+  lockPilotState,
+} from "@concord/commands/maintenance";
+import {
+  acquireMaintenanceOwnership,
+  pilotMaintenanceOptions,
+} from "@concord/commands/runtime-maintenance";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as databaseSchema from "@concord/database/schema";
 import { recordAudit } from "@concord/audit";
-import { createDeterministicFakeAnalysisAdapter, type AgentAnalysisAdapter, type AgentSessionEvent, type AgentSessionInput, type PinnedSourceSnapshot, type SnapshotEvidence } from "@concord/agents";
+import {
+  createDeterministicFakeAnalysisAdapter,
+  type AgentAnalysisAdapter,
+  type AgentSessionEvent,
+  type AgentSessionInput,
+  type PinnedSourceSnapshot,
+  type SnapshotEvidence,
+} from "@concord/agents";
 import { loadWorkspaceAccess } from "@concord/auth";
-import { analysisExecutionProvenanceSchema, analysisSessionFindingSchema, analysisSessionJobSchema, applicationReindexJobSchema, contextDraftPublicationJobSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type AnalysisExecutionProvenance, type AnalysisSessionEventPayload, type AnalysisSessionFinding, type AnalysisSessionJob, type ApplicationReindexJob, type Capability, type ContextDraftPublicationJob, type ContextReindexJob, type ContextReviewOpeningJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
+import {
+  analysisExecutionProvenanceSchema,
+  analysisSessionFindingSchema,
+  analysisSessionJobSchema,
+  applicationReindexJobSchema,
+  contextDraftPublicationJobSchema,
+  contextReindexJobSchema,
+  contextReviewOpeningJobSchema,
+  forgejoWebhookJobSchema,
+  repositorySynchronizationJobSchema,
+  workspaceJobSchema,
+  type AnalysisExecutionProvenance,
+  type AnalysisSessionEventPayload,
+  type AnalysisSessionFinding,
+  type AnalysisSessionJob,
+  type ApplicationReindexJob,
+  type Capability,
+  type ContextDraftPublicationJob,
+  type ContextReindexJob,
+  type ContextReviewOpeningJob,
+  type ForgejoErrorCode,
+  type ForgejoWebhookJob,
+  type RepositorySynchronizationJob,
+  type WorkspaceJob,
+} from "@concord/contracts";
 import { parseContextSnapshot, validateContextDraft } from "@concord/context";
-import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentSkills, workspaceProvisioning, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, ForgejoRepositoryNameConflict, normalizeForgejoBranchEvent, normalizeForgejoPullRequestEvent, normalizeForgejoPullRequestReviewEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type ForgejoPullRequestEvent, type ForgejoPullRequestReviewEvent, type ForgejoWorkspaceRepository, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import {
+  analysisSessionAttempts,
+  analysisSessionEvents,
+  analysisSessionFindings,
+  analysisSessionSources,
+  analysisSessions,
+  applicationIndexRuns,
+  contextDrafts,
+  contextIndexRuns,
+  contextReviews,
+  createDatabase,
+  forgejoConnections,
+  forgejoWebhookDeliveries,
+  indexedApplicationFiles,
+  indexedApplicationSymbols,
+  indexedContextArtifacts,
+  indexedContextLinks,
+  indexedContextRelationships,
+  jobOutbox,
+  repositoryConnections,
+  repositoryRevisions,
+  sessionEvents,
+  users,
+  workspaceAgentSkills,
+  workspaceProvisioning,
+  workspaces,
+} from "@concord/database";
+import {
+  decryptRepositoryCredential,
+  encryptRepositoryCredential,
+  ForgejoError,
+  ForgejoRepositoryNameConflict,
+  getGitForgeWebhookAdapter,
+  parseGitForgeType,
+  RepositoryPublicationError,
+  type ApplicationRepositorySnapshotReader,
+  type ForgejoProvider,
+  type ForgejoPullRequestEvent,
+  type ForgejoPullRequestReviewEvent,
+  type ForgejoWorkspaceRepository,
+  type RepositoryDraftPublisher,
+  type RepositoryResolver,
+  type RepositorySnapshotReader,
+} from "@concord/git";
 import { deriveApplicationIndex, deriveContextIndex } from "@concord/index";
-import { decideContextPublication, decideSystemAction, decideWorkspaceAction } from "@concord/policy";
+import {
+  decideContextPublication,
+  decideSystemAction,
+  decideWorkspaceAction,
+} from "@concord/policy";
 
 type Database = NodePgDatabase<typeof databaseSchema>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type JobSender = {
-  send(name: string, data: object, options: { singletonKey: string; heartbeatSeconds?: number }): Promise<string | null>;
+  send(
+    name: string,
+    data: object,
+    options: { singletonKey: string; heartbeatSeconds?: number },
+  ): Promise<string | null>;
 };
-type ForgejoProviderFactory = (baseUrl: string, token: string) => ForgejoProvider;
+type ForgejoProviderFactory = (
+  baseUrl: string,
+  token: string,
+) => ForgejoProvider;
 const analysisCancellationPollMilliseconds = 50;
 const analysisEvidencePerSourceLimit = 500;
 
-export type AnalysisSessionAdapter = AgentAnalysisAdapter & { persistReport?: (tx: Transaction) => Promise<void> };
+export type AnalysisSessionAdapter = AgentAnalysisAdapter & {
+  persistReport?: (tx: Transaction) => Promise<void>;
+};
 
 function deterministicUuid(namespace: string, value: string) {
-  const hash = createHash("sha256").update(`${namespace}:${value}`).digest("hex");
+  const hash = createHash("sha256")
+    .update(`${namespace}:${value}`)
+    .digest("hex");
   const variant = ((Number.parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
-function sanitizedFailure(event?: Extract<AgentSessionEvent, { type: "failure" }>) {
-  const code = event?.code.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 255) || "analysis_failed";
-  const message = code === "pi_durable_model_failed" ? "The configured model provider did not complete the request." : "Analysis failed";
+function sanitizedFailure(
+  event?: Extract<AgentSessionEvent, { type: "failure" }>,
+) {
+  const code =
+    event?.code.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 255) ||
+    "analysis_failed";
+  const message =
+    code === "pi_durable_model_failed"
+      ? "The configured model provider did not complete the request."
+      : "Analysis failed";
   return { code, message, retryable: event?.retryable ?? false };
 }
 
@@ -61,166 +184,583 @@ type NormalizedAnalysisEvent = {
   finding?: AnalysisSessionFinding;
 };
 
-function normalizeAnalysisEvent(candidate: unknown, input: AgentSessionInput, executionProvenance: AnalysisExecutionProvenance): NormalizedAnalysisEvent {
-  if (!candidate || typeof candidate !== "object") throw new Error("analysis_invalid_output");
+function normalizeAnalysisEvent(
+  candidate: unknown,
+  input: AgentSessionInput,
+  executionProvenance: AnalysisExecutionProvenance,
+): NormalizedAnalysisEvent {
+  if (!candidate || typeof candidate !== "object")
+    throw new Error("analysis_invalid_output");
   const event = candidate as Record<string, unknown>;
-  if (!Number.isInteger(event.sequence) || (event.sequence as number) < 1) throw new Error("analysis_invalid_output");
+  if (!Number.isInteger(event.sequence) || (event.sequence as number) < 1)
+    throw new Error("analysis_invalid_output");
   const sequence = event.sequence as number;
-  if (event.type === "progress" && ["queued", "running", "completed", "failed"].includes(event.state as string) && typeof event.message === "string") {
-    return { sequence, payload: { type: "progress", message: event.message.slice(0, 2_000) || "Analysis progress" } };
+  if (
+    event.type === "progress" &&
+    ["queued", "running", "completed", "failed"].includes(
+      event.state as string,
+    ) &&
+    typeof event.message === "string"
+  ) {
+    return {
+      sequence,
+      payload: {
+        type: "progress",
+        message: event.message.slice(0, 2_000) || "Analysis progress",
+      },
+    };
   }
-  if (event.type === "conversation" && event.role === "assistant" && typeof event.message === "string") {
-    return { sequence, payload: { type: "conversation", role: event.role, message: event.message.slice(0, 100_000) || "Analysis update" } };
+  if (
+    event.type === "conversation" &&
+    event.role === "assistant" &&
+    typeof event.message === "string"
+  ) {
+    return {
+      sequence,
+      payload: {
+        type: "conversation",
+        role: event.role,
+        message: event.message.slice(0, 100_000) || "Analysis update",
+      },
+    };
   }
-  if (event.type === "failure" && typeof event.code === "string" && typeof event.message === "string" && typeof event.retryable === "boolean") {
-    return { sequence, payload: { type: "failure", ...sanitizedFailure(event as Extract<AgentSessionEvent, { type: "failure" }>) } };
+  if (
+    event.type === "failure" &&
+    typeof event.code === "string" &&
+    typeof event.message === "string" &&
+    typeof event.retryable === "boolean"
+  ) {
+    return {
+      sequence,
+      payload: {
+        type: "failure",
+        ...sanitizedFailure(
+          event as Extract<AgentSessionEvent, { type: "failure" }>,
+        ),
+      },
+    };
   }
-  if (event.type === "finding" && event.finding && typeof event.finding === "object" && typeof (event.finding as { id?: unknown }).id === "string") {
-    const finding = analysisSessionFindingSchema.safeParse({ ...event.finding, id: deterministicUuid(input.sessionId, (event.finding as { id: string }).id), executionProvenance });
+  if (
+    event.type === "finding" &&
+    event.finding &&
+    typeof event.finding === "object" &&
+    typeof (event.finding as { id?: unknown }).id === "string"
+  ) {
+    const finding = analysisSessionFindingSchema.safeParse({
+      ...event.finding,
+      id: deterministicUuid(
+        input.sessionId,
+        (event.finding as { id: string }).id,
+      ),
+      executionProvenance,
+    });
     if (!finding.success) throw new Error("analysis_invalid_output");
     for (const evidence of finding.data.evidenceReferences) {
       const source = input.sources[evidence.source];
-      if (source.availability !== "available" || evidence.revision !== source.revision || !source.evidence.some(({ reference }) => reference === evidence.reference)) {
+      if (
+        source.availability !== "available" ||
+        evidence.revision !== source.revision ||
+        !source.evidence.some(
+          ({ reference }) => reference === evidence.reference,
+        )
+      ) {
         throw new Error("analysis_invalid_output");
       }
     }
-    const pinnedRelationships = new Set(Object.values(input.sources).flatMap((source) => source.availability === "available"
-      ? source.evidence.flatMap(({ relationships = [] }) => relationships.map(({ type, source, target }) => `${type}\0${source}\0${target}`))
-      : []));
-    if (finding.data.relationships.some((relationship) => relationship.provenance === "human_confirmed"
-      && !pinnedRelationships.has(`${relationship.type}\0${relationship.source}\0${relationship.target}`))) {
+    const pinnedRelationships = new Set(
+      Object.values(input.sources).flatMap((source) =>
+        source.availability === "available"
+          ? source.evidence.flatMap(({ relationships = [] }) =>
+              relationships.map(
+                ({ type, source, target }) => `${type}\0${source}\0${target}`,
+              ),
+            )
+          : [],
+      ),
+    );
+    if (
+      finding.data.relationships.some(
+        (relationship) =>
+          relationship.provenance === "human_confirmed" &&
+          !pinnedRelationships.has(
+            `${relationship.type}\0${relationship.source}\0${relationship.target}`,
+          ),
+      )
+    ) {
       throw new Error("analysis_invalid_output");
     }
     const pinnedSources = Object.values(input.sources);
-    const availableSources = new Set(pinnedSources.filter((source) => source.availability === "available").map(({ kind }) => kind));
-    const unavailableSources = new Map(pinnedSources.flatMap((source) => source.availability === "unavailable" ? [[source.kind, source.reason] as const] : []));
+    const availableSources = new Set(
+      pinnedSources
+        .filter((source) => source.availability === "available")
+        .map(({ kind }) => kind),
+    );
+    const unavailableSources = new Map(
+      pinnedSources.flatMap((source) =>
+        source.availability === "unavailable"
+          ? [[source.kind, source.reason] as const]
+          : [],
+      ),
+    );
     const coverage = finding.data.evidenceCoverage;
-    if (coverage.availableSources.length !== availableSources.size
-      || coverage.availableSources.some((source) => !availableSources.has(source))
-      || coverage.unavailableSources.length !== unavailableSources.size
-      || coverage.unavailableSources.some(({ source, reason }) => unavailableSources.get(source) !== reason)) {
+    if (
+      coverage.availableSources.length !== availableSources.size ||
+      coverage.availableSources.some(
+        (source) => !availableSources.has(source),
+      ) ||
+      coverage.unavailableSources.length !== unavailableSources.size ||
+      coverage.unavailableSources.some(
+        ({ source, reason }) => unavailableSources.get(source) !== reason,
+      )
+    ) {
       throw new Error("analysis_invalid_output");
     }
-    return { sequence, payload: { type: "finding", finding: finding.data }, finding: finding.data };
+    return {
+      sequence,
+      payload: { type: "finding", finding: finding.data },
+      finding: finding.data,
+    };
   }
   throw new Error("analysis_invalid_output");
 }
 
-async function nextAnalysisSequence(tx: Transaction, analysisSessionId: string) {
-  const [last] = await tx.select({ sequence: analysisSessionEvents.sequence }).from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, analysisSessionId)).orderBy(desc(analysisSessionEvents.sequence)).limit(1);
+async function nextAnalysisSequence(
+  tx: Transaction,
+  analysisSessionId: string,
+) {
+  const [last] = await tx
+    .select({ sequence: analysisSessionEvents.sequence })
+    .from(analysisSessionEvents)
+    .where(eq(analysisSessionEvents.analysisSessionId, analysisSessionId))
+    .orderBy(desc(analysisSessionEvents.sequence))
+    .limit(1);
   return (last?.sequence ?? 0) + 1;
 }
 
-async function cancelAnalysisSession(tx: Transaction, session: typeof analysisSessions.$inferSelect, attempt: typeof analysisSessionAttempts.$inferSelect, jobId: string) {
+async function cancelAnalysisSession(
+  tx: Transaction,
+  session: typeof analysisSessions.$inferSelect,
+  attempt: typeof analysisSessionAttempts.$inferSelect,
+  jobId: string,
+) {
   const completedAt = new Date();
-  await tx.update(analysisSessionAttempts).set({ status: "cancelled", jobId, completedAt, updatedAt: completedAt }).where(eq(analysisSessionAttempts.id, attempt.id));
-  await tx.update(analysisSessions).set({ status: "cancelled", completedAt, updatedAt: completedAt }).where(eq(analysisSessions.id, session.id));
+  await tx
+    .update(analysisSessionAttempts)
+    .set({ status: "cancelled", jobId, completedAt, updatedAt: completedAt })
+    .where(eq(analysisSessionAttempts.id, attempt.id));
+  await tx
+    .update(analysisSessions)
+    .set({ status: "cancelled", completedAt, updatedAt: completedAt })
+    .where(eq(analysisSessions.id, session.id));
   const sequence = await nextAnalysisSequence(tx, session.id);
-  const [inserted] = await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:cancelled`, payload: { type: "lifecycle", status: "cancelled", message: "Analysis cancelled" } }).onConflictDoNothing({ target: [analysisSessionEvents.analysisSessionId, analysisSessionEvents.idempotencyKey] }).returning({ id: analysisSessionEvents.id });
-  if (inserted) await recordAudit(tx, { workspaceId: session.workspaceId, actorId: session.cancellationRequestedByUserId, action: "analysis_session.cancelled", targetType: "analysis_session", targetId: session.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: attempt.operationId, attemptNumber: attempt.attemptNumber } });
+  const [inserted] = await tx
+    .insert(analysisSessionEvents)
+    .values({
+      workspaceId: session.workspaceId,
+      analysisSessionId: session.id,
+      attemptId: attempt.id,
+      sequence,
+      type: "lifecycle",
+      idempotencyKey: `${attempt.operationId}:cancelled`,
+      payload: {
+        type: "lifecycle",
+        status: "cancelled",
+        message: "Analysis cancelled",
+      },
+    })
+    .onConflictDoNothing({
+      target: [
+        analysisSessionEvents.analysisSessionId,
+        analysisSessionEvents.idempotencyKey,
+      ],
+    })
+    .returning({ id: analysisSessionEvents.id });
+  if (inserted)
+    await recordAudit(tx, {
+      workspaceId: session.workspaceId,
+      actorId: session.cancellationRequestedByUserId,
+      action: "analysis_session.cancelled",
+      targetType: "analysis_session",
+      targetId: session.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: {
+        operationId: attempt.operationId,
+        attemptNumber: attempt.attemptNumber,
+      },
+    });
 }
 
-async function loadAnalysisInput(tx: Transaction, session: typeof analysisSessions.$inferSelect): Promise<AgentSessionInput> {
-  const sources = await tx.select().from(analysisSessionSources).where(and(eq(analysisSessionSources.workspaceId, session.workspaceId), eq(analysisSessionSources.analysisSessionId, session.id))).orderBy(asc(analysisSessionSources.kind));
+async function loadAnalysisInput(
+  tx: Transaction,
+  session: typeof analysisSessions.$inferSelect,
+): Promise<AgentSessionInput> {
+  const sources = await tx
+    .select()
+    .from(analysisSessionSources)
+    .where(
+      and(
+        eq(analysisSessionSources.workspaceId, session.workspaceId),
+        eq(analysisSessionSources.analysisSessionId, session.id),
+      ),
+    )
+    .orderBy(asc(analysisSessionSources.kind));
   const snapshots = new Map<"context" | "code", PinnedSourceSnapshot>();
   for (const source of sources) {
     if (source.availability === "unavailable") {
-      snapshots.set(source.kind, { kind: source.kind, availability: "unavailable", revision: source.revision ?? "0".repeat(40), reason: source.unavailableReason! });
+      snapshots.set(source.kind, {
+        kind: source.kind,
+        availability: "unavailable",
+        revision: source.revision ?? "0".repeat(40),
+        reason: source.unavailableReason!,
+      });
       continue;
     }
     let evidence: SnapshotEvidence[];
     if (source.kind === "context") {
-      const selectedCapabilities = sql.join(session.capabilities.map((capability) => sql`${capability}`), sql`, `);
-      const artifacts = await tx.select().from(indexedContextArtifacts).where(and(
-        eq(indexedContextArtifacts.runId, source.contextIndexRunId!),
-        sql`${indexedContextArtifacts.capabilities} <@ ARRAY[${selectedCapabilities}]::text[]`,
-      )).orderBy(asc(indexedContextArtifacts.path)).limit(analysisEvidencePerSourceLimit);
-      const relationships = artifacts.length === 0 ? [] : await tx.select().from(indexedContextRelationships).where(and(
-        eq(indexedContextRelationships.runId, source.contextIndexRunId!),
-        inArray(indexedContextRelationships.sourceArtifactId, artifacts.map(({ id }) => id)),
-        or(isNull(indexedContextRelationships.resolvedTargetArtifactId),
-          inArray(indexedContextRelationships.resolvedTargetArtifactId, tx.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts)
-            .where(and(eq(indexedContextArtifacts.runId, source.contextIndexRunId!), sql`${indexedContextArtifacts.capabilities} <@ ARRAY[${selectedCapabilities}]::text[]`)))),
-      )).orderBy(asc(indexedContextRelationships.key)).limit(1_000);
+      const selectedCapabilities = sql.join(
+        session.capabilities.map((capability) => sql`${capability}`),
+        sql`, `,
+      );
+      const artifacts = await tx
+        .select()
+        .from(indexedContextArtifacts)
+        .where(
+          and(
+            eq(indexedContextArtifacts.runId, source.contextIndexRunId!),
+            sql`${indexedContextArtifacts.capabilities} <@ ARRAY[${selectedCapabilities}]::text[]`,
+          ),
+        )
+        .orderBy(asc(indexedContextArtifacts.path))
+        .limit(analysisEvidencePerSourceLimit);
+      const relationships =
+        artifacts.length === 0
+          ? []
+          : await tx
+              .select()
+              .from(indexedContextRelationships)
+              .where(
+                and(
+                  eq(
+                    indexedContextRelationships.runId,
+                    source.contextIndexRunId!,
+                  ),
+                  inArray(
+                    indexedContextRelationships.sourceArtifactId,
+                    artifacts.map(({ id }) => id),
+                  ),
+                  or(
+                    isNull(
+                      indexedContextRelationships.resolvedTargetArtifactId,
+                    ),
+                    inArray(
+                      indexedContextRelationships.resolvedTargetArtifactId,
+                      tx
+                        .select({ id: indexedContextArtifacts.id })
+                        .from(indexedContextArtifacts)
+                        .where(
+                          and(
+                            eq(
+                              indexedContextArtifacts.runId,
+                              source.contextIndexRunId!,
+                            ),
+                            sql`${indexedContextArtifacts.capabilities} <@ ARRAY[${selectedCapabilities}]::text[]`,
+                          ),
+                        ),
+                    ),
+                  ),
+                ),
+              )
+              .orderBy(asc(indexedContextRelationships.key))
+              .limit(1_000);
       evidence = artifacts.map((artifact) => ({
         reference: artifact.path,
         summary: artifact.title ?? artifact.markdown,
-        relationships: relationships.filter(({ sourceArtifactId }) => sourceArtifactId === artifact.id).map((relationship) => ({
-          type: relationship.type,
-          source: artifact.stableId ?? artifact.path,
-          target: relationship.target,
-          provenance: "human_confirmed" as const,
-        })),
+        relationships: relationships
+          .filter(({ sourceArtifactId }) => sourceArtifactId === artifact.id)
+          .map((relationship) => ({
+            type: relationship.type,
+            source: artifact.stableId ?? artifact.path,
+            target: relationship.target,
+            provenance: "human_confirmed" as const,
+          })),
       }));
     } else {
-      const symbols = await tx.select({ path: indexedApplicationFiles.path, name: indexedApplicationSymbols.name, kind: indexedApplicationSymbols.kind, startLine: indexedApplicationSymbols.startLine, startColumn: indexedApplicationSymbols.startColumn, endLine: indexedApplicationSymbols.endLine, endColumn: indexedApplicationSymbols.endColumn })
+      const symbols = await tx
+        .select({
+          path: indexedApplicationFiles.path,
+          name: indexedApplicationSymbols.name,
+          kind: indexedApplicationSymbols.kind,
+          startLine: indexedApplicationSymbols.startLine,
+          startColumn: indexedApplicationSymbols.startColumn,
+          endLine: indexedApplicationSymbols.endLine,
+          endColumn: indexedApplicationSymbols.endColumn,
+        })
         .from(indexedApplicationSymbols)
-        .innerJoin(indexedApplicationFiles, eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId))
-        .where(eq(indexedApplicationSymbols.runId, source.applicationIndexRunId!))
-        .orderBy(asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn), asc(indexedApplicationSymbols.name))
+        .innerJoin(
+          indexedApplicationFiles,
+          eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId),
+        )
+        .where(
+          eq(indexedApplicationSymbols.runId, source.applicationIndexRunId!),
+        )
+        .orderBy(
+          asc(indexedApplicationFiles.path),
+          asc(indexedApplicationSymbols.startLine),
+          asc(indexedApplicationSymbols.startColumn),
+          asc(indexedApplicationSymbols.name),
+        )
         .limit(analysisEvidencePerSourceLimit);
       if (symbols.length > 0) {
-        evidence = symbols.map((symbol) => ({ reference: `${symbol.path}:${symbol.startLine}:${symbol.startColumn}-${symbol.endLine}:${symbol.endColumn}`, summary: `${symbol.kind} ${symbol.name}` }));
+        evidence = symbols.map((symbol) => ({
+          reference: `${symbol.path}:${symbol.startLine}:${symbol.startColumn}-${symbol.endLine}:${symbol.endColumn}`,
+          summary: `${symbol.kind} ${symbol.name}`,
+        }));
       } else {
-        evidence = (await tx.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language }).from(indexedApplicationFiles).where(eq(indexedApplicationFiles.runId, source.applicationIndexRunId!)).orderBy(asc(indexedApplicationFiles.path)).limit(analysisEvidencePerSourceLimit))
-          .map((file) => ({ reference: file.path, summary: file.language ? `${file.language} source file` : "Source file" }));
+        evidence = (
+          await tx
+            .select({
+              path: indexedApplicationFiles.path,
+              language: indexedApplicationFiles.language,
+            })
+            .from(indexedApplicationFiles)
+            .where(
+              eq(indexedApplicationFiles.runId, source.applicationIndexRunId!),
+            )
+            .orderBy(asc(indexedApplicationFiles.path))
+            .limit(analysisEvidencePerSourceLimit)
+        ).map((file) => ({
+          reference: file.path,
+          summary: file.language
+            ? `${file.language} source file`
+            : "Source file",
+        }));
       }
     }
-    snapshots.set(source.kind, { kind: source.kind, availability: "available", revision: source.revision!, evidence });
+    snapshots.set(source.kind, {
+      kind: source.kind,
+      availability: "available",
+      revision: source.revision!,
+      evidence,
+    });
   }
-  if (!snapshots.has("context") || !snapshots.has("code")) throw new Error("analysis_sources_incomplete");
+  if (!snapshots.has("context") || !snapshots.has("code"))
+    throw new Error("analysis_sources_incomplete");
   return {
     sessionId: session.id,
     requestedByUserId: session.requestedByUserId,
-    task: { id: session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId, instruction: session.instruction },
-    origin: session.origin.kind === "task" ? { kind: "task", reference: session.origin.taskId } : { kind: "artifact", reference: session.origin.artifactId },
+    task: {
+      id:
+        session.origin.kind === "task"
+          ? session.origin.taskId
+          : session.origin.artifactId,
+      instruction: session.instruction,
+    },
+    origin:
+      session.origin.kind === "task"
+        ? { kind: "task", reference: session.origin.taskId }
+        : { kind: "artifact", reference: session.origin.artifactId },
     capabilities: session.capabilities,
-    sources: { context: snapshots.get("context") as PinnedSourceSnapshot<"context">, code: snapshots.get("code") as PinnedSourceSnapshot<"code"> },
+    sources: {
+      context: snapshots.get("context") as PinnedSourceSnapshot<"context">,
+      code: snapshots.get("code") as PinnedSourceSnapshot<"code">,
+    },
   };
 }
 
-async function analysisDesignPrompt(db: Database, workspaceId: string, input: AgentSessionInput) {
-  const storyArtifactId = input.origin.kind === "artifact" ? input.origin.reference : undefined;
+async function analysisDesignPrompt(
+  db: Database,
+  workspaceId: string,
+  input: AgentSessionInput,
+) {
+  const storyArtifactId =
+    input.origin.kind === "artifact" ? input.origin.reference : undefined;
   const source = input.sources.context;
-  const origin = storyArtifactId && source.availability === "available"
-    ? source.evidence.find(item => item.relationships?.some(link => link.source === storyArtifactId)) : undefined;
-  const targets = origin?.relationships?.filter(link => link.source === storyArtifactId && link.type === "represented-by").map(link => link.target) ?? [];
-  const [pin] = targets.length ? await db.select({ connectionId: analysisSessionSources.connectionId }).from(analysisSessionSources)
-    .where(and(eq(analysisSessionSources.analysisSessionId, input.sessionId), eq(analysisSessionSources.kind, "context"))) : [];
-  const publishedObjects = pin?.connectionId && origin && storyArtifactId ? await reviewedDesignMappings(db,
-    { workspaceId, connectionId: pin.connectionId, path: origin.reference, stableId: storyArtifactId }, targets) : [];
-  const design = await loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId, publishedObjects });
+  const origin =
+    storyArtifactId && source.availability === "available"
+      ? source.evidence.find((item) =>
+          item.relationships?.some((link) => link.source === storyArtifactId),
+        )
+      : undefined;
+  const targets =
+    origin?.relationships
+      ?.filter(
+        (link) =>
+          link.source === storyArtifactId && link.type === "represented-by",
+      )
+      .map((link) => link.target) ?? [];
+  const [pin] = targets.length
+    ? await db
+        .select({ connectionId: analysisSessionSources.connectionId })
+        .from(analysisSessionSources)
+        .where(
+          and(
+            eq(analysisSessionSources.analysisSessionId, input.sessionId),
+            eq(analysisSessionSources.kind, "context"),
+          ),
+        )
+    : [];
+  const publishedObjects =
+    pin?.connectionId && origin && storyArtifactId
+      ? await reviewedDesignMappings(
+          db,
+          {
+            workspaceId,
+            connectionId: pin.connectionId,
+            path: origin.reference,
+            stableId: storyArtifactId,
+          },
+          targets,
+        )
+      : [];
+  const design = await loadWorkspaceDesignContext(db, workspaceId, {
+    storyArtifactId,
+    publishedObjects,
+  });
   return {
-    snapshots: design.briefs.map(({ fileId, snapshotId, revision, boards }) => ({ fileId, snapshotId, revision, boardIds: boards.slice(0, 12).map(board => board.id) })),
+    snapshots: design.briefs.map(
+      ({ fileId, snapshotId, revision, boards }) => ({
+        fileId,
+        snapshotId,
+        revision,
+        boardIds: boards.slice(0, 12).map((board) => board.id),
+      }),
+    ),
     summary: design.promptBlock,
   };
 }
 
-export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter | null = input.agentProfileId ? null : createDeterministicFakeAnalysisAdapter(), continuation?: CommandJob) {
+export async function processAnalysisSession(
+  db: Database,
+  input: AnalysisSessionJob,
+  jobId: string,
+  adapter: AnalysisSessionAdapter | null = input.agentProfileId
+    ? null
+    : createDeterministicFakeAnalysisAdapter(),
+  continuation?: CommandJob,
+) {
   const data = analysisSessionJobSchema.parse(input);
   const adapterOperationId = continuation?.operationId ?? data.operationId;
-  const provenanceResult = analysisExecutionProvenanceSchema.safeParse(adapter?.executionProvenance);
+  const provenanceResult = analysisExecutionProvenanceSchema.safeParse(
+    adapter?.executionProvenance,
+  );
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`);
-    const [session] = await tx.select().from(analysisSessions).where(and(eq(analysisSessions.id, data.analysisSessionId), eq(analysisSessions.workspaceId, data.workspaceId))).limit(1).for("update");
-    const [attempt] = session ? await tx.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.id, data.attemptId), eq(analysisSessionAttempts.analysisSessionId, session.id), eq(analysisSessionAttempts.workspaceId, data.workspaceId))).limit(1).for("update") : [];
-    const resumable = attempt?.status === "running" && session?.status === "running";
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`,
+    );
+    const [session] = await tx
+      .select()
+      .from(analysisSessions)
+      .where(
+        and(
+          eq(analysisSessions.id, data.analysisSessionId),
+          eq(analysisSessions.workspaceId, data.workspaceId),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    const [attempt] = session
+      ? await tx
+          .select()
+          .from(analysisSessionAttempts)
+          .where(
+            and(
+              eq(analysisSessionAttempts.id, data.attemptId),
+              eq(analysisSessionAttempts.analysisSessionId, session.id),
+              eq(analysisSessionAttempts.workspaceId, data.workspaceId),
+            ),
+          )
+          .limit(1)
+          .for("update")
+      : [];
+    const resumable =
+      attempt?.status === "running" && session?.status === "running";
     const queued = attempt?.status === "queued" && session?.status === "queued";
-    if (!session || !attempt || attempt.operationId !== data.operationId || attempt.attemptNumber !== data.attemptNumber || session.attemptCount !== data.attemptNumber || (!queued && !resumable)) return null;
-    const [command] = await tx.select().from(commandRequests).where(eq(commandRequests.attemptId, attempt.id)).limit(1);
+    if (
+      !session ||
+      !attempt ||
+      attempt.operationId !== data.operationId ||
+      attempt.attemptNumber !== data.attemptNumber ||
+      session.attemptCount !== data.attemptNumber ||
+      (!queued && !resumable)
+    )
+      return null;
+    const [command] = await tx
+      .select()
+      .from(commandRequests)
+      .where(eq(commandRequests.attemptId, attempt.id))
+      .limit(1);
     // Once phase one records a command, only its separate durable continuation
     // may resume the agent. An old analysis-session job cannot bypass it.
     if (command && !continuation) return null;
     if (continuation) {
-      const [outbox] = await tx.select().from(jobOutbox).where(and(eq(jobOutbox.id, continuation.operationId), eq(jobOutbox.queue, "analysis-command-resume")));
-      if (!command || command.id !== continuation.commandId || !["policy_denied", "review_denied", "review_expired", "completed", "failed", "timed_out"].includes(command.status) || !outbox || JSON.stringify(commandJobSchema.parse(outbox.payload)) !== JSON.stringify(continuation)) return null;
+      const [outbox] = await tx
+        .select()
+        .from(jobOutbox)
+        .where(
+          and(
+            eq(jobOutbox.id, continuation.operationId),
+            eq(jobOutbox.queue, "analysis-command-resume"),
+          ),
+        );
+      if (
+        !command ||
+        command.id !== continuation.commandId ||
+        ![
+          "policy_denied",
+          "review_denied",
+          "review_expired",
+          "completed",
+          "failed",
+          "timed_out",
+        ].includes(command.status) ||
+        !outbox ||
+        JSON.stringify(commandJobSchema.parse(outbox.payload)) !==
+          JSON.stringify(continuation)
+      )
+        return null;
       if (session.staleAt) {
         const now = new Date();
-        const failure = { status: "failed" as const, errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false, completedAt: now, updatedAt: now };
-        await tx.update(analysisSessions).set(failure).where(eq(analysisSessions.id, session.id));
-        await tx.update(analysisSessionAttempts).set(failure).where(eq(analysisSessionAttempts.id, attempt.id));
-        await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence: await nextAnalysisSequence(tx, session.id), type: "failure", idempotencyKey: `${adapterOperationId}:stale`, payload: { type: "failure", code: failure.errorCode, message: failure.errorMessage, retryable: false } });
-        await recordAudit(tx, { workspaceId: session.workspaceId, actorId: session.requestedByUserId, action: "command.continuation_stale", targetType: "command", targetId: command.id, requestId: jobId, outcome: "denied", metadata: { operationId: adapterOperationId } });
+        const failure = {
+          status: "failed" as const,
+          errorCode: "analysis_sources_stale",
+          errorMessage: "Analysis sources changed",
+          errorRetryable: false,
+          completedAt: now,
+          updatedAt: now,
+        };
+        await tx
+          .update(analysisSessions)
+          .set(failure)
+          .where(eq(analysisSessions.id, session.id));
+        await tx
+          .update(analysisSessionAttempts)
+          .set(failure)
+          .where(eq(analysisSessionAttempts.id, attempt.id));
+        await tx.insert(analysisSessionEvents).values({
+          workspaceId: session.workspaceId,
+          analysisSessionId: session.id,
+          attemptId: attempt.id,
+          sequence: await nextAnalysisSequence(tx, session.id),
+          type: "failure",
+          idempotencyKey: `${adapterOperationId}:stale`,
+          payload: {
+            type: "failure",
+            code: failure.errorCode,
+            message: failure.errorMessage,
+            retryable: false,
+          },
+        });
+        await recordAudit(tx, {
+          workspaceId: session.workspaceId,
+          actorId: session.requestedByUserId,
+          action: "command.continuation_stale",
+          targetType: "command",
+          targetId: command.id,
+          requestId: jobId,
+          outcome: "denied",
+          metadata: { operationId: adapterOperationId },
+        });
         return null;
       }
     }
@@ -230,104 +770,389 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       await cancelAnalysisSession(tx, session, attempt, jobId);
       return null;
     }
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = (data.action === "engineering.use" || (data.action === "product.use" && access?.aiValidationEnabled)) && session.capabilities.every(cap => access?.capabilities.includes(cap))
-      ? decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action)
-      : { outcome: "deny", reason: "role_forbidden" } as const;
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const decision =
+      (data.action === "engineering.use" ||
+        (data.action === "product.use" && access?.aiValidationEnabled)) &&
+      session.capabilities.every((cap) => access?.capabilities.includes(cap))
+        ? decideWorkspaceAction(
+            access?.role ?? null,
+            access?.capabilities ?? [],
+            data.action,
+          )
+        : ({ outcome: "deny", reason: "role_forbidden" } as const);
     if (decision.outcome !== "allow") {
-      const failure = { code: "analysis_access_denied", message: "Analysis access denied", retryable: false };
-      await tx.update(analysisSessionAttempts).set({ status: "failed", jobId, errorCode: failure.code, errorMessage: failure.message, errorRetryable: failure.retryable, completedAt: now, updatedAt: now }).where(eq(analysisSessionAttempts.id, attempt.id));
-      await tx.update(analysisSessions).set({ status: "failed", errorCode: failure.code, errorMessage: failure.message, errorRetryable: failure.retryable, completedAt: now, updatedAt: now }).where(eq(analysisSessions.id, session.id));
+      const failure = {
+        code: "analysis_access_denied",
+        message: "Analysis access denied",
+        retryable: false,
+      };
+      await tx
+        .update(analysisSessionAttempts)
+        .set({
+          status: "failed",
+          jobId,
+          errorCode: failure.code,
+          errorMessage: failure.message,
+          errorRetryable: failure.retryable,
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(analysisSessionAttempts.id, attempt.id));
+      await tx
+        .update(analysisSessions)
+        .set({
+          status: "failed",
+          errorCode: failure.code,
+          errorMessage: failure.message,
+          errorRetryable: failure.retryable,
+          completedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(analysisSessions.id, session.id));
       await tx.insert(analysisSessionEvents).values([
-        { workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence: sequence++, type: "failure", idempotencyKey: `${attempt.operationId}:access`, payload: { type: "failure", ...failure } },
-        { workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:failed`, payload: { type: "lifecycle", status: "failed", message: "Analysis failed" } },
+        {
+          workspaceId: session.workspaceId,
+          analysisSessionId: session.id,
+          attemptId: attempt.id,
+          sequence: sequence++,
+          type: "failure",
+          idempotencyKey: `${attempt.operationId}:access`,
+          payload: { type: "failure", ...failure },
+        },
+        {
+          workspaceId: session.workspaceId,
+          analysisSessionId: session.id,
+          attemptId: attempt.id,
+          sequence,
+          type: "lifecycle",
+          idempotencyKey: `${attempt.operationId}:failed`,
+          payload: {
+            type: "lifecycle",
+            status: "failed",
+            message: "Analysis failed",
+          },
+        },
       ]);
-      await recordAudit(tx, { workspaceId: session.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "analysis_session", targetId: session.id, requestId: jobId, outcome: "denied", metadata: { operationId: attempt.operationId, attemptNumber: attempt.attemptNumber, reason: decision.reason } });
+      await recordAudit(tx, {
+        workspaceId: session.workspaceId,
+        actorId: data.requestedByUserId,
+        action: data.action,
+        targetType: "analysis_session",
+        targetId: session.id,
+        requestId: jobId,
+        outcome: "denied",
+        metadata: {
+          operationId: attempt.operationId,
+          attemptNumber: attempt.attemptNumber,
+          reason: decision.reason,
+        },
+      });
       return null;
     }
     const agentInput = await loadAnalysisInput(tx, session);
     if (continuation && command) {
-      const [execution] = await tx.select().from(commandExecutions).where(eq(commandExecutions.commandId, command.id));
-      const [preparation] = execution ? await tx.select().from(commandSourceTargets).where(eq(commandSourceTargets.executionOperationId, execution.operationId)) : [];
-      agentInput.commandOutcome = { status: commandTerminalStatusSchema.parse(command.status), result: execution?.result ? commandResultSchema.parse(execution.result) : null, ...(preparation?.reason ? { preparationReason: preparation.reason } : {}) };
+      const [execution] = await tx
+        .select()
+        .from(commandExecutions)
+        .where(eq(commandExecutions.commandId, command.id));
+      const [preparation] = execution
+        ? await tx
+            .select()
+            .from(commandSourceTargets)
+            .where(
+              eq(
+                commandSourceTargets.executionOperationId,
+                execution.operationId,
+              ),
+            )
+        : [];
+      agentInput.commandOutcome = {
+        status: commandTerminalStatusSchema.parse(command.status),
+        result: execution?.result
+          ? commandResultSchema.parse(execution.result)
+          : null,
+        ...(preparation?.reason
+          ? { preparationReason: preparation.reason }
+          : {}),
+      };
     }
-    const executionProvenance = resumable ? session.executionProvenance : provenanceResult.success ? provenanceResult.data : session.executionProvenance;
-    await tx.update(analysisSessionAttempts).set({ status: "running", jobId, startedAt: attempt.startedAt ?? now, updatedAt: now }).where(eq(analysisSessionAttempts.id, attempt.id));
-    await tx.update(analysisSessions).set({ status: "running", executionProvenance, errorCode: null, errorMessage: null, errorRetryable: null, completedAt: null, startedAt: session.startedAt ?? now, updatedAt: now }).where(eq(analysisSessions.id, session.id));
-    if (queued) await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${adapterOperationId}:running`, payload: { type: "lifecycle", status: "running", message: continuation ? "Analysis resumed from command outcome" : "Analysis started" } });
-    return { agentInput, executionProvenance, invalidProvenance: queued && !provenanceResult.success };
+    const executionProvenance = resumable
+      ? session.executionProvenance
+      : provenanceResult.success
+        ? provenanceResult.data
+        : session.executionProvenance;
+    await tx
+      .update(analysisSessionAttempts)
+      .set({
+        status: "running",
+        jobId,
+        startedAt: attempt.startedAt ?? now,
+        updatedAt: now,
+      })
+      .where(eq(analysisSessionAttempts.id, attempt.id));
+    await tx
+      .update(analysisSessions)
+      .set({
+        status: "running",
+        executionProvenance,
+        errorCode: null,
+        errorMessage: null,
+        errorRetryable: null,
+        completedAt: null,
+        startedAt: session.startedAt ?? now,
+        updatedAt: now,
+      })
+      .where(eq(analysisSessions.id, session.id));
+    if (queued)
+      await tx.insert(analysisSessionEvents).values({
+        workspaceId: session.workspaceId,
+        analysisSessionId: session.id,
+        attemptId: attempt.id,
+        sequence,
+        type: "lifecycle",
+        idempotencyKey: `${adapterOperationId}:running`,
+        payload: {
+          type: "lifecycle",
+          status: "running",
+          message: continuation
+            ? "Analysis resumed from command outcome"
+            : "Analysis started",
+        },
+      });
+    return {
+      agentInput,
+      executionProvenance,
+      invalidProvenance: queued && !provenanceResult.success,
+    };
   });
   if (!prepared) return;
   // Proposal reviews already retained their complete design input at dispatch.
-  if (!adapter?.persistReport && prepared.agentInput.capabilities.includes("design")) {
-    const penpot = await analysisDesignPrompt(db, data.workspaceId, prepared.agentInput).catch(() => ({ snapshots: [], summary: "Design evidence unavailable." }));
+  if (
+    !adapter?.persistReport &&
+    prepared.agentInput.capabilities.includes("design")
+  ) {
+    const penpot = await analysisDesignPrompt(
+      db,
+      data.workspaceId,
+      prepared.agentInput,
+    ).catch(() => ({ snapshots: [], summary: "Design evidence unavailable." }));
     if (prepared.executionProvenance.agent === "pi-durable") {
-      prepared.agentInput.connectorEvidence = { penpot: { ...penpot, summary: penpot.summary || "No pinned Penpot evidence is available." } };
+      prepared.agentInput.connectorEvidence = {
+        penpot: {
+          ...penpot,
+          summary: penpot.summary || "No pinned Penpot evidence is available.",
+        },
+      };
     } else if (penpot.summary) {
       prepared.agentInput.task.instruction += `\n\n${penpot.summary}`;
     }
   }
   if (!adapter?.persistReport) {
-    const skillRows = await db.select().from(workspaceAgentSkills)
-      .where(and(eq(workspaceAgentSkills.workspaceId, data.workspaceId), eq(workspaceAgentSkills.enabled, true)))
+    const skillRows = await db
+      .select()
+      .from(workspaceAgentSkills)
+      .where(
+        and(
+          eq(workspaceAgentSkills.workspaceId, data.workspaceId),
+          eq(workspaceAgentSkills.enabled, true),
+        ),
+      )
       .orderBy(asc(workspaceAgentSkills.name));
-    const analysisSkills = skillRows.filter((row) => row.useCases.includes("analysis"));
+    const analysisSkills = skillRows.filter((row) =>
+      row.useCases.includes("analysis"),
+    );
     if (analysisSkills.length > 0) {
       const skillsBlock = analysisSkills
-        .map((s) => `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`)
+        .map(
+          (s) =>
+            `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`,
+        )
         .join("\n\n");
       prepared.agentInput.task.instruction += `\n\nActive Workspace Skills (follow these instructions carefully):\n\n${skillsBlock}`;
     }
   }
   const abortController = new AbortController();
 
-  const withActiveAttempt = async <T>(callback: (tx: Transaction, session: typeof analysisSessions.$inferSelect, attempt: typeof analysisSessionAttempts.$inferSelect) => Promise<T>): Promise<T | undefined> => db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`);
-    const [session] = await tx.select().from(analysisSessions).where(and(eq(analysisSessions.id, data.analysisSessionId), eq(analysisSessions.workspaceId, data.workspaceId))).limit(1).for("update");
-    const [attempt] = await tx.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.id, data.attemptId), eq(analysisSessionAttempts.analysisSessionId, data.analysisSessionId), eq(analysisSessionAttempts.workspaceId, data.workspaceId))).limit(1).for("update");
-    if (!session || !attempt || attempt.operationId !== data.operationId || attempt.attemptNumber !== data.attemptNumber || attempt.status !== "running" || session.attemptCount !== data.attemptNumber || session.status !== "running") return undefined;
-    if (continuation && session.staleAt && !session.cancellationRequestedAt) {
-      const now = new Date();
-      const failure = { status: "failed" as const, errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false, completedAt: now, updatedAt: now };
-      await tx.update(analysisSessions).set(failure).where(eq(analysisSessions.id, session.id));
-      await tx.update(analysisSessionAttempts).set(failure).where(eq(analysisSessionAttempts.id, attempt.id));
-      await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence: await nextAnalysisSequence(tx, session.id), type: "failure", idempotencyKey: `${adapterOperationId}:stale`, payload: { type: "failure", code: failure.errorCode, message: failure.errorMessage, retryable: false } });
-      await recordAudit(tx, { workspaceId: session.workspaceId, actorId: session.requestedByUserId, action: "command.continuation_stale", targetType: "command", targetId: continuation.commandId, requestId: jobId, outcome: "denied", metadata: { operationId: adapterOperationId } });
-      return undefined;
-    }
-    return callback(tx, session, attempt);
-  });
+  const withActiveAttempt = async <T>(
+    callback: (
+      tx: Transaction,
+      session: typeof analysisSessions.$inferSelect,
+      attempt: typeof analysisSessionAttempts.$inferSelect,
+    ) => Promise<T>,
+  ): Promise<T | undefined> =>
+    db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`,
+      );
+      const [session] = await tx
+        .select()
+        .from(analysisSessions)
+        .where(
+          and(
+            eq(analysisSessions.id, data.analysisSessionId),
+            eq(analysisSessions.workspaceId, data.workspaceId),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      const [attempt] = await tx
+        .select()
+        .from(analysisSessionAttempts)
+        .where(
+          and(
+            eq(analysisSessionAttempts.id, data.attemptId),
+            eq(
+              analysisSessionAttempts.analysisSessionId,
+              data.analysisSessionId,
+            ),
+            eq(analysisSessionAttempts.workspaceId, data.workspaceId),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (
+        !session ||
+        !attempt ||
+        attempt.operationId !== data.operationId ||
+        attempt.attemptNumber !== data.attemptNumber ||
+        attempt.status !== "running" ||
+        session.attemptCount !== data.attemptNumber ||
+        session.status !== "running"
+      )
+        return undefined;
+      if (continuation && session.staleAt && !session.cancellationRequestedAt) {
+        const now = new Date();
+        const failure = {
+          status: "failed" as const,
+          errorCode: "analysis_sources_stale",
+          errorMessage: "Analysis sources changed",
+          errorRetryable: false,
+          completedAt: now,
+          updatedAt: now,
+        };
+        await tx
+          .update(analysisSessions)
+          .set(failure)
+          .where(eq(analysisSessions.id, session.id));
+        await tx
+          .update(analysisSessionAttempts)
+          .set(failure)
+          .where(eq(analysisSessionAttempts.id, attempt.id));
+        await tx.insert(analysisSessionEvents).values({
+          workspaceId: session.workspaceId,
+          analysisSessionId: session.id,
+          attemptId: attempt.id,
+          sequence: await nextAnalysisSequence(tx, session.id),
+          type: "failure",
+          idempotencyKey: `${adapterOperationId}:stale`,
+          payload: {
+            type: "failure",
+            code: failure.errorCode,
+            message: failure.errorMessage,
+            retryable: false,
+          },
+        });
+        await recordAudit(tx, {
+          workspaceId: session.workspaceId,
+          actorId: session.requestedByUserId,
+          action: "command.continuation_stale",
+          targetType: "command",
+          targetId: continuation.commandId,
+          requestId: jobId,
+          outcome: "denied",
+          metadata: { operationId: adapterOperationId },
+        });
+        return undefined;
+      }
+      return callback(tx, session, attempt);
+    });
 
-  const checkCancellation = () => withActiveAttempt(async (tx, session, attempt) => {
-    if (!session.cancellationRequestedAt) return "active" as const;
-    abortController.abort();
-    await cancelAnalysisSession(tx, session, attempt, jobId);
-    return "cancelled" as const;
-  });
-
-  const persistEvent = (event: NormalizedAnalysisEvent, idempotencyKey: string) => withActiveAttempt(async (tx, session, attempt) => {
-    if (session.cancellationRequestedAt) {
+  const checkCancellation = () =>
+    withActiveAttempt(async (tx, session, attempt) => {
+      if (!session.cancellationRequestedAt) return "active" as const;
       abortController.abort();
       await cancelAnalysisSession(tx, session, attempt, jobId);
       return "cancelled" as const;
-    }
-    const sequence = await nextAnalysisSequence(tx, session.id);
-    const [inserted] = await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: event.payload.type, idempotencyKey, payload: event.payload }).onConflictDoNothing({ target: [analysisSessionEvents.analysisSessionId, analysisSessionEvents.idempotencyKey] }).returning({ id: analysisSessionEvents.id });
-    if (inserted && event.finding) {
-      const [lastFinding] = await tx.select({ ordinal: analysisSessionFindings.ordinal }).from(analysisSessionFindings).where(eq(analysisSessionFindings.analysisSessionId, session.id)).orderBy(desc(analysisSessionFindings.ordinal)).limit(1);
-      await tx.insert(analysisSessionFindings).values({ id: event.finding.id, workspaceId: session.workspaceId, analysisSessionId: session.id, ordinal: (lastFinding?.ordinal ?? 0) + 1, title: event.finding.title, summary: event.finding.summary, evidenceReferences: event.finding.evidenceReferences, evidenceCoverage: event.finding.evidenceCoverage, uncertainty: event.finding.uncertainty, relationships: event.finding.relationships, executionProvenance: event.finding.executionProvenance }).onConflictDoNothing();
-    }
-    return "active" as const;
-  });
+    });
+
+  const persistEvent = (
+    event: NormalizedAnalysisEvent,
+    idempotencyKey: string,
+  ) =>
+    withActiveAttempt(async (tx, session, attempt) => {
+      if (session.cancellationRequestedAt) {
+        abortController.abort();
+        await cancelAnalysisSession(tx, session, attempt, jobId);
+        return "cancelled" as const;
+      }
+      const sequence = await nextAnalysisSequence(tx, session.id);
+      const [inserted] = await tx
+        .insert(analysisSessionEvents)
+        .values({
+          workspaceId: session.workspaceId,
+          analysisSessionId: session.id,
+          attemptId: attempt.id,
+          sequence,
+          type: event.payload.type,
+          idempotencyKey,
+          payload: event.payload,
+        })
+        .onConflictDoNothing({
+          target: [
+            analysisSessionEvents.analysisSessionId,
+            analysisSessionEvents.idempotencyKey,
+          ],
+        })
+        .returning({ id: analysisSessionEvents.id });
+      if (inserted && event.finding) {
+        const [lastFinding] = await tx
+          .select({ ordinal: analysisSessionFindings.ordinal })
+          .from(analysisSessionFindings)
+          .where(eq(analysisSessionFindings.analysisSessionId, session.id))
+          .orderBy(desc(analysisSessionFindings.ordinal))
+          .limit(1);
+        await tx
+          .insert(analysisSessionFindings)
+          .values({
+            id: event.finding.id,
+            workspaceId: session.workspaceId,
+            analysisSessionId: session.id,
+            ordinal: (lastFinding?.ordinal ?? 0) + 1,
+            title: event.finding.title,
+            summary: event.finding.summary,
+            evidenceReferences: event.finding.evidenceReferences,
+            evidenceCoverage: event.finding.evidenceCoverage,
+            uncertainty: event.finding.uncertainty,
+            relationships: event.finding.relationships,
+            executionProvenance: event.finding.executionProvenance,
+          })
+          .onConflictDoNothing();
+      }
+      return "active" as const;
+    });
 
   let failure: ReturnType<typeof sanitizedFailure> | undefined;
   let yielded = 0;
-  const persistTerminalFailure = async (code: "analysis_failed" | "analysis_invalid_output" | "agent_profile_unavailable") => {
+  const persistTerminalFailure = async (
+    code:
+      | "analysis_failed"
+      | "analysis_invalid_output"
+      | "agent_profile_unavailable",
+  ) => {
     failure = { code, message: "Analysis failed", retryable: false };
-    return persistEvent({ sequence: 1, payload: { type: "failure", ...failure } }, `${adapterOperationId}:adapter:terminal`);
+    return persistEvent(
+      { sequence: 1, payload: { type: "failure", ...failure } },
+      `${adapterOperationId}:adapter:terminal`,
+    );
   };
 
-  if (await checkCancellation() !== "active") return;
+  if ((await checkCancellation()) !== "active") return;
   if (!adapter) {
     await persistTerminalFailure("agent_profile_unavailable");
   } else if (prepared.invalidProvenance) {
@@ -350,8 +1175,16 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     }
     if (!failure) {
       try {
-        if (!stream || typeof (stream as AsyncIterable<AgentSessionEvent>)[Symbol.asyncIterator] !== "function") throw new Error("analysis_invalid_output");
-        iterator = (stream as AsyncIterable<AgentSessionEvent>)[Symbol.asyncIterator]();
+        if (
+          !stream ||
+          typeof (stream as AsyncIterable<AgentSessionEvent>)[
+            Symbol.asyncIterator
+          ] !== "function"
+        )
+          throw new Error("analysis_invalid_output");
+        iterator = (stream as AsyncIterable<AgentSessionEvent>)[
+          Symbol.asyncIterator
+        ]();
       } catch {
         await persistTerminalFailure("analysis_invalid_output");
       }
@@ -359,14 +1192,16 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     if (iterator) {
       let lastSequence = 0;
       while (true) {
-        if (await checkCancellation() !== "active") {
+        if ((await checkCancellation()) !== "active") {
           closeIterator();
           return;
         }
-        const nextResult = Promise.resolve().then(() => iterator!.next()).then(
-          (next) => ({ type: "next" as const, next }),
-          () => ({ type: "error" as const }),
-        );
+        const nextResult = Promise.resolve()
+          .then(() => iterator!.next())
+          .then(
+            (next) => ({ type: "next" as const, next }),
+            () => ({ type: "error" as const }),
+          );
         let pollTimer: ReturnType<typeof setTimeout> | undefined;
         let finishPoll: (() => void) | undefined;
         let polling = true;
@@ -374,10 +1209,14 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
           while (polling) {
             await new Promise<void>((resolve) => {
               finishPoll = resolve;
-              pollTimer = setTimeout(resolve, analysisCancellationPollMilliseconds);
+              pollTimer = setTimeout(
+                resolve,
+                analysisCancellationPollMilliseconds,
+              );
             });
             if (!polling) return { type: "active" as const };
-            if (await checkCancellation() !== "active") return { type: "cancelled" as const };
+            if ((await checkCancellation()) !== "active")
+              return { type: "cancelled" as const };
           }
           return { type: "active" as const };
         })();
@@ -398,18 +1237,68 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
         if (next.done) break;
         let event: NormalizedAnalysisEvent;
         try {
-          if (!next.value || typeof next.value !== "object") throw new Error("analysis_invalid_output");
+          if (!next.value || typeof next.value !== "object")
+            throw new Error("analysis_invalid_output");
           if (next.value.type === "command") {
-            if (continuation || !Number.isInteger(next.value.sequence) || next.value.sequence <= lastSequence) throw new Error("analysis_invalid_output");
+            if (
+              continuation ||
+              !Number.isInteger(next.value.sequence) ||
+              next.value.sequence <= lastSequence
+            )
+              throw new Error("analysis_invalid_output");
             const requested = commandSchema.parse(next.value.command);
-            const sources = await db.select().from(analysisSessionSources).where(and(eq(analysisSessionSources.workspaceId, data.workspaceId), eq(analysisSessionSources.analysisSessionId, data.analysisSessionId)));
-            await recordCommandRequest(db, commandRequestSchema.parse({ version: "command-request-v1", workspaceId: data.workspaceId, analysisSessionId: data.analysisSessionId, attemptId: data.attemptId, commandRequestId: deterministicUuid(data.attemptId, `command:${next.value.sequence}`), generation: 1, command: requested, sources: sources.map((source) => ({ kind: source.kind, availability: source.availability, connectionId: source.connectionId, sourceGeneration: source.sourceGeneration, snapshotId: source.contextIndexRunId ?? source.applicationIndexRunId, revision: source.revision })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" }), `${data.operationId}:adapter:${next.value.sequence}`);
+            const sources = await db
+              .select()
+              .from(analysisSessionSources)
+              .where(
+                and(
+                  eq(analysisSessionSources.workspaceId, data.workspaceId),
+                  eq(
+                    analysisSessionSources.analysisSessionId,
+                    data.analysisSessionId,
+                  ),
+                ),
+              );
+            await recordCommandRequest(
+              db,
+              commandRequestSchema.parse({
+                version: "command-request-v1",
+                workspaceId: data.workspaceId,
+                analysisSessionId: data.analysisSessionId,
+                attemptId: data.attemptId,
+                commandRequestId: deterministicUuid(
+                  data.attemptId,
+                  `command:${next.value.sequence}`,
+                ),
+                generation: 1,
+                command: requested,
+                sources: sources.map((source) => ({
+                  kind: source.kind,
+                  availability: source.availability,
+                  connectionId: source.connectionId,
+                  sourceGeneration: source.sourceGeneration,
+                  snapshotId:
+                    source.contextIndexRunId ?? source.applicationIndexRunId,
+                  revision: source.revision,
+                })),
+                network: "none",
+                secrets: [],
+                limits: commandLimits,
+                resultContractVersion: "command-result-v1",
+              }),
+              `${data.operationId}:adapter:${next.value.sequence}`,
+            );
             closeIterator();
             return;
           }
           yielded += 1;
-          event = normalizeAnalysisEvent(next.value, prepared.agentInput, prepared.executionProvenance);
-          if (event.sequence <= lastSequence) throw new Error("analysis_invalid_output");
+          event = normalizeAnalysisEvent(
+            next.value,
+            prepared.agentInput,
+            prepared.executionProvenance,
+          );
+          if (event.sequence <= lastSequence)
+            throw new Error("analysis_invalid_output");
           lastSequence = event.sequence;
         } catch {
           await persistTerminalFailure("analysis_invalid_output");
@@ -417,14 +1306,20 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
           break;
         }
         if (event.payload.type === "failure") failure = event.payload;
-        if (await persistEvent(event, `${adapterOperationId}:adapter:${event.sequence}`) !== "active") {
+        if (
+          (await persistEvent(
+            event,
+            `${adapterOperationId}:adapter:${event.sequence}`,
+          )) !== "active"
+        ) {
           closeIterator();
           return;
         }
       }
     }
   }
-  if (yielded === 0 && !failure) await persistTerminalFailure("analysis_invalid_output");
+  if (yielded === 0 && !failure)
+    await persistTerminalFailure("analysis_invalid_output");
 
   await withActiveAttempt(async (tx, session, attempt) => {
     if (session.cancellationRequestedAt) {
@@ -434,34 +1329,171 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     }
     const completedAt = new Date();
     const sequence = await nextAnalysisSequence(tx, session.id);
-    const [persistedFailureEvent] = await tx.select({ payload: analysisSessionEvents.payload }).from(analysisSessionEvents).where(and(eq(analysisSessionEvents.attemptId, attempt.id), eq(analysisSessionEvents.type, "failure"))).orderBy(desc(analysisSessionEvents.sequence)).limit(1);
-    const persistedFailure = persistedFailureEvent?.payload.type === "failure" ? persistedFailureEvent.payload : failure;
+    const [persistedFailureEvent] = await tx
+      .select({ payload: analysisSessionEvents.payload })
+      .from(analysisSessionEvents)
+      .where(
+        and(
+          eq(analysisSessionEvents.attemptId, attempt.id),
+          eq(analysisSessionEvents.type, "failure"),
+        ),
+      )
+      .orderBy(desc(analysisSessionEvents.sequence))
+      .limit(1);
+    const persistedFailure =
+      persistedFailureEvent?.payload.type === "failure"
+        ? persistedFailureEvent.payload
+        : failure;
     if (persistedFailure) {
-      await tx.update(analysisSessionAttempts).set({ status: "failed", errorCode: persistedFailure.code, errorMessage: persistedFailure.message, errorRetryable: persistedFailure.retryable, completedAt, updatedAt: completedAt }).where(eq(analysisSessionAttempts.id, attempt.id));
-      await tx.update(analysisSessions).set({ status: "failed", errorCode: persistedFailure.code, errorMessage: persistedFailure.message, errorRetryable: persistedFailure.retryable, completedAt, updatedAt: completedAt }).where(eq(analysisSessions.id, session.id));
-      const [inserted] = await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:failed`, payload: { type: "lifecycle", status: "failed", message: "Analysis failed" } }).onConflictDoNothing({ target: [analysisSessionEvents.analysisSessionId, analysisSessionEvents.idempotencyKey] }).returning({ id: analysisSessionEvents.id });
-      if (inserted) await recordAudit(tx, { workspaceId: session.workspaceId, actorId: data.requestedByUserId, action: "analysis_session.failed", targetType: "analysis_session", targetId: session.id, requestId: jobId, outcome: "failed", metadata: { operationId: attempt.operationId, attemptNumber: attempt.attemptNumber, errorCode: persistedFailure.code, retryable: persistedFailure.retryable } });
+      await tx
+        .update(analysisSessionAttempts)
+        .set({
+          status: "failed",
+          errorCode: persistedFailure.code,
+          errorMessage: persistedFailure.message,
+          errorRetryable: persistedFailure.retryable,
+          completedAt,
+          updatedAt: completedAt,
+        })
+        .where(eq(analysisSessionAttempts.id, attempt.id));
+      await tx
+        .update(analysisSessions)
+        .set({
+          status: "failed",
+          errorCode: persistedFailure.code,
+          errorMessage: persistedFailure.message,
+          errorRetryable: persistedFailure.retryable,
+          completedAt,
+          updatedAt: completedAt,
+        })
+        .where(eq(analysisSessions.id, session.id));
+      const [inserted] = await tx
+        .insert(analysisSessionEvents)
+        .values({
+          workspaceId: session.workspaceId,
+          analysisSessionId: session.id,
+          attemptId: attempt.id,
+          sequence,
+          type: "lifecycle",
+          idempotencyKey: `${attempt.operationId}:failed`,
+          payload: {
+            type: "lifecycle",
+            status: "failed",
+            message: "Analysis failed",
+          },
+        })
+        .onConflictDoNothing({
+          target: [
+            analysisSessionEvents.analysisSessionId,
+            analysisSessionEvents.idempotencyKey,
+          ],
+        })
+        .returning({ id: analysisSessionEvents.id });
+      if (inserted)
+        await recordAudit(tx, {
+          workspaceId: session.workspaceId,
+          actorId: data.requestedByUserId,
+          action: "analysis_session.failed",
+          targetType: "analysis_session",
+          targetId: session.id,
+          requestId: jobId,
+          outcome: "failed",
+          metadata: {
+            operationId: attempt.operationId,
+            attemptNumber: attempt.attemptNumber,
+            errorCode: persistedFailure.code,
+            retryable: persistedFailure.retryable,
+          },
+        });
       return;
     }
     await adapter?.persistReport?.(tx);
-    await tx.update(analysisSessionAttempts).set({ status: "completed", completedAt, updatedAt: completedAt }).where(eq(analysisSessionAttempts.id, attempt.id));
-    await tx.update(analysisSessions).set({ status: "completed", completedAt, updatedAt: completedAt }).where(eq(analysisSessions.id, session.id));
-    const [inserted] = await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:completed`, payload: { type: "lifecycle", status: "completed", message: "Analysis completed" } }).onConflictDoNothing({ target: [analysisSessionEvents.analysisSessionId, analysisSessionEvents.idempotencyKey] }).returning({ id: analysisSessionEvents.id });
-    if (inserted) await recordAudit(tx, { workspaceId: session.workspaceId, actorId: data.requestedByUserId, action: "analysis_session.completed", targetType: "analysis_session", targetId: session.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: attempt.operationId, attemptNumber: attempt.attemptNumber } });
+    await tx
+      .update(analysisSessionAttempts)
+      .set({ status: "completed", completedAt, updatedAt: completedAt })
+      .where(eq(analysisSessionAttempts.id, attempt.id));
+    await tx
+      .update(analysisSessions)
+      .set({ status: "completed", completedAt, updatedAt: completedAt })
+      .where(eq(analysisSessions.id, session.id));
+    const [inserted] = await tx
+      .insert(analysisSessionEvents)
+      .values({
+        workspaceId: session.workspaceId,
+        analysisSessionId: session.id,
+        attemptId: attempt.id,
+        sequence,
+        type: "lifecycle",
+        idempotencyKey: `${attempt.operationId}:completed`,
+        payload: {
+          type: "lifecycle",
+          status: "completed",
+          message: "Analysis completed",
+        },
+      })
+      .onConflictDoNothing({
+        target: [
+          analysisSessionEvents.analysisSessionId,
+          analysisSessionEvents.idempotencyKey,
+        ],
+      })
+      .returning({ id: analysisSessionEvents.id });
+    if (inserted)
+      await recordAudit(tx, {
+        workspaceId: session.workspaceId,
+        actorId: data.requestedByUserId,
+        action: "analysis_session.completed",
+        targetType: "analysis_session",
+        targetId: session.id,
+        requestId: jobId,
+        outcome: "succeeded",
+        metadata: {
+          operationId: attempt.operationId,
+          attemptNumber: attempt.attemptNumber,
+        },
+      });
   });
 }
 
-function revisionIndexOperationId(queue: "context-reindex" | "application-reindex", connectionId: string, revision: string) {
-  const hash = createHash("sha256").update(`${queue}:${connectionId}:${revision}`).digest("hex");
+function revisionIndexOperationId(
+  queue: "context-reindex" | "application-reindex",
+  connectionId: string,
+  revision: string,
+) {
+  const hash = createHash("sha256")
+    .update(`${queue}:${connectionId}:${revision}`)
+    .digest("hex");
   const variant = ((Number.parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
   return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 }
 
-async function enqueueRepositoryReindex(tx: Transaction, repository: { id: string; workspaceId: string; kind: "context" | "primary_application"; generation: number }, revision: string) {
-  const queue = repository.kind === "context" ? "context-reindex" : "application-reindex";
+async function enqueueRepositoryReindex(
+  tx: Transaction,
+  repository: {
+    id: string;
+    workspaceId: string;
+    kind: "context" | "primary_application";
+    generation: number;
+  },
+  revision: string,
+) {
+  const queue =
+    repository.kind === "context" ? "context-reindex" : "application-reindex";
   const operationId = revisionIndexOperationId(queue, repository.id, revision);
-  const payload = { workspaceId: repository.workspaceId, connectionId: repository.id, generation: repository.generation, revision, operationId };
-  await tx.insert(jobOutbox).values({ id: operationId, queue, payload }).onConflictDoUpdate({ target: jobOutbox.id, set: { queue, payload, dispatchedAt: null } });
+  const payload = {
+    workspaceId: repository.workspaceId,
+    connectionId: repository.id,
+    generation: repository.generation,
+    revision,
+    operationId,
+  };
+  await tx
+    .insert(jobOutbox)
+    .values({ id: operationId, queue, payload })
+    .onConflictDoUpdate({
+      target: jobOutbox.id,
+      set: { queue, payload, dispatchedAt: null },
+    });
 }
 
 export type WorkspaceProvisioningOptions = {
@@ -474,44 +1506,89 @@ export type WorkspaceProvisioningOptions = {
 
 async function decideWorkspaceJob(tx: Transaction, data: WorkspaceJob) {
   if (data.systemOperation) {
-    const [requestingUser] = await tx.select({ isAdministrator: users.isAdministrator }).from(users).where(eq(users.id, data.requestedByUserId)).limit(1);
-    return decideSystemAction(requestingUser?.isAdministrator ?? false, "system.operate");
+    const [requestingUser] = await tx
+      .select({ isAdministrator: users.isAdministrator })
+      .from(users)
+      .where(eq(users.id, data.requestedByUserId))
+      .limit(1);
+    return decideSystemAction(
+      requestingUser?.isAdministrator ?? false,
+      "system.operate",
+    );
   }
-  const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-  return decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+  const access = await loadWorkspaceAccess(
+    tx,
+    data.requestedByUserId,
+    data.workspaceId,
+    { forUpdate: true },
+  );
+  return decideWorkspaceAction(
+    access?.role ?? null,
+    access?.capabilities ?? [],
+    data.action,
+  );
 }
 
-export async function processWorkspaceCreated(db: ReturnType<typeof createDatabase>["db"], input: WorkspaceJob, jobId: string, provisioning?: WorkspaceProvisioningOptions) {
+export async function processWorkspaceCreated(
+  db: ReturnType<typeof createDatabase>["db"],
+  input: WorkspaceJob,
+  jobId: string,
+  provisioning?: WorkspaceProvisioningOptions,
+) {
   const data = workspaceJobSchema.parse(input);
-  const [eligible] = await db.select({ workspaceId: workspaceProvisioning.workspaceId }).from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, data.workspaceId)).limit(1);
+  const [eligible] = await db
+    .select({ workspaceId: workspaceProvisioning.workspaceId })
+    .from(workspaceProvisioning)
+    .where(eq(workspaceProvisioning.workspaceId, data.workspaceId))
+    .limit(1);
   if (eligible) {
     // A session lock spans remote effects without keeping a transaction open.
     const lock = await db.$client.connect();
     const key = `${data.workspaceId}:provisioning-effects`;
     let acquired = false;
     try {
-      const { rows } = await lock.query<{ acquired: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as acquired", [key]);
+      const { rows } = await lock.query<{ acquired: boolean }>(
+        "select pg_try_advisory_lock(hashtextextended($1, 0)) as acquired",
+        [key],
+      );
       acquired = rows[0]?.acquired ?? false;
       if (!acquired) throw new Error("workspace_provisioning_busy");
-      return await processWorkspaceProvisioning(drizzle(lock, { schema: databaseSchema }), data, jobId, provisioning);
+      return await processWorkspaceProvisioning(
+        drizzle(lock, { schema: databaseSchema }),
+        data,
+        jobId,
+        provisioning,
+      );
     } finally {
       try {
-        if (acquired) await lock.query("select pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+        if (acquired)
+          await lock.query(
+            "select pg_advisory_unlock(hashtextextended($1, 0))",
+            [key],
+          );
       } finally {
         lock.release(true);
       }
     }
   }
   await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`,
+    );
     const decision = await decideWorkspaceJob(tx, data);
     const allowed = decision.outcome === "allow";
-    const inserted = await tx.insert(sessionEvents).values({
-      workspaceId: data.workspaceId,
-      type: allowed ? "workspace.ready" : "workspace.setup_denied",
-      operationKey: `workspace-created:${data.operationId}`,
-      payload: allowed ? { jobId, operationId: data.operationId } : { jobId, operationId: data.operationId, reason: decision.reason },
-    }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
+    const inserted = await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type: allowed ? "workspace.ready" : "workspace.setup_denied",
+        operationKey: `workspace-created:${data.operationId}`,
+        payload: allowed
+          ? { jobId, operationId: data.operationId }
+          : { jobId, operationId: data.operationId, reason: decision.reason },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey })
+      .returning({ id: sessionEvents.id });
     if (inserted.length === 0) return;
     await recordAudit(tx, {
       workspaceId: data.workspaceId,
@@ -521,30 +1598,106 @@ export async function processWorkspaceCreated(db: ReturnType<typeof createDataba
       targetId: data.workspaceId,
       requestId: jobId,
       outcome: allowed ? "succeeded" : "denied",
-      metadata: allowed ? { operationId: data.operationId } : { operationId: data.operationId, reason: decision.reason },
+      metadata: allowed
+        ? { operationId: data.operationId }
+        : { operationId: data.operationId, reason: decision.reason },
     });
   });
 }
 
-async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jobId: string, options?: WorkspaceProvisioningOptions) {
+async function processWorkspaceProvisioning(
+  db: Database,
+  data: WorkspaceJob,
+  jobId: string,
+  options?: WorkspaceProvisioningOptions,
+) {
   const operationKey = `workspace-created:${data.operationId}`;
   const attempt = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`,
+    );
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, operationKey))
+      .limit(1);
     if (completed) return null;
-    const [current] = await tx.select().from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, data.workspaceId)).limit(1).for("update");
-    if (!current || current.operationId !== data.operationId) throw new Error("Workspace provisioning operation changed");
+    const [current] = await tx
+      .select()
+      .from(workspaceProvisioning)
+      .where(eq(workspaceProvisioning.workspaceId, data.workspaceId))
+      .limit(1)
+      .for("update");
+    if (!current || current.operationId !== data.operationId)
+      throw new Error("Workspace provisioning operation changed");
     const decision = await decideWorkspaceJob(tx, data);
     if (decision.outcome !== "allow") {
-      await tx.update(workspaceProvisioning).set({ status: "failed", step: "authorization_denied", errorCode: "workspace_setup_denied", retryAt: null, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
-      const [denied] = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.setup_denied", operationKey: `${operationKey}:denied:${jobId}`, payload: { jobId, operationId: data.operationId, reason: decision.reason, retryable: true } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
-      if (denied) await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "workspace", targetId: data.workspaceId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
+      await tx
+        .update(workspaceProvisioning)
+        .set({
+          status: "failed",
+          step: "authorization_denied",
+          errorCode: "workspace_setup_denied",
+          retryAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
+      const [denied] = await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "workspace.setup_denied",
+          operationKey: `${operationKey}:denied:${jobId}`,
+          payload: {
+            jobId,
+            operationId: data.operationId,
+            reason: decision.reason,
+            retryable: true,
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey })
+        .returning({ id: sessionEvents.id });
+      if (denied)
+        await recordAudit(tx, {
+          workspaceId: data.workspaceId,
+          actorId: data.requestedByUserId,
+          action: data.action,
+          targetType: "workspace",
+          targetId: data.workspaceId,
+          requestId: jobId,
+          outcome: "denied",
+          metadata: { operationId: data.operationId, reason: decision.reason },
+        });
       return null;
     }
     const nextAttempt = (current?.attempts ?? 0) + 1;
-    await tx.insert(workspaceProvisioning).values({ workspaceId: data.workspaceId, operationId: data.operationId, requestedByUserId: data.requestedByUserId, attempts: nextAttempt })
-      .onConflictDoUpdate({ target: workspaceProvisioning.workspaceId, set: { status: "provisioning", attempts: nextAttempt, errorCode: null, retryAt: null, updatedAt: new Date() } });
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.provisioning_started", operationKey: `${operationKey}:started`, payload: { operationId: data.operationId } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await tx
+      .insert(workspaceProvisioning)
+      .values({
+        workspaceId: data.workspaceId,
+        operationId: data.operationId,
+        requestedByUserId: data.requestedByUserId,
+        attempts: nextAttempt,
+      })
+      .onConflictDoUpdate({
+        target: workspaceProvisioning.workspaceId,
+        set: {
+          status: "provisioning",
+          attempts: nextAttempt,
+          errorCode: null,
+          retryAt: null,
+          updatedAt: new Date(),
+        },
+      });
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type: "workspace.provisioning_started",
+        operationKey: `${operationKey}:started`,
+        payload: { operationId: data.operationId },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
     return nextAttempt;
   });
   if (attempt === null) return;
@@ -554,16 +1707,41 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
     const provider = options.providerFactory(options.baseUrl, options.token);
     const account = await provider.testConnection();
     const connection = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
-      const [existing] = await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, data.workspaceId), eq(forgejoConnections.managed, true))).limit(1).for("update");
-      if (existing && (!existing.managed || existing.baseUrl !== options.baseUrl || existing.accountId !== account.id)) {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`,
+      );
+      const [existing] = await tx
+        .select()
+        .from(forgejoConnections)
+        .where(
+          and(
+            eq(forgejoConnections.workspaceId, data.workspaceId),
+            eq(forgejoConnections.managed, true),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (
+        existing &&
+        (!existing.managed ||
+          existing.baseUrl !== options.baseUrl ||
+          existing.accountId !== account.id)
+      ) {
         throw new ForgejoError("forgejo_unavailable");
       }
       const values = {
         workspaceId: data.workspaceId,
         baseUrl: options.baseUrl,
-        apiTokenEncrypted: encryptRepositoryCredential({ token: options.token }, options.encryptionKey),
-        webhookSecretEncrypted: existing?.webhookSecretEncrypted ?? encryptRepositoryCredential({ token: randomBytes(32).toString("base64url") }, options.encryptionKey),
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: options.token },
+          options.encryptionKey,
+        ),
+        webhookSecretEncrypted:
+          existing?.webhookSecretEncrypted ??
+          encryptRepositoryCredential(
+            { token: randomBytes(32).toString("base64url") },
+            options.encryptionKey,
+          ),
         accountId: account.id,
         accountUsername: account.username,
         managed: true,
@@ -572,15 +1750,32 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
         updatedAt: new Date(),
       };
       const [saved] = existing
-        ? await tx.update(forgejoConnections).set(values).where(eq(forgejoConnections.id, existing.id)).returning()
+        ? await tx
+            .update(forgejoConnections)
+            .set(values)
+            .where(eq(forgejoConnections.id, existing.id))
+            .returning()
         : await tx.insert(forgejoConnections).values(values).returning();
       if (!saved) throw new Error("Managed Forgejo connection was not saved");
       return saved;
     });
-    const webhookSecret = decryptRepositoryCredential(connection.webhookSecretEncrypted, options.encryptionKey).token;
+    const webhookSecret = decryptRepositoryCredential(
+      connection.webhookSecretEncrypted,
+      options.encryptionKey,
+    ).token;
 
     for (const kind of ["context", "primary_application"] as const) {
-      const [existing] = await db.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, data.workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).limit(1);
+      const [existing] = await db
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, data.workspaceId),
+            eq(repositoryConnections.kind, kind),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .limit(1);
       if (existing?.managed && existing.currentRevision && existing.fullName) {
         await provider.ensureRepositoryWebhook({
           fullName: existing.fullName,
@@ -588,24 +1783,50 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
           secret: webhookSecret,
         });
         await db.transaction(async (tx) => {
-          const [current] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, existing.id)).limit(1).for("update");
-          if (!current?.managed || current.deletedAt || current.sourceGeneration !== existing.sourceGeneration || current.url !== existing.url || current.ref !== existing.ref || current.fullName !== existing.fullName || current.externalRepositoryId !== existing.externalRepositoryId || current.forgejoConnectionId !== connection.id) {
+          const [current] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, existing.id))
+            .limit(1)
+            .for("update");
+          if (
+            !current?.managed ||
+            current.deletedAt ||
+            current.sourceGeneration !== existing.sourceGeneration ||
+            current.url !== existing.url ||
+            current.ref !== existing.ref ||
+            current.fullName !== existing.fullName ||
+            current.externalRepositoryId !== existing.externalRepositoryId ||
+            current.forgejoConnectionId !== connection.id
+          ) {
             throw new ForgejoError("forgejo_unavailable");
           }
-          await tx.update(repositoryConnections).set({
-            credentialEncrypted: encryptRepositoryCredential({ username: connection.accountUsername, token: options.token }, options.encryptionKey),
-            updatedAt: new Date(),
-          }).where(eq(repositoryConnections.id, current.id));
+          await tx
+            .update(repositoryConnections)
+            .set({
+              credentialEncrypted: encryptRepositoryCredential(
+                { username: connection.accountUsername, token: options.token },
+                options.encryptionKey,
+              ),
+              updatedAt: new Date(),
+            })
+            .where(eq(repositoryConnections.id, current.id));
         });
         continue;
       }
-      if (existing && !existing.managed) throw new ForgejoError("forgejo_unavailable");
-      const [workspaceRow] = await db.select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-      const safeSlug = (workspaceRow?.slug ?? data.workspaceId)
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 70) || data.workspaceId.slice(0, 8);
+      if (existing && !existing.managed)
+        throw new ForgejoError("forgejo_unavailable");
+      const [workspaceRow] = await db
+        .select({ slug: workspaces.slug })
+        .from(workspaces)
+        .where(eq(workspaces.id, data.workspaceId))
+        .limit(1);
+      const safeSlug =
+        (workspaceRow?.slug ?? data.workspaceId)
+          .toLowerCase()
+          .replace(/[^a-z0-9._-]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 70) || data.workspaceId.slice(0, 8);
       const suffix = kind === "context" ? "context" : "application";
       const marker = `concord-workspace:${data.workspaceId}:${kind}`;
       let repository: ForgejoWorkspaceRepository;
@@ -629,39 +1850,149 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
         callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/forgejo/${connection.webhookId}`,
         secret: webhookSecret,
       });
-      await saveProvisionedRepository(db, data, connection.id, repository, kind, options, jobId);
+      await saveProvisionedRepository(
+        db,
+        data,
+        connection.id,
+        repository,
+        kind,
+        options,
+        jobId,
+      );
     }
 
     await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
-      const [completed] = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.ready", operationKey, payload: { jobId, operationId: data.operationId } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
-      await tx.update(workspaceProvisioning).set({ status: "ready", step: "ready", errorCode: null, retryAt: null, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
-      if (completed) await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "workspace.ready", targetType: "workspace", targetId: data.workspaceId, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId } });
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`,
+      );
+      const [completed] = await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "workspace.ready",
+          operationKey,
+          payload: { jobId, operationId: data.operationId },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey })
+        .returning({ id: sessionEvents.id });
+      await tx
+        .update(workspaceProvisioning)
+        .set({
+          status: "ready",
+          step: "ready",
+          errorCode: null,
+          retryAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
+      if (completed)
+        await recordAudit(tx, {
+          workspaceId: data.workspaceId,
+          actorId: data.requestedByUserId,
+          action: "workspace.ready",
+          targetType: "workspace",
+          targetId: data.workspaceId,
+          requestId: jobId,
+          outcome: "succeeded",
+          metadata: { operationId: data.operationId },
+        });
     });
   } catch (error) {
-    const errorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
-    const retryAt = error instanceof ForgejoError ? error.retryAt ?? null : null;
+    const errorCode =
+      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const retryAt =
+      error instanceof ForgejoError ? (error.retryAt ?? null) : null;
     const completed = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
-      const [ready] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`,
+      );
+      const [ready] = await tx
+        .select({ id: sessionEvents.id })
+        .from(sessionEvents)
+        .where(eq(sessionEvents.operationKey, operationKey))
+        .limit(1);
       if (ready) return true;
-      await tx.update(workspaceProvisioning).set({ status: "failed", errorCode, retryAt, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
-      await tx.update(forgejoConnections).set({ status: "unavailable", errorCode, updatedAt: new Date() }).where(and(eq(forgejoConnections.workspaceId, data.workspaceId), eq(forgejoConnections.managed, true)));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.provisioning_failed", operationKey: `${operationKey}:failure:${attempt}`, payload: { operationId: data.operationId, attempt, errorCode, ...(retryAt ? { retryAt: retryAt.toISOString() } : {}) } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "workspace.provisioning_failed", targetType: "workspace", targetId: data.workspaceId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, attempt, errorCode } });
+      await tx
+        .update(workspaceProvisioning)
+        .set({ status: "failed", errorCode, retryAt, updatedAt: new Date() })
+        .where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
+      await tx
+        .update(forgejoConnections)
+        .set({ status: "unavailable", errorCode, updatedAt: new Date() })
+        .where(
+          and(
+            eq(forgejoConnections.workspaceId, data.workspaceId),
+            eq(forgejoConnections.managed, true),
+          ),
+        );
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "workspace.provisioning_failed",
+          operationKey: `${operationKey}:failure:${attempt}`,
+          payload: {
+            operationId: data.operationId,
+            attempt,
+            errorCode,
+            ...(retryAt ? { retryAt: retryAt.toISOString() } : {}),
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: "workspace.provisioning_failed",
+        targetType: "workspace",
+        targetId: data.workspaceId,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: { operationId: data.operationId, attempt, errorCode },
+      });
       return false;
     });
-    if (!completed && attempt <= workspaceProvisioningRetryLimit) throw new ForgejoError(errorCode, retryAt ?? undefined);
+    if (!completed && attempt <= workspaceProvisioningRetryLimit)
+      throw new ForgejoError(errorCode, retryAt ?? undefined);
   }
 }
 
-async function saveProvisionedRepository(db: Database, data: WorkspaceJob, forgejoConnectionId: string, repository: ForgejoWorkspaceRepository, kind: "context" | "primary_application", options: WorkspaceProvisioningOptions, jobId: string) {
+async function saveProvisionedRepository(
+  db: Database,
+  data: WorkspaceJob,
+  forgejoConnectionId: string,
+  repository: ForgejoWorkspaceRepository,
+  kind: "context" | "primary_application",
+  options: WorkspaceProvisioningOptions,
+  jobId: string,
+) {
   await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${data.workspaceId}:repository:${kind}`}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${data.operationId}:${kind}`)).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`${data.workspaceId}:repository:${kind}`}))`,
+    );
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(
+        eq(
+          sessionEvents.operationKey,
+          `workspace-created:${data.operationId}:${kind}`,
+        ),
+      )
+      .limit(1);
     if (completed) return;
-    const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, data.workspaceId), eq(repositoryConnections.kind, kind))).limit(1).for("update");
-    if (existing && !existing.managed) throw new ForgejoError("forgejo_unavailable");
+    const [existing] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, data.workspaceId),
+          eq(repositoryConnections.kind, kind),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (existing && !existing.managed)
+      throw new ForgejoError("forgejo_unavailable");
     const now = new Date();
     const values = {
       workspaceId: data.workspaceId,
@@ -673,7 +2004,13 @@ async function saveProvisionedRepository(db: Database, data: WorkspaceJob, forge
       managed: true,
       url: repository.cloneUrl,
       ref: repository.defaultBranch,
-      credentialEncrypted: encryptRepositoryCredential({ username: repository.fullName.split("/", 1)[0], token: options.token }, options.encryptionKey),
+      credentialEncrypted: encryptRepositoryCredential(
+        {
+          username: repository.fullName.split("/", 1)[0],
+          token: options.token,
+        },
+        options.encryptionKey,
+      ),
       pendingUrl: null,
       pendingRef: null,
       pendingCredentialEncrypted: null,
@@ -686,261 +2023,830 @@ async function saveProvisionedRepository(db: Database, data: WorkspaceJob, forge
       updatedAt: now,
     };
     const [saved] = existing
-      ? await tx.update(repositoryConnections).set(values).where(eq(repositoryConnections.id, existing.id)).returning()
+      ? await tx
+          .update(repositoryConnections)
+          .set(values)
+          .where(eq(repositoryConnections.id, existing.id))
+          .returning()
       : await tx.insert(repositoryConnections).values(values).returning();
     if (!saved) throw new Error("Managed repository connection was not saved");
-    await tx.insert(repositoryRevisions).values({ connectionId: saved.id, operationId: saved.id, revision: repository.revision, url: repository.cloneUrl, ref: repository.defaultBranch, sourceGeneration: saved.sourceGeneration, sourceTimestamp: new Date(repository.sourceTimestamp), synchronizedAt: now }).onConflictDoNothing({ target: repositoryRevisions.operationId });
+    await tx
+      .insert(repositoryRevisions)
+      .values({
+        connectionId: saved.id,
+        operationId: saved.id,
+        revision: repository.revision,
+        url: repository.cloneUrl,
+        ref: repository.defaultBranch,
+        sourceGeneration: saved.sourceGeneration,
+        sourceTimestamp: new Date(repository.sourceTimestamp),
+        synchronizedAt: now,
+      })
+      .onConflictDoNothing({ target: repositoryRevisions.operationId });
     await enqueueRepositoryReindex(tx, saved, repository.revision);
-    const completedStep = kind === "context" ? "context_repository_ready" : "application_repository_ready";
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: `workspace.${completedStep}`, operationKey: `workspace-created:${data.operationId}:${kind}`, payload: { operationId: data.operationId, kind, revision: repository.revision } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await tx.update(workspaceProvisioning).set({ step: completedStep, updatedAt: now }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "repository.provisioned", targetType: "repository", targetId: saved.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, kind, revision: repository.revision } });
+    const completedStep =
+      kind === "context"
+        ? "context_repository_ready"
+        : "application_repository_ready";
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type: `workspace.${completedStep}`,
+        operationKey: `workspace-created:${data.operationId}:${kind}`,
+        payload: {
+          operationId: data.operationId,
+          kind,
+          revision: repository.revision,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await tx
+      .update(workspaceProvisioning)
+      .set({ step: completedStep, updatedAt: now })
+      .where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: data.requestedByUserId,
+      action: "repository.provisioned",
+      targetType: "repository",
+      targetId: saved.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: {
+        operationId: data.operationId,
+        kind,
+        revision: repository.revision,
+      },
+    });
   });
 }
 
-function repositoryObservationMatches(current: typeof repositoryConnections.$inferSelect, observed: typeof repositoryConnections.$inferSelect) {
-  return current.generation === observed.generation
-    && current.sourceGeneration === observed.sourceGeneration
-    && current.currentRevision === observed.currentRevision
-    && current.status === observed.status
-    && current.updatedAt.getTime() === observed.updatedAt.getTime()
-    && current.url === observed.url && current.ref === observed.ref
-    && current.credentialEncrypted === observed.credentialEncrypted
-    && current.forgejoConnectionId === observed.forgejoConnectionId
-    && current.externalRepositoryId === observed.externalRepositoryId
-    && current.defaultBranch === observed.defaultBranch
-    && current.pendingUrl === observed.pendingUrl && current.pendingRef === observed.pendingRef
-    && current.pendingCredentialEncrypted === observed.pendingCredentialEncrypted
-    && current.pendingSourceGeneration === observed.pendingSourceGeneration;
+function repositoryObservationMatches(
+  current: typeof repositoryConnections.$inferSelect,
+  observed: typeof repositoryConnections.$inferSelect,
+) {
+  return (
+    current.generation === observed.generation &&
+    current.sourceGeneration === observed.sourceGeneration &&
+    current.currentRevision === observed.currentRevision &&
+    current.status === observed.status &&
+    current.updatedAt.getTime() === observed.updatedAt.getTime() &&
+    current.url === observed.url &&
+    current.ref === observed.ref &&
+    current.credentialEncrypted === observed.credentialEncrypted &&
+    current.forgejoConnectionId === observed.forgejoConnectionId &&
+    current.externalRepositoryId === observed.externalRepositoryId &&
+    current.defaultBranch === observed.defaultBranch &&
+    current.pendingUrl === observed.pendingUrl &&
+    current.pendingRef === observed.pendingRef &&
+    current.pendingCredentialEncrypted ===
+      observed.pendingCredentialEncrypted &&
+    current.pendingSourceGeneration === observed.pendingSourceGeneration
+  );
 }
 
-export async function processRepositorySynchronization(db: Database, input: RepositorySynchronizationJob, jobId: string, resolver: RepositoryResolver, encryptionKey: string) {
+export async function processRepositorySynchronization(
+  db: Database,
+  input: RepositorySynchronizationJob,
+  jobId: string,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+) {
   const data = repositorySynchronizationJobSchema.parse(input);
   const operationKey = `repository-synchronize:${data.operationId}`;
   const connectionLock = `repository:${data.connectionId}`;
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`,
+    );
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, operationKey))
+      .limit(1);
     if (completed) return null;
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
-    if (decision.outcome === "allow" && current?.generation === data.generation) {
-      const providerId = current.pendingUrl ? current.pendingForgejoConnectionId : current.forgejoConnectionId;
-      const [provider] = providerId ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, providerId)).limit(1) : [];
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      data.action,
+    );
+    const [current] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.id, data.connectionId),
+          eq(repositoryConnections.workspaceId, data.workspaceId),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (
+      decision.outcome === "allow" &&
+      current?.generation === data.generation
+    ) {
+      const providerId = current.pendingUrl
+        ? current.pendingForgejoConnectionId
+        : current.forgejoConnectionId;
+      const [provider] = providerId
+        ? await tx
+            .select()
+            .from(forgejoConnections)
+            .where(eq(forgejoConnections.id, providerId))
+            .limit(1)
+        : [];
       return { connection: current, provider, providerId };
     }
-    const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronization_denied", operationKey, payload: { connectionId: data.connectionId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "repository", targetId: data.connectionId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
+    const reason =
+      decision.outcome === "allow" ? "superseded" : decision.reason;
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type: "repository.synchronization_denied",
+        operationKey,
+        payload: {
+          connectionId: data.connectionId,
+          operationId: data.operationId,
+          reason,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: data.requestedByUserId,
+      action: data.action,
+      targetType: "repository",
+      targetId: data.connectionId,
+      requestId: jobId,
+      outcome: "denied",
+      metadata: { operationId: data.operationId, reason },
+    });
     return null;
   });
   if (!prepared) return;
   const { connection, provider, providerId } = prepared;
   let resolved: Awaited<ReturnType<RepositoryResolver>> | null = null;
-  const candidate = connection.pendingUrl && connection.pendingRef ? {
-    url: connection.pendingUrl,
-    ref: connection.pendingRef,
-    credentialEncrypted: connection.pendingCredentialEncrypted,
-  } : connection.url && connection.ref ? {
-    url: connection.url,
-    ref: connection.ref,
-    credentialEncrypted: connection.credentialEncrypted,
-  } : null;
+  const candidate =
+    connection.pendingUrl && connection.pendingRef
+      ? {
+          url: connection.pendingUrl,
+          ref: connection.pendingRef,
+          credentialEncrypted: connection.pendingCredentialEncrypted,
+        }
+      : connection.url && connection.ref
+        ? {
+            url: connection.url,
+            ref: connection.ref,
+            credentialEncrypted: connection.credentialEncrypted,
+          }
+        : null;
   try {
     if (!candidate) throw new Error("Repository connection has no source");
     resolved = await resolver({
       url: candidate.url,
       ref: candidate.ref,
-      credential: candidate.credentialEncrypted ? decryptRepositoryCredential(candidate.credentialEncrypted, encryptionKey) : undefined,
+      credential: candidate.credentialEncrypted
+        ? decryptRepositoryCredential(
+            candidate.credentialEncrypted,
+            encryptionKey,
+          )
+        : undefined,
     });
   } catch {
     resolved = null;
   }
 
   await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`,
+    );
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, operationKey))
+      .limit(1);
     if (completed) return;
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [currentProvider] = providerId ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, providerId)).limit(1).for("update") : [];
-    const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
-    if (decision.outcome !== "allow" || current?.generation !== data.generation) {
-      const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronization_denied", operationKey, payload: { connectionId: data.connectionId, operationId: data.operationId, reason } });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "repository", targetId: data.connectionId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      data.action,
+    );
+    const [currentProvider] = providerId
+      ? await tx
+          .select()
+          .from(forgejoConnections)
+          .where(eq(forgejoConnections.id, providerId))
+          .limit(1)
+          .for("update")
+      : [];
+    const [current] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.id, data.connectionId),
+          eq(repositoryConnections.workspaceId, data.workspaceId),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (
+      decision.outcome !== "allow" ||
+      current?.generation !== data.generation
+    ) {
+      const reason =
+        decision.outcome === "allow" ? "superseded" : decision.reason;
+      await tx.insert(sessionEvents).values({
+        workspaceId: data.workspaceId,
+        type: "repository.synchronization_denied",
+        operationKey,
+        payload: {
+          connectionId: data.connectionId,
+          operationId: data.operationId,
+          reason,
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: data.action,
+        targetType: "repository",
+        targetId: data.connectionId,
+        requestId: jobId,
+        outcome: "denied",
+        metadata: { operationId: data.operationId, reason },
+      });
       return;
     }
-    if (candidate && (current.pendingUrl ? current.pendingCredentialEncrypted : current.credentialEncrypted) !== candidate.credentialEncrypted) throw new Error("repository_credentials_changed");
-    if (!repositoryObservationMatches(current, connection) || currentProvider?.generation !== provider?.generation) throw new Error("repository_source_changed");
+    if (
+      candidate &&
+      (current.pendingUrl
+        ? current.pendingCredentialEncrypted
+        : current.credentialEncrypted) !== candidate.credentialEncrypted
+    )
+      throw new Error("repository_credentials_changed");
+    if (
+      !repositoryObservationMatches(current, connection) ||
+      currentProvider?.generation !== provider?.generation
+    )
+      throw new Error("repository_source_changed");
     const synchronizedAt = new Date();
     if (resolved) {
       const synchronizedUrl = current.pendingUrl ?? current.url;
       const synchronizedRef = current.pendingRef ?? current.ref;
-      if (!synchronizedUrl || !synchronizedRef) throw new Error("Repository connection has no source");
+      if (!synchronizedUrl || !synchronizedRef)
+        throw new Error("Repository connection has no source");
       const sourceTimestamp = new Date(resolved.sourceTimestamp);
-      const sourceGeneration = current.pendingSourceGeneration ?? current.sourceGeneration;
-      await tx.insert(repositoryRevisions).values({ connectionId: current.id, operationId: data.operationId, revision: resolved.revision, url: synchronizedUrl, ref: synchronizedRef, sourceGeneration, sourceTimestamp, synchronizedAt }).onConflictDoNothing({ target: repositoryRevisions.operationId });
-      await tx.update(repositoryConnections).set({ managed: current.pendingUrl ? false : current.managed, url: synchronizedUrl, ref: synchronizedRef, credentialEncrypted: current.pendingUrl ? current.pendingCredentialEncrypted : current.credentialEncrypted, forgejoConnectionId: current.pendingUrl ? current.pendingForgejoConnectionId : current.forgejoConnectionId, externalRepositoryId: current.pendingUrl ? current.pendingExternalRepositoryId : current.externalRepositoryId, fullName: current.pendingUrl ? current.pendingFullName : current.fullName, defaultBranch: current.pendingUrl ? current.pendingDefaultBranch : current.defaultBranch, sourceGeneration, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, current.id));
+      const sourceGeneration =
+        current.pendingSourceGeneration ?? current.sourceGeneration;
+      await tx
+        .insert(repositoryRevisions)
+        .values({
+          connectionId: current.id,
+          operationId: data.operationId,
+          revision: resolved.revision,
+          url: synchronizedUrl,
+          ref: synchronizedRef,
+          sourceGeneration,
+          sourceTimestamp,
+          synchronizedAt,
+        })
+        .onConflictDoNothing({ target: repositoryRevisions.operationId });
+      await tx
+        .update(repositoryConnections)
+        .set({
+          managed: current.pendingUrl ? false : current.managed,
+          url: synchronizedUrl,
+          ref: synchronizedRef,
+          credentialEncrypted: current.pendingUrl
+            ? current.pendingCredentialEncrypted
+            : current.credentialEncrypted,
+          forgejoConnectionId: current.pendingUrl
+            ? current.pendingForgejoConnectionId
+            : current.forgejoConnectionId,
+          externalRepositoryId: current.pendingUrl
+            ? current.pendingExternalRepositoryId
+            : current.externalRepositoryId,
+          fullName: current.pendingUrl
+            ? current.pendingFullName
+            : current.fullName,
+          defaultBranch: current.pendingUrl
+            ? current.pendingDefaultBranch
+            : current.defaultBranch,
+          sourceGeneration,
+          pendingUrl: null,
+          pendingRef: null,
+          pendingCredentialEncrypted: null,
+          pendingForgejoConnectionId: null,
+          pendingExternalRepositoryId: null,
+          pendingFullName: null,
+          pendingDefaultBranch: null,
+          pendingSourceGeneration: null,
+          status: "current",
+          currentRevision: resolved.revision,
+          sourceTimestamp,
+          synchronizedAt,
+          errorCode: null,
+          updatedAt: synchronizedAt,
+        })
+        .where(eq(repositoryConnections.id, current.id));
       await enqueueRepositoryReindex(tx, current, resolved.revision);
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronized", operationKey, payload: { connectionId: current.id, kind: current.kind, operationId: data.operationId, revision: resolved.revision, sourceTimestamp: resolved.sourceTimestamp } });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: current.synchronizedAt ? "repository.synchronized" : "repository.registered", targetType: "repository", targetId: current.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, kind: current.kind, revision: resolved.revision } });
+      await tx.insert(sessionEvents).values({
+        workspaceId: data.workspaceId,
+        type: "repository.synchronized",
+        operationKey,
+        payload: {
+          connectionId: current.id,
+          kind: current.kind,
+          operationId: data.operationId,
+          revision: resolved.revision,
+          sourceTimestamp: resolved.sourceTimestamp,
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: current.synchronizedAt
+          ? "repository.synchronized"
+          : "repository.registered",
+        targetType: "repository",
+        targetId: current.id,
+        requestId: jobId,
+        outcome: "succeeded",
+        metadata: {
+          operationId: data.operationId,
+          kind: current.kind,
+          revision: resolved.revision,
+        },
+      });
     } else {
       const rejectedUpdate = Boolean(current.pendingUrl && current.url);
-      await tx.update(repositoryConnections).set({ pendingUrl: rejectedUpdate ? null : current.pendingUrl, pendingRef: rejectedUpdate ? null : current.pendingRef, pendingCredentialEncrypted: rejectedUpdate ? null : current.pendingCredentialEncrypted, pendingForgejoConnectionId: rejectedUpdate ? null : current.pendingForgejoConnectionId, pendingExternalRepositoryId: rejectedUpdate ? null : current.pendingExternalRepositoryId, pendingFullName: rejectedUpdate ? null : current.pendingFullName, pendingDefaultBranch: rejectedUpdate ? null : current.pendingDefaultBranch, pendingSourceGeneration: rejectedUpdate ? null : current.pendingSourceGeneration, status: rejectedUpdate ? "current" : "unavailable", errorCode: "repository_unavailable", updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, current.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.unavailable", operationKey, payload: { connectionId: current.id, kind: current.kind, operationId: data.operationId, errorCode: "repository_unavailable" } });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "repository.synchronization_failed", targetType: "repository", targetId: current.id, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, kind: current.kind, errorCode: "repository_unavailable" } });
+      await tx
+        .update(repositoryConnections)
+        .set({
+          pendingUrl: rejectedUpdate ? null : current.pendingUrl,
+          pendingRef: rejectedUpdate ? null : current.pendingRef,
+          pendingCredentialEncrypted: rejectedUpdate
+            ? null
+            : current.pendingCredentialEncrypted,
+          pendingForgejoConnectionId: rejectedUpdate
+            ? null
+            : current.pendingForgejoConnectionId,
+          pendingExternalRepositoryId: rejectedUpdate
+            ? null
+            : current.pendingExternalRepositoryId,
+          pendingFullName: rejectedUpdate ? null : current.pendingFullName,
+          pendingDefaultBranch: rejectedUpdate
+            ? null
+            : current.pendingDefaultBranch,
+          pendingSourceGeneration: rejectedUpdate
+            ? null
+            : current.pendingSourceGeneration,
+          status: rejectedUpdate ? "current" : "unavailable",
+          errorCode: "repository_unavailable",
+          updatedAt: synchronizedAt,
+        })
+        .where(eq(repositoryConnections.id, current.id));
+      await tx.insert(sessionEvents).values({
+        workspaceId: data.workspaceId,
+        type: "repository.unavailable",
+        operationKey,
+        payload: {
+          connectionId: current.id,
+          kind: current.kind,
+          operationId: data.operationId,
+          errorCode: "repository_unavailable",
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: "repository.synchronization_failed",
+        targetType: "repository",
+        targetId: current.id,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: {
+          operationId: data.operationId,
+          kind: current.kind,
+          errorCode: "repository_unavailable",
+        },
+      });
     }
   });
 }
 
-function mergeSourceIsCurrent(repository: typeof repositoryConnections.$inferSelect, review: typeof contextReviews.$inferSelect, mergeRevision: string | null) {
-  return mergeRevision !== null
-    && !repository.deletedAt
-    && repository.status === "current"
-    && repository.currentRevision === mergeRevision
-    && repository.ref?.replace(/^refs\/heads\//, "") === review.targetBranch
-    && repository.forgejoConnectionId === review.forgejoConnectionId;
+function mergeSourceIsCurrent(
+  repository: typeof repositoryConnections.$inferSelect,
+  review: typeof contextReviews.$inferSelect,
+  mergeRevision: string | null,
+) {
+  return (
+    mergeRevision !== null &&
+    !repository.deletedAt &&
+    repository.status === "current" &&
+    repository.currentRevision === mergeRevision &&
+    repository.ref?.replace(/^refs\/heads\//, "") === review.targetBranch &&
+    repository.forgejoConnectionId === review.forgejoConnectionId
+  );
 }
 
-async function processForgejoReviewWebhookDelivery(db: Database, data: ForgejoWebhookJob, jobId: string, encryptionKey: string, reader?: RepositorySnapshotReader) {
+async function processForgejoReviewWebhookDelivery(
+  db: Database,
+  data: ForgejoWebhookJob,
+  jobId: string,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+) {
   const deliveryLock = `forgejo-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
-    const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(and(eq(forgejoWebhookDeliveries.connectionId, data.connectionId), eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId))).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+    );
+    const [delivery] = await tx
+      .select()
+      .from(forgejoWebhookDeliveries)
+      .where(
+        and(
+          eq(forgejoWebhookDeliveries.connectionId, data.connectionId),
+          eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId),
+        ),
+      )
+      .limit(1);
     if (!delivery || delivery.status !== "pending") return null;
-    const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, delivery.connectionId)).limit(1);
+    const [connection] = await tx
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.id, delivery.connectionId))
+      .limit(1);
     if (!connection) return null;
     const attempt = delivery.attempts + 1;
-    await tx.update(forgejoWebhookDeliveries).set({ attempts: attempt, updatedAt: new Date() }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+    await tx
+      .update(forgejoWebhookDeliveries)
+      .set({ attempts: attempt, updatedAt: new Date() })
+      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
 
-    const finish = async (status: "ignored" | "failed", reason: string, errorCode: ForgejoErrorCode | null = null) => {
+    const finish = async (
+      status: "ignored" | "failed",
+      reason: string,
+      errorCode: ForgejoErrorCode | null = null,
+    ) => {
       const now = new Date();
-      await tx.update(forgejoWebhookDeliveries).set({ status, errorCode, processedAt: now, updatedAt: now }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
-      await tx.insert(sessionEvents).values({ workspaceId: connection.workspaceId, type: status === "ignored" ? "forgejo.webhook_ignored" : "forgejo.webhook_failed", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { connectionId: connection.id, deliveryId: delivery.deliveryId, attempt, reason, ...(errorCode ? { errorCode } : {}) } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: connection.workspaceId, actorId: null, action: status === "ignored" ? "forgejo.webhook_ignored" : "forgejo.webhook_failed", targetType: "forgejo_webhook_delivery", targetId: delivery.id, requestId: jobId, outcome: status, metadata: { connectionId: connection.id, deliveryId: delivery.deliveryId, attempt, reason, ...(errorCode ? { errorCode } : {}) } });
+      await tx
+        .update(forgejoWebhookDeliveries)
+        .set({ status, errorCode, processedAt: now, updatedAt: now })
+        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: connection.workspaceId,
+          type:
+            status === "ignored"
+              ? "forgejo.webhook_ignored"
+              : "forgejo.webhook_failed",
+          operationKey: `forgejo-webhook:${delivery.id}:result`,
+          payload: {
+            connectionId: connection.id,
+            deliveryId: delivery.deliveryId,
+            attempt,
+            reason,
+            ...(errorCode ? { errorCode } : {}),
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: connection.workspaceId,
+        actorId: null,
+        action:
+          status === "ignored"
+            ? "forgejo.webhook_ignored"
+            : "forgejo.webhook_failed",
+        targetType: "forgejo_webhook_delivery",
+        targetId: delivery.id,
+        requestId: jobId,
+        outcome: status,
+        metadata: {
+          connectionId: connection.id,
+          deliveryId: delivery.deliveryId,
+          attempt,
+          reason,
+          ...(errorCode ? { errorCode } : {}),
+        },
+      });
     };
 
+    const webhookAdapter = getGitForgeWebhookAdapter(
+      parseGitForgeType(connection.provider),
+    );
     let event: ForgejoPullRequestEvent | ForgejoPullRequestReviewEvent;
     try {
       const payload = JSON.parse(delivery.rawBody) as unknown;
-      event = delivery.event === "pull_request"
-        ? normalizeForgejoPullRequestEvent(payload)
-        : normalizeForgejoPullRequestReviewEvent(payload, delivery.event as "pull_request_approved" | "pull_request_rejected");
+      event =
+        webhookAdapter.classifyEvent(delivery.event) === "pull_request"
+          ? webhookAdapter.normalizePullRequestEvent(payload)
+          : webhookAdapter.normalizePullRequestReviewEvent(
+              payload,
+              delivery.event,
+            );
     } catch {
-      await finish("failed", "invalid_payload", "forgejo_invalid_webhook_payload");
+      await finish(
+        "failed",
+        "invalid_payload",
+        "forgejo_invalid_webhook_payload",
+      );
       return null;
     }
-    const [repository] = await tx.select().from(repositoryConnections).where(and(
-      eq(repositoryConnections.forgejoConnectionId, connection.id),
-      eq(repositoryConnections.externalRepositoryId, event.repositoryId),
-      eq(repositoryConnections.kind, "context"),
-      isNull(repositoryConnections.deletedAt),
-    )).limit(1);
-    let [review] = repository ? await tx.select().from(contextReviews).where(and(
-      eq(contextReviews.forgejoConnectionId, connection.id),
-      eq(contextReviews.connectionId, repository.id),
-      eq(contextReviews.externalPullRequestId, event.pullRequest.id),
-    )).limit(1) : [];
+    const [repository] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.forgejoConnectionId, connection.id),
+          eq(repositoryConnections.externalRepositoryId, event.repositoryId),
+          eq(repositoryConnections.kind, "context"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    let [review] = repository
+      ? await tx
+          .select()
+          .from(contextReviews)
+          .where(
+            and(
+              eq(contextReviews.forgejoConnectionId, connection.id),
+              eq(contextReviews.connectionId, repository.id),
+              eq(contextReviews.externalPullRequestId, event.pullRequest.id),
+            ),
+          )
+          .limit(1)
+      : [];
     if (repository && !review) {
-      [review] = await tx.select().from(contextReviews).where(and(
-        eq(contextReviews.forgejoConnectionId, connection.id),
-        eq(contextReviews.connectionId, repository.id),
-        isNull(contextReviews.externalPullRequestId),
-        eq(contextReviews.headBranch, event.pullRequest.head.ref),
-      )).limit(1);
+      [review] = await tx
+        .select()
+        .from(contextReviews)
+        .where(
+          and(
+            eq(contextReviews.forgejoConnectionId, connection.id),
+            eq(contextReviews.connectionId, repository.id),
+            isNull(contextReviews.externalPullRequestId),
+            eq(contextReviews.headBranch, event.pullRequest.head.ref),
+          ),
+        )
+        .limit(1);
     }
     if (!repository || !review) {
-      await finish("ignored", review ? "unsupported_pull_request" : "unsupported_repository");
+      await finish(
+        "ignored",
+        review ? "unsupported_pull_request" : "unsupported_repository",
+      );
       return null;
     }
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`context-review:${review.id}`}))`);
-    [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, review.id)).limit(1).for("update");
-    if (!review || (review.pullRequestNumber !== null && review.pullRequestNumber !== event.pullRequest.number)) {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`context-review:${review.id}`}))`,
+    );
+    [review] = await tx
+      .select()
+      .from(contextReviews)
+      .where(eq(contextReviews.id, review.id))
+      .limit(1)
+      .for("update");
+    if (
+      !review ||
+      (review.pullRequestNumber !== null &&
+        review.pullRequestNumber !== event.pullRequest.number)
+    ) {
       await finish("ignored", "unsupported_pull_request");
       return null;
     }
 
     const timestamp = new Date(event.sourceTimestamp);
-    if ((review.sourceUpdatedAt && timestamp < review.sourceUpdatedAt) || review.state === "merged") {
+    if (
+      (review.sourceUpdatedAt && timestamp < review.sourceUpdatedAt) ||
+      review.state === "merged"
+    ) {
       await finish("ignored", "superseded_event");
       return null;
     }
-    if (review.state === "stale" && !(event.action === "closed" && event.pullRequest.merged) && event.action !== "closed") {
-      await tx.update(contextReviews).set({ externalPullRequestId: event.pullRequest.id, pullRequestNumber: event.pullRequest.number, pullRequestUrl: event.pullRequest.url }).where(eq(contextReviews.id, review.id));
+    if (
+      review.state === "stale" &&
+      !(event.action === "closed" && event.pullRequest.merged) &&
+      event.action !== "closed"
+    ) {
+      await tx
+        .update(contextReviews)
+        .set({
+          externalPullRequestId: event.pullRequest.id,
+          pullRequestNumber: event.pullRequest.number,
+          pullRequestUrl: event.pullRequest.url,
+        })
+        .where(eq(contextReviews.id, review.id));
       await finish("ignored", "superseded_event");
       return null;
     }
-    const reviewedHeadMatches = event.pullRequest.head.ref === review.headBranch
-      && event.pullRequest.head.revision === review.headRevision
-      && event.pullRequest.base.ref === review.targetBranch;
-    const targetMatches = event.pullRequest.base.revision === review.targetRevision;
-    const mergePushConditions = event.pullRequest.mergeRevision === null ? null : and(
-      eq(forgejoWebhookDeliveries.connectionId, connection.id),
-      eq(forgejoWebhookDeliveries.event, "push"),
-      eq(forgejoWebhookDeliveries.status, "processed"),
-      sql`${forgejoWebhookDeliveries.rawBody}::jsonb ->> 'ref' = ${`refs/heads/${review.targetBranch}`}`,
-      sql`${forgejoWebhookDeliveries.rawBody}::jsonb ->> 'after' = ${event.pullRequest.mergeRevision}`,
-      sql`(${forgejoWebhookDeliveries.rawBody}::jsonb -> 'repository' ->> 'id')::bigint = ${event.repositoryId}`,
-    );
+    const reviewedHeadMatches =
+      event.pullRequest.head.ref === review.headBranch &&
+      event.pullRequest.head.revision === review.headRevision &&
+      event.pullRequest.base.ref === review.targetBranch;
+    const targetMatches =
+      event.pullRequest.base.revision === review.targetRevision;
+    const mergePushConditions =
+      event.pullRequest.mergeRevision === null
+        ? null
+        : and(
+            eq(forgejoWebhookDeliveries.connectionId, connection.id),
+            eq(forgejoWebhookDeliveries.eventKind, "push"),
+            eq(forgejoWebhookDeliveries.status, "processed"),
+            eq(
+              forgejoWebhookDeliveries.repositoryId,
+              String(event.repositoryId),
+            ),
+            eq(
+              forgejoWebhookDeliveries.ref,
+              `refs/heads/${review.targetBranch}`,
+            ),
+            eq(
+              forgejoWebhookDeliveries.afterRevision,
+              event.pullRequest.mergeRevision,
+            ),
+          );
     const [mergePush] = mergePushConditions
-      ? await tx.select({ id: forgejoWebhookDeliveries.id }).from(forgejoWebhookDeliveries).where(and(
-        mergePushConditions,
-        sql`${forgejoWebhookDeliveries.rawBody}::jsonb ->> 'before' = ${review.targetRevision}`,
-      )).limit(1)
+      ? await tx
+          .select({ id: forgejoWebhookDeliveries.id })
+          .from(forgejoWebhookDeliveries)
+          .where(
+            and(
+              mergePushConditions,
+              eq(
+                forgejoWebhookDeliveries.beforeRevision,
+                review.targetRevision,
+              ),
+            ),
+          )
+          .limit(1)
       : [];
-    const [anyMergePush] = mergePush || !mergePushConditions
-      ? [mergePush]
-      : await tx.select({ id: forgejoWebhookDeliveries.id }).from(forgejoWebhookDeliveries).where(mergePushConditions).limit(1);
+    const [anyMergePush] =
+      mergePush || !mergePushConditions
+        ? [mergePush]
+        : await tx
+            .select({ id: forgejoWebhookDeliveries.id })
+            .from(forgejoWebhookDeliveries)
+            .where(mergePushConditions)
+            .limit(1);
     const mergedTargetMatches = Boolean(mergePush);
-    if (event.action === "closed" && event.pullRequest.merged && reviewedHeadMatches && !anyMergePush) return null;
-    if (event.action === "closed" && event.pullRequest.merged && reviewedHeadMatches && mergedTargetMatches) {
+    if (
+      event.action === "closed" &&
+      event.pullRequest.merged &&
+      reviewedHeadMatches &&
+      !anyMergePush
+    )
+      return null;
+    if (
+      event.action === "closed" &&
+      event.pullRequest.merged &&
+      reviewedHeadMatches &&
+      mergedTargetMatches
+    ) {
       // A processed push proves delivery handling, not that its historical
       // `after` is still the selected head. Wait for current reconciliation.
-      if (!mergeSourceIsCurrent(repository, review, event.pullRequest.mergeRevision)) {
-        await tx.update(contextReviews).set({ state: "stale", errorCode: null, errorMessage: null, errorDetails: null, updatedAt: new Date() }).where(eq(contextReviews.id, review.id));
+      if (
+        !mergeSourceIsCurrent(
+          repository,
+          review,
+          event.pullRequest.mergeRevision,
+        )
+      ) {
+        await tx
+          .update(contextReviews)
+          .set({
+            state: "stale",
+            errorCode: null,
+            errorMessage: null,
+            errorDetails: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextReviews.id, review.id));
         if (attempt > forgejoWebhookRetryLimit) {
-          await finish("failed", "merge_source_not_current", "forgejo_unavailable");
+          await finish(
+            "failed",
+            "merge_source_not_current",
+            "forgejo_unavailable",
+          );
           return null;
         }
         return { retrySource: true as const };
       }
       if (!reader || !repository.url) {
-        await finish("failed", "repository_reader_unavailable", "forgejo_unavailable");
+        await finish(
+          "failed",
+          "repository_reader_unavailable",
+          "forgejo_unavailable",
+        );
         return null;
       }
       return { attempt, connection, delivery, event, repository, review };
     }
 
     let state: "open" | "approved" | "stale" | "closed";
-    if (event.action === "closed" && event.pullRequest.merged && (!reviewedHeadMatches || !mergedTargetMatches)) state = "stale";
+    if (
+      event.action === "closed" &&
+      event.pullRequest.merged &&
+      (!reviewedHeadMatches || !mergedTargetMatches)
+    )
+      state = "stale";
     else if (event.action === "closed") state = "closed";
-    else if (!reviewedHeadMatches || !targetMatches || event.action === "synchronized") state = "stale";
+    else if (
+      !reviewedHeadMatches ||
+      !targetMatches ||
+      event.action === "synchronized"
+    )
+      state = "stale";
     else if (event.action === "approved") state = "approved";
     else state = "open";
-    const statePriority = { unavailable: -1, open: 0, approved: 1, stale: 2, closed: 3, merged: 4 } as const;
-    if (review.sourceUpdatedAt?.getTime() === timestamp.getTime() && statePriority[state] < statePriority[review.state]) {
+    const statePriority = {
+      unavailable: -1,
+      open: 0,
+      approved: 1,
+      stale: 2,
+      closed: 3,
+      merged: 4,
+    } as const;
+    if (
+      review.sourceUpdatedAt?.getTime() === timestamp.getTime() &&
+      statePriority[state] < statePriority[review.state]
+    ) {
       await finish("ignored", "superseded_event");
       return null;
     }
-    await tx.update(contextReviews).set({
-      externalPullRequestId: event.pullRequest.id,
-      pullRequestNumber: event.pullRequest.number,
-      pullRequestUrl: event.pullRequest.url,
-      state,
-      approvedBy: state === "approved" ? ("reviewer" in event && event.reviewer || "forgejo") : null,
-      approvedAt: state === "approved" ? timestamp : null,
-      closedAt: state === "closed" ? timestamp : null,
-      errorCode: null,
-      errorMessage: null,
-      errorDetails: null,
-      sourceUpdatedAt: timestamp,
-      updatedAt: timestamp,
-    }).where(eq(contextReviews.id, review.id));
-    await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: timestamp, updatedAt: timestamp }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
-    await tx.insert(sessionEvents).values({ workspaceId: connection.workspaceId, type: `context_review.${state}`, operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { reviewId: review.id, draftId: review.draftId, deliveryId: delivery.deliveryId, state } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: connection.workspaceId, actorId: null, action: "forgejo.webhook_processed", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { deliveryId: delivery.deliveryId, state } });
+    await tx
+      .update(contextReviews)
+      .set({
+        externalPullRequestId: event.pullRequest.id,
+        pullRequestNumber: event.pullRequest.number,
+        pullRequestUrl: event.pullRequest.url,
+        state,
+        approvedBy:
+          state === "approved"
+            ? ("reviewer" in event && event.reviewer) || "forgejo"
+            : null,
+        approvedAt: state === "approved" ? timestamp : null,
+        closedAt: state === "closed" ? timestamp : null,
+        errorCode: null,
+        errorMessage: null,
+        errorDetails: null,
+        sourceUpdatedAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .where(eq(contextReviews.id, review.id));
+    await tx
+      .update(forgejoWebhookDeliveries)
+      .set({
+        status: "processed",
+        errorCode: null,
+        processedAt: timestamp,
+        updatedAt: timestamp,
+      })
+      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: connection.workspaceId,
+        type: `context_review.${state}`,
+        operationKey: `forgejo-webhook:${delivery.id}:result`,
+        payload: {
+          reviewId: review.id,
+          draftId: review.draftId,
+          deliveryId: delivery.deliveryId,
+          state,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: connection.workspaceId,
+      actorId: null,
+      action: "forgejo.webhook_processed",
+      targetType: "context_review",
+      targetId: review.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: { deliveryId: delivery.deliveryId, state },
+    });
     return null;
   });
   if (!prepared) return;
@@ -949,41 +2855,149 @@ async function processForgejoReviewWebhookDelivery(db: Database, data: ForgejoWe
   let snapshot: Awaited<ReturnType<RepositorySnapshotReader>>;
   try {
     const credential = prepared.repository.credentialEncrypted
-      ? decryptRepositoryCredential(prepared.repository.credentialEncrypted, encryptionKey)
-      : decryptRepositoryCredential(prepared.connection.apiTokenEncrypted, encryptionKey);
-    snapshot = await reader!({ url: prepared.repository.url!, revision: prepared.event.pullRequest.mergeRevision!, credential });
-    if (snapshot.revision !== prepared.event.pullRequest.mergeRevision) throw new Error("revision_mismatch");
-    const [draft] = await db.select().from(contextDrafts).where(eq(contextDrafts.id, prepared.review.draftId)).limit(1);
-    const content = snapshot.files.find((file) => file.path === draft?.path)?.content;
-    if (!draft || content !== draft.renderedMarkdown) throw new Error("published_readback_mismatch");
+      ? decryptRepositoryCredential(
+          prepared.repository.credentialEncrypted,
+          encryptionKey,
+        )
+      : decryptRepositoryCredential(
+          prepared.connection.apiTokenEncrypted,
+          encryptionKey,
+        );
+    snapshot = await reader!({
+      url: prepared.repository.url!,
+      revision: prepared.event.pullRequest.mergeRevision!,
+      credential,
+    });
+    if (snapshot.revision !== prepared.event.pullRequest.mergeRevision)
+      throw new Error("revision_mismatch");
+    const [draft] = await db
+      .select()
+      .from(contextDrafts)
+      .where(eq(contextDrafts.id, prepared.review.draftId))
+      .limit(1);
+    const content = snapshot.files.find(
+      (file) => file.path === draft?.path,
+    )?.content;
+    if (!draft || content !== draft.renderedMarkdown)
+      throw new Error("published_readback_mismatch");
   } catch (error) {
-    const errorCode: ForgejoErrorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const errorCode: ForgejoErrorCode =
+      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
     const shouldRetry = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`);
-      const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+      );
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`,
+      );
+      const [delivery] = await tx
+        .select()
+        .from(forgejoWebhookDeliveries)
+        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+        .limit(1);
       if (!delivery || delivery.status !== "pending") return false;
-      const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.connection.id)).limit(1).for("update");
-      const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
-      const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, prepared.review.id)).limit(1).for("update");
+      const [connection] = await tx
+        .select()
+        .from(forgejoConnections)
+        .where(eq(forgejoConnections.id, prepared.connection.id))
+        .limit(1)
+        .for("update");
+      const [repository] = await tx
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, prepared.repository.id))
+        .limit(1)
+        .for("update");
+      const [review] = await tx
+        .select()
+        .from(contextReviews)
+        .where(eq(contextReviews.id, prepared.review.id))
+        .limit(1)
+        .for("update");
       const eventTimestamp = new Date(prepared.event.sourceTimestamp);
-      if (!review || review.state === "merged" || (review.sourceUpdatedAt && review.sourceUpdatedAt > eventTimestamp)) {
+      if (
+        !review ||
+        review.state === "merged" ||
+        (review.sourceUpdatedAt && review.sourceUpdatedAt > eventTimestamp)
+      ) {
         const ignoredAt = new Date();
-        await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: ignoredAt, updatedAt: ignoredAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+        await tx
+          .update(forgejoWebhookDeliveries)
+          .set({
+            status: "ignored",
+            errorCode: null,
+            processedAt: ignoredAt,
+            updatedAt: ignoredAt,
+          })
+          .where(eq(forgejoWebhookDeliveries.id, delivery.id));
         return false;
       }
       const failedAt = new Date();
       const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
-      if (connection?.generation === prepared.connection.generation
-        && review.generation === prepared.review.generation
-        && repository && repositoryObservationMatches(repository, prepared.repository)
-        && mergeSourceIsCurrent(repository, review, prepared.event.pullRequest.mergeRevision)) {
-        await tx.update(contextReviews).set({ state: "unavailable", sourceUpdatedAt: eventTimestamp, errorCode, errorMessage: "Forgejo review is temporarily unavailable", errorDetails: { deliveryId: delivery.deliveryId }, updatedAt: failedAt }).where(eq(contextReviews.id, review.id));
+      if (
+        connection?.generation === prepared.connection.generation &&
+        review.generation === prepared.review.generation &&
+        repository &&
+        repositoryObservationMatches(repository, prepared.repository) &&
+        mergeSourceIsCurrent(
+          repository,
+          review,
+          prepared.event.pullRequest.mergeRevision,
+        )
+      ) {
+        await tx
+          .update(contextReviews)
+          .set({
+            state: "unavailable",
+            sourceUpdatedAt: eventTimestamp,
+            errorCode,
+            errorMessage: "Forgejo review is temporarily unavailable",
+            errorDetails: { deliveryId: delivery.deliveryId },
+            updatedAt: failedAt,
+          })
+          .where(eq(contextReviews.id, review.id));
       }
-      await tx.update(forgejoWebhookDeliveries).set({ status: exhausted ? "failed" : "pending", errorCode, processedAt: exhausted ? failedAt : null, updatedAt: failedAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      await tx
+        .update(forgejoWebhookDeliveries)
+        .set({
+          status: exhausted ? "failed" : "pending",
+          errorCode,
+          processedAt: exhausted ? failedAt : null,
+          updatedAt: failedAt,
+        })
+        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
       if (exhausted) {
-        await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "forgejo.webhook_failed", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: delivery.deliveryId, reviewId: prepared.review.id, attempt: prepared.attempt, reason: "retries_exhausted", errorCode } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-        await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_failed", targetType: "context_review", targetId: prepared.review.id, requestId: jobId, outcome: "failed", metadata: { deliveryId: delivery.deliveryId, attempt: prepared.attempt, reason: "retries_exhausted", errorCode } });
+        await tx
+          .insert(sessionEvents)
+          .values({
+            workspaceId: prepared.connection.workspaceId,
+            type: "forgejo.webhook_failed",
+            operationKey: `forgejo-webhook:${delivery.id}:result`,
+            payload: {
+              connectionId: prepared.connection.id,
+              deliveryId: delivery.deliveryId,
+              reviewId: prepared.review.id,
+              attempt: prepared.attempt,
+              reason: "retries_exhausted",
+              errorCode,
+            },
+          })
+          .onConflictDoNothing({ target: sessionEvents.operationKey });
+        await recordAudit(tx, {
+          workspaceId: prepared.connection.workspaceId,
+          actorId: null,
+          action: "forgejo.webhook_failed",
+          targetType: "context_review",
+          targetId: prepared.review.id,
+          requestId: jobId,
+          outcome: "failed",
+          metadata: {
+            deliveryId: delivery.deliveryId,
+            attempt: prepared.attempt,
+            reason: "retries_exhausted",
+            errorCode,
+          },
+        });
       }
       return !exhausted;
     });
@@ -992,167 +3006,566 @@ async function processForgejoReviewWebhookDelivery(db: Database, data: ForgejoWe
   }
 
   await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`);
-    const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1).for("update");
-    const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.connection.id)).limit(1).for("update");
-    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
-    const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, prepared.review.id)).limit(1).for("update");
-    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, prepared.review.draftId)).limit(1).for("update");
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+    );
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`,
+    );
+    const [delivery] = await tx
+      .select()
+      .from(forgejoWebhookDeliveries)
+      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+      .limit(1)
+      .for("update");
+    const [connection] = await tx
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.id, prepared.connection.id))
+      .limit(1)
+      .for("update");
+    const [repository] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.id, prepared.repository.id))
+      .limit(1)
+      .for("update");
+    const [review] = await tx
+      .select()
+      .from(contextReviews)
+      .where(eq(contextReviews.id, prepared.review.id))
+      .limit(1)
+      .for("update");
+    const [draft] = await tx
+      .select()
+      .from(contextDrafts)
+      .where(eq(contextDrafts.id, prepared.review.draftId))
+      .limit(1)
+      .for("update");
     if (!delivery || delivery.status !== "pending") return;
     const mergeRevision = prepared.event.pullRequest.mergeRevision!;
     const mergeTimestamp = new Date(prepared.event.sourceTimestamp);
-    const eventIsCurrent = review?.state !== "merged" && (!review?.sourceUpdatedAt || review.sourceUpdatedAt <= mergeTimestamp);
-    const current = connection?.generation === prepared.connection.generation
-      && repository?.generation === prepared.repository.generation
-      && !repository.deletedAt
-      && repository.forgejoConnectionId === prepared.connection.id
-      && repository.sourceGeneration === prepared.repository.sourceGeneration
-      && repository.url === prepared.repository.url && repository.ref === prepared.repository.ref
-      && review?.generation === prepared.review.generation
-      && draft?.status === "reviewing"
-      && snapshot.files.find((file) => file.path === draft.path)?.content === draft.renderedMarkdown
-      && mergeSourceIsCurrent(repository, review, mergeRevision)
-      && review.headRevision === prepared.event.pullRequest.head.revision
-      && eventIsCurrent;
+    const eventIsCurrent =
+      review?.state !== "merged" &&
+      (!review?.sourceUpdatedAt || review.sourceUpdatedAt <= mergeTimestamp);
+    const current =
+      connection?.generation === prepared.connection.generation &&
+      repository?.generation === prepared.repository.generation &&
+      !repository.deletedAt &&
+      repository.forgejoConnectionId === prepared.connection.id &&
+      repository.sourceGeneration === prepared.repository.sourceGeneration &&
+      repository.url === prepared.repository.url &&
+      repository.ref === prepared.repository.ref &&
+      review?.generation === prepared.review.generation &&
+      draft?.status === "reviewing" &&
+      snapshot.files.find((file) => file.path === draft.path)?.content ===
+        draft.renderedMarkdown &&
+      mergeSourceIsCurrent(repository, review, mergeRevision) &&
+      review.headRevision === prepared.event.pullRequest.head.revision &&
+      eventIsCurrent;
     if (!current) {
       const now = new Date();
-      if (eventIsCurrent) await tx.update(contextReviews).set({ state: "stale", updatedAt: now }).where(eq(contextReviews.id, prepared.review.id));
-      await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: now, updatedAt: now }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      if (eventIsCurrent)
+        await tx
+          .update(contextReviews)
+          .set({ state: "stale", updatedAt: now })
+          .where(eq(contextReviews.id, prepared.review.id));
+      await tx
+        .update(forgejoWebhookDeliveries)
+        .set({
+          status: "ignored",
+          errorCode: null,
+          processedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
       return;
     }
     const mergedAt = mergeTimestamp;
-    const content = snapshot.files.find((file) => file.path === draft.path)!.content;
-    await tx.update(contextDrafts).set({ status: "published", branch: review.headBranch, publishedRevision: mergeRevision, publishedMarkdown: content, updatedAt: mergedAt }).where(eq(contextDrafts.id, draft.id));
-    await tx.update(contextReviews).set({ state: "merged", mergedRevision: mergeRevision, mergedAt, closedAt: null, sourceUpdatedAt: mergedAt, errorCode: null, errorMessage: null, errorDetails: null, updatedAt: mergedAt }).where(eq(contextReviews.id, review.id));
+    const content = snapshot.files.find(
+      (file) => file.path === draft.path,
+    )!.content;
+    await tx
+      .update(contextDrafts)
+      .set({
+        status: "published",
+        branch: review.headBranch,
+        publishedRevision: mergeRevision,
+        publishedMarkdown: content,
+        updatedAt: mergedAt,
+      })
+      .where(eq(contextDrafts.id, draft.id));
+    await tx
+      .update(contextReviews)
+      .set({
+        state: "merged",
+        mergedRevision: mergeRevision,
+        mergedAt,
+        closedAt: null,
+        sourceUpdatedAt: mergedAt,
+        errorCode: null,
+        errorMessage: null,
+        errorDetails: null,
+        updatedAt: mergedAt,
+      })
+      .where(eq(contextReviews.id, review.id));
     await enqueueRepositoryReindex(tx, repository, mergeRevision);
-    await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: mergedAt, updatedAt: mergedAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
-    await tx.insert(sessionEvents).values({ workspaceId: repository.workspaceId, type: "context_review.merged", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { reviewId: review.id, draftId: draft.id, deliveryId: delivery.deliveryId, revision: mergeRevision } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: repository.workspaceId, actorId: null, action: "context_review.merged", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { deliveryId: delivery.deliveryId, revision: mergeRevision } });
+    await tx
+      .update(forgejoWebhookDeliveries)
+      .set({
+        status: "processed",
+        errorCode: null,
+        processedAt: mergedAt,
+        updatedAt: mergedAt,
+      })
+      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: repository.workspaceId,
+        type: "context_review.merged",
+        operationKey: `forgejo-webhook:${delivery.id}:result`,
+        payload: {
+          reviewId: review.id,
+          draftId: draft.id,
+          deliveryId: delivery.deliveryId,
+          revision: mergeRevision,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: repository.workspaceId,
+      actorId: null,
+      action: "context_review.merged",
+      targetType: "context_review",
+      targetId: review.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: { deliveryId: delivery.deliveryId, revision: mergeRevision },
+    });
   });
 }
 
-export async function processForgejoWebhookDelivery(db: Database, input: ForgejoWebhookJob, jobId: string, resolver: RepositoryResolver, encryptionKey: string, reader?: RepositorySnapshotReader) {
+export async function processForgejoWebhookDelivery(
+  db: Database,
+  input: ForgejoWebhookJob,
+  jobId: string,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+) {
   const data = forgejoWebhookJobSchema.parse(input);
-  const [queued] = await db.select({ event: forgejoWebhookDeliveries.event }).from(forgejoWebhookDeliveries).where(and(eq(forgejoWebhookDeliveries.connectionId, data.connectionId), eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId))).limit(1);
-  if (queued && ["pull_request", "pull_request_approved", "pull_request_rejected"].includes(queued.event)) {
-    return processForgejoReviewWebhookDelivery(db, data, jobId, encryptionKey, reader);
+  const [queued] = await db
+    .select({
+      event: forgejoWebhookDeliveries.event,
+      provider: forgejoConnections.provider,
+    })
+    .from(forgejoWebhookDeliveries)
+    .innerJoin(
+      forgejoConnections,
+      eq(forgejoConnections.id, forgejoWebhookDeliveries.connectionId),
+    )
+    .where(
+      and(
+        eq(forgejoWebhookDeliveries.connectionId, data.connectionId),
+        eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId),
+      ),
+    )
+    .limit(1);
+  if (queued) {
+    const kind = getGitForgeWebhookAdapter(
+      parseGitForgeType(queued.provider),
+    ).classifyEvent(queued.event);
+    if (kind === "pull_request" || kind === "pull_request_review") {
+      return processForgejoReviewWebhookDelivery(
+        db,
+        data,
+        jobId,
+        encryptionKey,
+        reader,
+      );
+    }
   }
   const deliveryLock = `forgejo-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
-    const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(and(eq(forgejoWebhookDeliveries.connectionId, data.connectionId), eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId))).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+    );
+    const [delivery] = await tx
+      .select()
+      .from(forgejoWebhookDeliveries)
+      .where(
+        and(
+          eq(forgejoWebhookDeliveries.connectionId, data.connectionId),
+          eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId),
+        ),
+      )
+      .limit(1);
     if (!delivery || delivery.status !== "pending") return null;
-    const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, delivery.connectionId)).limit(1);
+    const [connection] = await tx
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.id, delivery.connectionId))
+      .limit(1);
     if (!connection) return null;
     const attempt = delivery.attempts + 1;
-    await tx.update(forgejoWebhookDeliveries).set({ attempts: attempt, updatedAt: new Date() }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+    await tx
+      .update(forgejoWebhookDeliveries)
+      .set({ attempts: attempt, updatedAt: new Date() })
+      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
 
-    const finishWithoutResolution = async (status: "ignored" | "failed", reason: string, errorCode: ForgejoErrorCode | null) => {
+    const finishWithoutResolution = async (
+      status: "ignored" | "failed",
+      reason: string,
+      errorCode: ForgejoErrorCode | null,
+    ) => {
       const completedAt = new Date();
-      await tx.update(forgejoWebhookDeliveries).set({ status, errorCode, processedAt: completedAt, updatedAt: completedAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
-      await tx.insert(sessionEvents).values({
-        workspaceId: connection.workspaceId,
-        type: status === "ignored" ? "forgejo.webhook_ignored" : "forgejo.webhook_failed",
-        operationKey: `forgejo-webhook:${delivery.id}:result`,
-        payload: { connectionId: connection.id, deliveryId: delivery.deliveryId, attempt, reason, ...(errorCode ? { errorCode } : {}) },
-      }).onConflictDoNothing({ target: sessionEvents.operationKey });
+      await tx
+        .update(forgejoWebhookDeliveries)
+        .set({
+          status,
+          errorCode,
+          processedAt: completedAt,
+          updatedAt: completedAt,
+        })
+        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: connection.workspaceId,
+          type:
+            status === "ignored"
+              ? "forgejo.webhook_ignored"
+              : "forgejo.webhook_failed",
+          operationKey: `forgejo-webhook:${delivery.id}:result`,
+          payload: {
+            connectionId: connection.id,
+            deliveryId: delivery.deliveryId,
+            attempt,
+            reason,
+            ...(errorCode ? { errorCode } : {}),
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, {
         workspaceId: connection.workspaceId,
         actorId: null,
-        action: status === "ignored" ? "forgejo.webhook_ignored" : "forgejo.webhook_failed",
+        action:
+          status === "ignored"
+            ? "forgejo.webhook_ignored"
+            : "forgejo.webhook_failed",
         targetType: "forgejo_webhook_delivery",
         targetId: delivery.id,
         requestId: jobId,
         outcome: status,
-        metadata: { connectionId: connection.id, deliveryId: delivery.deliveryId, attempt, reason, ...(errorCode ? { errorCode } : {}) },
+        metadata: {
+          connectionId: connection.id,
+          deliveryId: delivery.deliveryId,
+          attempt,
+          reason,
+          ...(errorCode ? { errorCode } : {}),
+        },
       });
     };
 
-    if (!["push", "create", "delete"].includes(delivery.event)) {
+    const webhookAdapter = getGitForgeWebhookAdapter(
+      parseGitForgeType(connection.provider),
+    );
+    const eventKind = webhookAdapter.classifyEvent(delivery.event);
+    if (
+      eventKind !== "push" &&
+      eventKind !== "branch_created" &&
+      eventKind !== "branch_deleted"
+    ) {
       await finishWithoutResolution("ignored", "unsupported_event", null);
       return null;
     }
-    let event: ReturnType<typeof normalizeForgejoPushEvent>;
+    let event: ReturnType<typeof webhookAdapter.normalizePushEvent>;
     try {
       const payload = JSON.parse(delivery.rawBody) as unknown;
-      event = delivery.event === "push"
-        ? normalizeForgejoPushEvent(payload)
-        : normalizeForgejoBranchEvent(payload, delivery.event === "delete");
+      event =
+        eventKind === "push"
+          ? webhookAdapter.normalizePushEvent(payload)
+          : webhookAdapter.normalizeBranchEvent(
+              payload,
+              eventKind === "branch_deleted",
+            );
     } catch {
-      await finishWithoutResolution("failed", "invalid_payload", "forgejo_invalid_webhook_payload");
+      await finishWithoutResolution(
+        "failed",
+        "invalid_payload",
+        "forgejo_invalid_webhook_payload",
+      );
       return null;
     }
-    const [repository] = await tx.select().from(repositoryConnections).where(and(
-      eq(repositoryConnections.forgejoConnectionId, connection.id),
-      eq(repositoryConnections.externalRepositoryId, event.repositoryId),
-      isNull(repositoryConnections.deletedAt),
-    )).limit(1);
-    if (!repository || !repository.url || !repository.ref || event.ref !== `refs/heads/${repository.ref.replace(/^refs\/heads\//, "")}`) {
-      await finishWithoutResolution("ignored", repository ? "unsupported_branch" : "unsupported_repository", null);
+    const [repository] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.forgejoConnectionId, connection.id),
+          eq(repositoryConnections.externalRepositoryId, event.repositoryId),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (
+      !repository ||
+      !repository.url ||
+      !repository.ref ||
+      event.ref !== `refs/heads/${repository.ref.replace(/^refs\/heads\//, "")}`
+    ) {
+      await finishWithoutResolution(
+        "ignored",
+        repository ? "unsupported_branch" : "unsupported_repository",
+        null,
+      );
       return null;
     }
-    return { attempt, connection, delivery, event, repository };
+    return { attempt, connection, delivery, event, eventKind, repository };
   });
   if (!prepared) return;
-  const selectionIsCurrent = (connection: typeof prepared.connection | undefined, repository: typeof prepared.repository | undefined) => Boolean(
-    connection
-    && repository
-    && connection.generation === prepared.connection.generation
-    && repository.generation === prepared.repository.generation
-    && repository.forgejoConnectionId === prepared.connection.id
-    && repository.externalRepositoryId === prepared.event.repositoryId
-    && repository.defaultBranch === prepared.repository.defaultBranch
-    && repository.url === prepared.repository.url
-    && repository.ref === prepared.repository.ref
-    && repository.sourceGeneration === prepared.repository.sourceGeneration
-    && prepared.event.ref === `refs/heads/${repository.ref?.replace(/^refs\/heads\//, "")}`
-    && !repository.deletedAt,
-  );
+  const selectionIsCurrent = (
+    connection: typeof prepared.connection | undefined,
+    repository: typeof prepared.repository | undefined,
+  ) =>
+    Boolean(
+      connection &&
+      repository &&
+      connection.generation === prepared.connection.generation &&
+      repository.generation === prepared.repository.generation &&
+      repository.forgejoConnectionId === prepared.connection.id &&
+      repository.externalRepositoryId === prepared.event.repositoryId &&
+      repository.defaultBranch === prepared.repository.defaultBranch &&
+      repository.url === prepared.repository.url &&
+      repository.ref === prepared.repository.ref &&
+      repository.sourceGeneration === prepared.repository.sourceGeneration &&
+      prepared.event.ref ===
+        `refs/heads/${repository.ref?.replace(/^refs\/heads\//, "")}` &&
+      !repository.deletedAt,
+    );
 
   // A changed observation must be resolved again by the durable queue. Do not
   // turn a stale read into a terminal ignored event or overwrite the winner.
   const deferChangedObservation = async (tx: Transaction) => {
     const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
     const now = new Date();
-    await tx.update(forgejoWebhookDeliveries).set({ status: exhausted ? "failed" : "pending", errorCode: exhausted ? "forgejo_unavailable" : null, processedAt: exhausted ? now : null, updatedAt: now }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
-    await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: exhausted ? "forgejo.webhook_failed" : "forgejo.webhook_retry", operationKey: exhausted ? `forgejo-webhook:${prepared.delivery.id}:result` : `forgejo-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, attempt: prepared.attempt, reason: "repository_source_changed" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: exhausted ? "forgejo.webhook_failed" : "forgejo.webhook_retry", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: exhausted ? "failed" : "succeeded", metadata: { deliveryId: prepared.delivery.deliveryId, attempt: prepared.attempt, reason: "repository_source_changed" } });
-    return exhausted ? false : "retry" as const;
+    await tx
+      .update(forgejoWebhookDeliveries)
+      .set({
+        status: exhausted ? "failed" : "pending",
+        errorCode: exhausted ? "forgejo_unavailable" : null,
+        processedAt: exhausted ? now : null,
+        updatedAt: now,
+      })
+      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: prepared.connection.workspaceId,
+        type: exhausted ? "forgejo.webhook_failed" : "forgejo.webhook_retry",
+        operationKey: exhausted
+          ? `forgejo-webhook:${prepared.delivery.id}:result`
+          : `forgejo-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`,
+        payload: {
+          connectionId: prepared.connection.id,
+          deliveryId: prepared.delivery.deliveryId,
+          attempt: prepared.attempt,
+          reason: "repository_source_changed",
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: prepared.connection.workspaceId,
+      actorId: null,
+      action: exhausted ? "forgejo.webhook_failed" : "forgejo.webhook_retry",
+      targetType: "forgejo_webhook_delivery",
+      targetId: prepared.delivery.id,
+      requestId: jobId,
+      outcome: exhausted ? "failed" : "succeeded",
+      metadata: {
+        deliveryId: prepared.delivery.deliveryId,
+        attempt: prepared.attempt,
+        reason: "repository_source_changed",
+      },
+    });
+    return exhausted ? false : ("retry" as const);
   };
 
   let resolved: Awaited<ReturnType<RepositoryResolver>>;
   let sourceTimestamp: Date;
   try {
-    const credential = decryptRepositoryCredential(prepared.connection.apiTokenEncrypted, encryptionKey);
-    resolved = await resolver({ url: prepared.repository.url!, ref: prepared.repository.ref!, credential });
+    const credential = decryptRepositoryCredential(
+      prepared.connection.apiTokenEncrypted,
+      encryptionKey,
+    );
+    resolved = await resolver({
+      url: prepared.repository.url!,
+      ref: prepared.repository.ref!,
+      credential,
+    });
     sourceTimestamp = new Date(resolved.sourceTimestamp);
-    if (!Number.isFinite(sourceTimestamp.getTime())) throw new Error("invalid_source_timestamp");
+    if (!Number.isFinite(sourceTimestamp.getTime()))
+      throw new Error("invalid_source_timestamp");
   } catch (error) {
-    const errorCode: ForgejoErrorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const errorCode: ForgejoErrorCode =
+      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
     const shouldRetry = await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
-      const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1).for("update");
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+      );
+      const [delivery] = await tx
+        .select()
+        .from(forgejoWebhookDeliveries)
+        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+        .limit(1)
+        .for("update");
       if (!delivery || delivery.status !== "pending") return false;
-      const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.connection.id)).limit(1).for("update");
-      const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
+      const [connection] = await tx
+        .select()
+        .from(forgejoConnections)
+        .where(eq(forgejoConnections.id, prepared.connection.id))
+        .limit(1)
+        .for("update");
+      const [repository] = await tx
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, prepared.repository.id))
+        .limit(1)
+        .for("update");
       const failedAt = new Date();
       if (!selectionIsCurrent(connection, repository)) {
-        await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: failedAt, updatedAt: failedAt }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
-        await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "forgejo.webhook_ignored", operationKey: `forgejo-webhook:${prepared.delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "superseded" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-        await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_ignored", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "ignored", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "superseded" } });
+        await tx
+          .update(forgejoWebhookDeliveries)
+          .set({
+            status: "ignored",
+            errorCode: null,
+            processedAt: failedAt,
+            updatedAt: failedAt,
+          })
+          .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+        await tx
+          .insert(sessionEvents)
+          .values({
+            workspaceId: prepared.connection.workspaceId,
+            type: "forgejo.webhook_ignored",
+            operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+            payload: {
+              connectionId: prepared.connection.id,
+              deliveryId: prepared.delivery.deliveryId,
+              repositoryConnectionId: prepared.repository.id,
+              attempt: prepared.attempt,
+              reason: "superseded",
+            },
+          })
+          .onConflictDoNothing({ target: sessionEvents.operationKey });
+        await recordAudit(tx, {
+          workspaceId: prepared.connection.workspaceId,
+          actorId: null,
+          action: "forgejo.webhook_ignored",
+          targetType: "forgejo_webhook_delivery",
+          targetId: prepared.delivery.id,
+          requestId: jobId,
+          outcome: "ignored",
+          metadata: {
+            connectionId: prepared.connection.id,
+            deliveryId: prepared.delivery.deliveryId,
+            repositoryConnectionId: prepared.repository.id,
+            attempt: prepared.attempt,
+            reason: "superseded",
+          },
+        });
         return false;
       }
-      if (!repositoryObservationMatches(repository!, prepared.repository)) return deferChangedObservation(tx);
-      await tx.update(repositoryConnections).set({ status: repository!.currentRevision ? "stale" : "unavailable", errorCode, updatedAt: failedAt }).where(eq(repositoryConnections.id, repository!.id));
-      await tx.update(forgejoConnections).set({ status: "unavailable", errorCode, updatedAt: failedAt }).where(eq(forgejoConnections.id, connection!.id));
+      if (!repositoryObservationMatches(repository!, prepared.repository))
+        return deferChangedObservation(tx);
+      await tx
+        .update(repositoryConnections)
+        .set({
+          status: repository!.currentRevision ? "stale" : "unavailable",
+          errorCode,
+          updatedAt: failedAt,
+        })
+        .where(eq(repositoryConnections.id, repository!.id));
+      await tx
+        .update(forgejoConnections)
+        .set({ status: "unavailable", errorCode, updatedAt: failedAt })
+        .where(eq(forgejoConnections.id, connection!.id));
       const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
-      await tx.update(forgejoWebhookDeliveries).set({ status: exhausted ? "failed" : "pending", errorCode, processedAt: exhausted ? failedAt : null, updatedAt: failedAt }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
-      await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "repository.unavailable", operationKey: `forgejo-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, errorCode } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_processing_failed", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "failed", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, errorCode } });
+      await tx
+        .update(forgejoWebhookDeliveries)
+        .set({
+          status: exhausted ? "failed" : "pending",
+          errorCode,
+          processedAt: exhausted ? failedAt : null,
+          updatedAt: failedAt,
+        })
+        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: prepared.connection.workspaceId,
+          type: "repository.unavailable",
+          operationKey: `forgejo-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`,
+          payload: {
+            connectionId: prepared.connection.id,
+            deliveryId: prepared.delivery.deliveryId,
+            repositoryConnectionId: prepared.repository.id,
+            attempt: prepared.attempt,
+            errorCode,
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: prepared.connection.workspaceId,
+        actorId: null,
+        action: "forgejo.webhook_processing_failed",
+        targetType: "forgejo_webhook_delivery",
+        targetId: prepared.delivery.id,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: {
+          connectionId: prepared.connection.id,
+          deliveryId: prepared.delivery.deliveryId,
+          repositoryConnectionId: prepared.repository.id,
+          attempt: prepared.attempt,
+          errorCode,
+        },
+      });
       if (exhausted) {
-        await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "forgejo.webhook_failed", operationKey: `forgejo-webhook:${prepared.delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "retries_exhausted", errorCode } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-        await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_failed", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "failed", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "retries_exhausted", errorCode } });
+        await tx
+          .insert(sessionEvents)
+          .values({
+            workspaceId: prepared.connection.workspaceId,
+            type: "forgejo.webhook_failed",
+            operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+            payload: {
+              connectionId: prepared.connection.id,
+              deliveryId: prepared.delivery.deliveryId,
+              repositoryConnectionId: prepared.repository.id,
+              attempt: prepared.attempt,
+              reason: "retries_exhausted",
+              errorCode,
+            },
+          })
+          .onConflictDoNothing({ target: sessionEvents.operationKey });
+        await recordAudit(tx, {
+          workspaceId: prepared.connection.workspaceId,
+          actorId: null,
+          action: "forgejo.webhook_failed",
+          targetType: "forgejo_webhook_delivery",
+          targetId: prepared.delivery.id,
+          requestId: jobId,
+          outcome: "failed",
+          metadata: {
+            connectionId: prepared.connection.id,
+            deliveryId: prepared.delivery.deliveryId,
+            repositoryConnectionId: prepared.repository.id,
+            attempt: prepared.attempt,
+            reason: "retries_exhausted",
+            errorCode,
+          },
+        });
       }
       return !exhausted;
     });
@@ -1162,249 +3575,972 @@ export async function processForgejoWebhookDelivery(db: Database, input: Forgejo
   }
 
   const synchronized = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
-    const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1).for("update");
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
+    );
+    const [delivery] = await tx
+      .select()
+      .from(forgejoWebhookDeliveries)
+      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+      .limit(1)
+      .for("update");
     if (!delivery || delivery.status !== "pending") return;
-    const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.connection.id)).limit(1).for("update");
-    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
+    const [connection] = await tx
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.id, prepared.connection.id))
+      .limit(1)
+      .for("update");
+    const [repository] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.id, prepared.repository.id))
+      .limit(1)
+      .for("update");
     const synchronizedAt = new Date();
     if (!selectionIsCurrent(connection, repository)) {
-      await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: synchronizedAt, updatedAt: synchronizedAt }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
-      await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "forgejo.webhook_ignored", operationKey: `forgejo-webhook:${prepared.delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "superseded" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_ignored", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "ignored", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "superseded" } });
+      await tx
+        .update(forgejoWebhookDeliveries)
+        .set({
+          status: "ignored",
+          errorCode: null,
+          processedAt: synchronizedAt,
+          updatedAt: synchronizedAt,
+        })
+        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: prepared.connection.workspaceId,
+          type: "forgejo.webhook_ignored",
+          operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+          payload: {
+            connectionId: prepared.connection.id,
+            deliveryId: prepared.delivery.deliveryId,
+            repositoryConnectionId: prepared.repository.id,
+            attempt: prepared.attempt,
+            reason: "superseded",
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: prepared.connection.workspaceId,
+        actorId: null,
+        action: "forgejo.webhook_ignored",
+        targetType: "forgejo_webhook_delivery",
+        targetId: prepared.delivery.id,
+        requestId: jobId,
+        outcome: "ignored",
+        metadata: {
+          connectionId: prepared.connection.id,
+          deliveryId: prepared.delivery.deliveryId,
+          repositoryConnectionId: prepared.repository.id,
+          attempt: prepared.attempt,
+          reason: "superseded",
+        },
+      });
       return false;
     }
-    if (!repositoryObservationMatches(repository!, prepared.repository)) return deferChangedObservation(tx);
-    await tx.insert(repositoryRevisions).values({ connectionId: repository!.id, operationId: prepared.delivery.id, revision: resolved.revision, url: repository!.url!, ref: repository!.ref!, sourceGeneration: repository!.sourceGeneration, sourceTimestamp, synchronizedAt }).onConflictDoNothing({ target: repositoryRevisions.operationId });
-    await tx.update(repositoryConnections).set({ status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, repository!.id));
+    if (!repositoryObservationMatches(repository!, prepared.repository))
+      return deferChangedObservation(tx);
+    await tx
+      .insert(repositoryRevisions)
+      .values({
+        connectionId: repository!.id,
+        operationId: prepared.delivery.id,
+        revision: resolved.revision,
+        url: repository!.url!,
+        ref: repository!.ref!,
+        sourceGeneration: repository!.sourceGeneration,
+        sourceTimestamp,
+        synchronizedAt,
+      })
+      .onConflictDoNothing({ target: repositoryRevisions.operationId });
+    await tx
+      .update(repositoryConnections)
+      .set({
+        status: "current",
+        currentRevision: resolved.revision,
+        sourceTimestamp,
+        synchronizedAt,
+        errorCode: null,
+        updatedAt: synchronizedAt,
+      })
+      .where(eq(repositoryConnections.id, repository!.id));
     await enqueueRepositoryReindex(tx, repository!, resolved.revision);
-    await tx.update(contextReviews).set({ state: "stale", updatedAt: synchronizedAt }).where(and(
-      eq(contextReviews.connectionId, repository!.id),
-      eq(contextReviews.targetBranch, prepared.event.ref.replace(/^refs\/heads\//, "")),
-      ne(contextReviews.targetRevision, resolved.revision),
-      inArray(contextReviews.state, ["open", "approved", "unavailable"]),
-    ));
-    await tx.update(forgejoConnections).set({ status: "current", errorCode: null, updatedAt: synchronizedAt }).where(eq(forgejoConnections.id, connection!.id));
-    await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: synchronizedAt, updatedAt: synchronizedAt }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
-    await tx.update(jobOutbox).set({ dispatchedAt: null }).where(and(
-      eq(jobOutbox.queue, "forgejo-webhook"),
-      sql`${jobOutbox.payload} ->> 'connectionId' = ${prepared.connection.id}`,
-      sql`${jobOutbox.payload} ->> 'deliveryId' in (
+    await tx
+      .update(contextReviews)
+      .set({ state: "stale", updatedAt: synchronizedAt })
+      .where(
+        and(
+          eq(contextReviews.connectionId, repository!.id),
+          eq(
+            contextReviews.targetBranch,
+            prepared.event.ref.replace(/^refs\/heads\//, ""),
+          ),
+          ne(contextReviews.targetRevision, resolved.revision),
+          inArray(contextReviews.state, ["open", "approved", "unavailable"]),
+        ),
+      );
+    await tx
+      .update(forgejoConnections)
+      .set({ status: "current", errorCode: null, updatedAt: synchronizedAt })
+      .where(eq(forgejoConnections.id, connection!.id));
+    await tx
+      .update(forgejoWebhookDeliveries)
+      .set({
+        status: "processed",
+        errorCode: null,
+        eventKind: prepared.eventKind,
+        repositoryId: String(prepared.event.repositoryId),
+        ref: prepared.event.ref,
+        beforeRevision: prepared.event.before,
+        afterRevision: prepared.event.after,
+        processedAt: synchronizedAt,
+        updatedAt: synchronizedAt,
+      })
+      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+    await tx
+      .update(jobOutbox)
+      .set({ dispatchedAt: null })
+      .where(
+        and(
+          eq(jobOutbox.queue, "forgejo-webhook"),
+          sql`${jobOutbox.payload} ->> 'connectionId' = ${prepared.connection.id}`,
+          sql`${jobOutbox.payload} ->> 'deliveryId' in (
         select ${forgejoWebhookDeliveries.deliveryId}
         from ${forgejoWebhookDeliveries}
         where ${forgejoWebhookDeliveries.connectionId} = ${prepared.connection.id}
-          and ${forgejoWebhookDeliveries.event} = 'pull_request'
+          and (${forgejoWebhookDeliveries.eventKind} = 'pull_request' or (${forgejoWebhookDeliveries.eventKind} is null and ${forgejoWebhookDeliveries.event} = 'pull_request'))
           and ${forgejoWebhookDeliveries.status} = 'pending'
       )`,
-    ));
-    await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "repository.synchronized", operationKey: `forgejo-webhook:${prepared.delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, revision: resolved.revision, sourceTimestamp: resolved.sourceTimestamp } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_processed", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "succeeded", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, revision: resolved.revision } });
+        ),
+      );
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: prepared.connection.workspaceId,
+        type: "repository.synchronized",
+        operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+        payload: {
+          connectionId: prepared.connection.id,
+          deliveryId: prepared.delivery.deliveryId,
+          repositoryConnectionId: prepared.repository.id,
+          attempt: prepared.attempt,
+          revision: resolved.revision,
+          sourceTimestamp: resolved.sourceTimestamp,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: prepared.connection.workspaceId,
+      actorId: null,
+      action: "forgejo.webhook_processed",
+      targetType: "forgejo_webhook_delivery",
+      targetId: prepared.delivery.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: {
+        connectionId: prepared.connection.id,
+        deliveryId: prepared.delivery.deliveryId,
+        repositoryConnectionId: prepared.repository.id,
+        attempt: prepared.attempt,
+        revision: resolved.revision,
+      },
+    });
     return true;
   });
   if (synchronized === "retry") throw new Error("repository_source_changed");
   if (!synchronized || !reader) return;
 
-  const pendingReviews = await db.select({ deliveryId: forgejoWebhookDeliveries.deliveryId, rawBody: forgejoWebhookDeliveries.rawBody })
+  const webhookAdapter = getGitForgeWebhookAdapter(
+    parseGitForgeType(prepared.connection.provider),
+  );
+  const pendingDeliveries = await db
+    .select({
+      deliveryId: forgejoWebhookDeliveries.deliveryId,
+      event: forgejoWebhookDeliveries.event,
+      rawBody: forgejoWebhookDeliveries.rawBody,
+    })
     .from(forgejoWebhookDeliveries)
-    .where(and(
-      eq(forgejoWebhookDeliveries.connectionId, prepared.connection.id),
-      eq(forgejoWebhookDeliveries.event, "pull_request"),
-      eq(forgejoWebhookDeliveries.status, "pending"),
-    ));
-  for (const pending of pendingReviews) {
+    .where(
+      and(
+        eq(forgejoWebhookDeliveries.connectionId, prepared.connection.id),
+        eq(forgejoWebhookDeliveries.status, "pending"),
+        sql`(${forgejoWebhookDeliveries.eventKind} = 'pull_request' or (${forgejoWebhookDeliveries.eventKind} is null and ${forgejoWebhookDeliveries.event} = 'pull_request'))`,
+      ),
+    );
+  for (const pending of pendingDeliveries) {
+    if (webhookAdapter.classifyEvent(pending.event) !== "pull_request")
+      continue;
     let event: ForgejoPullRequestEvent;
     try {
-      event = normalizeForgejoPullRequestEvent(JSON.parse(pending.rawBody));
+      event = webhookAdapter.normalizePullRequestEvent(
+        JSON.parse(pending.rawBody),
+      );
     } catch {
       continue;
     }
-    if (event.repositoryId === prepared.event.repositoryId
-      && event.pullRequest.base.ref === prepared.event.ref.replace(/^refs\/heads\//, "")
-      && event.pullRequest.mergeRevision === prepared.event.after) {
-      await processForgejoReviewWebhookDelivery(db, { connectionId: prepared.connection.id, deliveryId: pending.deliveryId }, jobId, encryptionKey, reader);
+    if (
+      event.repositoryId === prepared.event.repositoryId &&
+      event.pullRequest.base.ref ===
+        prepared.event.ref.replace(/^refs\/heads\//, "") &&
+      event.pullRequest.mergeRevision === prepared.event.after
+    ) {
+      await processForgejoReviewWebhookDelivery(
+        db,
+        {
+          connectionId: prepared.connection.id,
+          deliveryId: pending.deliveryId,
+        },
+        jobId,
+        encryptionKey,
+        reader,
+      );
     }
   }
 }
 
-export async function processContextDraftPublication(db: Database, input: ContextDraftPublicationJob, jobId: string, reader: RepositorySnapshotReader, publisher: RepositoryDraftPublisher, encryptionKey: string) {
+export async function processContextDraftPublication(
+  db: Database,
+  input: ContextDraftPublicationJob,
+  jobId: string,
+  reader: RepositorySnapshotReader,
+  publisher: RepositoryDraftPublisher,
+  encryptionKey: string,
+) {
   const data = contextDraftPublicationJobSchema.parse(input);
   const operationKey = `context-draft-publish:${data.operationId}`;
   const draftLock = `draft:${data.draftId}`;
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, operationKey))
+      .limit(1);
     if (completed) return null;
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [draft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.workspaceId, data.workspaceId))).limit(1);
-    if (draft?.artifact.type === "story" || draft?.path.startsWith("context/product/")) data.action = "product.use";
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [connection] = draft ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1) : [];
-    const [forgejoConnection] = connection?.forgejoConnectionId ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, connection.forgejoConnectionId)).limit(1) : [];
-    const [author] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, data.requestedByUserId)).limit(1);
-    const publication = workspace ? decideContextPublication(workspace.contextPublicationMode) : null;
-    const reviewProviderValid = publication?.outcome !== "approval_required" || Boolean(connection?.forgejoConnectionId && connection.fullName && connection.defaultBranch && forgejoConnection?.status === "current");
-    const advanceSource = workspace?.contextPublicationMode === "direct" && (draft?.artifact.type === "story" || (draft?.artifact.type === "feature" && draft.path.startsWith("context/product/features/")));
-    const valid = decision.outcome === "allow" && publication && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.kind === "context" && !connection.deletedAt && connection.generation === draft.baseGeneration && (connection.currentRevision === draft.baseRevision || advanceSource) && connection.url && connection.ref && draft.publishRequestedAt && author && reviewProviderValid;
-    if (valid) return { draft, connection, advanceSource, forgejoConnection: workspace!.contextPublicationMode === "forgejo_review" ? forgejoConnection : undefined, mode: workspace!.contextPublicationMode, author, capabilities: access!.capabilities as Capability[] };
-    const reason = decision.outcome !== "allow" ? decision.reason : connection?.currentRevision !== draft?.baseRevision || connection?.generation !== draft?.baseGeneration ? "stale_base" : "superseded";
-    if (draft?.publicationOperationId === data.operationId) await tx.update(contextDrafts).set({ status: reason === "stale_base" ? "stale" : "draft", conflictRevision: reason === "stale_base" ? connection?.currentRevision ?? null : draft.conflictRevision, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id));
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: reason === "stale_base" ? "context_draft.stale" : "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const [workspace] = await tx
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, data.workspaceId))
+      .limit(1);
+    const [draft] = await tx
+      .select()
+      .from(contextDrafts)
+      .where(
+        and(
+          eq(contextDrafts.id, data.draftId),
+          eq(contextDrafts.workspaceId, data.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (
+      draft?.artifact.type === "story" ||
+      draft?.path.startsWith("context/product/")
+    )
+      data.action = "product.use";
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      data.action,
+    );
+    const [connection] = draft
+      ? await tx
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.id, draft.connectionId))
+          .limit(1)
+      : [];
+    const [forgejoConnection] = connection?.forgejoConnectionId
+      ? await tx
+          .select()
+          .from(forgejoConnections)
+          .where(eq(forgejoConnections.id, connection.forgejoConnectionId))
+          .limit(1)
+      : [];
+    const [author] = await tx
+      .select({ name: users.name, email: users.email })
+      .from(users)
+      .where(eq(users.id, data.requestedByUserId))
+      .limit(1);
+    const publication = workspace
+      ? decideContextPublication(workspace.contextPublicationMode)
+      : null;
+    const reviewProviderValid =
+      publication?.outcome !== "approval_required" ||
+      Boolean(
+        connection?.forgejoConnectionId &&
+        connection.fullName &&
+        connection.defaultBranch &&
+        forgejoConnection?.status === "current",
+      );
+    const advanceSource =
+      workspace?.contextPublicationMode === "direct" &&
+      (draft?.artifact.type === "story" ||
+        (draft?.artifact.type === "feature" &&
+          draft.path.startsWith("context/product/features/")));
+    const valid =
+      decision.outcome === "allow" &&
+      publication &&
+      draft?.status === "publishing" &&
+      draft.publicationOperationId === data.operationId &&
+      connection?.kind === "context" &&
+      !connection.deletedAt &&
+      connection.generation === draft.baseGeneration &&
+      (connection.currentRevision === draft.baseRevision || advanceSource) &&
+      connection.url &&
+      connection.ref &&
+      draft.publishRequestedAt &&
+      author &&
+      reviewProviderValid;
+    if (valid)
+      return {
+        draft,
+        connection,
+        advanceSource,
+        forgejoConnection:
+          workspace!.contextPublicationMode === "forgejo_review"
+            ? forgejoConnection
+            : undefined,
+        mode: workspace!.contextPublicationMode,
+        author,
+        capabilities: access!.capabilities as Capability[],
+      };
+    const reason =
+      decision.outcome !== "allow"
+        ? decision.reason
+        : connection?.currentRevision !== draft?.baseRevision ||
+            connection?.generation !== draft?.baseGeneration
+          ? "stale_base"
+          : "superseded";
+    if (draft?.publicationOperationId === data.operationId)
+      await tx
+        .update(contextDrafts)
+        .set({
+          status: reason === "stale_base" ? "stale" : "draft",
+          conflictRevision:
+            reason === "stale_base"
+              ? (connection?.currentRevision ?? null)
+              : draft.conflictRevision,
+          updatedAt: new Date(),
+        })
+        .where(eq(contextDrafts.id, draft.id));
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type:
+          reason === "stale_base"
+            ? "context_draft.stale"
+            : "context_draft.publication_denied",
+        operationKey,
+        payload: {
+          draftId: data.draftId,
+          operationId: data.operationId,
+          reason,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: data.requestedByUserId,
+      action: data.action,
+      targetType: "context_draft",
+      targetId: data.draftId,
+      requestId: jobId,
+      outcome: "denied",
+      metadata: { operationId: data.operationId, reason },
+    });
     return null;
   });
   if (!prepared) return;
 
-  const credential = prepared.connection.credentialEncrypted ? decryptRepositoryCredential(prepared.connection.credentialEncrypted, encryptionKey) : undefined;
-  const snapshot = await reader({ url: prepared.connection.url!, revision: prepared.draft.baseRevision, credential });
-  if (snapshot.revision !== prepared.draft.baseRevision) throw new Error("revision_mismatch");
-  const errors = validateContextDraft(snapshot.files, prepared.draft.path, prepared.draft.renderedMarkdown, prepared.capabilities);
-  const noChanges = prepared.draft.baseContent === prepared.draft.renderedMarkdown;
+  const credential = prepared.connection.credentialEncrypted
+    ? decryptRepositoryCredential(
+        prepared.connection.credentialEncrypted,
+        encryptionKey,
+      )
+    : undefined;
+  const snapshot = await reader({
+    url: prepared.connection.url!,
+    revision: prepared.draft.baseRevision,
+    credential,
+  });
+  if (snapshot.revision !== prepared.draft.baseRevision)
+    throw new Error("revision_mismatch");
+  const errors = validateContextDraft(
+    snapshot.files,
+    prepared.draft.path,
+    prepared.draft.renderedMarkdown,
+    prepared.capabilities,
+  );
+  const noChanges =
+    prepared.draft.baseContent === prepared.draft.renderedMarkdown;
   if (errors.length > 0 || noChanges) {
     await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
-      const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`,
+      );
+      const [completed] = await tx
+        .select({ id: sessionEvents.id })
+        .from(sessionEvents)
+        .where(eq(sessionEvents.operationKey, operationKey))
+        .limit(1);
       if (completed) return;
-      await tx.update(contextDrafts).set({ status: "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+      await tx
+        .update(contextDrafts)
+        .set({ status: "draft", updatedAt: new Date() })
+        .where(
+          and(
+            eq(contextDrafts.id, data.draftId),
+            eq(contextDrafts.publicationOperationId, data.operationId),
+          ),
+        );
       const errorCode = noChanges ? "no_changes" : "validation_failed";
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.validation_failed", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, errorCode, errors } });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.publication_failed", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, errorCode } });
+      await tx.insert(sessionEvents).values({
+        workspaceId: data.workspaceId,
+        type: "context_draft.validation_failed",
+        operationKey,
+        payload: {
+          draftId: data.draftId,
+          operationId: data.operationId,
+          errorCode,
+          errors,
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: "context_draft.publication_failed",
+        targetType: "context_draft",
+        targetId: data.draftId,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: { operationId: data.operationId, errorCode },
+      });
     });
     return;
   }
 
   try {
-  await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
-    if (completed) return;
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [forgejoConnection] = prepared.forgejoConnection ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update") : [];
-    const [connection] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.connection.id)).limit(1).for("update");
-    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
-    const stillCurrent = decision.outcome === "allow"
-      && workspace?.contextPublicationMode === prepared.mode
-      && draft?.status === "publishing"
-      && draft.publicationOperationId === data.operationId
-      && connection?.generation === prepared.connection.generation
-      && !connection.deletedAt
-      && connection.url === prepared.connection.url && connection.ref === prepared.connection.ref
-      && connection.credentialEncrypted === prepared.connection.credentialEncrypted
-      && connection.currentRevision === prepared.connection.currentRevision
-      && (!prepared.forgejoConnection || (forgejoConnection?.generation === prepared.forgejoConnection.generation && forgejoConnection.status === "current"))
-      && validateContextDraft(snapshot.files, prepared.draft.path, prepared.draft.renderedMarkdown, access?.capabilities ?? []).length === 0;
-    if (!stillCurrent) {
-      const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
-      await tx.update(contextDrafts).set({ status: connection?.currentRevision !== prepared.draft.baseRevision ? "stale" : "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
-      return;
-    }
-    // These row locks also fence normal membership, policy, provider and source mutations.
-    // Keep them through the authoritative Git write and receipt, not just the permission read.
-    const result = await publisher({ url: connection.url!, ref: connection.ref!, revision: prepared.draft.baseRevision, credential, draftId: prepared.draft.id, operationId: data.operationId, path: prepared.draft.path, content: prepared.draft.renderedMarkdown, authoredAt: prepared.draft.publishRequestedAt!.toISOString(), authorName: prepared.author.name, authorEmail: prepared.author.email, ...(prepared.advanceSource ? { advanceSource: true } : {}) });
-    if (result.path !== prepared.draft.path || result.content !== prepared.draft.renderedMarkdown) throw new Error("published_readback_mismatch");
-    if (prepared.mode === "direct") {
-      if (prepared.advanceSource) {
-        // Preserve provenance; commit timestamps do not establish source ordering.
-        await tx.update(repositoryConnections).set({ currentRevision: result.revision, sourceTimestamp: prepared.draft.publishRequestedAt!, status: "current", synchronizedAt: new Date(), errorCode: null, updatedAt: new Date() }).where(eq(repositoryConnections.id, prepared.connection.id));
-        await enqueueRepositoryReindex(tx, connection!, result.revision);
-      }
-      await tx.insert(repositoryRevisions).values({ connectionId: prepared.connection.id, operationId: data.operationId, revision: result.revision, url: prepared.connection.url!, ref: result.branch, sourceGeneration: prepared.connection.sourceGeneration, sourceTimestamp: prepared.draft.publishRequestedAt!, synchronizedAt: new Date() }).onConflictDoNothing({ target: repositoryRevisions.operationId });
-      await tx.update(contextDrafts).set({ status: "published", branch: result.branch, publishedRevision: result.revision, publishedMarkdown: result.content, updatedAt: new Date() }).where(eq(contextDrafts.id, data.draftId));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.published", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.published", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
-      return;
-    }
-    const [review] = await tx.insert(contextReviews).values({
-      workspaceId: data.workspaceId,
-      draftId: data.draftId,
-      connectionId: prepared.connection.id,
-      forgejoConnectionId: prepared.forgejoConnection!.id,
-      operationId: data.operationId,
-      generation: 1,
-      targetBranch: prepared.connection.defaultBranch!,
-      targetRevision: prepared.draft.baseRevision,
-      headBranch: result.branch,
-      headRevision: result.revision,
-    }).onConflictDoNothing({ target: contextReviews.operationId }).returning();
-    if (!review) return;
-    await tx.update(contextDrafts).set({ status: "reviewing", branch: result.branch, updatedAt: new Date() }).where(eq(contextDrafts.id, data.draftId));
-    await tx.insert(jobOutbox).values({ id: review.id, queue: "context-review-open", payload: { workspaceId: data.workspaceId, draftId: data.draftId, reviewId: review.id, generation: review.generation, operationId: data.operationId, requestedByUserId: data.requestedByUserId, action: data.action } }).onConflictDoNothing({ target: jobOutbox.id });
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.review_requested", operationKey, payload: { draftId: data.draftId, reviewId: review.id, operationId: data.operationId, branch: result.branch, revision: result.revision, targetBranch: review.targetBranch, targetRevision: review.targetRevision } });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.review_requested", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { reviewId: review.id, operationId: data.operationId, branch: result.branch, revision: result.revision, targetBranch: review.targetBranch, targetRevision: review.targetRevision } });
-  });
-  } catch (error) {
-    if (!(error instanceof RepositoryPublicationError && error.code === "stale_base")) throw error;
     await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
-      const inserted = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.stale", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason: "stale_base" } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`,
+      );
+      const [completed] = await tx
+        .select({ id: sessionEvents.id })
+        .from(sessionEvents)
+        .where(eq(sessionEvents.operationKey, operationKey))
+        .limit(1);
+      if (completed) return;
+      const access = await loadWorkspaceAccess(
+        tx,
+        data.requestedByUserId,
+        data.workspaceId,
+        { forUpdate: true },
+      );
+      const decision = decideWorkspaceAction(
+        access?.role ?? null,
+        access?.capabilities ?? [],
+        data.action,
+      );
+      const [workspace] = await tx
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, data.workspaceId))
+        .limit(1);
+      const [forgejoConnection] = prepared.forgejoConnection
+        ? await tx
+            .select()
+            .from(forgejoConnections)
+            .where(eq(forgejoConnections.id, prepared.forgejoConnection.id))
+            .limit(1)
+            .for("update")
+        : [];
+      const [connection] = await tx
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, prepared.connection.id))
+        .limit(1)
+        .for("update");
+      const [draft] = await tx
+        .select()
+        .from(contextDrafts)
+        .where(eq(contextDrafts.id, data.draftId))
+        .limit(1)
+        .for("update");
+      const stillCurrent =
+        decision.outcome === "allow" &&
+        workspace?.contextPublicationMode === prepared.mode &&
+        draft?.status === "publishing" &&
+        draft.publicationOperationId === data.operationId &&
+        connection?.generation === prepared.connection.generation &&
+        !connection.deletedAt &&
+        connection.url === prepared.connection.url &&
+        connection.ref === prepared.connection.ref &&
+        connection.credentialEncrypted ===
+          prepared.connection.credentialEncrypted &&
+        connection.currentRevision === prepared.connection.currentRevision &&
+        (!prepared.forgejoConnection ||
+          (forgejoConnection?.generation ===
+            prepared.forgejoConnection.generation &&
+            forgejoConnection.status === "current")) &&
+        validateContextDraft(
+          snapshot.files,
+          prepared.draft.path,
+          prepared.draft.renderedMarkdown,
+          access?.capabilities ?? [],
+        ).length === 0;
+      if (!stillCurrent) {
+        const reason =
+          decision.outcome === "allow" ? "superseded" : decision.reason;
+        await tx
+          .update(contextDrafts)
+          .set({
+            status:
+              connection?.currentRevision !== prepared.draft.baseRevision
+                ? "stale"
+                : "draft",
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(contextDrafts.id, data.draftId),
+              eq(contextDrafts.publicationOperationId, data.operationId),
+            ),
+          );
+        await tx
+          .insert(sessionEvents)
+          .values({
+            workspaceId: data.workspaceId,
+            type: "context_draft.publication_denied",
+            operationKey,
+            payload: {
+              draftId: data.draftId,
+              operationId: data.operationId,
+              reason,
+            },
+          })
+          .onConflictDoNothing({ target: sessionEvents.operationKey });
+        await recordAudit(tx, {
+          workspaceId: data.workspaceId,
+          actorId: data.requestedByUserId,
+          action: data.action,
+          targetType: "context_draft",
+          targetId: data.draftId,
+          requestId: jobId,
+          outcome: "denied",
+          metadata: { operationId: data.operationId, reason },
+        });
+        return;
+      }
+      // These row locks also fence normal membership, policy, provider and source mutations.
+      // Keep them through the authoritative Git write and receipt, not just the permission read.
+      const result = await publisher({
+        url: connection.url!,
+        ref: connection.ref!,
+        revision: prepared.draft.baseRevision,
+        credential,
+        draftId: prepared.draft.id,
+        operationId: data.operationId,
+        path: prepared.draft.path,
+        content: prepared.draft.renderedMarkdown,
+        authoredAt: prepared.draft.publishRequestedAt!.toISOString(),
+        authorName: prepared.author.name,
+        authorEmail: prepared.author.email,
+        ...(prepared.advanceSource ? { advanceSource: true } : {}),
+      });
+      if (
+        result.path !== prepared.draft.path ||
+        result.content !== prepared.draft.renderedMarkdown
+      )
+        throw new Error("published_readback_mismatch");
+      if (prepared.mode === "direct") {
+        if (prepared.advanceSource) {
+          // Preserve provenance; commit timestamps do not establish source ordering.
+          await tx
+            .update(repositoryConnections)
+            .set({
+              currentRevision: result.revision,
+              sourceTimestamp: prepared.draft.publishRequestedAt!,
+              status: "current",
+              synchronizedAt: new Date(),
+              errorCode: null,
+              updatedAt: new Date(),
+            })
+            .where(eq(repositoryConnections.id, prepared.connection.id));
+          await enqueueRepositoryReindex(tx, connection!, result.revision);
+        }
+        await tx
+          .insert(repositoryRevisions)
+          .values({
+            connectionId: prepared.connection.id,
+            operationId: data.operationId,
+            revision: result.revision,
+            url: prepared.connection.url!,
+            ref: result.branch,
+            sourceGeneration: prepared.connection.sourceGeneration,
+            sourceTimestamp: prepared.draft.publishRequestedAt!,
+            synchronizedAt: new Date(),
+          })
+          .onConflictDoNothing({ target: repositoryRevisions.operationId });
+        await tx
+          .update(contextDrafts)
+          .set({
+            status: "published",
+            branch: result.branch,
+            publishedRevision: result.revision,
+            publishedMarkdown: result.content,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextDrafts.id, data.draftId));
+        await tx.insert(sessionEvents).values({
+          workspaceId: data.workspaceId,
+          type: "context_draft.published",
+          operationKey,
+          payload: {
+            draftId: data.draftId,
+            operationId: data.operationId,
+            branch: result.branch,
+            revision: result.revision,
+            path: result.path,
+          },
+        });
+        await recordAudit(tx, {
+          workspaceId: data.workspaceId,
+          actorId: data.requestedByUserId,
+          action: "context_draft.published",
+          targetType: "context_draft",
+          targetId: data.draftId,
+          requestId: jobId,
+          outcome: "succeeded",
+          metadata: {
+            operationId: data.operationId,
+            branch: result.branch,
+            revision: result.revision,
+            path: result.path,
+          },
+        });
+        return;
+      }
+      const [review] = await tx
+        .insert(contextReviews)
+        .values({
+          workspaceId: data.workspaceId,
+          draftId: data.draftId,
+          connectionId: prepared.connection.id,
+          forgejoConnectionId: prepared.forgejoConnection!.id,
+          operationId: data.operationId,
+          generation: 1,
+          targetBranch: prepared.connection.defaultBranch!,
+          targetRevision: prepared.draft.baseRevision,
+          headBranch: result.branch,
+          headRevision: result.revision,
+        })
+        .onConflictDoNothing({ target: contextReviews.operationId })
+        .returning();
+      if (!review) return;
+      await tx
+        .update(contextDrafts)
+        .set({
+          status: "reviewing",
+          branch: result.branch,
+          updatedAt: new Date(),
+        })
+        .where(eq(contextDrafts.id, data.draftId));
+      await tx
+        .insert(jobOutbox)
+        .values({
+          id: review.id,
+          queue: "context-review-open",
+          payload: {
+            workspaceId: data.workspaceId,
+            draftId: data.draftId,
+            reviewId: review.id,
+            generation: review.generation,
+            operationId: data.operationId,
+            requestedByUserId: data.requestedByUserId,
+            action: data.action,
+          },
+        })
+        .onConflictDoNothing({ target: jobOutbox.id });
+      await tx.insert(sessionEvents).values({
+        workspaceId: data.workspaceId,
+        type: "context_draft.review_requested",
+        operationKey,
+        payload: {
+          draftId: data.draftId,
+          reviewId: review.id,
+          operationId: data.operationId,
+          branch: result.branch,
+          revision: result.revision,
+          targetBranch: review.targetBranch,
+          targetRevision: review.targetRevision,
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: "context_draft.review_requested",
+        targetType: "context_draft",
+        targetId: data.draftId,
+        requestId: jobId,
+        outcome: "succeeded",
+        metadata: {
+          reviewId: review.id,
+          operationId: data.operationId,
+          branch: result.branch,
+          revision: result.revision,
+          targetBranch: review.targetBranch,
+          targetRevision: review.targetRevision,
+        },
+      });
+    });
+  } catch (error) {
+    if (!(
+      error instanceof RepositoryPublicationError && error.code === "stale_base"
+    ))
+      throw error;
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`,
+      );
+      const inserted = await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "context_draft.stale",
+          operationKey,
+          payload: {
+            draftId: data.draftId,
+            operationId: data.operationId,
+            reason: "stale_base",
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey })
+        .returning({ id: sessionEvents.id });
       if (inserted.length === 0) return;
-      await tx.update(contextDrafts).set({ status: "stale", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.publication_failed", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, errorCode: "stale_base" } });
+      await tx
+        .update(contextDrafts)
+        .set({ status: "stale", updatedAt: new Date() })
+        .where(
+          and(
+            eq(contextDrafts.id, data.draftId),
+            eq(contextDrafts.publicationOperationId, data.operationId),
+          ),
+        );
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: data.requestedByUserId,
+        action: "context_draft.publication_failed",
+        targetType: "context_draft",
+        targetId: data.draftId,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: { operationId: data.operationId, errorCode: "stale_base" },
+      });
     });
   }
 }
 
-export async function processContextReviewOpening(db: Database, input: ContextReviewOpeningJob, jobId: string, providerFactory: ForgejoProviderFactory, encryptionKey: string) {
+export async function processContextReviewOpening(
+  db: Database,
+  input: ContextReviewOpeningJob,
+  jobId: string,
+  providerFactory: ForgejoProviderFactory,
+  encryptionKey: string,
+) {
   const data = contextReviewOpeningJobSchema.parse(input);
   const operationKey = `context-review-open:${data.operationId}`;
   const reviewLock = `context-review:${data.reviewId}`;
   const prepared = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`,
+    );
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, operationKey))
+      .limit(1);
     if (completed) return null;
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [review] = await tx.select().from(contextReviews).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.workspaceId, data.workspaceId))).limit(1);
-    const [draft] = review ? await tx.select().from(contextDrafts).where(eq(contextDrafts.id, review.draftId)).limit(1) : [];
-    if (draft?.artifact.type === "story" || draft?.path.startsWith("context/product/")) data.action = "product.use";
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [repository] = review ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, review.connectionId)).limit(1) : [];
-    const [forgejoConnection] = review ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, review.forgejoConnectionId)).limit(1) : [];
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const [workspace] = await tx
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, data.workspaceId))
+      .limit(1);
+    const [review] = await tx
+      .select()
+      .from(contextReviews)
+      .where(
+        and(
+          eq(contextReviews.id, data.reviewId),
+          eq(contextReviews.workspaceId, data.workspaceId),
+        ),
+      )
+      .limit(1);
+    const [draft] = review
+      ? await tx
+          .select()
+          .from(contextDrafts)
+          .where(eq(contextDrafts.id, review.draftId))
+          .limit(1)
+      : [];
+    if (
+      draft?.artifact.type === "story" ||
+      draft?.path.startsWith("context/product/")
+    )
+      data.action = "product.use";
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      data.action,
+    );
+    const [repository] = review
+      ? await tx
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.id, review.connectionId))
+          .limit(1)
+      : [];
+    const [forgejoConnection] = review
+      ? await tx
+          .select()
+          .from(forgejoConnections)
+          .where(eq(forgejoConnections.id, review.forgejoConnectionId))
+          .limit(1)
+      : [];
     if (review?.externalPullRequestId) return null;
-    const valid = decision.outcome === "allow"
-      && workspace?.contextPublicationMode === "forgejo_review"
-      && review?.generation === data.generation
-      && review.operationId === data.operationId
-      && draft?.id === data.draftId
-      && draft.status === "reviewing"
-      && draft.publicationOperationId === data.operationId
-      && draft.branch === review.headBranch
-      && repository?.kind === "context"
-      && !repository.deletedAt
-      && repository.generation === draft.baseGeneration
-      && repository.currentRevision === review.targetRevision
-      && repository.forgejoConnectionId === forgejoConnection?.id
-      && repository.fullName
-      && repository.defaultBranch === review.targetBranch
-      && forgejoConnection.status === "current";
+    const valid =
+      decision.outcome === "allow" &&
+      workspace?.contextPublicationMode === "forgejo_review" &&
+      review?.generation === data.generation &&
+      review.operationId === data.operationId &&
+      draft?.id === data.draftId &&
+      draft.status === "reviewing" &&
+      draft.publicationOperationId === data.operationId &&
+      draft.branch === review.headBranch &&
+      repository?.kind === "context" &&
+      !repository.deletedAt &&
+      repository.generation === draft.baseGeneration &&
+      repository.currentRevision === review.targetRevision &&
+      repository.forgejoConnectionId === forgejoConnection?.id &&
+      repository.fullName &&
+      repository.defaultBranch === review.targetBranch &&
+      forgejoConnection.status === "current";
     if (valid) return { draft, forgejoConnection, repository, review };
-    if (review) await tx.update(contextReviews).set({ state: "stale", updatedAt: new Date() }).where(eq(contextReviews.id, review.id));
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_review.opening_denied", operationKey, payload: { draftId: data.draftId, reviewId: data.reviewId, operationId: data.operationId, reason: decision.outcome === "allow" ? "superseded" : decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_review", targetId: data.reviewId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.outcome === "allow" ? "superseded" : decision.reason } });
+    if (review)
+      await tx
+        .update(contextReviews)
+        .set({ state: "stale", updatedAt: new Date() })
+        .where(eq(contextReviews.id, review.id));
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type: "context_review.opening_denied",
+        operationKey,
+        payload: {
+          draftId: data.draftId,
+          reviewId: data.reviewId,
+          operationId: data.operationId,
+          reason: decision.outcome === "allow" ? "superseded" : decision.reason,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: data.requestedByUserId,
+      action: data.action,
+      targetType: "context_review",
+      targetId: data.reviewId,
+      requestId: jobId,
+      outcome: "denied",
+      metadata: {
+        operationId: data.operationId,
+        reason: decision.outcome === "allow" ? "superseded" : decision.reason,
+      },
+    });
     return null;
   });
   if (!prepared) return;
 
   const authorizedToOpen = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`,
+    );
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      data.action,
+    );
     if (decision.outcome === "allow") return true;
-    await tx.update(contextReviews).set({ state: "stale", updatedAt: new Date() }).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.generation, data.generation), isNull(contextReviews.externalPullRequestId)));
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_review.opening_denied", operationKey, payload: { draftId: data.draftId, reviewId: data.reviewId, operationId: data.operationId, reason: decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_review", targetId: data.reviewId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
+    await tx
+      .update(contextReviews)
+      .set({ state: "stale", updatedAt: new Date() })
+      .where(
+        and(
+          eq(contextReviews.id, data.reviewId),
+          eq(contextReviews.generation, data.generation),
+          isNull(contextReviews.externalPullRequestId),
+        ),
+      );
+    await tx
+      .insert(sessionEvents)
+      .values({
+        workspaceId: data.workspaceId,
+        type: "context_review.opening_denied",
+        operationKey,
+        payload: {
+          draftId: data.draftId,
+          reviewId: data.reviewId,
+          operationId: data.operationId,
+          reason: decision.reason,
+        },
+      })
+      .onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: data.requestedByUserId,
+      action: data.action,
+      targetType: "context_review",
+      targetId: data.reviewId,
+      requestId: jobId,
+      outcome: "denied",
+      metadata: { operationId: data.operationId, reason: decision.reason },
+    });
     return false;
   });
   if (!authorizedToOpen) return;
 
   let pullRequest: Awaited<ReturnType<ForgejoProvider["ensurePullRequest"]>>;
   try {
-    const token = decryptRepositoryCredential(prepared.forgejoConnection.apiTokenEncrypted, encryptionKey).token;
-    pullRequest = await providerFactory(prepared.forgejoConnection.baseUrl, token).ensurePullRequest({
+    const token = decryptRepositoryCredential(
+      prepared.forgejoConnection.apiTokenEncrypted,
+      encryptionKey,
+    ).token;
+    pullRequest = await providerFactory(
+      prepared.forgejoConnection.baseUrl,
+      token,
+    ).ensurePullRequest({
       fullName: prepared.repository.fullName!,
       title: `Concord context review: ${prepared.draft.artifact.title}`,
       body: `Review the Concord context draft at \`${prepared.draft.path}\`.`,
@@ -1412,280 +4548,1056 @@ export async function processContextReviewOpening(db: Database, input: ContextRe
       base: prepared.review.targetBranch,
       operationId: prepared.review.operationId,
     });
-    if (pullRequest.head.ref !== prepared.review.headBranch
-      || pullRequest.head.revision !== prepared.review.headRevision
-      || pullRequest.base.ref !== prepared.review.targetBranch) throw new ForgejoError("forgejo_unavailable");
+    if (
+      pullRequest.head.ref !== prepared.review.headBranch ||
+      pullRequest.head.revision !== prepared.review.headRevision ||
+      pullRequest.base.ref !== prepared.review.targetBranch
+    )
+      throw new ForgejoError("forgejo_unavailable");
   } catch (error) {
-    const errorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const errorCode =
+      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
     await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
-      await tx.update(contextReviews).set({ state: "unavailable", errorCode, errorMessage: "Forgejo review is temporarily unavailable", errorDetails: null, updatedAt: new Date() }).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.generation, data.generation), isNull(contextReviews.externalPullRequestId)));
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`,
+      );
+      await tx
+        .update(contextReviews)
+        .set({
+          state: "unavailable",
+          errorCode,
+          errorMessage: "Forgejo review is temporarily unavailable",
+          errorDetails: null,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(contextReviews.id, data.reviewId),
+            eq(contextReviews.generation, data.generation),
+            isNull(contextReviews.externalPullRequestId),
+          ),
+        );
     });
     throw error;
   }
 
   await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
-    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`,
+    );
+    const [completed] = await tx
+      .select({ id: sessionEvents.id })
+      .from(sessionEvents)
+      .where(eq(sessionEvents.operationKey, operationKey))
+      .limit(1);
     if (completed) return;
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [forgejoConnection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update");
-    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
-    const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, data.reviewId)).limit(1).for("update");
-    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
-    const current = decision.outcome === "allow"
-      && workspace?.contextPublicationMode === "forgejo_review"
-      && review?.generation === prepared.review.generation
-      && review.operationId === data.operationId
-      && draft?.status === "reviewing"
-      && draft.publicationOperationId === data.operationId
-      && repository?.generation === prepared.repository.generation
-      && forgejoConnection?.generation === prepared.forgejoConnection.generation;
+    const access = await loadWorkspaceAccess(
+      tx,
+      data.requestedByUserId,
+      data.workspaceId,
+      { forUpdate: true },
+    );
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      data.action,
+    );
+    const [workspace] = await tx
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, data.workspaceId))
+      .limit(1);
+    const [forgejoConnection] = await tx
+      .select()
+      .from(forgejoConnections)
+      .where(eq(forgejoConnections.id, prepared.forgejoConnection.id))
+      .limit(1)
+      .for("update");
+    const [repository] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.id, prepared.repository.id))
+      .limit(1)
+      .for("update");
+    const [review] = await tx
+      .select()
+      .from(contextReviews)
+      .where(eq(contextReviews.id, data.reviewId))
+      .limit(1)
+      .for("update");
+    const [draft] = await tx
+      .select()
+      .from(contextDrafts)
+      .where(eq(contextDrafts.id, data.draftId))
+      .limit(1)
+      .for("update");
+    const current =
+      decision.outcome === "allow" &&
+      workspace?.contextPublicationMode === "forgejo_review" &&
+      review?.generation === prepared.review.generation &&
+      review.operationId === data.operationId &&
+      draft?.status === "reviewing" &&
+      draft.publicationOperationId === data.operationId &&
+      repository?.generation === prepared.repository.generation &&
+      forgejoConnection?.generation === prepared.forgejoConnection.generation;
     if (!current) {
-      if (review) await tx.update(contextReviews).set({ state: "stale", updatedAt: new Date() }).where(eq(contextReviews.id, review.id));
+      if (review)
+        await tx
+          .update(contextReviews)
+          .set({ state: "stale", updatedAt: new Date() })
+          .where(eq(contextReviews.id, review.id));
       return;
     }
     const openedAt = new Date();
-    const stale = repository.currentRevision !== review.targetRevision
-      || pullRequest.base.revision !== review.targetRevision
-      || pullRequest.state !== "open"
-      || pullRequest.merged;
-    const state = stale ? "stale" : review.sourceUpdatedAt ? review.state : "open";
-    await tx.update(contextReviews).set({ externalPullRequestId: pullRequest.id, pullRequestNumber: pullRequest.number, pullRequestUrl: pullRequest.url, state, errorCode: null, errorMessage: null, errorDetails: null, updatedAt: openedAt }).where(eq(contextReviews.id, review.id));
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: stale ? "context_review.stale" : "context_review.opened", operationKey, payload: { draftId: data.draftId, reviewId: review.id, operationId: data.operationId, pullRequestNumber: pullRequest.number, pullRequestUrl: pullRequest.url } });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: stale ? "context_review.stale" : "context_review.opened", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, pullRequestNumber: pullRequest.number, pullRequestUrl: pullRequest.url } });
+    const stale =
+      repository.currentRevision !== review.targetRevision ||
+      pullRequest.base.revision !== review.targetRevision ||
+      pullRequest.state !== "open" ||
+      pullRequest.merged;
+    const state = stale
+      ? "stale"
+      : review.sourceUpdatedAt
+        ? review.state
+        : "open";
+    await tx
+      .update(contextReviews)
+      .set({
+        externalPullRequestId: pullRequest.id,
+        pullRequestNumber: pullRequest.number,
+        pullRequestUrl: pullRequest.url,
+        state,
+        errorCode: null,
+        errorMessage: null,
+        errorDetails: null,
+        updatedAt: openedAt,
+      })
+      .where(eq(contextReviews.id, review.id));
+    await tx.insert(sessionEvents).values({
+      workspaceId: data.workspaceId,
+      type: stale ? "context_review.stale" : "context_review.opened",
+      operationKey,
+      payload: {
+        draftId: data.draftId,
+        reviewId: review.id,
+        operationId: data.operationId,
+        pullRequestNumber: pullRequest.number,
+        pullRequestUrl: pullRequest.url,
+      },
+    });
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: data.requestedByUserId,
+      action: stale ? "context_review.stale" : "context_review.opened",
+      targetType: "context_review",
+      targetId: review.id,
+      requestId: jobId,
+      outcome: "succeeded",
+      metadata: {
+        operationId: data.operationId,
+        pullRequestNumber: pullRequest.number,
+        pullRequestUrl: pullRequest.url,
+      },
+    });
   });
 }
 
-export async function processContextIndex(db: Database, input: ContextReindexJob, jobId: string, reader: RepositorySnapshotReader, encryptionKey: string) {
+export async function processContextIndex(
+  db: Database,
+  input: ContextReindexJob,
+  jobId: string,
+  reader: RepositorySnapshotReader,
+  encryptionKey: string,
+) {
   const data = contextReindexJobSchema.parse(input);
   const runLock = `context-index:${data.connectionId}:${data.revision}`;
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
-    const [latestRun] = await tx.select().from(contextIndexRuns).where(and(eq(contextIndexRuns.connectionId, data.connectionId), eq(contextIndexRuns.revision, data.revision))).orderBy(desc(contextIndexRuns.attempts)).limit(1).for("update");
-    if (latestRun?.status === "completed" || latestRun?.status === "pending" && latestRun.jobId !== jobId) return null;
-    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
-    const [revision] = await tx.select().from(repositoryRevisions).where(and(eq(repositoryRevisions.connectionId, data.connectionId), eq(repositoryRevisions.revision, data.revision))).limit(1);
-    const valid = workspace
-      && connection?.kind === "context"
-      && connection.generation === data.generation
-      && connection.currentRevision === data.revision
-      && revision;
+    const [latestRun] = await tx
+      .select()
+      .from(contextIndexRuns)
+      .where(
+        and(
+          eq(contextIndexRuns.connectionId, data.connectionId),
+          eq(contextIndexRuns.revision, data.revision),
+        ),
+      )
+      .orderBy(desc(contextIndexRuns.attempts))
+      .limit(1)
+      .for("update");
+    if (
+      latestRun?.status === "completed" ||
+      (latestRun?.status === "pending" && latestRun.jobId !== jobId)
+    )
+      return null;
+    const [workspace] = await tx
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, data.workspaceId))
+      .limit(1);
+    const [connection] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.id, data.connectionId),
+          eq(repositoryConnections.workspaceId, data.workspaceId),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    const [revision] = await tx
+      .select()
+      .from(repositoryRevisions)
+      .where(
+        and(
+          eq(repositoryRevisions.connectionId, data.connectionId),
+          eq(repositoryRevisions.revision, data.revision),
+        ),
+      )
+      .limit(1);
+    const valid =
+      workspace &&
+      connection?.kind === "context" &&
+      connection.generation === data.generation &&
+      connection.currentRevision === data.revision &&
+      revision;
     if (!valid) return null;
     const startedAt = new Date();
     if (latestRun?.status === "pending") {
-      await tx.update(contextIndexRuns).set({ status: "failed", errorCode: "context_index_interrupted", retryAt: null, updatedAt: startedAt }).where(eq(contextIndexRuns.id, latestRun.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context.index_failed", operationKey: `context-index:${latestRun.id}:interrupted`, payload: { connectionId: data.connectionId, revision: data.revision, attempt: latestRun.attempts, errorCode: "context_index_interrupted" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "context.index_failed", targetType: "context_index_run", targetId: latestRun.id, requestId: jobId, outcome: "failed", metadata: { revision: data.revision, attempt: latestRun.attempts, errorCode: "context_index_interrupted" } });
+      await tx
+        .update(contextIndexRuns)
+        .set({
+          status: "failed",
+          errorCode: "context_index_interrupted",
+          retryAt: null,
+          updatedAt: startedAt,
+        })
+        .where(eq(contextIndexRuns.id, latestRun.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "context.index_failed",
+          operationKey: `context-index:${latestRun.id}:interrupted`,
+          payload: {
+            connectionId: data.connectionId,
+            revision: data.revision,
+            attempt: latestRun.attempts,
+            errorCode: "context_index_interrupted",
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "context.index_failed",
+        targetType: "context_index_run",
+        targetId: latestRun.id,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: {
+          revision: data.revision,
+          attempt: latestRun.attempts,
+          errorCode: "context_index_interrupted",
+        },
+      });
     }
     const attempts = (latestRun?.attempts ?? 0) + 1;
-    const [run] = await tx.insert(contextIndexRuns).values({ workspaceId: data.workspaceId, connectionId: data.connectionId, revision: data.revision, jobId, attempts, startedAt }).returning();
+    const [run] = await tx
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId: data.workspaceId,
+        connectionId: data.connectionId,
+        revision: data.revision,
+        jobId,
+        attempts,
+        startedAt,
+      })
+      .returning();
     if (!run) throw new Error("Context index run was not prepared");
     return { run, workspace, connection, revision };
   });
   if (!prepared) return;
 
   try {
-    const credential = prepared.connection.credentialEncrypted ? decryptRepositoryCredential(prepared.connection.credentialEncrypted, encryptionKey) : undefined;
-    const snapshot = await reader({ url: prepared.revision.url, revision: data.revision, credential });
-    if (snapshot.revision !== data.revision) throw new Error("revision_mismatch");
-    const parsed = parseContextSnapshot(snapshot.files, prepared.workspace.capabilities as Capability[]);
+    const credential = prepared.connection.credentialEncrypted
+      ? decryptRepositoryCredential(
+          prepared.connection.credentialEncrypted,
+          encryptionKey,
+        )
+      : undefined;
+    const snapshot = await reader({
+      url: prepared.revision.url,
+      revision: data.revision,
+      credential,
+    });
+    if (snapshot.revision !== data.revision)
+      throw new Error("revision_mismatch");
+    const parsed = parseContextSnapshot(
+      snapshot.files,
+      prepared.workspace.capabilities as Capability[],
+    );
     const index = deriveContextIndex(parsed.artifacts);
 
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
-      const [run] = await tx.select().from(contextIndexRuns).where(eq(contextIndexRuns.id, prepared.run.id)).limit(1).for("update");
+      const [run] = await tx
+        .select()
+        .from(contextIndexRuns)
+        .where(eq(contextIndexRuns.id, prepared.run.id))
+        .limit(1)
+        .for("update");
       if (run?.status !== "pending") return;
-      const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
-      const [revision] = await tx.select({ id: repositoryRevisions.id }).from(repositoryRevisions).where(and(eq(repositoryRevisions.connectionId, data.connectionId), eq(repositoryRevisions.revision, data.revision))).limit(1);
-      if (!run || !workspace || connection?.kind !== "context" || connection.generation !== data.generation || connection.currentRevision !== data.revision || !revision) {
+      const [workspace] = await tx
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, data.workspaceId))
+        .limit(1);
+      const [connection] = await tx
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.id, data.connectionId),
+            eq(repositoryConnections.workspaceId, data.workspaceId),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      const [revision] = await tx
+        .select({ id: repositoryRevisions.id })
+        .from(repositoryRevisions)
+        .where(
+          and(
+            eq(repositoryRevisions.connectionId, data.connectionId),
+            eq(repositoryRevisions.revision, data.revision),
+          ),
+        )
+        .limit(1);
+      if (
+        !run ||
+        !workspace ||
+        connection?.kind !== "context" ||
+        connection.generation !== data.generation ||
+        connection.currentRevision !== data.revision ||
+        !revision
+      ) {
         throw new Error("context_index_superseded");
       }
 
-      await tx.delete(indexedContextRelationships).where(eq(indexedContextRelationships.runId, run.id));
-      await tx.delete(indexedContextLinks).where(eq(indexedContextLinks.runId, run.id));
-      await tx.delete(indexedContextArtifacts).where(eq(indexedContextArtifacts.runId, run.id));
-      const insertedArtifacts = index.artifacts.length === 0 ? [] : await tx.insert(indexedContextArtifacts).values(index.artifacts.map((artifact) => ({
-        runId: run.id,
-        path: artifact.path,
-        stableId: artifact.id,
-        type: artifact.type,
-        title: artifact.title,
-        status: artifact.status,
-        owners: artifact.owners,
-        capabilities: artifact.capabilities,
-        properties: artifact.properties,
-        markdown: artifact.markdown,
-        authoritative: artifact.authoritative,
-        validationErrors: artifact.errors,
-        searchDocument: artifact.searchDocument,
-      }))).returning({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path });
-      const idsByPath = new Map(insertedArtifacts.map((artifact) => [artifact.path, artifact.id]));
-      const artifactIds = new Map(index.artifacts.map((artifact) => [artifact.key, idsByPath.get(artifact.path)!]));
-      if (index.links.length > 0) await tx.insert(indexedContextLinks).values(index.links.map((link) => ({
-        runId: run.id,
-        sourceArtifactId: artifactIds.get(link.sourceArtifactKey)!,
-        resolvedTargetArtifactId: link.resolvedTargetArtifactKey ? artifactIds.get(link.resolvedTargetArtifactKey) ?? null : null,
-        key: link.key,
-        kind: link.kind,
-        label: link.label,
-        target: link.target,
-        targetPath: link.targetPath,
-        start: link.start,
-        end: link.end,
-      })));
-      if (index.relationships.length > 0) await tx.insert(indexedContextRelationships).values(index.relationships.map((relationship) => ({
-        runId: run.id,
-        sourceArtifactId: artifactIds.get(relationship.sourceArtifactKey)!,
-        resolvedTargetArtifactId: relationship.resolvedTargetArtifactKey ? artifactIds.get(relationship.resolvedTargetArtifactKey) ?? null : null,
-        key: relationship.key,
-        type: relationship.type,
-        target: relationship.target,
-        targetPath: relationship.targetPath,
-      })));
+      await tx
+        .delete(indexedContextRelationships)
+        .where(eq(indexedContextRelationships.runId, run.id));
+      await tx
+        .delete(indexedContextLinks)
+        .where(eq(indexedContextLinks.runId, run.id));
+      await tx
+        .delete(indexedContextArtifacts)
+        .where(eq(indexedContextArtifacts.runId, run.id));
+      const insertedArtifacts =
+        index.artifacts.length === 0
+          ? []
+          : await tx
+              .insert(indexedContextArtifacts)
+              .values(
+                index.artifacts.map((artifact) => ({
+                  runId: run.id,
+                  path: artifact.path,
+                  stableId: artifact.id,
+                  type: artifact.type,
+                  title: artifact.title,
+                  status: artifact.status,
+                  owners: artifact.owners,
+                  capabilities: artifact.capabilities,
+                  properties: artifact.properties,
+                  markdown: artifact.markdown,
+                  authoritative: artifact.authoritative,
+                  validationErrors: artifact.errors,
+                  searchDocument: artifact.searchDocument,
+                })),
+              )
+              .returning({
+                id: indexedContextArtifacts.id,
+                path: indexedContextArtifacts.path,
+              });
+      const idsByPath = new Map(
+        insertedArtifacts.map((artifact) => [artifact.path, artifact.id]),
+      );
+      const artifactIds = new Map(
+        index.artifacts.map((artifact) => [
+          artifact.key,
+          idsByPath.get(artifact.path)!,
+        ]),
+      );
+      if (index.links.length > 0)
+        await tx.insert(indexedContextLinks).values(
+          index.links.map((link) => ({
+            runId: run.id,
+            sourceArtifactId: artifactIds.get(link.sourceArtifactKey)!,
+            resolvedTargetArtifactId: link.resolvedTargetArtifactKey
+              ? (artifactIds.get(link.resolvedTargetArtifactKey) ?? null)
+              : null,
+            key: link.key,
+            kind: link.kind,
+            label: link.label,
+            target: link.target,
+            targetPath: link.targetPath,
+            start: link.start,
+            end: link.end,
+          })),
+        );
+      if (index.relationships.length > 0)
+        await tx.insert(indexedContextRelationships).values(
+          index.relationships.map((relationship) => ({
+            runId: run.id,
+            sourceArtifactId: artifactIds.get(relationship.sourceArtifactKey)!,
+            resolvedTargetArtifactId: relationship.resolvedTargetArtifactKey
+              ? (artifactIds.get(relationship.resolvedTargetArtifactKey) ??
+                null)
+              : null,
+            key: relationship.key,
+            type: relationship.type,
+            target: relationship.target,
+            targetPath: relationship.targetPath,
+          })),
+        );
       const completedAt = new Date();
-      await tx.update(contextIndexRuns).set({ current: false, updatedAt: completedAt }).where(and(eq(contextIndexRuns.workspaceId, data.workspaceId), eq(contextIndexRuns.current, true), ne(contextIndexRuns.id, run.id)));
-      await tx.update(contextIndexRuns).set({ status: "completed", current: true, artifactCount: index.artifacts.length, errorCode: null, retryAt: null, completedAt, updatedAt: completedAt }).where(eq(contextIndexRuns.id, run.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context.indexed", operationKey: `context-index:${run.id}`, payload: { connectionId: data.connectionId, revision: data.revision, artifactCount: index.artifacts.length } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "context.indexed", targetType: "context_index_run", targetId: run.id, requestId: jobId, outcome: "succeeded", metadata: { revision: data.revision, artifactCount: index.artifacts.length } });
+      await tx
+        .update(contextIndexRuns)
+        .set({ current: false, updatedAt: completedAt })
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, data.workspaceId),
+            eq(contextIndexRuns.current, true),
+            ne(contextIndexRuns.id, run.id),
+          ),
+        );
+      await tx
+        .update(contextIndexRuns)
+        .set({
+          status: "completed",
+          current: true,
+          artifactCount: index.artifacts.length,
+          errorCode: null,
+          retryAt: null,
+          completedAt,
+          updatedAt: completedAt,
+        })
+        .where(eq(contextIndexRuns.id, run.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "context.indexed",
+          operationKey: `context-index:${run.id}`,
+          payload: {
+            connectionId: data.connectionId,
+            revision: data.revision,
+            artifactCount: index.artifacts.length,
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "context.indexed",
+        targetType: "context_index_run",
+        targetId: run.id,
+        requestId: jobId,
+        outcome: "succeeded",
+        metadata: {
+          revision: data.revision,
+          artifactCount: index.artifacts.length,
+        },
+      });
     });
   } catch (error) {
     const failed = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
-      const [run] = await tx.select().from(contextIndexRuns).where(eq(contextIndexRuns.id, prepared.run.id)).limit(1).for("update");
+      const [run] = await tx
+        .select()
+        .from(contextIndexRuns)
+        .where(eq(contextIndexRuns.id, prepared.run.id))
+        .limit(1)
+        .for("update");
       if (run?.status !== "pending") return false;
       const failedAt = new Date();
-      const retryAt = new Date(failedAt.getTime() + contextIndexRetryDelaySeconds * 1_000);
-      await tx.update(contextIndexRuns).set({ status: "failed", current: false, errorCode: "context_index_failed", retryAt, updatedAt: failedAt }).where(eq(contextIndexRuns.id, run.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context.index_failed", operationKey: `context-index:${run.id}:attempt:${run.attempts}`, payload: { connectionId: data.connectionId, revision: data.revision, attempt: run.attempts, errorCode: "context_index_failed", retryAt: retryAt.toISOString() } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "context.index_failed", targetType: "context_index_run", targetId: run.id, requestId: jobId, outcome: "failed", metadata: { revision: data.revision, attempt: run.attempts, errorCode: "context_index_failed" } });
+      const retryAt = new Date(
+        failedAt.getTime() + contextIndexRetryDelaySeconds * 1_000,
+      );
+      await tx
+        .update(contextIndexRuns)
+        .set({
+          status: "failed",
+          current: false,
+          errorCode: "context_index_failed",
+          retryAt,
+          updatedAt: failedAt,
+        })
+        .where(eq(contextIndexRuns.id, run.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "context.index_failed",
+          operationKey: `context-index:${run.id}:attempt:${run.attempts}`,
+          payload: {
+            connectionId: data.connectionId,
+            revision: data.revision,
+            attempt: run.attempts,
+            errorCode: "context_index_failed",
+            retryAt: retryAt.toISOString(),
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "context.index_failed",
+        targetType: "context_index_run",
+        targetId: run.id,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: {
+          revision: data.revision,
+          attempt: run.attempts,
+          errorCode: "context_index_failed",
+        },
+      });
       return true;
     });
     if (failed) throw error;
   }
 }
 
-export async function processApplicationIndex(db: Database, input: ApplicationReindexJob, jobId: string, reader: ApplicationRepositorySnapshotReader, encryptionKey: string) {
+export async function processApplicationIndex(
+  db: Database,
+  input: ApplicationReindexJob,
+  jobId: string,
+  reader: ApplicationRepositorySnapshotReader,
+  encryptionKey: string,
+) {
   const data = applicationReindexJobSchema.parse(input);
   const runLock = `application-index:${data.connectionId}:${data.revision}`;
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
-    const [workspace] = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1);
-    const [revision] = connection ? await tx.select().from(repositoryRevisions).where(and(eq(repositoryRevisions.connectionId, data.connectionId), eq(repositoryRevisions.revision, data.revision), eq(repositoryRevisions.sourceGeneration, connection.sourceGeneration))).orderBy(desc(repositoryRevisions.synchronizedAt), desc(repositoryRevisions.sourceTimestamp), desc(repositoryRevisions.id)).limit(1) : [];
-    if (!workspace || connection?.kind !== "primary_application" || connection.generation !== data.generation || connection.currentRevision !== data.revision || !revision) return null;
-    const [latestRun] = await tx.select().from(applicationIndexRuns).where(and(eq(applicationIndexRuns.connectionId, data.connectionId), eq(applicationIndexRuns.revision, data.revision), eq(applicationIndexRuns.sourceGeneration, connection.sourceGeneration))).orderBy(desc(applicationIndexRuns.attempts), desc(applicationIndexRuns.createdAt)).limit(1).for("update");
-    if (latestRun?.status === "pending" && latestRun.jobId !== jobId) return null;
+    const [workspace] = await tx
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, data.workspaceId))
+      .limit(1);
+    const [connection] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.id, data.connectionId),
+          eq(repositoryConnections.workspaceId, data.workspaceId),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    const [revision] = connection
+      ? await tx
+          .select()
+          .from(repositoryRevisions)
+          .where(
+            and(
+              eq(repositoryRevisions.connectionId, data.connectionId),
+              eq(repositoryRevisions.revision, data.revision),
+              eq(
+                repositoryRevisions.sourceGeneration,
+                connection.sourceGeneration,
+              ),
+            ),
+          )
+          .orderBy(
+            desc(repositoryRevisions.synchronizedAt),
+            desc(repositoryRevisions.sourceTimestamp),
+            desc(repositoryRevisions.id),
+          )
+          .limit(1)
+      : [];
+    if (
+      !workspace ||
+      connection?.kind !== "primary_application" ||
+      connection.generation !== data.generation ||
+      connection.currentRevision !== data.revision ||
+      !revision
+    )
+      return null;
+    const [latestRun] = await tx
+      .select()
+      .from(applicationIndexRuns)
+      .where(
+        and(
+          eq(applicationIndexRuns.connectionId, data.connectionId),
+          eq(applicationIndexRuns.revision, data.revision),
+          eq(
+            applicationIndexRuns.sourceGeneration,
+            connection.sourceGeneration,
+          ),
+        ),
+      )
+      .orderBy(
+        desc(applicationIndexRuns.attempts),
+        desc(applicationIndexRuns.createdAt),
+      )
+      .limit(1)
+      .for("update");
+    if (latestRun?.status === "pending" && latestRun.jobId !== jobId)
+      return null;
     const startedAt = new Date();
     if (latestRun?.status === "completed") {
-      if (latestRun.workspaceId !== data.workspaceId || !latestRun.coverage) return null;
-      await tx.update(applicationIndexRuns).set({ current: false, updatedAt: startedAt }).where(and(eq(applicationIndexRuns.workspaceId, data.workspaceId), eq(applicationIndexRuns.current, true), ne(applicationIndexRuns.id, latestRun.id)));
-      await tx.update(applicationIndexRuns).set({ current: true, updatedAt: startedAt }).where(eq(applicationIndexRuns.id, latestRun.id));
+      if (latestRun.workspaceId !== data.workspaceId || !latestRun.coverage)
+        return null;
+      await tx
+        .update(applicationIndexRuns)
+        .set({ current: false, updatedAt: startedAt })
+        .where(
+          and(
+            eq(applicationIndexRuns.workspaceId, data.workspaceId),
+            eq(applicationIndexRuns.current, true),
+            ne(applicationIndexRuns.id, latestRun.id),
+          ),
+        );
+      await tx
+        .update(applicationIndexRuns)
+        .set({ current: true, updatedAt: startedAt })
+        .where(eq(applicationIndexRuns.id, latestRun.id));
       return null;
     }
     if (latestRun?.status === "pending") {
-      await tx.update(applicationIndexRuns).set({ status: "failed", errorCode: "application_index_interrupted", retryAt: null, updatedAt: startedAt }).where(eq(applicationIndexRuns.id, latestRun.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "application.index_failed", operationKey: `application-index:${latestRun.id}:interrupted`, payload: { connectionId: data.connectionId, revision: data.revision, attempt: latestRun.attempts, errorCode: "application_index_interrupted" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "application.index_failed", targetType: "application_index_run", targetId: latestRun.id, requestId: jobId, outcome: "failed", metadata: { revision: data.revision, attempt: latestRun.attempts, errorCode: "application_index_interrupted" } });
+      await tx
+        .update(applicationIndexRuns)
+        .set({
+          status: "failed",
+          errorCode: "application_index_interrupted",
+          retryAt: null,
+          updatedAt: startedAt,
+        })
+        .where(eq(applicationIndexRuns.id, latestRun.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "application.index_failed",
+          operationKey: `application-index:${latestRun.id}:interrupted`,
+          payload: {
+            connectionId: data.connectionId,
+            revision: data.revision,
+            attempt: latestRun.attempts,
+            errorCode: "application_index_interrupted",
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "application.index_failed",
+        targetType: "application_index_run",
+        targetId: latestRun.id,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: {
+          revision: data.revision,
+          attempt: latestRun.attempts,
+          errorCode: "application_index_interrupted",
+        },
+      });
     }
     const attempts = (latestRun?.attempts ?? 0) + 1;
-    const [run] = await tx.insert(applicationIndexRuns).values({ workspaceId: data.workspaceId, connectionId: data.connectionId, revision: data.revision, sourceUrl: revision.url, sourceRef: revision.ref, sourceFullName: connection.fullName, sourceGeneration: connection.sourceGeneration, jobId, attempts, startedAt }).returning();
+    const [run] = await tx
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId: data.workspaceId,
+        connectionId: data.connectionId,
+        revision: data.revision,
+        sourceUrl: revision.url,
+        sourceRef: revision.ref,
+        sourceFullName: connection.fullName,
+        sourceGeneration: connection.sourceGeneration,
+        jobId,
+        attempts,
+        startedAt,
+      })
+      .returning();
     if (!run) throw new Error("Application index run was not prepared");
     return { run, connection, revision };
   });
   if (!prepared) return;
 
   try {
-    const credential = prepared.connection.credentialEncrypted ? decryptRepositoryCredential(prepared.connection.credentialEncrypted, encryptionKey) : undefined;
-    const snapshot = await reader({ url: prepared.revision.url, revision: data.revision, isolationKey: data.connectionId, credential });
-    if (snapshot.revision !== data.revision) throw new Error("revision_mismatch");
+    const credential = prepared.connection.credentialEncrypted
+      ? decryptRepositoryCredential(
+          prepared.connection.credentialEncrypted,
+          encryptionKey,
+        )
+      : undefined;
+    const snapshot = await reader({
+      url: prepared.revision.url,
+      revision: data.revision,
+      isolationKey: data.connectionId,
+      credential,
+    });
+    if (snapshot.revision !== data.revision)
+      throw new Error("revision_mismatch");
     const index = deriveApplicationIndex(snapshot.files);
 
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
-      const [run] = await tx.select().from(applicationIndexRuns).where(eq(applicationIndexRuns.id, prepared.run.id)).limit(1).for("update");
+      const [run] = await tx
+        .select()
+        .from(applicationIndexRuns)
+        .where(eq(applicationIndexRuns.id, prepared.run.id))
+        .limit(1)
+        .for("update");
       if (run?.status !== "pending") return;
-      const [workspace] = await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
-      const [revision] = connection ? await tx.select({ id: repositoryRevisions.id }).from(repositoryRevisions).where(and(eq(repositoryRevisions.connectionId, data.connectionId), eq(repositoryRevisions.revision, data.revision), eq(repositoryRevisions.sourceGeneration, connection.sourceGeneration))).limit(1) : [];
-      if (!workspace || connection?.kind !== "primary_application" || connection.generation !== data.generation || connection.currentRevision !== data.revision || !revision) throw new Error("application_index_superseded");
+      const [workspace] = await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.id, data.workspaceId))
+        .limit(1);
+      const [connection] = await tx
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.id, data.connectionId),
+            eq(repositoryConnections.workspaceId, data.workspaceId),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      const [revision] = connection
+        ? await tx
+            .select({ id: repositoryRevisions.id })
+            .from(repositoryRevisions)
+            .where(
+              and(
+                eq(repositoryRevisions.connectionId, data.connectionId),
+                eq(repositoryRevisions.revision, data.revision),
+                eq(
+                  repositoryRevisions.sourceGeneration,
+                  connection.sourceGeneration,
+                ),
+              ),
+            )
+            .limit(1)
+        : [];
+      if (
+        !workspace ||
+        connection?.kind !== "primary_application" ||
+        connection.generation !== data.generation ||
+        connection.currentRevision !== data.revision ||
+        !revision
+      )
+        throw new Error("application_index_superseded");
 
-      await tx.delete(indexedApplicationSymbols).where(eq(indexedApplicationSymbols.runId, run.id));
-      await tx.delete(indexedApplicationFiles).where(eq(indexedApplicationFiles.runId, run.id));
-      const insertedFiles = index.files.length === 0 ? [] : await tx.insert(indexedApplicationFiles).values(index.files.map((file) => ({ runId: run.id, path: file.path, language: file.language, content: file.content, byteCount: file.byteCount, checksum: file.checksum, searchDocument: file.searchDocument }))).returning({ id: indexedApplicationFiles.id, path: indexedApplicationFiles.path });
-      const fileIds = new Map(insertedFiles.map((file) => [`file:${file.path}`, file.id]));
-      if (index.symbols.length > 0) await tx.insert(indexedApplicationSymbols).values(index.symbols.map((symbol) => ({ runId: run.id, fileId: fileIds.get(symbol.fileKey)!, name: symbol.name, kind: symbol.kind, startLine: symbol.startLine, startColumn: symbol.startColumn, endLine: symbol.endLine, endColumn: symbol.endColumn, searchDocument: symbol.searchDocument })));
+      await tx
+        .delete(indexedApplicationSymbols)
+        .where(eq(indexedApplicationSymbols.runId, run.id));
+      await tx
+        .delete(indexedApplicationFiles)
+        .where(eq(indexedApplicationFiles.runId, run.id));
+      const insertedFiles =
+        index.files.length === 0
+          ? []
+          : await tx
+              .insert(indexedApplicationFiles)
+              .values(
+                index.files.map((file) => ({
+                  runId: run.id,
+                  path: file.path,
+                  language: file.language,
+                  content: file.content,
+                  byteCount: file.byteCount,
+                  checksum: file.checksum,
+                  searchDocument: file.searchDocument,
+                })),
+              )
+              .returning({
+                id: indexedApplicationFiles.id,
+                path: indexedApplicationFiles.path,
+              });
+      const fileIds = new Map(
+        insertedFiles.map((file) => [`file:${file.path}`, file.id]),
+      );
+      if (index.symbols.length > 0)
+        await tx.insert(indexedApplicationSymbols).values(
+          index.symbols.map((symbol) => ({
+            runId: run.id,
+            fileId: fileIds.get(symbol.fileKey)!,
+            name: symbol.name,
+            kind: symbol.kind,
+            startLine: symbol.startLine,
+            startColumn: symbol.startColumn,
+            endLine: symbol.endLine,
+            endColumn: symbol.endColumn,
+            searchDocument: symbol.searchDocument,
+          })),
+        );
       const completedAt = new Date();
-      await tx.update(applicationIndexRuns).set({ current: false, updatedAt: completedAt }).where(and(eq(applicationIndexRuns.workspaceId, data.workspaceId), eq(applicationIndexRuns.current, true), ne(applicationIndexRuns.id, run.id)));
-      await tx.update(applicationIndexRuns).set({ status: "completed", current: true, fileCount: index.files.length, symbolCount: index.symbols.length, coverage: snapshot.coverage, errorCode: null, retryAt: null, completedAt, updatedAt: completedAt }).where(eq(applicationIndexRuns.id, run.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "application.indexed", operationKey: `application-index:${run.id}`, payload: { connectionId: data.connectionId, revision: data.revision, fileCount: index.files.length, symbolCount: index.symbols.length, coverage: snapshot.coverage } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "application.indexed", targetType: "application_index_run", targetId: run.id, requestId: jobId, outcome: "succeeded", metadata: { revision: data.revision, fileCount: index.files.length, symbolCount: index.symbols.length, coverage: snapshot.coverage } });
+      await tx
+        .update(applicationIndexRuns)
+        .set({ current: false, updatedAt: completedAt })
+        .where(
+          and(
+            eq(applicationIndexRuns.workspaceId, data.workspaceId),
+            eq(applicationIndexRuns.current, true),
+            ne(applicationIndexRuns.id, run.id),
+          ),
+        );
+      await tx
+        .update(applicationIndexRuns)
+        .set({
+          status: "completed",
+          current: true,
+          fileCount: index.files.length,
+          symbolCount: index.symbols.length,
+          coverage: snapshot.coverage,
+          errorCode: null,
+          retryAt: null,
+          completedAt,
+          updatedAt: completedAt,
+        })
+        .where(eq(applicationIndexRuns.id, run.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "application.indexed",
+          operationKey: `application-index:${run.id}`,
+          payload: {
+            connectionId: data.connectionId,
+            revision: data.revision,
+            fileCount: index.files.length,
+            symbolCount: index.symbols.length,
+            coverage: snapshot.coverage,
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "application.indexed",
+        targetType: "application_index_run",
+        targetId: run.id,
+        requestId: jobId,
+        outcome: "succeeded",
+        metadata: {
+          revision: data.revision,
+          fileCount: index.files.length,
+          symbolCount: index.symbols.length,
+          coverage: snapshot.coverage,
+        },
+      });
     });
   } catch (error) {
     const failed = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
-      const [run] = await tx.select().from(applicationIndexRuns).where(eq(applicationIndexRuns.id, prepared.run.id)).limit(1).for("update");
+      const [run] = await tx
+        .select()
+        .from(applicationIndexRuns)
+        .where(eq(applicationIndexRuns.id, prepared.run.id))
+        .limit(1)
+        .for("update");
       if (run?.status !== "pending") return false;
       const failedAt = new Date();
-      const retryAt = new Date(failedAt.getTime() + contextIndexRetryDelaySeconds * 1_000);
-      await tx.update(applicationIndexRuns).set({ status: "failed", current: false, errorCode: "application_index_failed", retryAt, updatedAt: failedAt }).where(eq(applicationIndexRuns.id, run.id));
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "application.index_failed", operationKey: `application-index:${run.id}:attempt:${run.attempts}`, payload: { connectionId: data.connectionId, revision: data.revision, attempt: run.attempts, errorCode: "application_index_failed", retryAt: retryAt.toISOString() } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "application.index_failed", targetType: "application_index_run", targetId: run.id, requestId: jobId, outcome: "failed", metadata: { revision: data.revision, attempt: run.attempts, errorCode: "application_index_failed" } });
+      const retryAt = new Date(
+        failedAt.getTime() + contextIndexRetryDelaySeconds * 1_000,
+      );
+      await tx
+        .update(applicationIndexRuns)
+        .set({
+          status: "failed",
+          current: false,
+          errorCode: "application_index_failed",
+          retryAt,
+          updatedAt: failedAt,
+        })
+        .where(eq(applicationIndexRuns.id, run.id));
+      await tx
+        .insert(sessionEvents)
+        .values({
+          workspaceId: data.workspaceId,
+          type: "application.index_failed",
+          operationKey: `application-index:${run.id}:attempt:${run.attempts}`,
+          payload: {
+            connectionId: data.connectionId,
+            revision: data.revision,
+            attempt: run.attempts,
+            errorCode: "application_index_failed",
+            retryAt: retryAt.toISOString(),
+          },
+        })
+        .onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, {
+        workspaceId: data.workspaceId,
+        actorId: null,
+        action: "application.index_failed",
+        targetType: "application_index_run",
+        targetId: run.id,
+        requestId: jobId,
+        outcome: "failed",
+        metadata: {
+          revision: data.revision,
+          attempt: run.attempts,
+          errorCode: "application_index_failed",
+        },
+      });
       return true;
     });
     if (failed) throw error;
   }
 }
 
-export async function processCommandContinuation(db: Database, input: unknown, jobId: string, adapter: AnalysisSessionAdapter) {
+export async function processCommandContinuation(
+  db: Database,
+  input: unknown,
+  jobId: string,
+  adapter: AnalysisSessionAdapter,
+) {
   const job = commandJobSchema.parse(input);
-  const [attempt] = await db.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.id, job.attemptId), eq(analysisSessionAttempts.workspaceId, job.workspaceId), eq(analysisSessionAttempts.analysisSessionId, job.analysisSessionId)));
-  const [session] = await db.select().from(analysisSessions).where(and(eq(analysisSessions.id, job.analysisSessionId), eq(analysisSessions.workspaceId, job.workspaceId)));
+  const [attempt] = await db
+    .select()
+    .from(analysisSessionAttempts)
+    .where(
+      and(
+        eq(analysisSessionAttempts.id, job.attemptId),
+        eq(analysisSessionAttempts.workspaceId, job.workspaceId),
+        eq(analysisSessionAttempts.analysisSessionId, job.analysisSessionId),
+      ),
+    );
+  const [session] = await db
+    .select()
+    .from(analysisSessions)
+    .where(
+      and(
+        eq(analysisSessions.id, job.analysisSessionId),
+        eq(analysisSessions.workspaceId, job.workspaceId),
+      ),
+    );
   if (!attempt || !session) return;
-  await processAnalysisSession(db, { workspaceId: job.workspaceId, analysisSessionId: job.analysisSessionId, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, operationId: attempt.operationId, requestedByUserId: session.requestedByUserId, action: "engineering.use" }, jobId, adapter, job);
+  await processAnalysisSession(
+    db,
+    {
+      workspaceId: job.workspaceId,
+      analysisSessionId: job.analysisSessionId,
+      attemptId: attempt.id,
+      attemptNumber: attempt.attemptNumber,
+      operationId: attempt.operationId,
+      requestedByUserId: session.requestedByUserId,
+      action: "engineering.use",
+    },
+    jobId,
+    adapter,
+    job,
+  );
 }
 
-export async function dispatchOutbox(db: Database, sender: JobSender, commandExecutionAvailable = false, workbenchAvailable = false) {
+export async function dispatchOutbox(
+  db: Database,
+  sender: JobSender,
+  commandExecutionAvailable = false,
+  workbenchAvailable = false,
+) {
   if (process.env.CONCORD_INSTALLATION_ID) {
-    await db.transaction(async tx => {
+    await db.transaction(async (tx) => {
       const state = await lockPilotState(tx);
       await assertPilotRecovery(tx);
-      await dispatchOwnedOutbox(tx, sender, commandExecutionAvailable, workbenchAvailable, state?.phase === "draining" ? state.drainOperations : undefined);
+      await dispatchOwnedOutbox(
+        tx,
+        sender,
+        commandExecutionAvailable,
+        workbenchAvailable,
+        state?.phase === "draining" ? state.drainOperations : undefined,
+      );
     });
     return;
   }
-  await dispatchOwnedOutbox(db, sender, commandExecutionAvailable, workbenchAvailable);
+  await dispatchOwnedOutbox(
+    db,
+    sender,
+    commandExecutionAvailable,
+    workbenchAvailable,
+  );
 }
 
-async function dispatchOwnedOutbox(db: Database | Transaction, sender: JobSender, commandExecutionAvailable: boolean, workbenchAvailable: boolean, draining?: string[]) {
+async function dispatchOwnedOutbox(
+  db: Database | Transaction,
+  sender: JobSender,
+  commandExecutionAvailable: boolean,
+  workbenchAvailable: boolean,
+  draining?: string[],
+) {
   await reconcileStaleCommands(db);
-  const drainPredicate = draining === undefined ? undefined : draining.length === 0 ? sql`false` : and(
-    inArray(jobOutbox.queue, ['command-execute', 'command-cancel', 'command-source-reconcile']),
-    inArray(sql<string>`coalesce(${jobOutbox.payload}->>'executionOperationId', ${jobOutbox.payload}->>'operationId', '')`, draining),
-  );
-  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, drainPredicate, commandExecutionAvailable && workbenchAvailable ? undefined : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
+  const drainPredicate =
+    draining === undefined
+      ? undefined
+      : draining.length === 0
+        ? sql`false`
+        : and(
+            inArray(jobOutbox.queue, [
+              "command-execute",
+              "command-cancel",
+              "command-source-reconcile",
+            ]),
+            inArray(
+              sql<string>`coalesce(${jobOutbox.payload}->>'executionOperationId', ${jobOutbox.payload}->>'operationId', '')`,
+              draining,
+            ),
+          );
+  const pending = await db
+    .select()
+    .from(jobOutbox)
+    .where(
+      and(
+        isNull(jobOutbox.dispatchedAt),
+        sql`${jobOutbox.availableAt} <= now()`,
+        drainPredicate,
+        commandExecutionAvailable && workbenchAvailable
+          ? undefined
+          : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
     select 1 from ${commandExecutions} join ${commandRequests} on ${commandRequests.id} = ${commandExecutions.commandId}
     where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and (${commandExecutions.state} <> 'queued'
-      or case when ${commandRequests.workbenchCapture} is null then ${commandExecutionAvailable}::boolean else ${workbenchAvailable}::boolean end)))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
+      or case when ${commandRequests.workbenchCapture} is null then ${commandExecutionAvailable}::boolean else ${workbenchAvailable}::boolean end)))`,
+      ),
+    )
+    .orderBy(asc(jobOutbox.createdAt))
+    .limit(20);
   for (const item of pending) {
-    const generation = ["context-reindex", "application-reindex"].includes(item.queue) && typeof item.payload.generation === "number" ? item.payload.generation : null;
+    const generation =
+      ["context-reindex", "application-reindex"].includes(item.queue) &&
+      typeof item.payload.generation === "number"
+        ? item.payload.generation
+        : null;
     await sender.send(item.queue, item.payload, {
       singletonKey: generation === null ? item.id : `${item.id}:${generation}`,
-      ...(item.queue === "analysis-session" && item.payload.agentProfileId ? { heartbeatSeconds: 30 } : {}),
+      ...(item.queue === "analysis-session" && item.payload.agentProfileId
+        ? { heartbeatSeconds: 30 }
+        : {}),
     });
-    await db.update(jobOutbox).set({ dispatchedAt: new Date() }).where(and(
-      eq(jobOutbox.id, item.id),
-      isNull(jobOutbox.dispatchedAt),
-      sql`${jobOutbox.payload} = ${JSON.stringify(item.payload)}::jsonb`,
-    ));
+    await db
+      .update(jobOutbox)
+      .set({ dispatchedAt: new Date() })
+      .where(
+        and(
+          eq(jobOutbox.id, item.id),
+          isNull(jobOutbox.dispatchedAt),
+          sql`${jobOutbox.payload} = ${JSON.stringify(item.payload)}::jsonb`,
+        ),
+      );
   }
 }
 
-async function createHealthServer(port: number, checkReady: () => Promise<void>) {
+async function createHealthServer(
+  port: number,
+  checkReady: () => Promise<void>,
+) {
   const app = Fastify({ logger: false });
   app.get("/health/ready", async (_request, reply) => {
     try {
@@ -1699,42 +5611,87 @@ async function createHealthServer(port: number, checkReady: () => Promise<void>)
   return app;
 }
 
-export async function startWorker(...args: Parameters<typeof startOwnedWorker>) {
-  const maintenance=pilotMaintenanceOptions(process.env.CONCORD_POOL_ID ?? '');
-  if(!maintenance)return startOwnedWorker(...args);
-  const ownership=await acquireMaintenanceOwnership(maintenance,'normal');
+export async function startWorker(
+  ...args: Parameters<typeof startOwnedWorker>
+) {
+  const maintenance = pilotMaintenanceOptions(
+    process.env.CONCORD_POOL_ID ?? "",
+  );
+  if (!maintenance) return startOwnedWorker(...args);
+  const ownership = await acquireMaintenanceOwnership(maintenance, "normal");
   try {
-    const stop=await startOwnedWorker(...args);
-    return async()=>{try{await stop();}finally{await ownership.close();}};
-  }catch(error){await ownership.close();throw error;}
+    const stop = await startOwnedWorker(...args);
+    return async () => {
+      try {
+        await stop();
+      } finally {
+        await ownership.close();
+      }
+    };
+  } catch (error) {
+    await ownership.close();
+    throw error;
+  }
 }
 
-async function startOwnedWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter; commandRunner?: CommandRunnerClient; penpot?: PenpotWorkerOptions }) {
-  const boss = process.env.CONCORD_INSTALLATION_ID ? new PgBoss({ connectionString: databaseUrl, migrate: false }) : new PgBoss(databaseUrl);
+async function startOwnedWorker(
+  databaseUrl: string,
+  port: number,
+  repositoryOptions?: {
+    resolver: RepositoryResolver;
+    snapshotReader?: RepositorySnapshotReader;
+    applicationSnapshotReader?: ApplicationRepositorySnapshotReader;
+    draftPublisher?: RepositoryDraftPublisher;
+    forgejoProviderFactory?: ForgejoProviderFactory;
+    encryptionKey: string;
+    provisioning?: Omit<
+      WorkspaceProvisioningOptions,
+      "encryptionKey" | "providerFactory"
+    >;
+    analysisAdapter?: AnalysisSessionAdapter;
+    commandRunner?: CommandRunnerClient;
+    penpot?: PenpotWorkerOptions;
+  },
+) {
+  const boss = process.env.CONCORD_INSTALLATION_ID
+    ? new PgBoss({ connectionString: databaseUrl, migrate: false })
+    : new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
   let healthServer: Awaited<ReturnType<typeof createHealthServer>> | undefined;
   let outboxInterval: ReturnType<typeof setInterval> | undefined;
   try {
-  await boss.start();
-  await createWorkerQueues(boss);
-  const outputRetention = createObjectRetention(process.env, "workspaces/");
-  if (outputRetention) {
-    await work(boss, "command-output-cleanup", async () => {
-      for await (const { key, etag } of outputRetention.expired(new Date(Date.now() - 30 * 86400_000))) {
-        const path = /^workspaces\/([^/]+)\/sessions\/([^/]+)\/commands\/([^/]+)\/executions\/([^/]+)\/(?:stdout|stderr|diff)$/.exec(key);
-        if (!path || !path.slice(1).every(id => idSchema.safeParse(id).success)) continue;
-        // Execution IDs are allocated before upload. Keep the whole execution
-        // prefix even if its result has not been committed yet.
-        const [owner] = await db.select({ id: commandExecutions.id }).from(commandExecutions).where(eq(commandExecutions.id, path[4]!));
-        if (!owner) await outputRetention.remove(key, etag);
-      }
-    });
-    await boss.schedule("command-output-cleanup", "30 * * * *");
-  }
-  await work(boss, "analysis-dispatch-cleanup", async () => {
-    // A dispatched envelope is still needed for retry or restart as long as
-    // its session exists, even when the operation is no longer current.
-    await db.execute(sql`
+    await boss.start();
+    await createWorkerQueues(boss);
+    const outputRetention = createObjectRetention(process.env, "workspaces/");
+    if (outputRetention) {
+      await work(boss, "command-output-cleanup", async () => {
+        for await (const { key, etag } of outputRetention.expired(
+          new Date(Date.now() - 30 * 86400_000),
+        )) {
+          const path =
+            /^workspaces\/([^/]+)\/sessions\/([^/]+)\/commands\/([^/]+)\/executions\/([^/]+)\/(?:stdout|stderr|diff)$/.exec(
+              key,
+            );
+          if (
+            !path ||
+            !path.slice(1).every((id) => idSchema.safeParse(id).success)
+          )
+            continue;
+          // Execution IDs are allocated before upload. Keep the whole execution
+          // prefix even if its result has not been committed yet.
+          const [owner] = await db
+            .select({ id: commandExecutions.id })
+            .from(commandExecutions)
+            .where(eq(commandExecutions.id, path[4]!));
+          if (!owner) await outputRetention.remove(key, etag);
+        }
+      });
+      await boss.schedule("command-output-cleanup", "30 * * * *");
+    }
+    await work(boss, "analysis-dispatch-cleanup", async () => {
+      // A dispatched envelope is still needed for retry or restart as long as
+      // its session exists, even when the operation is no longer current.
+      await db.execute(sql`
       delete from job_outbox where id in (
         select dispatch.id from job_outbox dispatch
         where dispatch.queue = 'analysis-session'
@@ -1746,12 +5703,12 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
         order by dispatch.dispatched_at, dispatch.id limit 500 for update of dispatch skip locked
       )
     `);
-  });
-  await boss.schedule("analysis-dispatch-cleanup", "0 * * * *");
-  await work(boss, "workspace-event-cleanup", async () => {
-    // The workspace feed is separate from analysis_session_events (session
-    // replay). Keyed feed entries are durable worker idempotency receipts.
-    await db.execute(sql`
+    });
+    await boss.schedule("analysis-dispatch-cleanup", "0 * * * *");
+    await work(boss, "workspace-event-cleanup", async () => {
+      // The workspace feed is separate from analysis_session_events (session
+      // replay). Keyed feed entries are durable worker idempotency receipts.
+      await db.execute(sql`
       delete from session_events where id in (
         select id from session_events
         where operation_key is null and created_at < now() - interval '30 days'
@@ -1761,139 +5718,285 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
         order by created_at, id limit 500 for update skip locked
       )
     `);
-  });
-  await boss.schedule("workspace-event-cleanup", "45 * * * *");
-  await work(boss, "command-source-reconcile", async (jobs) => {
-    if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
-    for (const job of jobs) await processCommandSourceReconciliation(db, job.data, repositoryOptions.commandRunner);
-  });
-  await work(boss, "analysis-command-resume", async (jobs) => {
-    for (const job of jobs) await processCommandContinuation(db, job.data, job.id, repositoryOptions?.analysisAdapter ?? createDeterministicCommandAnalysisAdapter());
-  });
-  await work(boss, "command-execute", async (jobs) => {
-    if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
-    for (const job of jobs) await processCommandExecution(db, job.data, repositoryOptions.commandRunner, repositoryOptions.encryptionKey);
-  });
-  await work(boss, "command-cancel", async (jobs) => {
-    if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
-    for (const job of jobs) await processCommandCancellation(db, job.data, repositoryOptions.commandRunner);
-  });
-  await work(boss, "command-review-expire", async (jobs) => {
-    for (const job of jobs) await expireCommandReview(db, commandReviewExpiryJobSchema.parse(job.data));
-  });
-  await registerPenpotWorkers(boss, db, repositoryOptions?.penpot);
-  await work<WorkspaceJob>(boss, "workspace-created", async (jobs) => {
-    const job = jobs[0];
-    if (job) await processWorkspaceCreated(db, job.data, job.id, repositoryOptions?.provisioning && repositoryOptions.forgejoProviderFactory ? {
-      ...repositoryOptions.provisioning,
-      encryptionKey: repositoryOptions.encryptionKey,
-      providerFactory: repositoryOptions.forgejoProviderFactory,
-    } : undefined);
-  });
-  await work<RepositorySynchronizationJob>(boss, "repository-synchronize", async (jobs) => {
-    const job = jobs[0];
-    if (job) {
-      if (!repositoryOptions) throw new Error("Repository worker configuration is required");
-      await processRepositorySynchronization(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey);
-    }
-  });
-  await work<ContextDraftPublicationJob>(boss, "context-draft-publish", async (jobs) => {
-    const job = jobs[0];
-    if (job) {
-      if (!repositoryOptions?.snapshotReader || !repositoryOptions.draftPublisher) throw new Error("Draft publication worker configuration is required");
-      await processContextDraftPublication(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.draftPublisher, repositoryOptions.encryptionKey);
-    }
-  });
-  await work<ContextReviewOpeningJob>(boss, "context-review-open", async (jobs) => {
-    const job = jobs[0];
-    if (job) {
-      if (!repositoryOptions?.forgejoProviderFactory) throw new Error("Forgejo review worker configuration is required");
-      await processContextReviewOpening(db, job.data, job.id, repositoryOptions.forgejoProviderFactory, repositoryOptions.encryptionKey);
-    }
-  });
-  await work<ContextReindexJob>(boss, "context-reindex", async (jobs) => {
-    const job = jobs[0];
-    if (job) {
-      if (!repositoryOptions?.snapshotReader) throw new Error("Context indexing worker configuration is required");
-      await processContextIndex(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.encryptionKey);
-    }
-  });
-  await work<ApplicationReindexJob>(boss, "application-reindex", async (jobs) => {
-    const job = jobs[0];
-    if (job) {
-      if (!repositoryOptions?.applicationSnapshotReader) throw new Error("Application indexing worker configuration is required");
-      await processApplicationIndex(db, job.data, job.id, repositoryOptions.applicationSnapshotReader, repositoryOptions.encryptionKey);
-    }
-  });
-  await work<ForgejoWebhookJob>(boss, "forgejo-webhook", async (jobs) => {
-    const job = jobs[0];
-    if (job) {
-      if (!repositoryOptions) throw new Error("Repository worker configuration is required");
-      await processForgejoWebhookDelivery(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey, repositoryOptions.snapshotReader);
-    }
-  });
-  await work<AnalysisSessionJob>(boss, "analysis-session", async (jobs) => {
-    const job = jobs[0];
-    if (!job) return;
-    // A redelivery must not reconcile a running checkpoint while its original
-    // worker still owns the provider call. A disconnected worker loses its lock.
-    const client = await pool.connect();
-    const lock = `analysis-dispatch:${job.data.operationId}`;
-    let locked = false;
-    let discard = false;
-    try {
-      const result = await client.query<{ owned: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as owned", [lock]);
-      locked = result.rows[0]?.owned === true;
-      if (!locked) throw new Error("analysis_dispatch_in_progress");
-      const resolvedAdapter = job.data.agentProfileId && repositoryOptions?.encryptionKey
-        ? await resolvePiDurableAdapter(db, job.data, repositoryOptions.encryptionKey)
-        : null;
-      await processAnalysisSession(db, job.data, job.id, job.data.agentProfileId ? resolvedAdapter : repositoryOptions?.analysisAdapter);
-    } finally {
-      try {
-        if (locked) await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", [lock]);
-      } catch {
-        discard = true;
-      } finally {
-        client.release(discard);
+    });
+    await boss.schedule("workspace-event-cleanup", "45 * * * *");
+    await work(boss, "command-source-reconcile", async (jobs) => {
+      if (!repositoryOptions?.commandRunner)
+        throw new Error("command_runner_unavailable");
+      for (const job of jobs)
+        await processCommandSourceReconciliation(
+          db,
+          job.data,
+          repositoryOptions.commandRunner,
+        );
+    });
+    await work(boss, "analysis-command-resume", async (jobs) => {
+      for (const job of jobs)
+        await processCommandContinuation(
+          db,
+          job.data,
+          job.id,
+          repositoryOptions?.analysisAdapter ??
+            createDeterministicCommandAnalysisAdapter(),
+        );
+    });
+    await work(boss, "command-execute", async (jobs) => {
+      if (!repositoryOptions?.commandRunner)
+        throw new Error("command_runner_unavailable");
+      for (const job of jobs)
+        await processCommandExecution(
+          db,
+          job.data,
+          repositoryOptions.commandRunner,
+          repositoryOptions.encryptionKey,
+        );
+    });
+    await work(boss, "command-cancel", async (jobs) => {
+      if (!repositoryOptions?.commandRunner)
+        throw new Error("command_runner_unavailable");
+      for (const job of jobs)
+        await processCommandCancellation(
+          db,
+          job.data,
+          repositoryOptions.commandRunner,
+        );
+    });
+    await work(boss, "command-review-expire", async (jobs) => {
+      for (const job of jobs)
+        await expireCommandReview(
+          db,
+          commandReviewExpiryJobSchema.parse(job.data),
+        );
+    });
+    await registerPenpotWorkers(boss, db, repositoryOptions?.penpot);
+    await work<WorkspaceJob>(boss, "workspace-created", async (jobs) => {
+      const job = jobs[0];
+      if (job)
+        await processWorkspaceCreated(
+          db,
+          job.data,
+          job.id,
+          repositoryOptions?.provisioning &&
+            repositoryOptions.forgejoProviderFactory
+            ? {
+                ...repositoryOptions.provisioning,
+                encryptionKey: repositoryOptions.encryptionKey,
+                providerFactory: repositoryOptions.forgejoProviderFactory,
+              }
+            : undefined,
+        );
+    });
+    await work<RepositorySynchronizationJob>(
+      boss,
+      "repository-synchronize",
+      async (jobs) => {
+        const job = jobs[0];
+        if (job) {
+          if (!repositoryOptions)
+            throw new Error("Repository worker configuration is required");
+          await processRepositorySynchronization(
+            db,
+            job.data,
+            job.id,
+            repositoryOptions.resolver,
+            repositoryOptions.encryptionKey,
+          );
+        }
+      },
+    );
+    await work<ContextDraftPublicationJob>(
+      boss,
+      "context-draft-publish",
+      async (jobs) => {
+        const job = jobs[0];
+        if (job) {
+          if (
+            !repositoryOptions?.snapshotReader ||
+            !repositoryOptions.draftPublisher
+          )
+            throw new Error(
+              "Draft publication worker configuration is required",
+            );
+          await processContextDraftPublication(
+            db,
+            job.data,
+            job.id,
+            repositoryOptions.snapshotReader,
+            repositoryOptions.draftPublisher,
+            repositoryOptions.encryptionKey,
+          );
+        }
+      },
+    );
+    await work<ContextReviewOpeningJob>(
+      boss,
+      "context-review-open",
+      async (jobs) => {
+        const job = jobs[0];
+        if (job) {
+          if (!repositoryOptions?.forgejoProviderFactory)
+            throw new Error("Forgejo review worker configuration is required");
+          await processContextReviewOpening(
+            db,
+            job.data,
+            job.id,
+            repositoryOptions.forgejoProviderFactory,
+            repositoryOptions.encryptionKey,
+          );
+        }
+      },
+    );
+    await work<ContextReindexJob>(boss, "context-reindex", async (jobs) => {
+      const job = jobs[0];
+      if (job) {
+        if (!repositoryOptions?.snapshotReader)
+          throw new Error("Context indexing worker configuration is required");
+        await processContextIndex(
+          db,
+          job.data,
+          job.id,
+          repositoryOptions.snapshotReader,
+          repositoryOptions.encryptionKey,
+        );
       }
-    }
-  });
-  await sweepCommandSourceReconciliation(db);
-  await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false, await repositoryOptions?.commandRunner?.workbenchAvailable?.().catch(() => false) ?? false);
-  let nextSourceSweep = Date.now() + 10_000;
-  let dispatchError: unknown;
-  healthServer = await createHealthServer(port, async () => {
-    if (dispatchError) throw dispatchError;
-    await db.select({ id: jobOutbox.id }).from(jobOutbox).limit(1);
-  });
-  let dispatching: Promise<void> | undefined;
-  outboxInterval = setInterval(() => {
-    if (dispatching) return;
-    dispatching = (async () => {
-      if (Date.now() >= nextSourceSweep) { await sweepCommandSourceReconciliation(db); nextSourceSweep = Date.now() + 10_000; }
-      await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false, await repositoryOptions?.commandRunner?.workbenchAvailable?.().catch(() => false) ?? false);
-    })()
-      .then(() => { dispatchError = undefined; })
-      .catch((error) => {
-        if (!dispatchError) reportException(error);
-        dispatchError = error;
-        console.error(error);
-      })
-      .finally(() => { dispatching = undefined; });
-  }, 1000);
+    });
+    await work<ApplicationReindexJob>(
+      boss,
+      "application-reindex",
+      async (jobs) => {
+        const job = jobs[0];
+        if (job) {
+          if (!repositoryOptions?.applicationSnapshotReader)
+            throw new Error(
+              "Application indexing worker configuration is required",
+            );
+          await processApplicationIndex(
+            db,
+            job.data,
+            job.id,
+            repositoryOptions.applicationSnapshotReader,
+            repositoryOptions.encryptionKey,
+          );
+        }
+      },
+    );
+    await work<ForgejoWebhookJob>(boss, "forgejo-webhook", async (jobs) => {
+      const job = jobs[0];
+      if (job) {
+        if (!repositoryOptions)
+          throw new Error("Repository worker configuration is required");
+        await processForgejoWebhookDelivery(
+          db,
+          job.data,
+          job.id,
+          repositoryOptions.resolver,
+          repositoryOptions.encryptionKey,
+          repositoryOptions.snapshotReader,
+        );
+      }
+    });
+    await work<AnalysisSessionJob>(boss, "analysis-session", async (jobs) => {
+      const job = jobs[0];
+      if (!job) return;
+      // A redelivery must not reconcile a running checkpoint while its original
+      // worker still owns the provider call. A disconnected worker loses its lock.
+      const client = await pool.connect();
+      const lock = `analysis-dispatch:${job.data.operationId}`;
+      let locked = false;
+      let discard = false;
+      try {
+        const result = await client.query<{ owned: boolean }>(
+          "select pg_try_advisory_lock(hashtextextended($1, 0)) as owned",
+          [lock],
+        );
+        locked = result.rows[0]?.owned === true;
+        if (!locked) throw new Error("analysis_dispatch_in_progress");
+        const resolvedAdapter =
+          job.data.agentProfileId && repositoryOptions?.encryptionKey
+            ? await resolvePiDurableAdapter(
+                db,
+                job.data,
+                repositoryOptions.encryptionKey,
+              )
+            : null;
+        await processAnalysisSession(
+          db,
+          job.data,
+          job.id,
+          job.data.agentProfileId
+            ? resolvedAdapter
+            : repositoryOptions?.analysisAdapter,
+        );
+      } finally {
+        try {
+          if (locked)
+            await client.query(
+              "select pg_advisory_unlock(hashtextextended($1, 0))",
+              [lock],
+            );
+        } catch {
+          discard = true;
+        } finally {
+          client.release(discard);
+        }
+      }
+    });
+    await sweepCommandSourceReconciliation(db);
+    await dispatchOutbox(
+      db,
+      boss,
+      (await repositoryOptions?.commandRunner?.available()) ?? false,
+      (await repositoryOptions?.commandRunner
+        ?.workbenchAvailable?.()
+        .catch(() => false)) ?? false,
+    );
+    let nextSourceSweep = Date.now() + 10_000;
+    let dispatchError: unknown;
+    healthServer = await createHealthServer(port, async () => {
+      if (dispatchError) throw dispatchError;
+      await db.select({ id: jobOutbox.id }).from(jobOutbox).limit(1);
+    });
+    let dispatching: Promise<void> | undefined;
+    outboxInterval = setInterval(() => {
+      if (dispatching) return;
+      dispatching = (async () => {
+        if (Date.now() >= nextSourceSweep) {
+          await sweepCommandSourceReconciliation(db);
+          nextSourceSweep = Date.now() + 10_000;
+        }
+        await dispatchOutbox(
+          db,
+          boss,
+          (await repositoryOptions?.commandRunner?.available()) ?? false,
+          (await repositoryOptions?.commandRunner
+            ?.workbenchAvailable?.()
+            .catch(() => false)) ?? false,
+        );
+      })()
+        .then(() => {
+          dispatchError = undefined;
+        })
+        .catch((error) => {
+          if (!dispatchError) reportException(error);
+          dispatchError = error;
+          console.error(error);
+        })
+        .finally(() => {
+          dispatching = undefined;
+        });
+    }, 1000);
 
-  return async () => {
-    clearInterval(outboxInterval);
-    await dispatching;
+    return async () => {
+      clearInterval(outboxInterval);
+      await dispatching;
+      await healthServer?.close();
+      await boss.stop({ graceful: true });
+      await pool.end();
+    };
+  } catch (error) {
+    if (outboxInterval) clearInterval(outboxInterval);
     await healthServer?.close();
     await boss.stop({ graceful: true });
-    await pool.end();
-  };
-  } catch(error) {
-    if(outboxInterval)clearInterval(outboxInterval);
-    await healthServer?.close();
-    await boss.stop({graceful:true});
     await pool.end();
     throw error;
   }

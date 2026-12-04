@@ -281,16 +281,23 @@ export const saveRepositoryConnectionSchema = z
     clearCredential: z.boolean().optional(),
   })
   .strict();
+export const gitForgeProviderSchema = z.enum(["forgejo"]);
+export const repositoryFullNameSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(512)
+  .regex(/^[^/\s]+(?:\/[^/\s]+)+$/)
+  .refine(
+    (value) =>
+      value.split("/").every((segment) => segment !== "." && segment !== ".."),
+    "Repository full name must not contain dot segments",
+  );
 const forgejoRepositoryIdSchema = z.number().int().positive().safe();
 export const forgejoRepositorySummarySchema = z
   .object({
     externalRepositoryId: forgejoRepositoryIdSchema,
-    fullName: z
-      .string()
-      .trim()
-      .min(3)
-      .max(512)
-      .regex(/^[^/\s]+\/[^/\s]+$/),
+    fullName: repositoryFullNameSchema,
     defaultBranch: z.string().trim().min(1).max(255),
   })
   .strict();
@@ -302,7 +309,7 @@ export const forgejoRepositorySelectionSchema = z
   .strict();
 export const repositoryProviderSchema = forgejoRepositorySummarySchema
   .extend({
-    type: z.literal("forgejo"),
+    type: gitForgeProviderSchema,
     connectionId: idSchema,
   })
   .strict();
@@ -517,13 +524,7 @@ export const repositoryProvenanceSchema = z
     kind: z.literal("primary_application"),
     url: saveRepositoryConnectionSchema.shape.url,
     ref: z.string().trim().min(1).max(255),
-    fullName: z
-      .string()
-      .trim()
-      .min(3)
-      .max(512)
-      .regex(/^[^/\s]+\/[^/\s]+$/)
-      .nullable(),
+    fullName: repositoryFullNameSchema.nullable(),
   })
   .strict();
 const revisionPinnedPathSchema = z
@@ -1507,6 +1508,7 @@ export type UpdateWorkspace = z.infer<typeof updateWorkspaceSchema>;
 export type WorkspaceJob = z.infer<typeof workspaceJobSchema>;
 export type RepositoryKind = z.infer<typeof repositoryKindSchema>;
 export type RepositoryStatus = z.infer<typeof repositoryStatusSchema>;
+export type GitForgeProviderType = z.infer<typeof gitForgeProviderSchema>;
 export type ForgejoConnectionStatus = z.infer<
   typeof forgejoConnectionStatusSchema
 >;

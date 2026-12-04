@@ -402,6 +402,7 @@ export const forgejoConnections = pgTable(
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull().default("forgejo"),
     baseUrl: text("base_url").notNull(),
     apiTokenEncrypted: text("api_token_encrypted").notNull(),
     webhookSecretEncrypted: text("webhook_secret_encrypted").notNull(),
@@ -423,6 +424,10 @@ export const forgejoConnections = pgTable(
     uniqueIndex("forgejo_connection_workspace_managed_unique").on(
       table.workspaceId,
       table.managed,
+    ),
+    check(
+      "forgejo_connection_provider_valid",
+      sql`${table.provider} in ('forgejo')`,
     ),
     check(
       "forgejo_connection_account_id_positive",
@@ -752,8 +757,13 @@ export const forgejoWebhookDeliveries = pgTable(
       .references(() => forgejoConnections.id, { onDelete: "cascade" }),
     deliveryId: text("delivery_id").notNull(),
     event: text("event").notNull(),
+    eventKind: text("event_kind"),
     rawBody: text("raw_body").notNull(),
     checksum: text("checksum").notNull(),
+    repositoryId: text("repository_id"),
+    ref: text("ref"),
+    beforeRevision: text("before_revision"),
+    afterRevision: text("after_revision"),
     status: forgejoWebhookDeliveryStatus("status").notNull().default("pending"),
     errorCode: forgejoErrorCode("error_code"),
     attempts: integer("attempts").notNull().default(0),
@@ -773,6 +783,14 @@ export const forgejoWebhookDeliveries = pgTable(
     index("forgejo_webhook_delivery_pending_idx").on(
       table.status,
       table.createdAt,
+    ),
+    index("forgejo_webhook_delivery_push_lookup_idx").on(
+      table.connectionId,
+      table.eventKind,
+      table.status,
+      table.repositoryId,
+      table.ref,
+      table.afterRevision,
     ),
     check(
       "forgejo_webhook_delivery_attempts_nonnegative",
