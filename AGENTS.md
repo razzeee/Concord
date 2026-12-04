@@ -78,7 +78,7 @@ See [README.md](README.md) for local setup, ports, and Compose profiles. Agent-s
 - Never open a PR unless the developer explicitly asks.
 - Match the repository's commit style: clear, plain-language imperative subject lines (see `git log`).
 - PR body: state the problem in one or two sentences, then how you fixed it.
-- UI changes need before/after screenshots; upload PR evidence to the forge rather than committing PR-only assets.
+- UI changes need before and after screenshots. Brand-new views need after screenshots, and motion or timing changes need a short recording. Start a local stack, capture desktop and narrow viewports with Playwright or the Browser panel, and upload the files with `node scripts/upload-pr-evidence.mjs <files...>` instead of committing PR-only assets. If you cannot capture screenshots, explain why under `Not shown` in the PR body.
 - One request is one PR. Split only when asked.
 
 ## Agent skills

@@ -50,6 +50,8 @@ jobs:
           fi
       - run: pnpm test:runner-host
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - run: pnpm test:scripts
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm -r test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - name: Test API and worker with PostgreSQL
