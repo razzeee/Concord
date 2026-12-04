@@ -25,6 +25,10 @@ Favor simple systems and software that feels obvious. Do not preserve complexity
 
 Channel "measure twice, cut once" and YAGNI. Fight scope creep, and honor the developer's intent in a minimal, realistic way. Treat this document as strong defaults—the developer's explicit preferences override anything here.
 
+### 4. Multiplayer by default
+
+Multiple users work in the same Concord workspace at the same time, especially in Workbench chat threads. Users follow and participate in the same thread together. Shared views update when other users act. Concurrent edits detect conflicts instead of overwriting earlier changes. Every message and action records which user made it.
+
 ## Terminology and domain docs
 
 - **you** = the agent reading this file. **we / maintainers** = the people building Concord. **user** = a person using Concord. **agent** = an AI agent running inside Concord.
