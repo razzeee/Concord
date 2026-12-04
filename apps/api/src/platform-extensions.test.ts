@@ -334,6 +334,158 @@ describe.skipIf(!url)(
       }
     });
 
+    test("renames, archives, restores, and deletes workbench threads", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [engineer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, engineerEmail));
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId: otherWorkspaceId,
+          scope: "workspace_bot",
+          name: "Lifecycle",
+          provider: "local",
+          model: "test",
+          createdByUserId: owner!.id,
+        })
+        .returning();
+      const dir = await mkdtemp(join(tmpdir(), "workbench-lifecycle-"));
+      try {
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId: otherWorkspaceId,
+          userId: engineer!.id,
+          role: "viewer",
+        });
+        const [thread] = await database.db
+          .insert(interactiveThreads)
+          .values({
+            workspaceId: otherWorkspaceId,
+            agentProfileId: profile!.id,
+            createdByUserId: owner!.id,
+            title: "Original title",
+            branch: "concord/impl-original",
+            worktreePath: join(dir, "wt"),
+            storagePath: join(dir, "storage"),
+          })
+          .returning();
+        const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}`;
+
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: engineerCookie },
+              payload: { title: "Nope" },
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: "DELETE",
+              url,
+              headers: { cookie: engineerCookie },
+            })
+          ).statusCode,
+        ).toBe(403);
+
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: ownerCookie },
+              payload: {},
+            })
+          ).statusCode,
+        ).toBe(400);
+
+        const renamed = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { title: "Renamed thread" },
+        });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+        expect(renamed.json()).toMatchObject({
+          id: thread!.id,
+          title: "Renamed thread",
+          status: "active",
+        });
+
+        const archived = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { status: "archived" },
+        });
+        expect(archived.statusCode, archived.body).toBe(200);
+        expect(archived.json()).toMatchObject({
+          id: thread!.id,
+          status: "archived",
+        });
+
+        const restored = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { status: "active" },
+        });
+        expect(restored.statusCode, restored.body).toBe(200);
+        expect(restored.json()).toMatchObject({
+          id: thread!.id,
+          status: "active",
+        });
+
+        await database.db
+          .update(interactiveThreads)
+          .set({ status: "merged" })
+          .where(eq(interactiveThreads.id, thread!.id));
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: ownerCookie },
+              payload: { status: "archived" },
+            })
+          ).statusCode,
+        ).toBe(409);
+
+        const deleted = await app.inject({
+          method: "DELETE",
+          url,
+          headers: { cookie: ownerCookie },
+        });
+        expect(deleted.statusCode, deleted.body).toBe(204);
+
+        const remaining = await database.db
+          .select()
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, thread!.id));
+        expect(remaining).toHaveLength(0);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        await database.db
+          .delete(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, profile!.id));
+        await database.db
+          .delete(workspaceMemberships)
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, otherWorkspaceId),
+              eq(workspaceMemberships.userId, engineer!.id),
+            ),
+          );
+      }
+    });
+
     test("manages workspace bot and user-specific agents with encrypted credentials and cross-user isolation", async () => {
       // Engineer cannot create workspace_bot
       const forbiddenBot = await app.inject({

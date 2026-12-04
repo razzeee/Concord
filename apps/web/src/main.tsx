@@ -4,6 +4,7 @@ import {
   StrictMode,
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -27,6 +28,7 @@ import {
   Outlet,
   redirect,
   RouterProvider,
+  useNavigate,
   useRouterState,
 } from "@tanstack/react-router";
 import {
@@ -747,6 +749,13 @@ const workbenchRoute = createRoute({
       : {}),
     ...(typeof search.session === "string" && search.session
       ? { session: search.session }
+      : {}),
+    ...(typeof search.draft === "string" && search.draft
+      ? { draft: search.draft }
+      : {}),
+    ...(search.newThread === "1" ? { newThread: "1" as const } : {}),
+    ...(typeof search.title === "string" && search.title
+      ? { title: search.title }
       : {}),
   }),
   loader: ({ params: { workspaceId } }) =>
@@ -2414,15 +2423,48 @@ const analysisStatusLabel = (status: AnalysisSession["status"]) =>
 
 function WorkbenchPage() {
   const { workspaceId } = workbenchRoute.useParams();
-  const { thread, session } = workbenchRoute.useSearch();
+  const search = workbenchRoute.useSearch();
+  const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
+  const handleSelect = useCallback(
+    (
+      next: { kind: "thread" | "analysis"; id: string } | null,
+      opts?: { replace?: boolean },
+    ) => {
+      void navigate({
+        to: "/workspaces/$workspaceId/workbench",
+        params: { workspaceId },
+        search:
+          next?.kind === "thread"
+            ? { thread: next.id }
+            : next?.kind === "analysis"
+              ? { session: next.id }
+              : {},
+        replace: opts?.replace,
+      });
+    },
+    [navigate, workspaceId],
+  );
+  const handleClearDraft = useCallback(() => {
+    void navigate({
+      to: "/workspaces/$workspaceId/workbench",
+      params: { workspaceId },
+      search: search.thread
+        ? { thread: search.thread }
+        : search.session
+          ? { session: search.session }
+          : {},
+      replace: true,
+    });
+  }, [navigate, workspaceId, search.thread, search.session]);
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
         workspace={workspace}
         workspaceId={workspaceId}
-        initialThreadId={thread ?? null}
-        initialSessionId={session ?? null}
+        search={search}
+        onSelect={handleSelect}
+        onClearDraft={handleClearDraft}
       />
     </WorkspaceShell>
   );
@@ -6363,6 +6405,9 @@ function ModulePage() {
             key={workspaceId}
             workspaceId={workspaceId}
             canEdit={Boolean(workspace?.actions.includes("delivery.use"))}
+            canUseEngineering={Boolean(
+              workspace?.actions.includes("engineering.use"),
+            )}
             initialPrNumber={search.pr}
           />
         )}

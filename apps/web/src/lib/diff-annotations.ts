@@ -37,7 +37,10 @@ const SEVERITY_RANK: Record<ReviewFindingSeverity, number> = {
   low: 1,
 };
 
-export function compareSeverity(a: ReviewFindingSeverity, b: ReviewFindingSeverity): number {
+export function compareSeverity(
+  a: ReviewFindingSeverity,
+  b: ReviewFindingSeverity,
+): number {
   return SEVERITY_RANK[b] - SEVERITY_RANK[a];
 }
 
@@ -45,10 +48,14 @@ export function normalizeDiffPath(path: string): string {
   return path.replace(/^(?:[ab]\/|\.?\/)+/, "");
 }
 
-export function findingMatchesFile(finding: DiffReviewFinding, fileDiff: Pick<FileDiffMetadata, "name" | "prevName">): boolean {
+export function findingMatchesFile(
+  finding: DiffReviewFinding,
+  fileDiff: Pick<FileDiffMetadata, "name" | "prevName">,
+): boolean {
   const target = normalizeDiffPath(finding.filePath);
   if (normalizeDiffPath(fileDiff.name) === target) return true;
-  if (fileDiff.prevName && normalizeDiffPath(fileDiff.prevName) === target) return true;
+  if (fileDiff.prevName && normalizeDiffPath(fileDiff.prevName) === target)
+    return true;
   return false;
 }
 
@@ -59,7 +66,9 @@ export function findingMatchesFile(finding: DiffReviewFinding, fileDiff: Pick<Fi
  */
 export function anchorFindingToFileDiff(
   finding: DiffReviewFinding,
-  fileDiff: Pick<FileDiffMetadata, "hunks"> & { type?: FileDiffMetadata["type"] },
+  fileDiff: Pick<FileDiffMetadata, "hunks"> & {
+    type?: FileDiffMetadata["type"];
+  },
 ): AnchoredDiffFinding {
   const start = Math.max(1, finding.startLine);
   const end = Math.max(start, finding.endLine);
@@ -71,13 +80,28 @@ export function anchorFindingToFileDiff(
     const hunkStart = hunk.additionStart;
     const hunkEnd = hunk.additionStart + hunk.additionCount - 1;
     if (end >= hunkStart && end <= hunkEnd) {
-      return { finding, side: "additions", lineNumber: end, outsideHunk: false };
+      return {
+        finding,
+        side: "additions",
+        lineNumber: end,
+        outsideHunk: false,
+      };
     }
     if (start >= hunkStart && start <= hunkEnd) {
-      return { finding, side: "additions", lineNumber: Math.min(end, hunkEnd), outsideHunk: false };
+      return {
+        finding,
+        side: "additions",
+        lineNumber: Math.min(end, hunkEnd),
+        outsideHunk: false,
+      };
     }
     if (start <= hunkStart && end >= hunkEnd) {
-      return { finding, side: "additions", lineNumber: hunkEnd, outsideHunk: false };
+      return {
+        finding,
+        side: "additions",
+        lineNumber: hunkEnd,
+        outsideHunk: false,
+      };
     }
   }
 
@@ -87,10 +111,20 @@ export function anchorFindingToFileDiff(
     const hunkStart = hunk.deletionStart;
     const hunkEnd = hunk.deletionStart + hunk.deletionCount - 1;
     if (end >= hunkStart && end <= hunkEnd) {
-      return { finding, side: "deletions", lineNumber: end, outsideHunk: false };
+      return {
+        finding,
+        side: "deletions",
+        lineNumber: end,
+        outsideHunk: false,
+      };
     }
     if (start >= hunkStart && start <= hunkEnd) {
-      return { finding, side: "deletions", lineNumber: Math.min(end, hunkEnd), outsideHunk: false };
+      return {
+        finding,
+        side: "deletions",
+        lineNumber: Math.min(end, hunkEnd),
+        outsideHunk: false,
+      };
     }
   }
 
@@ -102,7 +136,9 @@ export function anchorFindingToFileDiff(
   };
 }
 
-export function summarizeFindingsByFile(findings: DiffReviewFinding[]): Map<string, FileFindingSummary> {
+export function summarizeFindingsByFile(
+  findings: DiffReviewFinding[],
+): Map<string, FileFindingSummary> {
   const map = new Map<string, FileFindingSummary>();
   for (const finding of findings) {
     const key = normalizeDiffPath(finding.filePath);
@@ -119,10 +155,17 @@ export function summarizeFindingsByFile(findings: DiffReviewFinding[]): Map<stri
     existing.total += 1;
     if (isOpen) {
       existing.open += 1;
-      if (existing.open === 1 || SEVERITY_RANK[finding.severity] > SEVERITY_RANK[existing.highestSeverity]) {
+      if (
+        existing.open === 1 ||
+        SEVERITY_RANK[finding.severity] >
+          SEVERITY_RANK[existing.highestSeverity]
+      ) {
         existing.highestSeverity = finding.severity;
       }
-    } else if (existing.open === 0 && SEVERITY_RANK[finding.severity] > SEVERITY_RANK[existing.highestSeverity]) {
+    } else if (
+      existing.open === 0 &&
+      SEVERITY_RANK[finding.severity] > SEVERITY_RANK[existing.highestSeverity]
+    ) {
       existing.highestSeverity = finding.severity;
     }
   }
@@ -131,4 +174,13 @@ export function summarizeFindingsByFile(findings: DiffReviewFinding[]): Map<stri
 
 export function formatLineRange(startLine: number, endLine: number): string {
   return endLine > startLine ? `L${startLine}–${endLine}` : `L${startLine}`;
+}
+
+export function formatFindingFixPrompt(
+  finding: Pick<
+    DiffReviewFinding,
+    "severity" | "title" | "filePath" | "startLine" | "endLine" | "body"
+  >,
+): string {
+  return `Address the ${finding.severity} review finding "${finding.title}" in ${finding.filePath} (${formatLineRange(finding.startLine, finding.endLine)}):\n${finding.body}`;
 }

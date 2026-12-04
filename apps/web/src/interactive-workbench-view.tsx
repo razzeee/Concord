@@ -12,7 +12,7 @@ import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgejoUrl } from "@/lib/forgejo";
 import {
-  formatLineRange,
+  formatFindingFixPrompt,
   normalizeDiffPath,
   summarizeFindingsByFile,
   type DiffReviewFinding,
@@ -20,6 +20,8 @@ import {
 } from "@/lib/diff-annotations";
 import {
   AlertCircleIcon,
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   BookOpenIcon,
   BotIcon,
   CheckIcon,
@@ -30,11 +32,15 @@ import {
   GitBranchIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  MessageSquarePlusIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   Settings2Icon,
   TerminalIcon,
+  Trash2Icon,
   WrenchIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -47,11 +53,23 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -101,6 +119,7 @@ import {
 } from "@/components/ai-elements";
 import { WorkbenchAnalysisView } from "@/components/workbench-analysis-view";
 import { NewAnalysisDialog } from "@/components/new-analysis-dialog";
+import { NewThreadDialog } from "@/components/new-thread-dialog";
 import { QuestionComposer } from "@/components/question-composer";
 import {
   ComposerCommandDock,
@@ -335,28 +354,36 @@ function groupTranscriptItems(
   return groups;
 }
 
+export type WorkbenchRouteSearch = {
+  thread?: string;
+  session?: string;
+  draft?: string;
+  newThread?: "1";
+  title?: string;
+};
+
 export function InteractiveWorkbenchPanel({
   workspaceId,
-  initialThreadId,
-  initialSessionId,
+  search,
+  onSelect,
+  onClearDraft,
   canEdit,
 }: {
   workspaceId: string;
-  initialThreadId?: string | null;
-  initialSessionId?: string | null;
+  search: WorkbenchRouteSearch;
+  onSelect: (
+    selection: { kind: "thread" | "analysis"; id: string } | null,
+    opts?: { replace?: boolean },
+  ) => void;
+  onClearDraft: () => void;
   canEdit: boolean;
 }) {
   const client = useQueryClient();
-  const [selection, setSelection] = useState<{
-    kind: "thread" | "analysis";
-    id: string;
-  } | null>(
-    initialThreadId
-      ? { kind: "thread", id: initialThreadId }
-      : initialSessionId
-        ? { kind: "analysis", id: initialSessionId }
-        : null,
-  );
+  const explicitSelection = search.thread
+    ? { kind: "thread" as const, id: search.thread }
+    : search.session
+      ? { kind: "analysis" as const, id: search.session }
+      : null;
   const [composer, setComposer] = useState("");
   const [liveView, setLiveView] = useState<{
     threadId: string;
@@ -365,6 +392,21 @@ export function InteractiveWorkbenchPanel({
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
+  const [newThreadDialogOpen, setNewThreadDialogOpen] = useState(false);
+  const [newThreadSeed, setNewThreadSeed] = useState<{
+    title: string;
+    prompt: string;
+  }>({ title: "", prompt: "" });
+  const [renameDialogOpen, setRenameDialogOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+
+  const openNewThreadDialog = (
+    seed: { title: string; prompt: string } = { title: "", prompt: "" },
+  ) => {
+    setNewThreadSeed(seed);
+    setNewThreadDialogOpen(true);
+  };
 
   const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
@@ -407,13 +449,19 @@ export function InteractiveWorkbenchPanel({
   const railSessions = analysisSessions.filter(
     (s) => !isWorkbenchCommandSession(s),
   );
+  const firstActiveThread = threads.find((t) => t.status === "active");
+  const firstMergedThread = threads.find((t) => t.status === "merged");
   const effectiveSelection =
-    selection ??
-    (threads[0]
-      ? { kind: "thread" as const, id: threads[0].id }
+    explicitSelection ??
+    (firstActiveThread
+      ? { kind: "thread" as const, id: firstActiveThread.id }
       : railSessions[0]
         ? { kind: "analysis" as const, id: railSessions[0].id }
-        : null);
+        : firstMergedThread
+          ? { kind: "thread" as const, id: firstMergedThread.id }
+          : threads[0]
+            ? { kind: "thread" as const, id: threads[0].id }
+            : null);
   const activeId =
     effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
   const activeAnalysisId =
@@ -522,19 +570,13 @@ export function InteractiveWorkbenchPanel({
     await refreshAnalysis();
   }
 
-  useEffect(() => {
-    if (initialThreadId) setSelection({ kind: "thread", id: initialThreadId });
-    else if (initialSessionId)
-      setSelection({ kind: "analysis", id: initialSessionId });
-  }, [initialThreadId, initialSessionId]);
-
   const continueAnalysis =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
       mutation: {
         onSuccess: async (res) => {
           setComposer("");
           await client.invalidateQueries({ queryKey: threadsKey });
-          setSelection({ kind: "thread", id: res.id });
+          onSelect({ kind: "thread", id: res.id });
         },
       },
     });
@@ -596,6 +638,48 @@ export function InteractiveWorkbenchPanel({
     detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
   const diff = detailQuery.data?.diff ?? null;
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
+
+  useEffect(() => {
+    if (explicitSelection || search.newThread === "1" || !effectiveSelection) {
+      return;
+    }
+    onSelect(effectiveSelection, { replace: true });
+  }, [explicitSelection, search.newThread, effectiveSelection, onSelect]);
+
+  useEffect(() => {
+    if (search.newThread === "1" && canEdit) {
+      openNewThreadDialog({
+        title: search.title ?? "",
+        prompt: search.draft ?? "",
+      });
+      onClearDraft();
+      return;
+    }
+    if (!search.draft) return;
+    if (search.thread) {
+      if (!thread) return;
+      if (thread.status === "active") {
+        setComposer(search.draft);
+      } else if (canEdit) {
+        openNewThreadDialog({
+          title: thread.title,
+          prompt: search.draft,
+        });
+      }
+      onClearDraft();
+      return;
+    }
+    setComposer(search.draft);
+    onClearDraft();
+  }, [
+    search.draft,
+    search.newThread,
+    search.title,
+    search.thread,
+    thread,
+    canEdit,
+    onClearDraft,
+  ]);
 
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
@@ -675,9 +759,7 @@ export function InteractiveWorkbenchPanel({
   }
 
   function askAgentToFixFinding(finding: DiffReviewFinding) {
-    setComposer(
-      `Address the ${finding.severity} review finding "${finding.title}" in ${finding.filePath} (${formatLineRange(finding.startLine, finding.endLine)}):\n${finding.body}`,
-    );
+    setComposer(formatFindingFixPrompt(finding));
     setDiffOpen(false);
   }
 
@@ -803,7 +885,7 @@ export function InteractiveWorkbenchPanel({
       mutation: {
         onSuccess: async (res) => {
           await client.invalidateQueries({ queryKey: threadsKey });
-          setSelection({ kind: "thread", id: res.id });
+          onSelect({ kind: "thread", id: res.id });
         },
         onSettled: () => setStartingStoryId(null),
       },
@@ -832,11 +914,71 @@ export function InteractiveWorkbenchPanel({
     });
   }
 
+  const updateThread =
+    concord.usePatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not update thread",
+            description: error.message,
+          }),
+        onSuccess: async (updated, variables) => {
+          await Promise.all([
+            client.invalidateQueries({ queryKey: threadsKey }),
+            client.invalidateQueries({ queryKey: detailKey }),
+          ]);
+          if (variables.data.title !== undefined) {
+            setRenameDialogOpen(false);
+            toast.add({ title: `Renamed thread to "${updated.title}".` });
+          } else if (variables.data.status === "archived") {
+            toast.add({ title: "Thread archived." });
+          } else if (variables.data.status === "active") {
+            toast.add({ title: "Thread restored." });
+          }
+        },
+      },
+    });
+
+  const deleteThread =
+    concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not delete thread",
+            description: error.message,
+          }),
+        onSuccess: async () => {
+          setDeleteDialogOpen(false);
+          setDiffOpen(false);
+          toast.add({ title: "Thread deleted." });
+          await client.invalidateQueries({ queryKey: threadsKey });
+          onSelect(null, { replace: true });
+        },
+      },
+    });
+
+  const setThreadStatus = (threadId: string, status: "active" | "archived") => {
+    updateThread.mutate({
+      workspaceId,
+      threadId,
+      data: { status },
+    });
+  };
+
   const [settledOpen, setSettledOpen] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [archivedOpenOverride, setArchivedOpenOverride] = useState<{
+    threadId: string | null;
+    open: boolean;
+  } | null>(null);
 
   const stories = storiesQuery.data?.artifacts ?? [];
   const isWorkingThread = (t: (typeof threads)[number]) =>
     t.status === "active";
+  const isArchivedThread = (t: (typeof threads)[number]) =>
+    t.status === "archived";
   const isWorkingSession = (s: (typeof analysisSessions)[number]) =>
     s.status === "queued" ||
     s.status === "running" ||
@@ -881,12 +1023,21 @@ export function InteractiveWorkbenchPanel({
 
   const workingThreads = threads.filter(isWorkingThread);
   const workingSessions = railSessions.filter(isWorkingSession);
-  const settledThreads = threads.filter((t) => !isWorkingThread(t));
+  const archivedThreads = threads.filter(isArchivedThread);
+  const settledThreads = threads.filter(
+    (t) => !isWorkingThread(t) && !isArchivedThread(t),
+  );
   const settledSessions = railSessions.filter((s) => !isWorkingSession(s));
   const workingBucket = bucketByStory(workingThreads, workingSessions);
   const settledBucket = bucketByStory(settledThreads, settledSessions);
+  const archivedBucket = bucketByStory(archivedThreads, []);
   const workingCount = workingThreads.length + workingSessions.length;
   const settledCount = settledThreads.length + settledSessions.length;
+  const archivedCount = archivedThreads.length;
+  const archivedSectionOpen =
+    archivedOpenOverride && archivedOpenOverride.threadId === activeId
+      ? archivedOpenOverride.open
+      : archivedOpen || Boolean(thread && thread.status === "archived");
   const startableStories = stories.filter((s): s is typeof s & { id: string } =>
     Boolean(s.id),
   );
@@ -1047,7 +1198,7 @@ export function InteractiveWorkbenchPanel({
       <button
         key={t.id}
         type="button"
-        onClick={() => setSelection({ kind: "thread", id: t.id })}
+        onClick={() => onSelect({ kind: "thread", id: t.id })}
         title={`${t.title} (${t.branch})`}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
@@ -1094,7 +1245,7 @@ export function InteractiveWorkbenchPanel({
       <button
         key={s.id}
         type="button"
-        onClick={() => setSelection({ kind: "analysis", id: s.id })}
+        onClick={() => onSelect({ kind: "analysis", id: s.id })}
         title={splitInstruction(s.instruction).headline}
         className={cn(
           "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
@@ -1205,50 +1356,72 @@ export function InteractiveWorkbenchPanel({
             Workbench
           </span>
           <div className="flex items-center gap-0.5">
-            {canEdit && startableStories.length > 0 ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      size="icon-xs"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
-                      aria-label="Start coding thread for a story"
-                      title="Start coding thread for a story"
-                      disabled={startForStory.isPending}
-                    />
-                  }
-                >
-                  {startForStory.isPending ? (
-                    <Spinner />
-                  ) : (
-                    <PlusIcon className="size-3.5" />
-                  )}
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="max-h-72 w-64 overflow-y-auto"
-                >
-                  {startableStories.map((story) => (
-                    <DropdownMenuItem
-                      key={story.id}
-                      onClick={() =>
-                        submitStartForStory({
-                          id: story.id,
-                          path: story.path,
-                          title: story.title ?? story.path,
-                        })
-                      }
-                    >
-                      <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate">
-                        {story.title ?? story.path}
-                      </span>
+            {canEdit ? (
+              startableStories.length > 0 ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label="New coding thread"
+                        title="New coding thread"
+                        disabled={startForStory.isPending}
+                      />
+                    }
+                  >
+                    {startForStory.isPending ? (
+                      <Spinner />
+                    ) : (
+                      <PlusIcon className="size-3.5" />
+                    )}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    className="max-h-72 w-64 overflow-y-auto"
+                  >
+                    <DropdownMenuItem onClick={() => openNewThreadDialog()}>
+                      <MessageSquarePlusIcon className="size-3.5 shrink-0 text-primary" />
+                      <span>New thread…</span>
                     </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+                      Start from story
+                    </DropdownMenuLabel>
+                    {startableStories.map((story) => (
+                      <DropdownMenuItem
+                        key={story.id}
+                        onClick={() =>
+                          submitStartForStory({
+                            id: story.id,
+                            path: story.path,
+                            title: story.title ?? story.path,
+                          })
+                        }
+                      >
+                        <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="truncate">
+                          {story.title ?? story.path}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : (
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="text-muted-foreground hover:text-foreground"
+                  aria-label="New coding thread"
+                  title="New coding thread"
+                  onClick={() => openNewThreadDialog()}
+                >
+                  <PlusIcon className="size-3.5" />
+                </Button>
+              )
             ) : null}
             {canEdit ? (
               <Button
@@ -1311,7 +1484,41 @@ export function InteractiveWorkbenchPanel({
             </Collapsible>
           ) : null}
 
-          {workingCount === 0 && settledCount === 0 && stories.length > 0 ? (
+          {archivedCount > 0 ? (
+            <Collapsible
+              open={archivedSectionOpen}
+              onOpenChange={(open) => {
+                setArchivedOpen(open);
+                setArchivedOpenOverride({ threadId: activeId, open });
+              }}
+              className={cn(
+                (workingCount > 0 || settledCount > 0) &&
+                  "mt-1 border-t pt-1.5",
+              )}
+            >
+              <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                <ChevronRightIcon
+                  className={cn(
+                    "size-3.5 shrink-0 transition-transform",
+                    archivedSectionOpen && "rotate-90",
+                  )}
+                />
+                <ArchiveIcon className="size-3 shrink-0" />
+                <span className="flex-1 text-left">Archived</span>
+                <span className="font-mono text-[11px] tabular-nums">
+                  {archivedCount}
+                </span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                {renderBucket(archivedBucket)}
+              </CollapsibleContent>
+            </Collapsible>
+          ) : null}
+
+          {workingCount === 0 &&
+          settledCount === 0 &&
+          archivedCount === 0 &&
+          stories.length > 0 ? (
             <div className="flex flex-col gap-0.5 pt-1">
               <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
                 Stories
@@ -1357,24 +1564,29 @@ export function InteractiveWorkbenchPanel({
             </div>
           ) : null}
 
-          {stories.length === 0 && workingCount === 0 && settledCount === 0 ? (
+          {stories.length === 0 &&
+          workingCount === 0 &&
+          settledCount === 0 &&
+          archivedCount === 0 ? (
             <Empty className="px-3 py-8">
               <EmptyHeader>
-                <EmptyTitle>No stories yet</EmptyTitle>
+                <EmptyTitle>No threads yet</EmptyTitle>
                 <EmptyDescription>
-                  Write a story first, or start a standalone analysis session
-                  here.
+                  Start a coding thread in a Git worktree, run a standalone
+                  analysis, or write a story first.
                 </EmptyDescription>
               </EmptyHeader>
               <div className="flex flex-wrap items-center justify-center gap-2">
-                <Link
-                  to="/workspaces/$workspaceId/modules/$module"
-                  params={{ workspaceId, module: "product" }}
-                  search={{}}
-                  className={buttonVariants({ size: "sm" })}
-                >
-                  Go to Stories
-                </Link>
+                {canEdit ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => openNewThreadDialog()}
+                  >
+                    <MessageSquarePlusIcon data-icon="inline-start" />
+                    New thread
+                  </Button>
+                ) : null}
                 {canEdit ? (
                   <Button
                     type="button"
@@ -1386,19 +1598,40 @@ export function InteractiveWorkbenchPanel({
                     New analysis
                   </Button>
                 ) : null}
+                <Link
+                  to="/workspaces/$workspaceId/modules/$module"
+                  params={{ workspaceId, module: "product" }}
+                  search={{}}
+                  className={buttonVariants({ size: "sm", variant: "ghost" })}
+                >
+                  Go to Stories
+                </Link>
               </div>
             </Empty>
           ) : null}
         </div>
         {canEdit ? (
-          <NewAnalysisDialog
-            workspaceId={workspaceId}
-            open={analysisDialogOpen}
-            onOpenChange={setAnalysisDialogOpen}
-            onCreated={(sessionId) =>
-              setSelection({ kind: "analysis", id: sessionId })
-            }
-          />
+          <>
+            <NewThreadDialog
+              workspaceId={workspaceId}
+              open={newThreadDialogOpen}
+              onOpenChange={setNewThreadDialogOpen}
+              initialTitle={newThreadSeed.title}
+              initialPrompt={newThreadSeed.prompt}
+              initialModel={selectedModel}
+              onCreated={(threadId) =>
+                onSelect({ kind: "thread", id: threadId })
+              }
+            />
+            <NewAnalysisDialog
+              workspaceId={workspaceId}
+              open={analysisDialogOpen}
+              onOpenChange={setAnalysisDialogOpen}
+              onCreated={(sessionId) =>
+                onSelect({ kind: "analysis", id: sessionId })
+              }
+            />
+          </>
         ) : null}
       </aside>
 
@@ -1532,6 +1765,73 @@ export function InteractiveWorkbenchPanel({
                         : "Merge PR and update story"}
                     </Button>
                   </>
+                ) : null}
+                {canEdit && thread.status === "archived" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-xs"
+                    disabled={updateThread.isPending}
+                    onClick={() => setThreadStatus(thread.id, "active")}
+                  >
+                    <ArchiveRestoreIcon data-icon="inline-start" />
+                    Restore
+                  </Button>
+                ) : null}
+                {canEdit ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          className="size-7 text-muted-foreground hover:text-foreground"
+                          aria-label="Thread actions"
+                          title="Thread actions"
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem
+                        onClick={() => {
+                          setRenameValue(thread.title);
+                          setRenameDialogOpen(true);
+                        }}
+                      >
+                        <PencilIcon className="size-3.5" />
+                        Rename thread
+                      </DropdownMenuItem>
+                      {thread.status === "archived" ? (
+                        <DropdownMenuItem
+                          disabled={updateThread.isPending}
+                          onClick={() => setThreadStatus(thread.id, "active")}
+                        >
+                          <ArchiveRestoreIcon className="size-3.5" />
+                          Restore thread
+                        </DropdownMenuItem>
+                      ) : thread.status === "active" ? (
+                        <DropdownMenuItem
+                          disabled={updateThread.isPending}
+                          onClick={() => setThreadStatus(thread.id, "archived")}
+                        >
+                          <ArchiveIcon className="size-3.5" />
+                          Archive thread
+                        </DropdownMenuItem>
+                      ) : null}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => setDeleteDialogOpen(true)}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                        Delete thread
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 ) : null}
               </div>
             </header>
@@ -2028,7 +2328,7 @@ export function InteractiveWorkbenchPanel({
             onComposerChange={setComposer}
             onRefresh={refreshAnalysis}
             onSelectSession={(sessionId) =>
-              setSelection({ kind: "analysis", id: sessionId })
+              onSelect({ kind: "analysis", id: sessionId })
             }
             onContinue={submitContinueAnalysis}
             continuePending={continueAnalysis.isPending}
@@ -2048,6 +2348,27 @@ export function InteractiveWorkbenchPanel({
                 diff, push a PR, and merge code with the story.
               </EmptyDescription>
             </EmptyHeader>
+            {canEdit ? (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => openNewThreadDialog()}
+                >
+                  <MessageSquarePlusIcon data-icon="inline-start" />
+                  New thread
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setAnalysisDialogOpen(true)}
+                >
+                  <PlayIcon data-icon="inline-start" />
+                  New analysis
+                </Button>
+              </div>
+            ) : null}
           </Empty>
         )}
       </div>
@@ -2231,6 +2552,105 @@ export function InteractiveWorkbenchPanel({
             </div>
           </SheetContent>
         </Sheet>
+      ) : null}
+
+      {canEdit && thread ? (
+        <>
+          <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Rename thread</DialogTitle>
+                <DialogDescription>
+                  Update the display title for this Workbench thread.
+                </DialogDescription>
+              </DialogHeader>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const nextTitle = renameValue.trim();
+                  if (!nextTitle) return;
+                  updateThread.mutate({
+                    workspaceId,
+                    threadId: thread.id,
+                    data: { title: nextTitle },
+                  });
+                }}
+              >
+                <Field>
+                  <FieldLabel htmlFor="workbench-rename-thread-input">
+                    Title
+                  </FieldLabel>
+                  <Input
+                    id="workbench-rename-thread-input"
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    maxLength={120}
+                    required
+                    autoFocus
+                  />
+                </Field>
+                <DialogFooter className="mt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setRenameDialogOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={updateThread.isPending || !renameValue.trim()}
+                  >
+                    {updateThread.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : null}
+                    Save
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Delete thread?</DialogTitle>
+                <DialogDescription>
+                  This permanently deletes &ldquo;{thread.title}&rdquo;, its
+                  conversation history, and its local Git worktree. Remote
+                  branches and pull requests in Forgejo are not affected.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="mt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setDeleteDialogOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={deleteThread.isPending}
+                  onClick={() =>
+                    deleteThread.mutate({
+                      workspaceId,
+                      threadId: thread.id,
+                    })
+                  }
+                >
+                  {deleteThread.isPending ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <Trash2Icon data-icon="inline-start" />
+                  )}
+                  {deleteThread.isPending ? "Deleting..." : "Delete thread"}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
       ) : null}
     </div>
   );

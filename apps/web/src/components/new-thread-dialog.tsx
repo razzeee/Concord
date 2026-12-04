@@ -1,0 +1,186 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { PlayIcon } from "lucide-react";
+import * as concord from "@/api/generated/concord";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  WorkspaceModelPicker,
+  type SelectedModel,
+} from "@/components/ai-elements";
+
+function NewThreadDialogForm({
+  workspaceId,
+  initialTitle,
+  initialPrompt,
+  initialModel,
+  onCancel,
+  onCreated,
+}: {
+  workspaceId: string;
+  initialTitle: string;
+  initialPrompt: string;
+  initialModel: SelectedModel | null;
+  onCancel: () => void;
+  onCreated: (threadId: string) => void;
+}) {
+  const client = useQueryClient();
+  const [title, setTitle] = useState(initialTitle);
+  const [prompt, setPrompt] = useState(initialPrompt);
+  const [model, setModel] = useState<SelectedModel | null>(initialModel);
+
+  const createThread = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+    mutation: {
+      onSuccess: async (res) => {
+        await client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+              workspaceId,
+            ),
+        });
+        onCreated(res.id);
+      },
+    },
+  });
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const trimmedPrompt = prompt.trim();
+        if (!trimmedPrompt) return;
+        const trimmedTitle = title.trim();
+        createThread.mutate({
+          workspaceId,
+          data: {
+            ...(trimmedTitle ? { title: trimmedTitle } : {}),
+            prompt: trimmedPrompt,
+            ...(model
+              ? {
+                  agentProfileId: model.agentProfileId,
+                  model: model.model,
+                }
+              : {}),
+          },
+        });
+      }}
+    >
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="workbench-new-thread-title">
+            Title (optional)
+          </FieldLabel>
+          <Input
+            id="workbench-new-thread-title"
+            placeholder="Defaults to the first line of your prompt"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            maxLength={120}
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="workbench-new-thread-prompt">Prompt</FieldLabel>
+          <Textarea
+            id="workbench-new-thread-prompt"
+            placeholder="Describe what you want the agent to build, fix, or investigate..."
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            rows={5}
+            className="min-h-28"
+            required
+            maxLength={20_000}
+          />
+        </Field>
+        <Field>
+          <FieldLabel>Model</FieldLabel>
+          <div>
+            <WorkspaceModelPicker
+              workspaceId={workspaceId}
+              value={model}
+              onChange={setModel}
+              disabled={createThread.isPending}
+            />
+          </div>
+        </Field>
+        {createThread.isError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{createThread.error.message}</AlertDescription>
+          </Alert>
+        ) : null}
+        <DialogFooter className="mt-2">
+          <Button type="button" variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            disabled={createThread.isPending || !prompt.trim()}
+          >
+            {createThread.isPending ? (
+              <Spinner data-icon="inline-start" />
+            ) : (
+              <PlayIcon data-icon="inline-start" />
+            )}
+            {createThread.isPending ? "Starting..." : "Start thread"}
+          </Button>
+        </DialogFooter>
+      </FieldGroup>
+    </form>
+  );
+}
+
+export function NewThreadDialog({
+  workspaceId,
+  open,
+  onOpenChange,
+  onCreated,
+  initialTitle = "",
+  initialPrompt = "",
+  initialModel = null,
+}: {
+  workspaceId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: (threadId: string) => void;
+  initialTitle?: string;
+  initialPrompt?: string;
+  initialModel?: SelectedModel | null;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>New coding thread</DialogTitle>
+          <DialogDescription>
+            Start an interactive coding thread in an isolated Git worktree.
+          </DialogDescription>
+        </DialogHeader>
+        {open ? (
+          <NewThreadDialogForm
+            key={`${initialTitle}\0${initialPrompt}`}
+            workspaceId={workspaceId}
+            initialTitle={initialTitle}
+            initialPrompt={initialPrompt}
+            initialModel={initialModel}
+            onCancel={() => onOpenChange(false)}
+            onCreated={(threadId) => {
+              onOpenChange(false);
+              onCreated(threadId);
+            }}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}

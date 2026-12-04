@@ -773,6 +773,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
       commands: z.array(c.commandReceiptSchema),
     }),
   ),
+  "PATCH /workbench/threads/:threadId": response(
+    200,
+    thread,
+    c.patchWorkbenchThreadSchema,
+  ),
+  "DELETE /workbench/threads/:threadId": noContent,
   "GET /workbench/threads/:threadId/skills": read(
     z.array(c.workbenchSkillSummarySchema),
   ),
