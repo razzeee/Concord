@@ -11,14 +11,16 @@ const roleActions: Record<WorkspaceRole, WorkspaceAction[]> = {
     "delivery.use",
     "engineering.use",
     "reviews.manage",
+    "schedules.manage",
   ],
-  product_owner: ["workspace.view", "product.use"],
-  designer: ["workspace.view", "design.use"],
+  product_owner: ["workspace.view", "product.use", "schedules.manage"],
+  designer: ["workspace.view", "design.use", "schedules.manage"],
   engineer: [
     "workspace.view",
     "delivery.use",
     "engineering.use",
     "reviews.manage",
+    "schedules.manage",
   ],
   viewer: ["workspace.view"],
 };

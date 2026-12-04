@@ -31,6 +31,7 @@ const destinations: Array<{
   { label: "Documents", path: "/artifacts" },
   { label: "Code", path: "/code" },
   { label: "Workbench", path: "/workbench" },
+  { label: "Schedules", path: "/schedules" },
   { label: "Delivery", path: "/modules/delivery", capability: "delivery" },
   { label: "AgentsView", path: "/agentsview" },
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
@@ -109,6 +110,7 @@ export function CommandPalette({
   );
   const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId ?? "",
+    undefined,
     {
       query: {
         enabled: open && !!workspace,
@@ -282,6 +284,21 @@ export function CommandPalette({
                     }}
                   >
                     New document
+                  </CommandItem>
+                )}
+                {workspace.actions.includes("schedules.manage") && (
+                  <CommandItem
+                    value="New schedule create recurring once"
+                    onSelect={() => {
+                      setOpen(false);
+                      void navigate({
+                        to: "/workspaces/$workspaceId/schedules",
+                        params: { workspaceId: workspace.id },
+                        search: { new: true },
+                      });
+                    }}
+                  >
+                    New schedule
                   </CommandItem>
                 )}
               </CommandGroup>

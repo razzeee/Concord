@@ -35,6 +35,10 @@ import {
   processWorkspaceImport,
   sweepExpiredImportCredentials,
 } from "./workspace-imports.js";
+import {
+  createHttpScheduleRunDispatcher,
+  sweepDueSchedules,
+} from "./schedules.js";
 import { PgBoss } from "pg-boss";
 import {
   createWorkerQueues,
@@ -5692,6 +5696,10 @@ async function startOwnedWorker(
     analysisAdapter?: AnalysisSessionAdapter;
     commandRunner?: CommandRunnerClient;
     penpot?: PenpotWorkerOptions;
+    schedules?: {
+      apiBaseUrl: string;
+      internalToken: string;
+    };
   },
 ) {
   const boss = process.env.CONCORD_INSTALLATION_ID
@@ -5797,6 +5805,18 @@ async function startOwnedWorker(
         }
       },
     );
+    await work(boss, "schedule-sweep", async () => {
+      const cfg = repositoryOptions?.schedules;
+      const dispatchRun = cfg
+        ? createHttpScheduleRunDispatcher(cfg.apiBaseUrl, cfg.internalToken)
+        : async () => {
+            throw new Error(
+              "Schedule dispatch is not configured (missing PUBLIC_API_URL or RUNNER_VERIFICATION_TOKEN).",
+            );
+          };
+      await sweepDueSchedules(db, { now: new Date(), dispatchRun });
+    });
+    await boss.schedule("schedule-sweep", "* * * * *");
     await work(boss, "command-source-reconcile", async (jobs) => {
       if (!repositoryOptions?.commandRunner)
         throw new Error("command_runner_unavailable");

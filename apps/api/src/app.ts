@@ -205,6 +205,7 @@ import {
 } from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
 import { registerWorkspaceImportRoutes } from "./workspace-imports.js";
+import { registerScheduleRoutes } from "./schedules.js";
 import {
   cancelPendingCommands,
   CommandConflict,
@@ -407,10 +408,17 @@ async function createOwnedApp(options: AppOptions) {
       encryptionKey: options.repositoryEncryptionKey,
       forgejoProviderFactory: options.forgejoProviderFactory,
     });
-    registerPlatformExtensionRoutes(app, db, {
+    const platformExtensions = registerPlatformExtensionRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
       pinnedAnalysisSource,
       commandArtifacts: options.commandArtifacts,
+    });
+    const scheduleRoutes = registerScheduleRoutes(app, db, {
+      encryptionKey: options.repositoryEncryptionKey,
+      internalToken: options.runnerVerificationToken,
+      resolveInteractiveContext: platformExtensions.resolveInteractiveContext,
+      countPendingWorkbenchApprovals:
+        platformExtensions.countPendingWorkbenchApprovals,
     });
     registerCommandVerification(app, db, options.runnerVerificationToken);
 
@@ -6582,6 +6590,23 @@ async function createOwnedApp(options: AppOptions) {
               ...input,
               requestId: request.id,
             });
+            const [originRow] = await db
+              .select({ origin: analysisSessions.origin })
+              .from(analysisSessions)
+              .where(eq(analysisSessions.id, analysisSessionId))
+              .limit(1);
+            const taskId =
+              originRow?.origin &&
+              typeof originRow.origin === "object" &&
+              "taskId" in originRow.origin &&
+              typeof originRow.origin.taskId === "string"
+                ? originRow.origin.taskId
+                : null;
+            if (taskId?.startsWith("workbench:")) {
+              await scheduleRoutes.syncThreadRun(
+                taskId.slice("workbench:".length),
+              );
+            }
             return {
               review: {
                 id: review.id,

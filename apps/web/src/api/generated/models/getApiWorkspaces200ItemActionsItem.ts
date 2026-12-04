@@ -18,4 +18,5 @@ export const GetApiWorkspaces200ItemActionsItem = {
   deliveryuse: 'delivery.use',
   engineeringuse: 'engineering.use',
   reviewsmanage: 'reviews.manage',
+  schedulesmanage: 'schedules.manage',
 } as const;

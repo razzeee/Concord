@@ -429,6 +429,7 @@ export async function captureWorktreeArchive(
 export async function removeSessionWorktree(
   workspaceId: string,
   worktreePath: string,
+  branch?: string | null,
 ): Promise<void> {
   const root = resolveWorktreeRoot();
   const barePath = join(root, workspaceId, "bare.git");
@@ -437,6 +438,9 @@ export async function removeSessionWorktree(
       cwd: barePath,
     }).catch(() => {});
     await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
+    if (branch) {
+      await runGit(["branch", "-D", branch], { cwd: barePath }).catch(() => {});
+    }
   }
   if (existsSync(worktreePath)) {
     rmSync(worktreePath, { recursive: true, force: true });

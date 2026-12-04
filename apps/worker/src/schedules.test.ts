@@ -1,0 +1,406 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { desc, eq } from "drizzle-orm";
+import {
+  createDatabase,
+  forgejoConnections,
+  migrateDatabase,
+  repositoryConnections,
+  users,
+  workspaceAgentProfiles,
+  workspaceMemberships,
+  workspaceScheduleRuns,
+  workspaceSchedules,
+  workspaces,
+} from "@concord/database";
+import { encryptRepositoryCredential } from "@concord/git";
+import { bootstrapAdministrator } from "@concord/auth";
+import { sweepDueSchedules } from "./schedules.js";
+
+const url = process.env.TEST_DATABASE_URL;
+
+describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
+  const encryptionKey = Buffer.alloc(32, 8).toString("base64");
+  const database = createDatabase(url ?? "postgres://unused@localhost/unused");
+  let workspaceId = "";
+  let adminUserId = "";
+  let botProfileId = "";
+
+  beforeAll(async () => {
+    await migrateDatabase(url!);
+    const email = `worker-sched-${randomUUID()}@example.test`;
+    await bootstrapAdministrator(
+      database.db,
+      email,
+      "correct-horse-battery-staple",
+    );
+    const [admin] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, email));
+    adminUserId = admin!.id;
+
+    const [ws] = await database.db
+      .insert(workspaces)
+      .values({
+        name: "Worker Schedules WS",
+        slug: `wsched-${randomUUID().slice(0, 8)}`,
+        capabilities: ["core"],
+      })
+      .returning();
+    workspaceId = ws!.id;
+
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId,
+      userId: adminUserId,
+      role: "admin",
+    });
+
+    const [forgejo] = await database.db
+      .insert(forgejoConnections)
+      .values({
+        workspaceId,
+        provider: "forgejo",
+        baseUrl: "http://127.0.0.1:1",
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: "fake-token" },
+          encryptionKey,
+        ),
+        webhookSecretEncrypted: encryptRepositoryCredential(
+          { token: "fake-webhook" },
+          encryptionKey,
+        ),
+        webhookId: randomUUID(),
+        accountId: 2,
+        accountUsername: "worker-bot",
+      })
+      .returning();
+
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "primary_application",
+      forgejoConnectionId: forgejo!.id,
+      externalRepositoryId: 202,
+      fullName: "acme/worker-app",
+      url: "http://127.0.0.1:1/acme/worker-app.git",
+      ref: "main",
+      defaultBranch: "main",
+      status: "current",
+    });
+
+    const [bot] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        scope: "workspace_bot",
+        name: "Worker Bot",
+        provider: "openai-compatible",
+        model: "gpt-test",
+        baseUrl: "http://127.0.0.1:1/v1",
+        encryptedCredential: encryptRepositoryCredential(
+          { token: "sk-worker" },
+          encryptionKey,
+        ),
+        enabled: true,
+        allowedCapabilities: ["core"],
+        createdByUserId: adminUserId,
+      })
+      .returning();
+    botProfileId = bot!.id;
+  });
+
+  afterAll(async () => {
+    await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    await database.pool.end();
+  });
+
+  test("fires due recurring schedule once even under concurrent sweeps and advances nextRunAt", async () => {
+    const dueAt = new Date("2026-12-04T02:00:00.000Z");
+    const now = new Date("2026-12-04T02:00:30.000Z");
+
+    const [schedule] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "Concurrent Sweep Test",
+        prompt: "Run checks",
+        triggerKind: "recurring",
+        cronExpression: "0 2 * * *",
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+        status: "active",
+        nextRunAt: dueAt,
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    const dispatchedIds: string[] = [];
+    const dispatchRun = async (runId: string) => {
+      dispatchedIds.push(runId);
+    };
+
+    const [r1, r2] = await Promise.all([
+      sweepDueSchedules(database.db, { now, dispatchRun }),
+      sweepDueSchedules(database.db, { now, dispatchRun }),
+    ]);
+
+    expect(r1.dispatched.length + r2.dispatched.length).toBe(1);
+    expect(dispatchedIds).toHaveLength(1);
+
+    const [updated] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+    expect(updated!.nextRunAt?.toISOString()).toBe("2026-12-05T02:00:00.000Z");
+
+    await database.db
+      .delete(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+  });
+
+  test("skips overlapping tick when prior run is running or waiting_for_attention", async () => {
+    const dueAt = new Date("2026-12-05T02:00:00.000Z");
+    const now = new Date("2026-12-05T02:00:20.000Z");
+
+    const [schedule] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "Overlap Test",
+        prompt: "Run checks",
+        triggerKind: "recurring",
+        cronExpression: "0 2 * * *",
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+        status: "active",
+        nextRunAt: dueAt,
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    await database.db.insert(workspaceScheduleRuns).values({
+      workspaceId,
+      scheduleId: schedule!.id,
+      triggerSource: "scheduled",
+      scheduledFor: new Date("2026-12-04T02:00:00.000Z"),
+      status: "waiting_for_attention",
+      statusReason: "Parked on agent question",
+    });
+
+    const dispatched: string[] = [];
+    const result = await sweepDueSchedules(database.db, {
+      now,
+      dispatchRun: async (id) => {
+        dispatched.push(id);
+      },
+    });
+
+    const runs = await database.db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.scheduleId, schedule!.id))
+      .orderBy(desc(workspaceScheduleRuns.createdAt));
+    expect(runs).toHaveLength(2);
+    expect(runs[0]!.status).toBe("skipped");
+    expect(runs[0]!.statusReason).toContain("previous run is still active");
+    expect(result.skipped).toBeGreaterThanOrEqual(1);
+    expect(dispatched).not.toContain(runs[0]!.id);
+
+    await database.db
+      .delete(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+  });
+
+  test("skips missed past recurring ticks after downtime without catch-up burst", async () => {
+    const [schedule] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "Downtime Recurring Test",
+        prompt: "Run checks",
+        triggerKind: "recurring",
+        cronExpression: "0 2 * * *",
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+        status: "active",
+        nextRunAt: new Date("2026-12-01T02:00:00.000Z"),
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    const now = new Date("2026-12-04T15:00:00.000Z");
+    const dispatched: string[] = [];
+    const result = await sweepDueSchedules(database.db, {
+      now,
+      dispatchRun: async (id) => {
+        dispatched.push(id);
+      },
+    });
+
+    expect(result.dispatched).toHaveLength(0);
+    expect(result.advancedOnly).toBe(1);
+
+    const [updated] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+    expect(updated!.nextRunAt?.toISOString()).toBe("2026-12-05T02:00:00.000Z");
+
+    await database.db
+      .delete(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+  });
+
+  test("handles one-off 15-minute grace window firing vs missed recording", async () => {
+    const runAt = new Date("2026-12-04T10:00:00.000Z");
+
+    const [withinGrace] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "One-off Grace",
+        prompt: "Run once",
+        triggerKind: "once",
+        runAt,
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+        status: "active",
+        nextRunAt: runAt,
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    const dispatched: string[] = [];
+    const graceResult = await sweepDueSchedules(database.db, {
+      now: new Date("2026-12-04T10:14:00.000Z"),
+      dispatchRun: async (id) => {
+        dispatched.push(id);
+      },
+    });
+    expect(graceResult.dispatched).toHaveLength(1);
+
+    const [graceUpdated] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, withinGrace!.id));
+    expect(graceUpdated!.status).toBe("active");
+    expect(graceUpdated!.nextRunAt).toBeNull();
+
+    const [pastGrace] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "One-off Missed",
+        prompt: "Run once",
+        triggerKind: "once",
+        runAt,
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+        status: "active",
+        nextRunAt: runAt,
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    const missedResult = await sweepDueSchedules(database.db, {
+      now: new Date("2026-12-04T10:20:00.000Z"),
+      dispatchRun: async (id) => {
+        dispatched.push(id);
+      },
+    });
+    expect(missedResult.dispatched).toHaveLength(0);
+    expect(missedResult.missed).toBe(1);
+
+    const [missedUpdated] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, pastGrace!.id));
+    expect(missedUpdated!.status).toBe("completed");
+
+    const missedRuns = await database.db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.scheduleId, pastGrace!.id));
+    expect(missedRuns[0]!.status).toBe("missed");
+
+    await database.db
+      .delete(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, withinGrace!.id));
+    await database.db
+      .delete(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, pastGrace!.id));
+  });
+
+  test("fails closed when bot profile is disabled and auto-pauses after 3 consecutive failures", async () => {
+    const [disabledBot] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        scope: "workspace_bot",
+        name: "Revoked Bot",
+        provider: "openai-compatible",
+        model: "gpt-test",
+        baseUrl: "http://127.0.0.1:1/v1",
+        encryptedCredential: encryptRepositoryCredential(
+          { token: "sk-revoked" },
+          encryptionKey,
+        ),
+        enabled: false,
+        allowedCapabilities: ["core"],
+        createdByUserId: adminUserId,
+      })
+      .returning();
+
+    const [schedule] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "Auto-pause Test",
+        prompt: "Run checks",
+        triggerKind: "recurring",
+        cronExpression: "0 * * * *",
+        timezone: "UTC",
+        agentProfileId: disabledBot!.id,
+        status: "active",
+        nextRunAt: new Date("2026-12-04T01:00:00.000Z"),
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      })
+      .returning();
+
+    const noopDispatch = async () => {};
+
+    await sweepDueSchedules(database.db, {
+      now: new Date("2026-12-04T01:00:10.000Z"),
+      dispatchRun: noopDispatch,
+    });
+    await sweepDueSchedules(database.db, {
+      now: new Date("2026-12-04T02:00:10.000Z"),
+      dispatchRun: noopDispatch,
+    });
+    await sweepDueSchedules(database.db, {
+      now: new Date("2026-12-04T03:00:10.000Z"),
+      dispatchRun: noopDispatch,
+    });
+
+    const [paused] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+    expect(paused!.status).toBe("paused");
+    expect(paused!.consecutiveFailures).toBe(3);
+    expect(paused!.pauseReason).toBe(
+      "Auto-paused after 3 consecutive failures",
+    );
+    expect(paused!.nextRunAt).toBeNull();
+
+    await database.db
+      .delete(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule!.id));
+  });
+});

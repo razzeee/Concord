@@ -1,0 +1,1949 @@
+import crypto, { timingSafeEqual } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
+import type { createDatabase } from "@concord/database";
+import {
+  forgejoConnections,
+  interactiveThreads,
+  repositoryConnections,
+  users,
+  workspaceAgentProfiles,
+  workspaceMemberships,
+  workspaceScheduleRuns,
+  workspaceSchedules,
+  workspaces,
+} from "@concord/database";
+import {
+  getSessionUser,
+  loadWorkspaceAccess,
+  sessionCookieName,
+} from "@concord/auth";
+import { decideWorkspaceAction } from "@concord/policy";
+import { recordAudit } from "@concord/audit";
+import { decryptRepositoryCredential } from "@concord/git";
+import {
+  ACTIVE_SCHEDULE_RUN_STATUSES,
+  createScheduleInputSchema,
+  idSchema,
+  previewScheduleTimingInputSchema,
+  updateScheduleInputSchema,
+  type ScheduleAttentionKind,
+  type ScheduleRunStatus,
+  type ScheduleRunSummary,
+  type ScheduleStatus,
+  type ScheduleSummary,
+} from "@concord/contracts";
+import {
+  computeNextRunTimes,
+  formatCadenceSummary,
+  validateScheduleTiming,
+  type ScheduleTimingConfig,
+} from "@concord/agents/schedule-timing";
+import type {
+  InteractiveSessionHandle,
+  InteractiveThreadView,
+} from "@concord/agents/interactive";
+import * as workbench from "./interactive-workbench.js";
+
+type Db = ReturnType<typeof createDatabase>["db"];
+
+export interface ScheduleRouteDependencies {
+  encryptionKey: string;
+  internalToken?: string;
+  resolveInteractiveContext: (
+    workspaceId: string,
+    userId: string,
+    thread: typeof interactiveThreads.$inferSelect,
+  ) => Promise<
+    Parameters<
+      typeof workbench.getOrOpenInteractiveSession
+    >[1] extends () => Promise<infer R>
+      ? R
+      : never
+  >;
+  countPendingWorkbenchApprovals: (
+    workspaceId: string,
+    threadId?: string,
+  ) => Promise<Map<string, number>>;
+}
+
+class ScheduleHttpError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const activeRunMonitors = new Map<string, () => void>();
+
+function toTimingConfig(input: {
+  triggerKind: "recurring" | "once";
+  cronExpression?: string | null;
+  runAt?: Date | string | null;
+  timezone: string;
+}): ScheduleTimingConfig {
+  return input.triggerKind === "recurring"
+    ? {
+        triggerKind: "recurring",
+        cronExpression: input.cronExpression ?? "",
+        timezone: input.timezone,
+      }
+    : {
+        triggerKind: "once",
+        runAt: input.runAt ?? "",
+        timezone: input.timezone,
+      };
+}
+
+export function computeScheduleAttention(
+  schedule: {
+    status: ScheduleStatus;
+    consecutiveFailures: number;
+  },
+  latestRun: {
+    status: ScheduleRunStatus;
+    statusReason: string | null;
+    pendingApprovalCount?: number;
+  } | null,
+  activeWaitingRun?: {
+    status: ScheduleRunStatus;
+    statusReason: string | null;
+    pendingApprovalCount?: number;
+  } | null,
+): { needsAttention: boolean; attentionKind: ScheduleAttentionKind | null } {
+  const waitingRun =
+    activeWaitingRun?.status === "waiting_for_attention"
+      ? activeWaitingRun
+      : latestRun?.status === "waiting_for_attention"
+        ? latestRun
+        : null;
+  if (waitingRun) {
+    const isApproval =
+      (waitingRun.pendingApprovalCount ?? 0) > 0 ||
+      Boolean(waitingRun.statusReason?.toLowerCase().includes("approval"));
+    return {
+      needsAttention: true,
+      attentionKind: isApproval ? "approval" : "question",
+    };
+  }
+  if (schedule.status === "paused" && schedule.consecutiveFailures >= 3) {
+    return { needsAttention: true, attentionKind: "auto_paused" };
+  }
+  if (latestRun?.status === "failed") {
+    return { needsAttention: true, attentionKind: "failed" };
+  }
+  if (latestRun?.status === "missed") {
+    return { needsAttention: true, attentionKind: "missed" };
+  }
+  return { needsAttention: false, attentionKind: null };
+}
+
+function buildScheduleBranchName(scheduleName: string, runId: string): string {
+  const slug =
+    scheduleName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 32) || "task";
+  return `concord/schedule-${slug}-${runId.slice(0, 6)}`;
+}
+
+export async function finalizeScheduleRun(
+  db: Db,
+  runId: string,
+  outcome: {
+    status: "completed" | "failed" | "cancelled";
+    statusReason?: string | null;
+    now?: Date;
+  },
+): Promise<boolean> {
+  const now = outcome.now ?? new Date();
+  const existingMonitor = activeRunMonitors.get(runId);
+  if (existingMonitor) {
+    activeRunMonitors.delete(runId);
+    existingMonitor();
+  }
+
+  const updated = await db.transaction(async (tx) => {
+    const [run] = await tx
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(
+        and(
+          eq(workspaceScheduleRuns.id, runId),
+          inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
+        ),
+      )
+      .limit(1);
+    if (!run) return null;
+
+    await tx
+      .update(workspaceScheduleRuns)
+      .set({
+        status: outcome.status,
+        statusReason: outcome.statusReason ?? null,
+        finishedAt: now,
+        updatedAt: now,
+      })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+
+    const [schedule] = await tx
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, run.scheduleId))
+      .limit(1);
+
+    if (schedule) {
+      const completeOneOff =
+        schedule.triggerKind === "once" && schedule.status === "active";
+
+      if (outcome.status === "completed") {
+        await tx
+          .update(workspaceSchedules)
+          .set({
+            consecutiveFailures: 0,
+            ...(completeOneOff
+              ? { status: "completed" as const, nextRunAt: null }
+              : {}),
+            updatedAt: now,
+          })
+          .where(eq(workspaceSchedules.id, schedule.id));
+      } else if (outcome.status === "failed") {
+        const nextFailures = schedule.consecutiveFailures + 1;
+        const shouldAutoPause =
+          !completeOneOff && nextFailures >= 3 && schedule.status === "active";
+        await tx
+          .update(workspaceSchedules)
+          .set({
+            consecutiveFailures: nextFailures,
+            ...(completeOneOff
+              ? { status: "completed" as const, nextRunAt: null }
+              : shouldAutoPause
+                ? {
+                    status: "paused" as const,
+                    pauseReason: "Auto-paused after 3 consecutive failures",
+                    nextRunAt: null,
+                  }
+                : {}),
+            updatedAt: now,
+          })
+          .where(eq(workspaceSchedules.id, schedule.id));
+      } else if (completeOneOff) {
+        await tx
+          .update(workspaceSchedules)
+          .set({
+            status: "completed" as const,
+            nextRunAt: null,
+            updatedAt: now,
+          })
+          .where(eq(workspaceSchedules.id, schedule.id));
+      }
+    }
+
+    return run;
+  });
+
+  if (!updated) return false;
+
+  if (outcome.status === "completed" && updated.threadId) {
+    await cleanupNoOpScheduledWorktree(db, updated.id, updated.threadId);
+  }
+
+  return true;
+}
+
+export async function cleanupNoOpScheduledWorktree(
+  db: Db,
+  runId: string,
+  threadId: string,
+): Promise<boolean> {
+  const [thread] = await db
+    .select()
+    .from(interactiveThreads)
+    .where(eq(interactiveThreads.id, threadId))
+    .limit(1);
+  if (!thread || thread.pullRequestNumber != null) return false;
+
+  const diff = await workbench.readWorktreeDiff(
+    thread.worktreePath,
+    thread.baseBranch,
+    thread.baseRevision,
+  );
+  if (diff.changedFiles.length > 0) return false;
+
+  await workbench.closeInteractiveSession(thread.id);
+  await workbench.removeSessionWorktree(
+    thread.workspaceId,
+    thread.worktreePath,
+    thread.branch,
+  );
+  await db
+    .update(workspaceScheduleRuns)
+    .set({
+      worktreeCleaned: true,
+      updatedAt: new Date(),
+    })
+    .where(eq(workspaceScheduleRuns.id, runId));
+  return true;
+}
+
+export async function syncScheduledRunStatusForThread(
+  db: Db,
+  threadId: string,
+  countPendingWorkbenchApprovals: (
+    workspaceId: string,
+    threadId?: string,
+  ) => Promise<Map<string, number>>,
+  snapshot?: InteractiveThreadView,
+): Promise<void> {
+  const [run] = await db
+    .select()
+    .from(workspaceScheduleRuns)
+    .where(
+      and(
+        eq(workspaceScheduleRuns.threadId, threadId),
+        inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
+      ),
+    )
+    .orderBy(desc(workspaceScheduleRuns.createdAt))
+    .limit(1);
+  if (!run) return;
+
+  const [thread] = await db
+    .select()
+    .from(interactiveThreads)
+    .where(eq(interactiveThreads.id, threadId))
+    .limit(1);
+  if (!thread) return;
+
+  const pendingApprovalsMap = await countPendingWorkbenchApprovals(
+    run.workspaceId,
+    threadId,
+  );
+  const pendingApprovalCount = pendingApprovalsMap.get(threadId) ?? 0;
+  const pendingQuestionCount = snapshot
+    ? snapshot.pendingQuestions.length
+    : (await workbench.readThreadLiveStatus(thread.id, thread.storagePath))
+        .pendingQuestionCount;
+
+  if (pendingApprovalCount > 0) {
+    if (
+      run.status !== "waiting_for_attention" ||
+      run.statusReason !== "Waiting for command approval"
+    ) {
+      await db
+        .update(workspaceScheduleRuns)
+        .set({
+          status: "waiting_for_attention",
+          statusReason: "Waiting for command approval",
+          updatedAt: new Date(),
+        })
+        .where(eq(workspaceScheduleRuns.id, run.id));
+    }
+    return;
+  }
+
+  if (pendingQuestionCount > 0) {
+    if (
+      run.status !== "waiting_for_attention" ||
+      run.statusReason !== "Parked on agent question"
+    ) {
+      await db
+        .update(workspaceScheduleRuns)
+        .set({
+          status: "waiting_for_attention",
+          statusReason: "Parked on agent question",
+          updatedAt: new Date(),
+        })
+        .where(eq(workspaceScheduleRuns.id, run.id));
+    }
+    return;
+  }
+
+  if (snapshot && !snapshot.busy) {
+    if (snapshot.runFailure) {
+      await finalizeScheduleRun(db, run.id, {
+        status: "failed",
+        statusReason:
+          snapshot.runFailure.detail ||
+          snapshot.runFailure.reason ||
+          "Scheduled run failed",
+      });
+      return;
+    }
+    await finalizeScheduleRun(db, run.id, { status: "completed" });
+    return;
+  }
+
+  if (run.status === "waiting_for_attention") {
+    await db
+      .update(workspaceScheduleRuns)
+      .set({
+        status: "running",
+        statusReason: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+  }
+}
+
+export function registerScheduleRoutes(
+  app: FastifyInstance,
+  db: Db,
+  deps: ScheduleRouteDependencies,
+) {
+  function sendScheduleError(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    error: unknown,
+  ) {
+    if (error instanceof ScheduleHttpError) {
+      return reply.code(error.statusCode).send({
+        error: {
+          code: error.code,
+          message: error.message,
+          requestId: request.id,
+        },
+      });
+    }
+    throw error;
+  }
+
+  async function requireWorkspaceAccess(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    action: "workspace.view" | "schedules.manage",
+  ) {
+    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user) {
+      reply.code(401).send({
+        error: {
+          code: "unauthenticated",
+          message: "Authentication required",
+          requestId: request.id,
+        },
+      });
+      return null;
+    }
+    const parsedId = idSchema.safeParse(
+      (request.params as { workspaceId?: string }).workspaceId,
+    );
+    if (!parsedId.success) {
+      reply.code(400).send({
+        error: {
+          code: "invalid_workspace_id",
+          message: "Invalid workspace identifier",
+          requestId: request.id,
+        },
+      });
+      return null;
+    }
+    const workspaceId = parsedId.data;
+    const access = await loadWorkspaceAccess(db, user.id, workspaceId);
+    const decision = decideWorkspaceAction(
+      access?.role ?? null,
+      access?.capabilities ?? [],
+      action,
+      access?.archived ?? false,
+    );
+    if (!access || decision.outcome !== "allow") {
+      const code =
+        decision.outcome === "deny" ? decision.reason : "membership_required";
+      const status = code === "membership_required" ? 403 : 403;
+      const message =
+        code === "workspace_archived"
+          ? "Archived workspaces are read-only for schedules"
+          : code === "role_forbidden"
+            ? "Your workspace role cannot manage schedules"
+            : "Workspace access denied";
+      reply.code(status).send({
+        error: {
+          code,
+          message,
+          requestId: request.id,
+        },
+      });
+      return null;
+    }
+    return { user, workspaceId, access };
+  }
+
+  async function loadPrimaryAppRepo(workspaceId: string) {
+    const [repo] = await db
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "primary_application"),
+        ),
+      )
+      .limit(1);
+    if (!repo?.forgejoConnectionId || !repo.fullName) return null;
+    const [forgejo] = await db
+      .select()
+      .from(forgejoConnections)
+      .where(
+        and(
+          eq(forgejoConnections.id, repo.forgejoConnectionId),
+          eq(forgejoConnections.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!forgejo) return null;
+    return { repo, forgejo };
+  }
+
+  async function validateBotProfile(
+    workspaceId: string,
+    agentProfileId: string,
+  ) {
+    const [profile] = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.id, agentProfileId),
+          eq(workspaceAgentProfiles.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!profile) {
+      throw new ScheduleHttpError(
+        400,
+        "agent_profile_not_found",
+        "Selected workspace bot profile was not found in this workspace.",
+      );
+    }
+    if (profile.scope !== "workspace_bot") {
+      throw new ScheduleHttpError(
+        400,
+        "personal_agent_forbidden",
+        "Schedules require a shared workspace bot profile; personal user agents cannot be used.",
+      );
+    }
+    if (!profile.enabled) {
+      throw new ScheduleHttpError(
+        400,
+        "agent_profile_disabled",
+        "Selected workspace bot profile is disabled.",
+      );
+    }
+    return profile;
+  }
+
+  async function resolveActorForScheduledThread(
+    workspaceId: string,
+    preferredUserIds: Array<string | null | undefined>,
+  ): Promise<string> {
+    for (const candidate of preferredUserIds) {
+      if (candidate) return candidate;
+    }
+    const [member] = await db
+      .select({ userId: workspaceMemberships.userId })
+      .from(workspaceMemberships)
+      .where(eq(workspaceMemberships.workspaceId, workspaceId))
+      .limit(1);
+    if (!member) {
+      throw new ScheduleHttpError(
+        400,
+        "workspace_has_no_members",
+        "Workspace has no members to attribute thread creation.",
+      );
+    }
+    return member.userId;
+  }
+
+  function queryRunsWithThread() {
+    return db
+      .select({
+        run: workspaceScheduleRuns,
+        triggeredByName: users.name,
+        branch: interactiveThreads.branch,
+        pullRequestNumber: interactiveThreads.pullRequestNumber,
+        pullRequestUrl: interactiveThreads.pullRequestUrl,
+        threadStoragePath: interactiveThreads.storagePath,
+        threadWorktreePath: interactiveThreads.worktreePath,
+        threadBaseBranch: interactiveThreads.baseBranch,
+        threadBaseRevision: interactiveThreads.baseRevision,
+        threadStatus: interactiveThreads.status,
+      })
+      .from(workspaceScheduleRuns)
+      .leftJoin(users, eq(workspaceScheduleRuns.triggeredByUserId, users.id))
+      .leftJoin(
+        interactiveThreads,
+        eq(workspaceScheduleRuns.threadId, interactiveThreads.id),
+      );
+  }
+
+  async function buildRunSummaries(
+    workspaceId: string,
+    runs: Array<{
+      run: typeof workspaceScheduleRuns.$inferSelect;
+      triggeredByName: string | null;
+      branch: string | null;
+      pullRequestNumber: number | null;
+      pullRequestUrl: string | null;
+      threadStoragePath: string | null;
+      threadWorktreePath: string | null;
+      threadBaseBranch: string | null;
+      threadBaseRevision: string | null;
+      threadStatus: string | null;
+    }>,
+  ): Promise<ScheduleRunSummary[]> {
+    const pendingApprovalsByThread =
+      await deps.countPendingWorkbenchApprovals(workspaceId);
+
+    const activeThreadEntries = runs.filter(
+      (r) =>
+        r.run.threadId &&
+        r.threadStoragePath &&
+        r.threadStatus === "active" &&
+        ACTIVE_SCHEDULE_RUN_STATUSES.includes(r.run.status),
+    );
+
+    const pendingQuestionsByThread = new Map<string, number>(
+      await Promise.all(
+        activeThreadEntries.map(async (entry) => {
+          const { pendingQuestionCount } = await workbench.readThreadLiveStatus(
+            entry.run.threadId!,
+            entry.threadStoragePath!,
+          );
+          return [entry.run.threadId!, pendingQuestionCount] as const;
+        }),
+      ),
+    );
+
+    const changedFilesByRun = new Map<string, number | null>(
+      await Promise.all(
+        runs.map(async (entry) => {
+          if (entry.run.worktreeCleaned) return [entry.run.id, 0] as const;
+          if (
+            !entry.run.threadId ||
+            !entry.threadWorktreePath ||
+            !entry.threadBaseBranch
+          ) {
+            return [entry.run.id, null] as const;
+          }
+          try {
+            const diff = await workbench.readWorktreeDiff(
+              entry.threadWorktreePath,
+              entry.threadBaseBranch,
+              entry.threadBaseRevision,
+            );
+            return [entry.run.id, diff.changedFiles.length] as const;
+          } catch {
+            return [entry.run.id, null] as const;
+          }
+        }),
+      ),
+    );
+
+    return runs.map((entry) => ({
+      id: entry.run.id,
+      scheduleId: entry.run.scheduleId,
+      threadId: entry.run.threadId,
+      triggerSource: entry.run.triggerSource,
+      triggeredByUserId: entry.run.triggeredByUserId,
+      triggeredByName: entry.triggeredByName,
+      scheduledFor: entry.run.scheduledFor.toISOString(),
+      status: entry.run.status,
+      statusReason: entry.run.statusReason,
+      worktreeCleaned: entry.run.worktreeCleaned,
+      startedAt: entry.run.startedAt?.toISOString() ?? null,
+      finishedAt: entry.run.finishedAt?.toISOString() ?? null,
+      createdAt: entry.run.createdAt.toISOString(),
+      branch: entry.branch,
+      changedFilesCount: changedFilesByRun.get(entry.run.id) ?? null,
+      pullRequestNumber: entry.pullRequestNumber,
+      pullRequestUrl: entry.pullRequestUrl,
+      pendingQuestionCount: entry.run.threadId
+        ? (pendingQuestionsByThread.get(entry.run.threadId) ?? 0)
+        : 0,
+      pendingApprovalCount: entry.run.threadId
+        ? (pendingApprovalsByThread.get(entry.run.threadId) ?? 0)
+        : 0,
+    }));
+  }
+
+  function toScheduleSummary(
+    row: {
+      schedule: typeof workspaceSchedules.$inferSelect;
+      profileName: string | null;
+      profileEnabled: boolean | null;
+      profileModel: string | null;
+      profileScope: string | null;
+    },
+    latestRun: ScheduleRunSummary | null,
+    activeWaitingRun: ScheduleRunSummary | null = null,
+  ): ScheduleSummary {
+    const s = row.schedule;
+    const cadenceSummary =
+      s.triggerKind === "recurring" && s.cronExpression
+        ? formatCadenceSummary(toTimingConfig(s))
+        : s.triggerKind === "once" && s.runAt
+          ? formatCadenceSummary(toTimingConfig(s))
+          : s.timezone;
+
+    const attention = computeScheduleAttention(s, latestRun, activeWaitingRun);
+    const attentionThreadId =
+      activeWaitingRun?.status === "waiting_for_attention"
+        ? activeWaitingRun.threadId
+        : latestRun?.status === "waiting_for_attention"
+          ? latestRun.threadId
+          : null;
+
+    return {
+      id: s.id,
+      workspaceId: s.workspaceId,
+      name: s.name,
+      prompt: s.prompt,
+      triggerKind: s.triggerKind,
+      cronExpression: s.cronExpression,
+      runAt: s.runAt?.toISOString() ?? null,
+      timezone: s.timezone,
+      cadenceSummary,
+      agentProfileId: s.agentProfileId,
+      agentProfileName: row.profileName,
+      agentProfileEnabled:
+        row.profileScope === "workspace_bot" && Boolean(row.profileEnabled),
+      agentProfileModel: row.profileModel,
+      modelOverride: s.modelOverride,
+      baseBranch: s.baseBranch,
+      status: s.status,
+      pauseReason: s.pauseReason,
+      consecutiveFailures: s.consecutiveFailures,
+      nextRunAt: s.nextRunAt?.toISOString() ?? null,
+      lastRunAt: s.lastRunAt?.toISOString() ?? null,
+      needsAttention: attention.needsAttention,
+      attentionKind: attention.attentionKind,
+      attentionThreadId,
+      latestRun,
+      createdByUserId: s.createdByUserId,
+      updatedByUserId: s.updatedByUserId,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    };
+  }
+
+  async function loadScheduleSummaryById(
+    workspaceId: string,
+    scheduleId: string,
+  ): Promise<ScheduleSummary | null> {
+    const [row] = await db
+      .select({
+        schedule: workspaceSchedules,
+        profileName: workspaceAgentProfiles.name,
+        profileEnabled: workspaceAgentProfiles.enabled,
+        profileModel: workspaceAgentProfiles.model,
+        profileScope: workspaceAgentProfiles.scope,
+      })
+      .from(workspaceSchedules)
+      .leftJoin(
+        workspaceAgentProfiles,
+        eq(workspaceSchedules.agentProfileId, workspaceAgentProfiles.id),
+      )
+      .where(
+        and(
+          eq(workspaceSchedules.id, scheduleId),
+          eq(workspaceSchedules.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!row) return null;
+
+    const [latestRunRows, waitingRunRows] = await Promise.all([
+      queryRunsWithThread()
+        .where(eq(workspaceScheduleRuns.scheduleId, scheduleId))
+        .orderBy(desc(workspaceScheduleRuns.createdAt))
+        .limit(1),
+      queryRunsWithThread()
+        .where(
+          and(
+            eq(workspaceScheduleRuns.scheduleId, scheduleId),
+            eq(workspaceScheduleRuns.status, "waiting_for_attention"),
+          ),
+        )
+        .orderBy(desc(workspaceScheduleRuns.createdAt))
+        .limit(1),
+    ]);
+
+    const combinedRows = [
+      ...latestRunRows,
+      ...waitingRunRows.filter(
+        (w) => !latestRunRows.some((l) => l.run.id === w.run.id),
+      ),
+    ];
+    const summaries = await buildRunSummaries(workspaceId, combinedRows);
+    const latestRun =
+      summaries.find((s) => s.id === latestRunRows[0]?.run.id) ?? null;
+    const activeWaitingRun =
+      summaries.find((s) => s.id === waitingRunRows[0]?.run.id) ?? null;
+    return toScheduleSummary(row, latestRun, activeWaitingRun);
+  }
+
+  async function attachRunMonitor(
+    runId: string,
+    threadId: string,
+    handle: InteractiveSessionHandle,
+  ) {
+    let seenBusy = false;
+    let syncing = false;
+    let pendingSnapshot: InteractiveThreadView | null = null;
+
+    const processView = async (view: InteractiveThreadView) => {
+      if (view.busy) {
+        seenBusy = true;
+      }
+      const shouldSync =
+        view.pendingQuestions.length > 0 ||
+        Boolean(view.runFailure) ||
+        (seenBusy && !view.busy);
+      if (!shouldSync) return;
+
+      if (syncing) {
+        pendingSnapshot = view;
+        return;
+      }
+      syncing = true;
+      try {
+        await syncScheduledRunStatusForThread(
+          db,
+          threadId,
+          deps.countPendingWorkbenchApprovals,
+          view,
+        );
+      } finally {
+        syncing = false;
+        if (pendingSnapshot) {
+          const next = pendingSnapshot;
+          pendingSnapshot = null;
+          void processView(next);
+        }
+      }
+    };
+
+    const unsubscribe = await handle.subscribe((view) => {
+      void processView(view);
+    });
+    activeRunMonitors.set(runId, unsubscribe);
+  }
+
+  async function executeScheduledRun(runId: string): Promise<{
+    run: ScheduleRunSummary;
+    threadId: string | null;
+  }> {
+    const [runRow] = await db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.id, runId))
+      .limit(1);
+    if (!runRow) {
+      throw new ScheduleHttpError(
+        404,
+        "run_not_found",
+        "Schedule run not found.",
+      );
+    }
+
+    const [schedule] = await db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, runRow.scheduleId))
+      .limit(1);
+    if (!schedule) {
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: "Parent schedule no longer exists.",
+      });
+      throw new ScheduleHttpError(
+        404,
+        "schedule_not_found",
+        "Schedule not found.",
+      );
+    }
+
+    const [workspace] = await db
+      .select()
+      .from(workspaces)
+      .where(eq(workspaces.id, schedule.workspaceId))
+      .limit(1);
+    if (!workspace || workspace.archivedAt !== null) {
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: "Workspace is archived.",
+      });
+      throw new ScheduleHttpError(
+        403,
+        "workspace_archived",
+        "Workspace is archived.",
+      );
+    }
+
+    if (!schedule.agentProfileId) {
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: "Configured workspace bot profile was deleted.",
+      });
+      throw new ScheduleHttpError(
+        400,
+        "agent_profile_missing",
+        "Configured workspace bot profile was deleted.",
+      );
+    }
+
+    const [profile] = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.id, schedule.agentProfileId),
+          eq(workspaceAgentProfiles.workspaceId, schedule.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!profile || profile.scope !== "workspace_bot" || !profile.enabled) {
+      const reason = !profile
+        ? "Configured workspace bot profile was deleted."
+        : profile.scope !== "workspace_bot"
+          ? "Configured agent profile is not a shared workspace bot."
+          : "Configured workspace bot profile is disabled.";
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: reason,
+      });
+      throw new ScheduleHttpError(400, "agent_profile_unavailable", reason);
+    }
+
+    const primaryRepo = await loadPrimaryAppRepo(schedule.workspaceId);
+    if (!primaryRepo) {
+      const reason = "Primary application Forgejo repository is not connected.";
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: reason,
+      });
+      throw new ScheduleHttpError(400, "repository_not_configured", reason);
+    }
+
+    const now = new Date();
+    const threadId = crypto.randomUUID();
+    const baseBranch =
+      schedule.baseBranch?.trim() ||
+      primaryRepo.repo.ref ||
+      primaryRepo.repo.defaultBranch ||
+      "main";
+    const branch = buildScheduleBranchName(schedule.name, runId);
+    const title = `${schedule.name} (Scheduled)`.slice(0, 120);
+    const actorUserId = await resolveActorForScheduledThread(
+      schedule.workspaceId,
+      [
+        runRow.triggeredByUserId,
+        schedule.updatedByUserId,
+        schedule.createdByUserId,
+      ],
+    );
+
+    try {
+      const forgejoToken = decryptRepositoryCredential(
+        primaryRepo.forgejo.apiTokenEncrypted,
+        deps.encryptionKey,
+      ).token;
+      const cloneUrl = `${primaryRepo.forgejo.baseUrl.replace(/\/+$/, "")}/${primaryRepo.repo.fullName}.git`;
+
+      const { worktreePath, storagePath, baseRevision } =
+        await workbench.createSessionWorktree({
+          workspaceId: schedule.workspaceId,
+          threadId,
+          repoCloneUrl: cloneUrl,
+          baseBranch,
+          branch,
+          username: primaryRepo.forgejo.accountUsername,
+          token: forgejoToken,
+        });
+
+      const [thread] = await db
+        .insert(interactiveThreads)
+        .values({
+          id: threadId,
+          workspaceId: schedule.workspaceId,
+          createdByUserId: actorUserId,
+          agentProfileId: profile.id,
+          modelOverride: schedule.modelOverride,
+          scheduleId: schedule.id,
+          scheduleRunId: runId,
+          title,
+          branch,
+          baseBranch,
+          baseRevision,
+          worktreePath,
+          storagePath,
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      await db
+        .update(workspaceScheduleRuns)
+        .set({
+          threadId: thread!.id,
+          status: "running",
+          statusReason: null,
+          startedAt: now,
+          updatedAt: now,
+        })
+        .where(eq(workspaceScheduleRuns.id, runId));
+
+      await db
+        .update(workspaceSchedules)
+        .set({
+          lastRunAt: now,
+          updatedAt: now,
+        })
+        .where(eq(workspaceSchedules.id, schedule.id));
+
+      const handle = await workbench.getOrOpenInteractiveSession(
+        thread!.id,
+        () =>
+          deps.resolveInteractiveContext(
+            schedule.workspaceId,
+            actorUserId,
+            thread!,
+          ),
+      );
+      await attachRunMonitor(runId, thread!.id, handle);
+      await handle.submit(schedule.prompt, "follow-up", actorUserId);
+
+      const snapshot = await handle.snapshot();
+      if (
+        snapshot.pendingQuestions.length > 0 ||
+        snapshot.runFailure ||
+        (!snapshot.busy && snapshot.items.length > 0)
+      ) {
+        await syncScheduledRunStatusForThread(
+          db,
+          thread!.id,
+          deps.countPendingWorkbenchApprovals,
+          snapshot,
+        );
+      }
+
+      const [freshRun] = await queryRunsWithThread()
+        .where(eq(workspaceScheduleRuns.id, runId))
+        .limit(1);
+
+      const [summary] = await buildRunSummaries(
+        schedule.workspaceId,
+        freshRun ? [freshRun] : [],
+      );
+      return { run: summary!, threadId: thread!.id };
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Failed to start scheduled run";
+      await finalizeScheduleRun(db, runId, {
+        status: "failed",
+        statusReason: message.slice(0, 500),
+      });
+      throw error;
+    }
+  }
+
+  app.get("/api/workspaces/:workspaceId/schedules", async (request, reply) => {
+    const ctx = await requireWorkspaceAccess(request, reply, "workspace.view");
+    if (!ctx) return;
+
+    const [primaryRepo, scheduleRows] = await Promise.all([
+      loadPrimaryAppRepo(ctx.workspaceId),
+      db
+        .select({
+          schedule: workspaceSchedules,
+          profileName: workspaceAgentProfiles.name,
+          profileEnabled: workspaceAgentProfiles.enabled,
+          profileModel: workspaceAgentProfiles.model,
+          profileScope: workspaceAgentProfiles.scope,
+        })
+        .from(workspaceSchedules)
+        .leftJoin(
+          workspaceAgentProfiles,
+          eq(workspaceSchedules.agentProfileId, workspaceAgentProfiles.id),
+        )
+        .where(eq(workspaceSchedules.workspaceId, ctx.workspaceId))
+        .orderBy(desc(workspaceSchedules.updatedAt)),
+    ]);
+
+    const scheduleIds = scheduleRows.map((r) => r.schedule.id);
+    const latestRunBySchedule = new Map<string, ScheduleRunSummary>();
+    const waitingRunBySchedule = new Map<string, ScheduleRunSummary>();
+
+    if (scheduleIds.length > 0) {
+      const recentRuns = await queryRunsWithThread()
+        .where(inArray(workspaceScheduleRuns.scheduleId, scheduleIds))
+        .orderBy(desc(workspaceScheduleRuns.createdAt));
+
+      const relevantRuns: typeof recentRuns = [];
+      const seenLatest = new Set<string>();
+      const seenWaiting = new Set<string>();
+      const latestIdBySchedule = new Map<string, string>();
+      const waitingIdBySchedule = new Map<string, string>();
+
+      for (const row of recentRuns) {
+        let keep = false;
+        if (!seenLatest.has(row.run.scheduleId)) {
+          seenLatest.add(row.run.scheduleId);
+          latestIdBySchedule.set(row.run.scheduleId, row.run.id);
+          keep = true;
+        }
+        if (
+          row.run.status === "waiting_for_attention" &&
+          !seenWaiting.has(row.run.scheduleId)
+        ) {
+          seenWaiting.add(row.run.scheduleId);
+          waitingIdBySchedule.set(row.run.scheduleId, row.run.id);
+          keep = true;
+        }
+        if (keep) relevantRuns.push(row);
+      }
+
+      const summaries = await buildRunSummaries(ctx.workspaceId, relevantRuns);
+      const byId = new Map(summaries.map((s) => [s.id, s]));
+      for (const [sid, rid] of latestIdBySchedule) {
+        const found = byId.get(rid);
+        if (found) latestRunBySchedule.set(sid, found);
+      }
+      for (const [sid, rid] of waitingIdBySchedule) {
+        const found = byId.get(rid);
+        if (found) waitingRunBySchedule.set(sid, found);
+      }
+    }
+
+    const schedules = scheduleRows.map((row) =>
+      toScheduleSummary(
+        row,
+        latestRunBySchedule.get(row.schedule.id) ?? null,
+        waitingRunBySchedule.get(row.schedule.id) ?? null,
+      ),
+    );
+    const attentionCount = schedules.filter((s) => s.needsAttention).length;
+
+    return {
+      schedules,
+      attentionCount,
+      hasPrimaryApplicationRepository: Boolean(primaryRepo),
+      primaryDefaultBranch:
+        primaryRepo?.repo.ref || primaryRepo?.repo.defaultBranch || null,
+    };
+  });
+
+  app.post(
+    "/api/workspaces/:workspaceId/schedules/preview",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceAccess(
+        request,
+        reply,
+        "workspace.view",
+      );
+      if (!ctx) return;
+
+      const parsedBody = previewScheduleTimingInputSchema.safeParse(
+        request.body,
+      );
+      if (!parsedBody.success) {
+        return {
+          valid: false,
+          cadenceSummary: null,
+          nextRuns: [],
+          error:
+            parsedBody.error.issues[0]?.message ?? "Invalid timing parameters.",
+        };
+      }
+
+      const now = new Date();
+      const input = parsedBody.data;
+      const timingConfig = toTimingConfig(input);
+
+      const validation = validateScheduleTiming(timingConfig, now, {
+        requireFutureRunAt: true,
+      });
+      if (!validation.ok) {
+        return {
+          valid: false,
+          cadenceSummary: null,
+          nextRuns: [],
+          error: validation.error,
+        };
+      }
+
+      const nextRuns = computeNextRunTimes(timingConfig, now, 3).map((d) =>
+        d.toISOString(),
+      );
+      return {
+        valid: true,
+        cadenceSummary: validation.value.cadenceSummary,
+        nextRuns,
+        error: null,
+      };
+    },
+  );
+
+  app.post("/api/workspaces/:workspaceId/schedules", async (request, reply) => {
+    try {
+      const ctx = await requireWorkspaceAccess(
+        request,
+        reply,
+        "schedules.manage",
+      );
+      if (!ctx) return;
+
+      const body = createScheduleInputSchema.parse(request.body);
+      const primaryRepo = await loadPrimaryAppRepo(ctx.workspaceId);
+      if (!primaryRepo) {
+        throw new ScheduleHttpError(
+          400,
+          "repository_not_configured",
+          "Connect a primary application Forgejo repository in Sources before creating a Schedule.",
+        );
+      }
+
+      await validateBotProfile(ctx.workspaceId, body.agentProfileId);
+
+      const now = new Date();
+      const timingConfig = toTimingConfig(body);
+      const timingResult = validateScheduleTiming(timingConfig, now, {
+        requireFutureRunAt: true,
+      });
+      if (!timingResult.ok) {
+        throw new ScheduleHttpError(400, "invalid_timing", timingResult.error);
+      }
+
+      const scheduleId = crypto.randomUUID();
+      await db.transaction(async (tx) => {
+        await tx.insert(workspaceSchedules).values({
+          id: scheduleId,
+          workspaceId: ctx.workspaceId,
+          name: body.name,
+          prompt: body.prompt,
+          triggerKind: body.triggerKind,
+          cronExpression:
+            body.triggerKind === "recurring"
+              ? (body.cronExpression ?? null)
+              : null,
+          runAt:
+            body.triggerKind === "once" && body.runAt
+              ? new Date(body.runAt)
+              : null,
+          timezone: body.timezone,
+          agentProfileId: body.agentProfileId,
+          modelOverride: body.modelOverride ?? null,
+          baseBranch: body.baseBranch ?? null,
+          status: "active",
+          pauseReason: null,
+          consecutiveFailures: 0,
+          nextRunAt: timingResult.value.nextRunAt,
+          createdByUserId: ctx.user.id,
+          updatedByUserId: ctx.user.id,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "schedule.created",
+          targetType: "schedule",
+          targetId: scheduleId,
+          requestId: request.id,
+          outcome: "allow",
+          metadata: {
+            name: body.name,
+            triggerKind: body.triggerKind,
+            timezone: body.timezone,
+          },
+        });
+      });
+
+      const summary = await loadScheduleSummaryById(
+        ctx.workspaceId,
+        scheduleId,
+      );
+      return reply.code(201).send(summary);
+    } catch (error) {
+      return sendScheduleError(request, reply, error);
+    }
+  });
+
+  app.get(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "workspace.view",
+        );
+        if (!ctx) return;
+
+        const scheduleId = idSchema.parse(
+          (request.params as { scheduleId: string }).scheduleId,
+        );
+        const schedule = await loadScheduleSummaryById(
+          ctx.workspaceId,
+          scheduleId,
+        );
+        if (!schedule) {
+          throw new ScheduleHttpError(
+            404,
+            "schedule_not_found",
+            "Schedule not found.",
+          );
+        }
+
+        const query = (request.query ?? {}) as {
+          limit?: number | string;
+          offset?: number | string;
+        };
+        const limit = Math.min(
+          100,
+          Math.max(1, Number(query.limit ?? 20) || 20),
+        );
+        const offset = Math.max(0, Number(query.offset ?? 0) || 0);
+
+        const [runRows, [totalRow]] = await Promise.all([
+          queryRunsWithThread()
+            .where(eq(workspaceScheduleRuns.scheduleId, scheduleId))
+            .orderBy(desc(workspaceScheduleRuns.createdAt))
+            .limit(limit)
+            .offset(offset),
+          db
+            .select({ total: count() })
+            .from(workspaceScheduleRuns)
+            .where(eq(workspaceScheduleRuns.scheduleId, scheduleId)),
+        ]);
+
+        const totalRuns = Number(totalRow?.total ?? 0);
+        const runs = await buildRunSummaries(ctx.workspaceId, runRows);
+        const now = new Date();
+        const nextRuns =
+          schedule.status === "active"
+            ? computeNextRunTimes(toTimingConfig(schedule), now, 3).map((d) =>
+                d.toISOString(),
+              )
+            : [];
+
+        return {
+          schedule,
+          nextRuns,
+          runs,
+          totalRuns,
+          hasMore: offset + runs.length < totalRuns,
+        };
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.patch(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "schedules.manage",
+        );
+        if (!ctx) return;
+
+        const scheduleId = idSchema.parse(
+          (request.params as { scheduleId: string }).scheduleId,
+        );
+        const body = updateScheduleInputSchema.parse(request.body);
+
+        const [existing] = await db
+          .select()
+          .from(workspaceSchedules)
+          .where(
+            and(
+              eq(workspaceSchedules.id, scheduleId),
+              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!existing) {
+          throw new ScheduleHttpError(
+            404,
+            "schedule_not_found",
+            "Schedule not found.",
+          );
+        }
+        if (
+          body.expectedUpdatedAt &&
+          existing.updatedAt.toISOString() !== body.expectedUpdatedAt
+        ) {
+          throw new ScheduleHttpError(
+            409,
+            "schedule_conflict",
+            "Schedule was updated by another member. Refresh and try again.",
+          );
+        }
+
+        const nextAgentProfileId =
+          body.agentProfileId ?? existing.agentProfileId;
+        if (!nextAgentProfileId) {
+          throw new ScheduleHttpError(
+            400,
+            "agent_profile_required",
+            "Select an enabled workspace bot profile.",
+          );
+        }
+        if (body.agentProfileId !== undefined) {
+          await validateBotProfile(ctx.workspaceId, nextAgentProfileId);
+        }
+
+        const nextTriggerKind = body.triggerKind ?? existing.triggerKind;
+        const nextTimezone = body.timezone ?? existing.timezone;
+        const nextCron =
+          nextTriggerKind === "recurring"
+            ? body.cronExpression !== undefined
+              ? body.cronExpression
+              : existing.cronExpression
+            : null;
+        const nextRunAtValue =
+          nextTriggerKind === "once"
+            ? body.runAt !== undefined
+              ? body.runAt
+                ? new Date(body.runAt)
+                : null
+              : existing.runAt
+            : null;
+
+        const now = new Date();
+        const timingChanged =
+          body.triggerKind !== undefined ||
+          body.cronExpression !== undefined ||
+          body.runAt !== undefined ||
+          body.timezone !== undefined;
+
+        const timingConfig = toTimingConfig({
+          triggerKind: nextTriggerKind,
+          cronExpression: nextCron,
+          runAt: nextRunAtValue,
+          timezone: nextTimezone,
+        });
+
+        const timingResult = validateScheduleTiming(timingConfig, now, {
+          requireFutureRunAt:
+            nextTriggerKind === "once" &&
+            (timingChanged || existing.status === "active"),
+        });
+        if (!timingResult.ok) {
+          throw new ScheduleHttpError(
+            400,
+            "invalid_timing",
+            timingResult.error,
+          );
+        }
+
+        const nextStatus =
+          existing.status === "completed" &&
+          timingChanged &&
+          timingResult.value.nextRunAt
+            ? ("active" as const)
+            : existing.status;
+
+        await db.transaction(async (tx) => {
+          await tx
+            .update(workspaceSchedules)
+            .set({
+              name: body.name ?? existing.name,
+              prompt: body.prompt ?? existing.prompt,
+              triggerKind: nextTriggerKind,
+              cronExpression: nextCron,
+              runAt: nextRunAtValue,
+              timezone: nextTimezone,
+              agentProfileId: nextAgentProfileId,
+              modelOverride:
+                body.modelOverride !== undefined
+                  ? body.modelOverride
+                  : existing.modelOverride,
+              baseBranch:
+                body.baseBranch !== undefined
+                  ? body.baseBranch
+                  : existing.baseBranch,
+              status: nextStatus,
+              nextRunAt:
+                nextStatus === "active" ? timingResult.value.nextRunAt : null,
+              updatedByUserId: ctx.user.id,
+              updatedAt: now,
+            })
+            .where(eq(workspaceSchedules.id, scheduleId));
+
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "schedule.updated",
+            targetType: "schedule",
+            targetId: scheduleId,
+            requestId: request.id,
+            outcome: "allow",
+            metadata: {
+              name: body.name ?? existing.name,
+              triggerKind: nextTriggerKind,
+              timezone: nextTimezone,
+            },
+          });
+        });
+
+        const summary = await loadScheduleSummaryById(
+          ctx.workspaceId,
+          scheduleId,
+        );
+        return summary;
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId/pause",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "schedules.manage",
+        );
+        if (!ctx) return;
+
+        const scheduleId = idSchema.parse(
+          (request.params as { scheduleId: string }).scheduleId,
+        );
+        const [existing] = await db
+          .select()
+          .from(workspaceSchedules)
+          .where(
+            and(
+              eq(workspaceSchedules.id, scheduleId),
+              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!existing) {
+          throw new ScheduleHttpError(
+            404,
+            "schedule_not_found",
+            "Schedule not found.",
+          );
+        }
+
+        const now = new Date();
+        await db.transaction(async (tx) => {
+          await tx
+            .update(workspaceSchedules)
+            .set({
+              status: "paused",
+              pauseReason: "Paused manually",
+              nextRunAt: null,
+              updatedByUserId: ctx.user.id,
+              updatedAt: now,
+            })
+            .where(eq(workspaceSchedules.id, scheduleId));
+
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "schedule.paused",
+            targetType: "schedule",
+            targetId: scheduleId,
+            requestId: request.id,
+            outcome: "allow",
+            metadata: { name: existing.name },
+          });
+        });
+
+        return await loadScheduleSummaryById(ctx.workspaceId, scheduleId);
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId/resume",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "schedules.manage",
+        );
+        if (!ctx) return;
+
+        const scheduleId = idSchema.parse(
+          (request.params as { scheduleId: string }).scheduleId,
+        );
+        const [existing] = await db
+          .select()
+          .from(workspaceSchedules)
+          .where(
+            and(
+              eq(workspaceSchedules.id, scheduleId),
+              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!existing) {
+          throw new ScheduleHttpError(
+            404,
+            "schedule_not_found",
+            "Schedule not found.",
+          );
+        }
+
+        const now = new Date();
+        const timingConfig = toTimingConfig(existing);
+        const timingResult = validateScheduleTiming(timingConfig, now, {
+          requireFutureRunAt: existing.triggerKind === "once",
+        });
+        if (!timingResult.ok) {
+          throw new ScheduleHttpError(
+            400,
+            "invalid_timing",
+            timingResult.error,
+          );
+        }
+
+        await db.transaction(async (tx) => {
+          await tx
+            .update(workspaceSchedules)
+            .set({
+              status: "active",
+              pauseReason: null,
+              consecutiveFailures: 0,
+              nextRunAt: timingResult.value.nextRunAt,
+              updatedByUserId: ctx.user.id,
+              updatedAt: now,
+            })
+            .where(eq(workspaceSchedules.id, scheduleId));
+
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "schedule.resumed",
+            targetType: "schedule",
+            targetId: scheduleId,
+            requestId: request.id,
+            outcome: "allow",
+            metadata: { name: existing.name },
+          });
+        });
+
+        return await loadScheduleSummaryById(ctx.workspaceId, scheduleId);
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.delete(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "schedules.manage",
+        );
+        if (!ctx) return;
+
+        const scheduleId = idSchema.parse(
+          (request.params as { scheduleId: string }).scheduleId,
+        );
+        const [existing] = await db
+          .select()
+          .from(workspaceSchedules)
+          .where(
+            and(
+              eq(workspaceSchedules.id, scheduleId),
+              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!existing) {
+          throw new ScheduleHttpError(
+            404,
+            "schedule_not_found",
+            "Schedule not found.",
+          );
+        }
+
+        await db.transaction(async (tx) => {
+          await tx
+            .update(interactiveThreads)
+            .set({ scheduleId: null, scheduleRunId: null })
+            .where(eq(interactiveThreads.scheduleId, scheduleId));
+
+          await tx
+            .delete(workspaceSchedules)
+            .where(eq(workspaceSchedules.id, scheduleId));
+
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "schedule.deleted",
+            targetType: "schedule",
+            targetId: scheduleId,
+            requestId: request.id,
+            outcome: "allow",
+            metadata: { name: existing.name },
+          });
+        });
+
+        return { deleted: true };
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId/run-now",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "schedules.manage",
+        );
+        if (!ctx) return;
+
+        const scheduleId = idSchema.parse(
+          (request.params as { scheduleId: string }).scheduleId,
+        );
+        const [schedule] = await db
+          .select()
+          .from(workspaceSchedules)
+          .where(
+            and(
+              eq(workspaceSchedules.id, scheduleId),
+              eq(workspaceSchedules.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!schedule) {
+          throw new ScheduleHttpError(
+            404,
+            "schedule_not_found",
+            "Schedule not found.",
+          );
+        }
+
+        if (!schedule.agentProfileId) {
+          throw new ScheduleHttpError(
+            400,
+            "agent_profile_missing",
+            "Configured workspace bot profile was deleted.",
+          );
+        }
+        await validateBotProfile(ctx.workspaceId, schedule.agentProfileId);
+        const primaryRepo = await loadPrimaryAppRepo(ctx.workspaceId);
+        if (!primaryRepo) {
+          throw new ScheduleHttpError(
+            400,
+            "repository_not_configured",
+            "Connect a primary application Forgejo repository in Sources first.",
+          );
+        }
+
+        const now = new Date();
+        const runId = crypto.randomUUID();
+        await db.transaction(async (tx) => {
+          await tx.insert(workspaceScheduleRuns).values({
+            id: runId,
+            workspaceId: ctx.workspaceId,
+            scheduleId: schedule.id,
+            triggerSource: "manual",
+            triggeredByUserId: ctx.user.id,
+            scheduledFor: now,
+            status: "queued",
+            createdAt: now,
+            updatedAt: now,
+          });
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "schedule.run_triggered",
+            targetType: "schedule_run",
+            targetId: runId,
+            requestId: request.id,
+            outcome: "allow",
+            metadata: {
+              scheduleId: schedule.id,
+              scheduleName: schedule.name,
+              triggerSource: "manual",
+            },
+          });
+        });
+
+        const result = await executeScheduledRun(runId);
+        return reply.code(201).send(result);
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/schedules/:scheduleId/runs/:runId/cancel",
+    async (request, reply) => {
+      try {
+        const ctx = await requireWorkspaceAccess(
+          request,
+          reply,
+          "schedules.manage",
+        );
+        if (!ctx) return;
+
+        const params = request.params as {
+          scheduleId: string;
+          runId: string;
+        };
+        const scheduleId = idSchema.parse(params.scheduleId);
+        const runId = idSchema.parse(params.runId);
+
+        const [run] = await db
+          .select()
+          .from(workspaceScheduleRuns)
+          .where(
+            and(
+              eq(workspaceScheduleRuns.id, runId),
+              eq(workspaceScheduleRuns.scheduleId, scheduleId),
+              eq(workspaceScheduleRuns.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!run) {
+          throw new ScheduleHttpError(
+            404,
+            "run_not_found",
+            "Schedule run not found.",
+          );
+        }
+        if (!ACTIVE_SCHEDULE_RUN_STATUSES.includes(run.status)) {
+          throw new ScheduleHttpError(
+            409,
+            "run_not_active",
+            "Only active runs can be cancelled.",
+          );
+        }
+
+        if (run.threadId) {
+          const [thread] = await db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, run.threadId))
+            .limit(1);
+          if (thread) {
+            try {
+              const handle = await workbench.getOrOpenInteractiveSession(
+                thread.id,
+                () =>
+                  deps.resolveInteractiveContext(
+                    ctx.workspaceId,
+                    ctx.user.id,
+                    thread,
+                  ),
+              );
+              await handle.abort();
+            } catch (abortError) {
+              request.log.warn(
+                { err: abortError, threadId: thread.id, runId: run.id },
+                "Failed to abort scheduled Workbench session during cancellation",
+              );
+            }
+          }
+        }
+
+        await finalizeScheduleRun(db, run.id, {
+          status: "cancelled",
+          statusReason: "Cancelled by workspace member",
+        });
+
+        await db.transaction(async (tx) => {
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "schedule.run_cancelled",
+            targetType: "schedule_run",
+            targetId: run.id,
+            requestId: request.id,
+            outcome: "allow",
+            metadata: { scheduleId },
+          });
+        });
+
+        const [freshRun] = await queryRunsWithThread()
+          .where(eq(workspaceScheduleRuns.id, run.id))
+          .limit(1);
+
+        const [summary] = await buildRunSummaries(
+          ctx.workspaceId,
+          freshRun ? [freshRun] : [],
+        );
+        return { run: summary! };
+      } catch (error) {
+        return sendScheduleError(request, reply, error);
+      }
+    },
+  );
+
+  app.post(
+    "/api/internal/schedules/runs/:runId/execute",
+    async (request, reply) => {
+      const supplied = Buffer.from(
+        request.headers.authorization?.replace(/^Bearer /, "") ?? "",
+      );
+      const expected = Buffer.from(deps.internalToken ?? "");
+      const deny = () => reply.code(403).send({ executed: false });
+      if (
+        expected.length < 32 ||
+        request.headers.origin ||
+        request.headers.cookie ||
+        !request.headers.authorization?.startsWith("Bearer ") ||
+        expected.length !== supplied.length ||
+        !timingSafeEqual(expected, supplied)
+      ) {
+        return deny();
+      }
+
+      const parsedRunId = idSchema.safeParse(
+        (request.params as { runId?: string }).runId,
+      );
+      if (!parsedRunId.success) return deny();
+
+      try {
+        const result = await executeScheduledRun(parsedRunId.data);
+        return { executed: true, threadId: result.threadId, run: result.run };
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Failed to execute run";
+        return reply.code(500).send({ executed: false, error: message });
+      }
+    },
+  );
+
+  return {
+    executeScheduledRun,
+    syncThreadRun: (threadId: string, snapshot?: InteractiveThreadView) =>
+      syncScheduledRunStatusForThread(
+        db,
+        threadId,
+        deps.countPendingWorkbenchApprovals,
+        snapshot,
+      ),
+  };
+}
