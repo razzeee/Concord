@@ -14,15 +14,6 @@ import {
   signCommandRequest,
 } from "@concord/commands/protocol";
 import {
-  createCommandArtifactStore,
-  retainWorkbenchCapture,
-} from "@concord/commands/artifact-store";
-import {
-  digestWorkbenchCommandRequest,
-  workbenchExecutionRequestSchema,
-} from "@concord/contracts";
-import { createWorkbenchRuntime } from "./workbench-runtime.js";
-import {
   createRunnerApp as createProductionRunnerApp,
   type RunnerAppOptions,
 } from "./app.js";
@@ -275,58 +266,6 @@ async function signedExecutionFixture() {
     }),
   };
 }
-
-test.skipIf(!process.env.CONCORD_WORKBENCH_IMAGE)(
-  "an unrestorable approved capture returns a durable no-start receipt",
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "workbench-no-start-"));
-    const store = createCommandArtifactStore({
-      CONCORD_ARTIFACT_DIR: join(root, "artifacts"),
-    })!;
-    const image = process.env.CONCORD_WORKBENCH_IMAGE!;
-    const runtime = await createWorkbenchRuntime(root, image, store);
-    try {
-      const { input } = await signedExecutionFixture();
-      const capture = await retainWorkbenchCapture(
-        store,
-        input.command,
-        crypto.randomUUID(),
-        Buffer.from("invalid archive"),
-        Buffer.from("invalid files"),
-        "",
-      );
-      const { reviewDiff: _reviewDiff, ...binding } = capture;
-      const commandDigest = await digestWorkbenchCommandRequest({
-        version: "workbench-command-request-v1",
-        request: input.command,
-        threadId: binding.threadId,
-        baseChecksum: binding.baseChecksum,
-        worktreeChecksum: binding.worktreeChecksum,
-        reviewDiffChecksum: binding.reviewDiffChecksum,
-      });
-      const body = workbenchExecutionRequestSchema.parse({
-        ...input,
-        version: "workbench-execution-v1",
-        capture: binding,
-        commandDigest,
-      });
-      const verification = "b".repeat(64);
-      const result = await runtime.execute(body, async () => verification);
-      expect(result).toMatchObject({
-        state: "failed",
-        reason: "sandbox_setup_failed",
-        exitCode: null,
-        cleanup: "completed",
-      });
-      expect(await runtime.recover!(body, verification)).toEqual(result);
-    } finally {
-      runtime.close();
-      store.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  },
-  60_000,
-);
 
 test("permanent verification denial fences a never-started execution across restart while transient failure remains retryable", async () => {
   const fixture = await signedExecutionFixture();

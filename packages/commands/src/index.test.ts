@@ -42,7 +42,6 @@ import { commandBodyDigest } from "./protocol.js";
 import {
   finishCommandExecution,
   prepareCommandExecution,
-  readWorkbenchClaim,
   verifyExecutionAuthority,
 } from "./execution.js";
 import { readCommandReceipts } from "./receipts.js";
@@ -372,14 +371,6 @@ integration("durable command approval", () => {
         digest,
       ),
     ).toBeNull();
-    expect(
-      await readWorkbenchClaim(
-        database.db,
-        job.policyDecisionId,
-        job.operationId,
-        digest,
-      ),
-    ).toBeNull();
     const other = createDatabase(databaseUrl!);
     try {
       const claims = await Promise.all(
@@ -394,22 +385,6 @@ integration("durable command approval", () => {
         ),
       );
       expect(claims.filter(Boolean)).toHaveLength(1);
-      expect(
-        await readWorkbenchClaim(
-          other.db,
-          job.policyDecisionId,
-          job.operationId,
-          digest,
-        ),
-      ).toEqual(claims.find(Boolean));
-      expect(
-        await readWorkbenchClaim(
-          other.db,
-          job.policyDecisionId,
-          job.operationId,
-          "0".repeat(64),
-        ),
-      ).toBeNull();
       expect(await prepareCommandExecution(other.db, job)).toEqual(body);
       expect(
         await verifyExecutionAuthority(

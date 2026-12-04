@@ -8,13 +8,7 @@ import {
   createHostCommandRuntime,
   unavailableCommandRuntime,
 } from "./command-host-runtime.js";
-import {
-  assertStandalonePiEnvironment,
-  createEngineGuard,
-  createPiEngineGuard,
-} from "./command-engine-state.js";
-import { createWorkbenchRuntime } from "./workbench-runtime.js";
-import { createCommandArtifactStore } from "@concord/commands/artifact-store";
+import { createEngineGuard } from "./command-engine-state.js";
 
 await initReporting("runner");
 const token = process.env.RUNNER_TOKEN;
@@ -24,39 +18,20 @@ const trustedHttpOrigins =
   process.env.RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS?.split(",").filter(
     Boolean,
   );
-const piId = process.env.RUNNER_PI_INSTALLATION_ID;
-if (piId !== undefined) {
-  assertStandalonePiEnvironment(process.env);
-  if (
-    !piId ||
-    !process.env.CONCORD_WORKBENCH_IMAGE ||
-    !process.env.RUNNER_CHECKOUT_ROOT
-  )
-    throw Error("pi_installation_configuration_invalid");
-}
-const engineGuard = piId
-  ? createPiEngineGuard(
-      checkoutRoot,
-      piId,
-      process.env.CONCORD_WORKBENCH_IMAGE!,
-    )
-  : createEngineGuard(checkoutRoot);
-if (piId) await engineGuard.activation();
 const sources = await createCommandSources(
   join(checkoutRoot, "command-sources"),
   { trustedHttpOrigins },
 );
-const hostRuntime = piId
-  ? undefined
-  : await createHostCommandRuntime({ root: checkoutRoot, sources }).catch(
-      (error) => {
-        reportException(error);
-        console.warn("command_runtime_configuration_unavailable");
-        return { ...unavailableCommandRuntime, close: async () => {} };
-      },
-    );
+const hostRuntime = await createHostCommandRuntime({
+  root: checkoutRoot,
+  sources,
+}).catch((error) => {
+  reportException(error);
+  console.warn("command_runtime_configuration_unavailable");
+  return { ...unavailableCommandRuntime, close: async () => {} };
+});
 async function verifyCommand(
-  action: "verify" | "claim-workbench" | "recover-workbench",
+  action: "verify" | "claim-workbench",
   decisionId: string,
   operationId: string,
   signedBodyDigest: string,
@@ -87,24 +62,6 @@ async function verifyCommand(
   return response.json();
 }
 
-const captureStore = process.env.CONCORD_WORKBENCH_IMAGE
-  ? createCommandArtifactStore()
-  : undefined;
-const piRuntime = captureStore
-  ? await createWorkbenchRuntime(
-      checkoutRoot,
-      process.env.CONCORD_WORKBENCH_IMAGE!,
-      captureStore,
-    )
-  : undefined;
-const workbench = piRuntime && {
-  ...piRuntime,
-  available: async () =>
-    (await engineGuard.activation().then(
-      () => true,
-      () => false,
-    )) && (await piRuntime.available()),
-};
 const app = await createRunnerApp({
   token,
   checkoutRoot,
@@ -113,9 +70,8 @@ const app = await createRunnerApp({
   commands: {
     trustedHttpOrigins,
     sources,
-    workbench,
     runtime: hostRuntime,
-    engineGuard,
+    engineGuard: createEngineGuard(checkoutRoot),
     signingKeys: commandSigningKeys(
       process.env.RUNNER_SIGNING_KEY
         ? {
@@ -153,16 +109,12 @@ const app = await createRunnerApp({
             verifyCommand("verify", decisionId, operationId, digest),
           claimWorkbench: (decisionId, operationId, digest) =>
             verifyCommand("claim-workbench", decisionId, operationId, digest),
-          readWorkbenchClaim: (decisionId, operationId, digest) =>
-            verifyCommand("recover-workbench", decisionId, operationId, digest),
         }
       : {}),
   },
 });
 app.addHook("onClose", async () => {
   await hostRuntime?.close();
-  workbench?.close();
-  captureStore?.close();
   sources.close();
 });
 

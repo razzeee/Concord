@@ -7,7 +7,6 @@ import {
   idSchema,
 } from "@concord/contracts";
 import {
-  readWorkbenchClaim,
   verifyExecutionAuthority,
   verifyCommandPreparationAuthority,
 } from "@concord/commands/execution";
@@ -21,7 +20,6 @@ export function registerCommandVerification(
     "verify",
     "verify-preparation",
     "claim-workbench",
-    "recover-workbench",
   ] as const)
     app.post(
       `/api/internal/command-policy-decisions/:decisionId/${action}`,
@@ -59,15 +57,6 @@ export function registerCommandVerification(
         }
         const body = commandVerificationRequestSchema.safeParse(request.body);
         if (!body.success) return deny();
-        if (action === "recover-workbench")
-          return (
-            (await readWorkbenchClaim(
-              db,
-              decision.data,
-              body.data.operationId,
-              body.data.signedBodyDigest,
-            )) ?? deny()
-          );
         const result = await verifyExecutionAuthority(
           db,
           decision.data,

@@ -95,19 +95,21 @@ export interface WorkbenchRuntime {
     body: CommandCancellationRequest,
   ): ReturnType<CommandRuntime["cancel"]>;
 }
-type VerifyCommand = (
-  decisionId: string,
-  operationId: string,
-  signedBodyDigest: string,
-) => Promise<unknown>;
 export type CommandRunnerOptions = {
   signingKeys: Record<string, string>;
   runtime?: CommandRuntime;
   workbench?: WorkbenchRuntime;
-  claimWorkbench?: VerifyCommand;
-  readWorkbenchClaim?: VerifyCommand;
-  engineGuard?: Pick<EngineGuard, "admit" | "assert">;
-  verifyDecision?: VerifyCommand;
+  claimWorkbench?: (
+    decisionId: string,
+    operationId: string,
+    signedBodyDigest: string,
+  ) => Promise<unknown>;
+  engineGuard?: EngineGuard;
+  verifyDecision?: (
+    decisionId: string,
+    operationId: string,
+    signedBodyDigest: string,
+  ) => Promise<unknown>;
   verifyPreparation?: (
     decisionId: string,
     request: CommandPreparationVerification,
@@ -332,33 +334,15 @@ export async function registerCommandRoutes(
           if (typeof row.result === "string")
             return commandResultSchema.parse(JSON.parse(row.result));
           // A lost receipt after launch is not evidence that the process never ran.
-          let claimed = row.verification_digest;
-          if (!claimed && options.readWorkbenchClaim) {
-            const recorded = commandVerificationOutcomeSchema.parse(
-              await options.readWorkbenchClaim(
-                body.policyDecisionId,
-                body.executionOperationId,
-                auth.bodyDigest,
-              ),
-            );
-            if (recorded.verified) {
-              claimed = recorded.verificationDigest;
-              state
-                .prepare(
-                  "UPDATE operations SET verification_digest=? WHERE id=?",
-                )
-                .run(claimed, body.requestOperationId);
-            }
-          }
-          if (typeof claimed === "string") {
+          if (typeof row.verification_digest === "string") {
             if (!runtime.recover)
               return reply
                 .code(409)
                 .send({ error: { code: "workbench_dispatch_unconfirmed" } });
             const receipt = runtimeReceipt(
               body,
-              claimed,
-              await runtime.recover(body, claimed),
+              row.verification_digest,
+              await runtime.recover(body, row.verification_digest),
             );
             state
               .prepare("UPDATE operations SET result=? WHERE id=?")

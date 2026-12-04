@@ -1,43 +1,6 @@
 # Runner host operations
 
-## Workbench Pi guests
-
-On a dedicated Linux host, install Node, pnpm, Git and local rootless Podman
-with delegated cgroup v2 controllers. Build the checkout and pin the guest
-image by its local image ID:
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-podman build --target workbench-guest -t localhost/concord-workbench .
-export CONCORD_WORKBENCH_IMAGE="$(podman image inspect --format '{{.Id}}' localhost/concord-workbench)"
-```
-
-For a fresh deployment, migrate the disposable or newly provisioned database
-with `pnpm db:migrate`. Stop the services before binding the runner's signed
-operations store to that database. As the dedicated non-root service account:
-
-```sh
-install -d -m 0700 "$HOME/concord-data"
-export RUNNER_CHECKOUT_ROOT="$HOME/concord-data/runner"
-node scripts/install-pi-runner.mjs
-```
-
-Set the printed `RUNNER_PI_INSTALLATION_ID` in the runner environment along
-with the checkout root and image ID. The installer refuses an existing
-command history or replacement store. Restore the original database and
-store together; the fresh installation procedure is not an upgrade.
-
-Run the API and runner from the built checkout with access to local rootless
-Podman and the pinned image. Both need the same private `CONCORD_ARTIFACT_DIR`;
-the API also needs persistent `CONCORD_WORKTREE_ROOT`. Keep the usual worker
-and runner signing key, verification token and internal URLs configured.
-Do not pass a container-engine socket or service credentials into guests.
-New threads on this API use an isolated editing guest; the runner launches
-the approved argv in a separate guest from the retained capture. A missing
-editing guest cannot be recovered from its database row or host checkout.
-
-## Existing command executor
+This guide applies to the existing command executor. The [Pi migration](../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md#cutover) retains the product guarantees but does not require this host layout for the replacement backend.
 
 Concord's isolated-command runtime uses Podman 5.8.4 with crun 1.28, a dedicated rootless systemd user socket and a separate disk-backed XFS workspace mount. The application services remain in Docker Compose. The command service does not replace or share the rootful Docker socket used to start that stack. There is no Docker execution fallback.
 

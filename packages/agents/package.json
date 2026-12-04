@@ -3,10 +3,6 @@
   "version": "0.0.0",
   "type": "module",
   "exports": {
-    "./workbench-guest": {
-      "types": "./dist/workbench-guest.d.ts",
-      "default": "./dist/workbench-guest.js"
-    },
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
@@ -39,7 +35,6 @@
     "@earendil-works/pi-ai": "1.6.1",
     "@earendil-works/pi-codemode": "1.6.1",
     "@earendil-works/pi-durable": "1.6.1",
-    "@earendil-works/pi-env": "1.6.1",
     "@earendil-works/pi-schema": "1.6.1",
     "@silvia-odwyer/photon": "^0.3.3"
   },

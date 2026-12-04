@@ -26,35 +26,6 @@ export const engineActivationSchema = z
   })
   .strict();
 export type EngineActivation = z.infer<typeof engineActivationSchema>;
-export const piActivationSchema = z
-  .object({
-    version: z.literal("pi-command-installation-v1"),
-    activationId: z.string().uuid(),
-    storeId: z.string().uuid(),
-    image: digest,
-    serviceUid: z.number().int().positive(),
-    serviceGid: z.number().int().nonnegative(),
-    assessmentDigest: digest,
-  })
-  .strict();
-const activationSchema = z.union([engineActivationSchema, piActivationSchema]);
-type Activation = z.infer<typeof activationSchema>;
-export function assertStandalonePiEnvironment(env: NodeJS.ProcessEnv) {
-  if (
-    [
-      "CONCORD_INSTALLATION_ID",
-      "RUNNER_ROOTLESS_SOCKET",
-      "RUNNER_POOL_CONFIG",
-      "RUNNER_COMMAND_IMAGE",
-      "RUNNER_WORKSPACE_ROOT",
-      "RUNNER_SOURCE_ROOT",
-      "CONTAINER_HOST",
-      "CONTAINER_CONNECTION",
-    ].some((key) => env[key])
-  ) {
-    throw Error("pi_installation_configuration_invalid");
-  }
-}
 export type ExecutionIdentity = {
   executionOperationId: string;
   policyDecisionId: string;
@@ -66,9 +37,9 @@ export type EngineEligibility = ExecutionIdentity & {
   engineKind: "rootless-docker" | "rootless-podman";
   evidence: "historical" | "never_dispatched" | "new_admission";
 };
-export const engineCheckpointDigest = (activation: Activation) =>
+export const engineCheckpointDigest = (activation: EngineActivation) =>
   createHash("sha256")
-    .update(JSON.stringify(activationSchema.parse(activation)))
+    .update(JSON.stringify(engineActivationSchema.parse(activation)))
     .digest("hex");
 
 function transaction<T>(db: DatabaseSync, work: () => T): T {
@@ -86,10 +57,10 @@ function transaction<T>(db: DatabaseSync, work: () => T): T {
 // Operator-only preparation. Never called from route/runtime startup.
 export function installEngineActivation(
   db: DatabaseSync,
-  input: Activation,
+  input: EngineActivation,
   history: EngineEligibility[],
 ) {
-  const activation = activationSchema.parse(input);
+  const activation = engineActivationSchema.parse(input);
   db.exec(
     "PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS engine_store (id INTEGER PRIMARY KEY CHECK(id=1), store_id TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS engine_activations (id INTEGER PRIMARY KEY CHECK(id=1), binding TEXT NOT NULL, checkpoint TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('prepared','finalized'))); CREATE TABLE IF NOT EXISTS execution_engines (execution_id TEXT PRIMARY KEY, decision TEXT NOT NULL, digest TEXT NOT NULL, body_digest TEXT, descriptor TEXT, engine TEXT NOT NULL CHECK(engine IN ('rootless-docker','rootless-podman')), evidence TEXT NOT NULL CHECK(evidence IN ('historical','never_dispatched','new_admission')), activation TEXT NOT NULL)",
   );
@@ -118,8 +89,11 @@ export function installEngineActivation(
   });
 }
 
-export function requireEngineActivation(db: DatabaseSync, input: Activation) {
-  const activation = activationSchema.parse(input);
+export function requireEngineActivation(
+  db: DatabaseSync,
+  input: EngineActivation,
+) {
+  const activation = engineActivationSchema.parse(input);
   const row = db
     .prepare(
       "SELECT binding, checkpoint, state FROM engine_activations WHERE id=1",
@@ -141,7 +115,7 @@ export function requireEngineActivation(db: DatabaseSync, input: Activation) {
 
 function bind(
   db: DatabaseSync,
-  activation: Activation,
+  activation: EngineActivation,
   identity: ExecutionIdentity,
   engine: EngineEligibility["engineKind"],
   evidence: EngineEligibility["evidence"],
@@ -199,7 +173,7 @@ function bind(
 
 export function requirePodmanExecution(
   db: DatabaseSync,
-  activation: Activation,
+  activation: EngineActivation,
   identity: ExecutionIdentity,
 ) {
   requireEngineActivation(db, activation);
@@ -230,7 +204,7 @@ export function requirePodmanExecution(
 
 export function admitEngineAction<T>(
   db: DatabaseSync,
-  activation: Activation,
+  activation: EngineActivation,
   identity: ExecutionIdentity,
   action: () => T,
 ): T {
@@ -331,50 +305,3 @@ export function createEngineGuard(root: string) {
   };
 }
 export type EngineGuard = ReturnType<typeof createEngineGuard>;
-
-export function createPiEngineGuard(
-  root: string,
-  expectedId: string,
-  image: string,
-) {
-  const path = join(root, "command-state", "operations.sqlite");
-  function binding(db: DatabaseSync) {
-    const row = db
-      .prepare("SELECT binding FROM engine_activations WHERE id=1")
-      .get();
-    const value = piActivationSchema.parse(JSON.parse(String(row?.binding)));
-    if (
-      value.activationId !== expectedId ||
-      value.image !== image.replace(/^sha256:/, "") ||
-      value.serviceUid !== process.getuid?.() ||
-      value.serviceGid !== process.getgid?.()
-    )
-      throw Error("pi_installation_mismatch");
-    return value;
-  }
-  return {
-    activation: async () => {
-      const db = new DatabaseSync(path, { readOnly: true });
-      try {
-        const value = binding(db);
-        requireEngineActivation(db, value);
-        return value;
-      } finally {
-        db.close();
-      }
-    },
-    admit: async (
-      db: DatabaseSync,
-      identity: ExecutionIdentity,
-      action: () => void,
-    ) => admitEngineAction(db, binding(db), identity, action),
-    assert: async (identity: ExecutionIdentity) => {
-      const db = new DatabaseSync(path, { readOnly: true });
-      try {
-        requirePodmanExecution(db, binding(db), identity);
-      } finally {
-        db.close();
-      }
-    },
-  };
-}

@@ -1,4 +1,3 @@
-import { WorkbenchGuest } from "@concord/agents/workbench-guest";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import { parsePositiveResourceNumber } from "./resource-number.js";
@@ -125,9 +124,7 @@ import {
   closeInteractiveSession,
   commitAndPushWorktree,
   createSessionWorktree,
-  createThreadGuest,
   forkSessionWorktree,
-  frozenThreadInput,
   getOrOpenInteractiveSession,
   readThreadLiveStatus,
   readWorktreeDiff,
@@ -5238,13 +5235,20 @@ export function registerPlatformExtensionRoutes(
         }
       }
 
+      // 4. Clean up any associated interactive thread & worktree
+      if (matchingThread) {
+        await closeInteractiveSession(matchingThread.id);
+        await removeSessionWorktree(
+          ctx.workspaceId,
+          matchingThread.worktreePath,
+        ).catch(() => {});
+        await db
+          .update(interactiveThreads)
+          .set({ status: "merged", updatedAt: new Date() })
+          .where(eq(interactiveThreads.id, matchingThread.id));
+      }
+
       await db.transaction(async (tx) => {
-        if (matchingThread) {
-          await tx
-            .update(interactiveThreads)
-            .set({ status: "merged", updatedAt: new Date() })
-            .where(eq(interactiveThreads.id, matchingThread.id));
-        }
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
@@ -5262,24 +5266,6 @@ export function registerPlatformExtensionRoutes(
           },
         });
       });
-
-      if (matchingThread) {
-        await closeInteractiveSession(matchingThread.id);
-        if (matchingThread.guest) {
-          await WorkbenchGuest.removeIdentity(matchingThread.guest).catch(
-            () => {
-              request.log.warn(
-                { threadId: matchingThread.id },
-                "Merged Workbench guest cleanup pending",
-              );
-            },
-          );
-        }
-        await removeSessionWorktree(
-          ctx.workspaceId,
-          matchingThread.worktreePath,
-        ).catch(() => {});
-      }
 
       return {
         merged: true,
@@ -5309,17 +5295,6 @@ export function registerPlatformExtensionRoutes(
       description: s.description,
       instructions: s.instructions,
     }));
-  }
-
-  function captureThread(thread: typeof interactiveThreads.$inferSelect) {
-    return db.transaction(async (tx) => {
-      await tx
-        .select({ id: interactiveThreads.id })
-        .from(interactiveThreads)
-        .where(eq(interactiveThreads.id, thread.id))
-        .for("update");
-      return frozenThreadInput(thread);
-    });
   }
 
   async function resolveInteractiveContext(
@@ -5446,19 +5421,10 @@ export function registerPlatformExtensionRoutes(
               actorId && idSchema.safeParse(actorId).success
                 ? actorId
                 : thread.createdByUserId;
-            if (thread.guest && !idSchema.safeParse(actorId).success) {
-              throw new Error("Missing Workbench command requester");
-            }
-            const { base, worktree, reviewDiff } = thread.guest
-              ? await captureThread(thread).then(({ base, files, diff }) => ({
-                  base,
-                  worktree: files,
-                  reviewDiff: diff,
-                }))
-              : await captureWorktreeArchive(
-                  thread.worktreePath,
-                  thread.baseBranch,
-                );
+            const { base, worktree, reviewDiff } = await captureWorktreeArchive(
+              thread.worktreePath,
+              thread.baseBranch,
+            );
             const sessionInfo = await db.transaction(async (tx) => {
               const contextPin = await options.pinnedAnalysisSource(
                 workspaceId,
@@ -5645,28 +5611,6 @@ export function registerPlatformExtensionRoutes(
       }),
     };
 
-    if (thread.guest) {
-      if (!requestCommand) {
-        throw new ExtensionHttpError(
-          503,
-          "workbench_capture_unavailable",
-          "Command capture is unavailable",
-        );
-      }
-      const guest = await WorkbenchGuest.reopen(thread.guest).catch(() => {
-        throw new ExtensionHttpError(
-          503,
-          "workbench_guest_unavailable",
-          "The original Workbench guest is unavailable",
-        );
-      });
-      return {
-        ...baseConfig,
-        env: guest.env,
-        closeEnvironment: () => guest.connection.close(),
-        requestCommand,
-      };
-    }
     if (requestCommand) {
       return {
         ...baseConfig,
@@ -6096,13 +6040,6 @@ export function registerPlatformExtensionRoutes(
           branch,
           baseBranch,
           baseRevision,
-          guest: process.env.CONCORD_WORKBENCH_IMAGE
-            ? await createThreadGuest(
-                worktreePath,
-                baseRevision,
-                process.env.CONCORD_WORKBENCH_IMAGE,
-              )
-            : null,
           worktreePath,
           storagePath,
           status: "active",
@@ -6195,17 +6132,11 @@ export function registerPlatformExtensionRoutes(
         pendingApprovalsByThread,
       ] = await Promise.all([
         handle.snapshot(),
-        thread.guest
-          ? captureThread(thread).then(({ diff, changedFiles }) => ({
-              diff,
-              changedFiles,
-              headSha: thread.baseRevision,
-            }))
-          : readWorktreeDiff(
-              thread.worktreePath,
-              thread.baseBranch,
-              thread.baseRevision,
-            ),
+        readWorktreeDiff(
+          thread.worktreePath,
+          thread.baseBranch,
+          thread.baseRevision,
+        ),
         db
           .select({
             provider: workspaceAgentProfiles.provider,
@@ -6420,14 +6351,6 @@ export function registerPlatformExtensionRoutes(
       const { ctx, thread } = access;
 
       await closeInteractiveSession(thread.id);
-      if (thread.guest) {
-        await WorkbenchGuest.removeIdentity(thread.guest).catch(() => {
-          request.log.warn(
-            { threadId: thread.id },
-            "Deleted Workbench guest cleanup pending",
-          );
-        });
-      }
       await removeSessionWorktree(ctx.workspaceId, thread.worktreePath).catch(
         () => {},
       );
@@ -7007,13 +6930,6 @@ export function registerPlatformExtensionRoutes(
           "thread_not_found",
           "Interactive thread not found",
         );
-      if (process.env.CONCORD_WORKBENCH_IMAGE && !parent.guest) {
-        throw new ExtensionHttpError(
-          409,
-          "workbench_guest_required",
-          "Start a new isolated thread to work from this repository",
-        );
-      }
 
       const newThreadId = crypto.randomUUID();
       const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
@@ -7038,14 +6954,6 @@ export function registerPlatformExtensionRoutes(
           branch: newBranch,
           baseBranch: parent.baseBranch,
           baseRevision: parent.baseRevision,
-          guest: parent.guest
-            ? await createThreadGuest(
-                worktreePath,
-                parent.baseRevision!,
-                parent.guest.image,
-                (await captureThread(parent)).files,
-              )
-            : null,
           worktreePath,
           storagePath,
           status: "active",
@@ -7260,13 +7168,6 @@ export function registerPlatformExtensionRoutes(
           branch,
           baseBranch,
           baseRevision,
-          guest: process.env.CONCORD_WORKBENCH_IMAGE
-            ? await createThreadGuest(
-                worktreePath,
-                baseRevision,
-                process.env.CONCORD_WORKBENCH_IMAGE,
-              )
-            : null,
           worktreePath,
           storagePath,
           status: "active",
@@ -7451,12 +7352,6 @@ export function registerPlatformExtensionRoutes(
         worktreePath: thread.worktreePath,
         branch: thread.branch,
         commitMessage,
-        frozen: thread.guest
-          ? {
-              baseRevision: thread.baseRevision!,
-              diff: (await captureThread(thread)).diff,
-            }
-          : undefined,
         username: gitHttpUsername(
           parseGitForgeType(forgejo.provider),
           forgejo.accountUsername || "concord-provider",
