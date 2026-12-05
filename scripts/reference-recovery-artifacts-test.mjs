@@ -83,9 +83,13 @@ try {
       join(worktreePath, "review-note.txt"),
       "Uncommitted recovery fixture\n",
     );
+    const baseRevision = request.sources.find(
+      (source) => source.kind === "code",
+    ).revision;
     const { base, worktree, reviewDiff } = await captureWorktreeArchive(
       worktreePath,
       "main",
+      baseRevision,
     );
     const owner = {
       workspaceId: session.workspaceId,
@@ -110,8 +114,7 @@ try {
         branch: "main",
         worktreePath,
         storagePath: directory,
-        baseRevision: request.sources.find((source) => source.kind === "code")
-          .revision,
+        baseRevision,
       })
       .returning();
     const capture = await retainWorkbenchCapture(
