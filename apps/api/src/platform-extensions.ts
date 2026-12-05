@@ -5830,6 +5830,12 @@ export function registerPlatformExtensionRoutes(
         workspaceId,
         threadId: thread.id,
       }),
+      onMcpError: (error: unknown, toolName: string) => {
+        app.log.warn(
+          { workspaceId, threadId: thread.id, toolName, err: error },
+          "Workbench MCP tool execution failed",
+        );
+      },
       recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
       provider: profile.provider,
       model: thread.modelOverride || profile.model,

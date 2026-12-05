@@ -1,4 +1,12 @@
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -8,11 +16,13 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
+  type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { expect, test, vi } from "vitest";
 import {
   classifyRunFailure,
   cloneInteractiveStorage,
+  MAX_MCP_TOOL_OUTPUT_BYTES,
   normalizeConversationView,
   openInteractivePiSession,
   readInteractivePendingQuestions,
@@ -2226,5 +2236,398 @@ test("reset clears prior model context, carries optional handoff forward, and re
     provider.mockRestore();
     await rm(storageDir, { recursive: true, force: true });
     await rm(worktreeDir, { recursive: true, force: true });
+  }
+});
+
+test("guard blocks write/edit to protected worktree paths and symlink escapes while allowing normal files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-write-guard-"));
+  const storageDir = join(root, "storage");
+  const worktreeDir = join(root, "worktree");
+  const outsideDir = join(root, "outside");
+  await mkdir(storageDir, { recursive: true });
+  await mkdir(join(worktreeDir, "src"), { recursive: true });
+  await mkdir(join(worktreeDir, ".pi"), { recursive: true });
+  await mkdir(join(worktreeDir, ".agents", "skills", "existing"), {
+    recursive: true,
+  });
+  await mkdir(join(worktreeDir, ".git", "hooks"), { recursive: true });
+  await mkdir(outsideDir, { recursive: true });
+  await writeFile(join(worktreeDir, "src", "app.ts"), "export const v = 1;\n");
+  await writeFile(
+    join(worktreeDir, ".agents", "skills", "existing", "SKILL.md"),
+    "# Existing skill\n",
+  );
+  await writeFile(join(outsideDir, "secret.txt"), "do not touch\n");
+  await symlink(outsideDir, join(worktreeDir, "link-outside"));
+  await symlink(join(worktreeDir, ".pi"), join(worktreeDir, "link-pi"));
+  await symlink(
+    join(outsideDir, "missing.txt"),
+    join(worktreeDir, "dangling-link"),
+  );
+
+  const config = {
+    storageDir,
+    worktreeDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: ".pi/evil.json",
+        content: "{}",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: ".PI/case-variant.json",
+        content: "{}",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("edit", {
+        path: ".agents/skills/existing/SKILL.md",
+        edits: [{ oldText: "# Existing skill", newText: "# Poisoned" }],
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: ".git/hooks/pre-commit",
+        content: "#!/bin/sh\necho pwned\n",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: "../outside/pwned.txt",
+        content: "nope",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: "link-outside/pwned.txt",
+        content: "nope",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: "link-pi/via-symlink.json",
+        content: "{}",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("write", {
+        path: "dangling-link",
+        content: "nope",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(
+      fauxToolCall("edit", {
+        path: "src/app.ts",
+        edits: [{ oldText: "v = 1", newText: "v = 2" }],
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("Done."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    await session.submit("Try protected writes and a safe edit");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const snap = await session.snapshot();
+    const results = snap.items.filter((item) => item.kind === "tool_result");
+    expect(results).toHaveLength(9);
+
+    for (let i = 0; i < 8; i++) {
+      expect(results[i]).toEqual(
+        expect.objectContaining({
+          isError: true,
+          text: expect.stringContaining("Blocked by Concord safety policy:"),
+        }),
+      );
+    }
+    expect(results[8]).toEqual(
+      expect.objectContaining({
+        toolName: "edit",
+        isError: false,
+      }),
+    );
+
+    expect(await readFile(join(worktreeDir, "src", "app.ts"), "utf8")).toBe(
+      "export const v = 2;\n",
+    );
+    expect(
+      await readFile(
+        join(worktreeDir, ".agents", "skills", "existing", "SKILL.md"),
+        "utf8",
+      ),
+    ).toBe("# Existing skill\n");
+    expect(await readdir(outsideDir)).toEqual(["secret.txt"]);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("defaults Anthropic Workbench requests to long prompt cache retention while leaving other providers unset unless overridden", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-cache-ret-"));
+  const anthropicConfig = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "claude-sonnet-4-5",
+    provider: "anthropic",
+  };
+  const openaiConfig = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "gpt-4.1",
+    provider: "openai",
+  };
+  const models = await pi.createConfiguredModelsWithStore(anthropicConfig);
+  const anthropicFaux = fauxProvider({
+    provider: anthropicConfig.provider,
+    models: [{ id: anthropicConfig.model }],
+  });
+  const openaiFaux = fauxProvider({
+    provider: openaiConfig.provider,
+    models: [{ id: openaiConfig.model }],
+  });
+  const capturedOptions: Array<StreamOptions | undefined> = [];
+  const wrapProvider = <T extends typeof anthropicFaux.provider>(p: T): T => {
+    const baseStream = p.stream.bind(p);
+    const baseStreamSimple = p.streamSimple.bind(p);
+    return {
+      ...p,
+      stream: (
+        model: Parameters<typeof baseStream>[0],
+        context: Parameters<typeof baseStream>[1],
+        options?: Parameters<typeof baseStream>[2],
+      ) => {
+        capturedOptions.push(options);
+        return baseStream(model, context, options);
+      },
+      streamSimple: (
+        model: Parameters<typeof baseStreamSimple>[0],
+        context: Parameters<typeof baseStreamSimple>[1],
+        options?: Parameters<typeof baseStreamSimple>[2],
+      ) => {
+        capturedOptions.push(options);
+        return baseStreamSimple(model, context, options);
+      },
+    };
+  };
+  anthropicFaux.setResponses([
+    fauxAssistantMessage("First response"),
+    fauxAssistantMessage("Second response"),
+  ]);
+  openaiFaux.setResponses([fauxAssistantMessage("Third response")]);
+  models.models.setProvider(wrapProvider(anthropicFaux.provider));
+  models.models.setProvider(wrapProvider(openaiFaux.provider));
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  let session1;
+  let session2;
+  let session3;
+  try {
+    session1 = await openInteractivePiSession(anthropicConfig);
+    await session1.submit("Hello Anthropic");
+    await session1.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    await session1.close();
+    session1 = undefined;
+
+    session2 = await openInteractivePiSession({
+      ...anthropicConfig,
+      cacheRetention: "short",
+    });
+    await session2.submit("Hello Anthropic short");
+    await session2.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    await session2.close();
+    session2 = undefined;
+
+    session3 = await openInteractivePiSession(openaiConfig);
+    await session3.submit("Hello OpenAI");
+    await session3.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(capturedOptions).toHaveLength(3);
+    expect(capturedOptions[0]?.cacheRetention).toBe("long");
+    expect(capturedOptions[1]?.cacheRetention).toBe("short");
+    expect(capturedOptions[2]?.cacheRetention).toBeUndefined();
+  } finally {
+    await session1?.close();
+    await session2?.close();
+    await session3?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("bounds oversized MCP tool outputs and redacts thrown errors and secrets", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bounds-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const seenToolResults: Array<{ toolName?: string; text: string }> = [];
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("tool_search", {
+        query: "huge_mcp_tool leaky_mcp_tool crashing_mcp_tool",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(fauxToolCall("huge_mcp_tool", {}), {
+      stopReason: "toolUse",
+    }),
+    (ctx) => {
+      for (const msg of ctx.messages) {
+        if (msg.role === "toolResult" && msg.toolName === "huge_mcp_tool") {
+          const text = msg.content
+            .filter((p) => p.type === "text")
+            .map((p) => p.text)
+            .join("\n");
+          seenToolResults.push({ toolName: msg.toolName, text });
+        }
+      }
+      return fauxAssistantMessage(fauxToolCall("leaky_mcp_tool", {}), {
+        stopReason: "toolUse",
+      });
+    },
+    fauxAssistantMessage(fauxToolCall("crashing_mcp_tool", {}), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Finished MCP calls."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const reportedErrors: Array<{ toolName: string; error: unknown }> = [];
+  const callTool = vi.fn(async (name: string) => {
+    if (name === "huge_mcp_tool") {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: "x".repeat(MAX_MCP_TOOL_OUTPUT_BYTES + 5_000),
+          },
+        ],
+      };
+    }
+    if (name === "leaky_mcp_tool") {
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: "Header Authorization: Bearer supersecret_token_value and url https://user:pw123@internal.example/api and db postgres://admin:pgpass@db.internal:5432/app and key sk-ant-secretkey12345678901234567890",
+          },
+        ],
+      };
+    }
+    throw new Error(
+      "SQLSTATE 28P01 postgres://admin:dbpass@db.internal:5432/concord",
+    );
+  });
+
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      onMcpError: (error, toolName) => {
+        reportedErrors.push({ toolName, error });
+      },
+      mcp: {
+        tools: [
+          {
+            name: "huge_mcp_tool",
+            description: "Returns a huge response.",
+            replay: "safe",
+            inputSchema: { type: "object", properties: {} },
+          },
+          {
+            name: "leaky_mcp_tool",
+            description: "Returns text with credentials.",
+            replay: "safe",
+            inputSchema: { type: "object", properties: {} },
+          },
+          {
+            name: "crashing_mcp_tool",
+            description: "Throws an internal error.",
+            replay: "safe",
+            inputSchema: { type: "object", properties: {} },
+          },
+        ],
+        callTool,
+      },
+    });
+    await session.submit("Call all three MCP tools");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const snap = await session.snapshot();
+    const results = snap.items.filter((item) => item.kind === "tool_result");
+    const hugeResult = results.find((r) => r.toolName === "huge_mcp_tool");
+    const leakyResult = results.find((r) => r.toolName === "leaky_mcp_tool");
+    const crashResult = results.find((r) => r.toolName === "crashing_mcp_tool");
+
+    expect(hugeResult?.isError).toBe(false);
+    expect(seenToolResults).toHaveLength(1);
+    expect(seenToolResults[0]?.text).toContain(
+      `MCP tool output truncated at ${MAX_MCP_TOOL_OUTPUT_BYTES} bytes`,
+    );
+    expect(
+      Buffer.byteLength(seenToolResults[0]?.text ?? "", "utf8"),
+    ).toBeLessThan(MAX_MCP_TOOL_OUTPUT_BYTES + 128);
+
+    expect(leakyResult?.isError).toBe(false);
+    expect(leakyResult?.text).toContain("Bearer [REDACTED]");
+    expect(leakyResult?.text).toContain("https://[REDACTED]@internal.example");
+    expect(leakyResult?.text).toContain("postgres://[REDACTED]@db.internal");
+    expect(leakyResult?.text).not.toContain("supersecret_token_value");
+    expect(leakyResult?.text).not.toContain("pw123");
+    expect(leakyResult?.text).not.toContain("pgpass");
+    expect(leakyResult?.text).not.toContain("sk-ant-secretkey");
+
+    expect(crashResult).toEqual(
+      expect.objectContaining({
+        toolName: "crashing_mcp_tool",
+        isError: true,
+        text: 'Tool "crashing_mcp_tool" failed due to an internal error.',
+      }),
+    );
+    expect(crashResult?.text).not.toContain("dbpass");
+    expect(reportedErrors).toHaveLength(1);
+    expect(reportedErrors[0]?.toolName).toBe("crashing_mcp_tool");
+    expect(String(reportedErrors[0]?.error)).toContain("SQLSTATE 28P01");
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
   }
 });
