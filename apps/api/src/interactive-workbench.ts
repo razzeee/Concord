@@ -534,13 +534,13 @@ function wrapManagedHandle(
       touch();
       return raw.getEntryImage(entryId, imageIndex);
     },
-    continue() {
+    continue(actorId) {
       touch();
-      return raw.continue();
+      return raw.continue(actorId);
     },
-    compactAndContinue(instructions) {
+    compactAndContinue(instructions, actorId) {
       touch();
-      return raw.compactAndContinue(instructions);
+      return raw.compactAndContinue(instructions, actorId);
     },
     setModel(next) {
       touch();

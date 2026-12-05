@@ -343,6 +343,7 @@ export function extractPenpotDesignBrief(input: {
   objects?: PenpotObject[];
   document?: Record<string, unknown> | null;
   preferredObjectIds?: string[];
+  includeNestedBoards?: boolean;
 }): PenpotDesignBrief {
   const preferred = new Set(input.preferredObjectIds ?? []);
   const urlById = new Map<string, string>();
@@ -396,10 +397,13 @@ export function extractPenpotDesignBrief(input: {
         childrenByParent.set(parentId, list);
       }
 
-      const topFrames = (childrenByParent.get(zero) ?? []).filter(
-        ({ raw }) => raw.type === "frame",
+      const candidates = input.includeNestedBoards
+        ? Object.entries(pageObjects).map(([id, raw]) => ({ id, raw }))
+        : (childrenByParent.get(zero) ?? []);
+      const frames = candidates.filter(
+        ({ id, raw }) => id !== zero && raw.type === "frame",
       );
-      for (const { id: boardId, raw: boardRaw } of topFrames) {
+      for (const { id: boardId, raw: boardRaw } of frames) {
         const boardName =
           typeof boardRaw.name === "string" ? boardRaw.name : "Board";
         const boardFills = extractFillColors(boardRaw.fills);
@@ -496,6 +500,7 @@ export function extractPenpotDesignBrief(input: {
 
 export function formatDesignBriefsForPrompt(
   briefs: PenpotDesignBrief[],
+  options: { full?: boolean } = {},
 ): string {
   if (briefs.length === 0) return "";
   const sections = briefs.map((brief) => {
@@ -504,7 +509,9 @@ export function formatDesignBriefsForPrompt(
     ];
     if (brief.palette.length > 0)
       lines.push(`Colors: ${brief.palette.join(", ")}`);
-    for (const board of brief.boards.slice(0, 12)) {
+    for (const board of options.full
+      ? brief.boards
+      : brief.boards.slice(0, 12)) {
       const dims =
         board.width && board.height ? ` (${board.width}x${board.height})` : "";
       const tag = board.linked ? "[LINKED TO STORY] " : "";
@@ -516,7 +523,10 @@ export function formatDesignBriefsForPrompt(
           `  Text copy: ${board.texts.map((t) => JSON.stringify(t)).join(", ")}`,
         );
       if (board.elements.length > 0) {
-        const summary = board.elements.slice(0, 15).map((el) => {
+        const elements = options.full
+          ? board.elements
+          : board.elements.slice(0, 15);
+        const summary = elements.map((el) => {
           const elDims =
             el.width && el.height ? ` ${el.width}x${el.height}` : "";
           const elFill = el.fills?.length ? ` ${el.fills.join("/")}` : "";
@@ -527,11 +537,11 @@ export function formatDesignBriefsForPrompt(
       }
     }
     if (brief.components.length > 0) {
+      const components = options.full
+        ? brief.components
+        : brief.components.slice(0, 15);
       lines.push(
-        `Components: ${brief.components
-          .slice(0, 15)
-          .map((c) => c.name)
-          .join(", ")}`,
+        `Components: ${components.map((component) => component.name).join(", ")}`,
       );
     }
     return lines.join("\n");

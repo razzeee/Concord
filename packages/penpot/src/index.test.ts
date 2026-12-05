@@ -519,12 +519,12 @@ describe("Penpot provider", () => {
   });
 
   it("extracts boards, child elements, text copy, and palette into a prompt-ready design brief", () => {
-    const brief = extractPenpotDesignBrief({
+    const input = {
       sourceName: "test2 Starter Design",
       fileId: ids.file,
       snapshotId: ids.snapshot,
       revision: "[3,1]",
-      preferredObjectIds: ["board-1"],
+      preferredObjectIds: ["board-1", "nested-board"],
       document: {
         data: {
           pagesIndex: {
@@ -551,6 +551,11 @@ describe("Penpot provider", () => {
                   height: 14,
                   fills: [{ fillColor: "#143aae", fillOpacity: 1 }],
                 },
+                "nested-board": {
+                  type: "frame",
+                  name: "Nested board",
+                  parentId: "board-1",
+                },
                 "text-1": {
                   type: "text",
                   name: "Task 1",
@@ -574,7 +579,15 @@ describe("Penpot provider", () => {
           },
         },
       },
+    };
+    const brief = extractPenpotDesignBrief(input);
+    const full = extractPenpotDesignBrief({
+      ...input,
+      includeNestedBoards: true,
     });
+    expect(full.boards).toContainEqual(
+      expect.objectContaining({ id: "nested-board", linked: true }),
+    );
     expect(brief.boards).toHaveLength(1);
     expect(brief.boards[0]).toMatchObject({
       id: "board-1",
@@ -589,5 +602,18 @@ describe("Penpot provider", () => {
     expect(prompt).toContain('[LINKED TO STORY] Board "Todo card"');
     expect(prompt).toContain('"Task 1"');
     expect(prompt).toContain("#143aae");
+    const manyBoards = {
+      ...brief,
+      boards: Array.from({ length: 13 }, (_, index) => ({
+        ...brief.boards[0]!,
+        name: `Board ${index + 1}`,
+      })),
+    };
+    expect(formatDesignBriefsForPrompt([manyBoards])).not.toContain(
+      'Board "Board 13"',
+    );
+    expect(formatDesignBriefsForPrompt([manyBoards], { full: true })).toContain(
+      'Board "Board 13"',
+    );
   });
 });

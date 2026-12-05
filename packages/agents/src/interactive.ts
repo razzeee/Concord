@@ -71,7 +71,16 @@ import {
   imageLimits,
   type ImageProcessor,
 } from "@earendil-works/pi-durable/tools";
-import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import {
+  arr,
+  int,
+  lit,
+  obj,
+  opt,
+  str,
+  union,
+  type Static,
+} from "@earendil-works/pi-schema";
 import {
   actorSchema,
   commandSchema,
@@ -138,12 +147,18 @@ import {
 export { isRepoSkillPath } from "./skills.js";
 import { expandMentionedContext } from "./mentions.js";
 
-export interface WorkspaceContextLookupInput {
-  action: "list" | "search" | "get" | "design";
-  query?: string;
-  idOrPath?: string;
-  type?: string;
-}
+const workspaceContextParameters = obj({
+  action: union([lit("list"), lit("search"), lit("get"), lit("design")]),
+  query: opt(str()),
+  idOrPath: opt(str()),
+  type: opt(str()),
+  offset: opt(int({ minimum: 0 })),
+  revision: opt(str()),
+});
+
+export type WorkspaceContextLookupInput = Static<
+  typeof workspaceContextParameters
+>;
 
 export interface WorkspaceContextLookupResult {
   text: string;
@@ -152,6 +167,7 @@ export interface WorkspaceContextLookupResult {
 
 export type WorkspaceContextLookup = (
   input: WorkspaceContextLookupInput,
+  actor?: InteractiveMcpActor,
 ) => Promise<WorkspaceContextLookupResult>;
 
 const MAX_WORKSPACE_CONTEXT_TOOL_CHARS = 24_000;
@@ -557,6 +573,7 @@ export function createConcordSkillsExtension(input: {
   loadSystemContext?: () => Promise<string | undefined>;
   loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
   lookupWorkspaceContext?: WorkspaceContextLookup;
+  resolveActor?: () => Promise<InteractiveMcpActor>;
 }) {
   const lookupWorkspaceContext = input.lookupWorkspaceContext;
   return defineExtension({
@@ -649,27 +666,15 @@ export function createConcordSkillsExtension(input: {
               name: "workspace_context",
               description:
                 "Read-only lookup of Concord's indexed canonical context artifacts (stories, features, requirements, decisions, glossary) and Penpot design briefs.",
-              parameters: obj({
-                action: union([
-                  lit("list"),
-                  lit("search"),
-                  lit("get"),
-                  lit("design"),
-                ]),
-                query: opt(str()),
-                idOrPath: opt(str()),
-                type: opt(str()),
-              }),
+              parameters: workspaceContextParameters,
               replay: "safe",
               execute: async (args) => {
-                const res = await lookupWorkspaceContext({
-                  action: args.action,
-                  ...(args.query !== undefined ? { query: args.query } : {}),
-                  ...(args.idOrPath !== undefined
-                    ? { idOrPath: args.idOrPath }
-                    : {}),
-                  ...(args.type !== undefined ? { type: args.type } : {}),
-                });
+                const res = await lookupWorkspaceContext(
+                  args,
+                  args.action === "design"
+                    ? await input.resolveActor?.()
+                    : undefined,
+                );
                 const bounded =
                   res.text.length > MAX_WORKSPACE_CONTEXT_TOOL_CHARS
                     ? `${res.text.slice(0, MAX_WORKSPACE_CONTEXT_TOOL_CHARS)}\n... (truncated)`
@@ -1565,8 +1570,11 @@ export interface InteractiveSessionHandle {
     entryId: string,
     imageIndex: number,
   ): Promise<{ data: Buffer; mimeType: string } | null>;
-  continue(): Promise<{ submissionId: string }>;
-  compactAndContinue(instructions?: string): Promise<{
+  continue(actorId?: string): Promise<{ submissionId: string }>;
+  compactAndContinue(
+    instructions?: string,
+    actorId?: string,
+  ): Promise<{
     taskId: string;
     done: Promise<{ submissionId: string }>;
   }>;
@@ -2075,6 +2083,7 @@ export async function openInteractivePiSession(
       loadSystemContext: config.loadSystemContext,
       loadWorkspaceSkills: config.loadWorkspaceSkills,
       lookupWorkspaceContext: config.lookupWorkspaceContext,
+      resolveActor: resolveActiveActor,
     }),
   );
 
@@ -2246,6 +2255,17 @@ export async function openInteractivePiSession(
     }
     return { id, task };
   }
+
+  const continueTurn = async (actorId?: string) => {
+    const sub = await conversation.submit(
+      {
+        type: "continue",
+        ...(actorId ? { requestId: `${actorId}:${crypto.randomUUID()}` } : {}),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    return { submissionId: String(sub.id) };
+  };
 
   return {
     closed: harness.closed,
@@ -2479,14 +2499,8 @@ export async function openInteractivePiSession(
         mimeType: safeMime.data,
       };
     },
-    async continue() {
-      const sub = await conversation.submit(
-        { type: "continue" },
-        BACKGROUND_CONTEXT,
-      );
-      return { submissionId: String(sub.id) };
-    },
-    async compactAndContinue(instructions?: string) {
+    continue: continueTurn,
+    async compactAndContinue(instructions, actorId) {
       const taskId = await conversation.compact(
         instructions,
         BACKGROUND_CONTEXT,
@@ -2501,11 +2515,7 @@ export async function openInteractivePiSession(
             `Compaction ended with status "${outcome.status}"`;
           throw new Error(reason);
         }
-        const sub = await conversation.submit(
-          { type: "continue" },
-          BACKGROUND_CONTEXT,
-        );
-        return { submissionId: String(sub.id) };
+        return continueTurn(actorId);
       })();
       return { taskId: String(taskId), done };
     },

@@ -1,6 +1,14 @@
+import { createHash } from "node:crypto";
 import { and, arrayContained, asc, eq, ilike, or, sql } from "drizzle-orm";
-import { artifactTypeSchema, type Capability } from "@concord/contracts";
+import {
+  artifactTypeSchema,
+  capabilitySchema,
+  idSchema,
+  type Capability,
+} from "@concord/contracts";
 import type { WorkspaceContextLookup } from "@concord/agents/interactive";
+import { loadWorkspaceAccess } from "@concord/auth";
+import { decideWorkspaceAction } from "@concord/policy";
 import {
   createDatabase,
   indexedContextArtifacts,
@@ -14,19 +22,34 @@ import {
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
-export interface ContextArtifactSummaryRow {
-  path: string;
-  stableId: string | null;
-  type: string | null;
-  title: string | null;
-  status: string | null;
-  markdown?: string | null;
+const MAX_STORY_EXCERPT_CHARS = 4_000;
+const MAX_CONTEXT_PAGE_CHARS = 18_000;
+
+function nextContextPage(offset: number, revision: string) {
+  return `Next page: repeat this \`workspace_context\` call with offset=${offset} and revision=${JSON.stringify(revision)}.`;
 }
 
-const MAX_INDEX_LINES = 25;
-const MAX_GLOSSARY_DOCS = 2;
-const MAX_GLOSSARY_EXCERPT_CHARS = 1_500;
-const MAX_ARTIFACT_MARKDOWN_CHARS = 18_000;
+function summarizeContextText(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
+function readContextPage(text: string, offset: number) {
+  let end = Math.min(offset + MAX_CONTEXT_PAGE_CHARS, text.length);
+  const boundary = text.charCodeAt(end);
+  if (boundary >= 0xdc00 && boundary <= 0xdfff) end--;
+  return {
+    body: text.slice(offset, end),
+    nextOffset: end < text.length ? end : null,
+  };
+}
+
+function contextChanged() {
+  return {
+    text: "The context has changed. Restart the lookup without an offset or revision.",
+    isError: true,
+  };
+}
 
 const SUMMARY_COLUMNS = {
   path: indexedContextArtifacts.path,
@@ -36,7 +59,12 @@ const SUMMARY_COLUMNS = {
   status: indexedContextArtifacts.status,
 };
 
-export function isGlossaryArtifact(
+type ContextArtifactSummaryRow = Pick<
+  typeof indexedContextArtifacts.$inferSelect,
+  keyof typeof SUMMARY_COLUMNS
+>;
+
+function isGlossaryArtifact(
   artifact: Pick<ContextArtifactSummaryRow, "path" | "title">,
 ): boolean {
   return (
@@ -55,43 +83,7 @@ function formatArtifactIndexLine(artifact: ContextArtifactSummaryRow): string {
   return `- [${kind}] ${idPart}${titlePart} (${artifact.path}${statusPart})`;
 }
 
-export function formatWorkspaceContextSummary(input: {
-  revision: string;
-  artifacts: readonly ContextArtifactSummaryRow[];
-  totalCount?: number;
-}): string {
-  if (input.artifacts.length === 0) return "";
-
-  const total = input.totalCount ?? input.artifacts.length;
-  const shown = input.artifacts.slice(0, MAX_INDEX_LINES);
-  const lines = [
-    `Workspace Canonical Context Index (revision ${input.revision.slice(0, 12)}, ${total} authoritative artifact${total === 1 ? "" : "s"}):`,
-    ...shown.map(formatArtifactIndexLine),
-  ];
-  if (total > shown.length) {
-    lines.push(
-      `... and ${total - shown.length} more. Use \`workspace_context\` with action="list" or action="search" to inspect them.`,
-    );
-  }
-
-  const glossaryDocs = input.artifacts
-    .filter((a) => isGlossaryArtifact(a) && a.markdown?.trim())
-    .slice(0, MAX_GLOSSARY_DOCS);
-
-  const sections = [lines.join("\n")];
-  for (const doc of glossaryDocs) {
-    const raw = doc.markdown!.trim();
-    const excerpt =
-      raw.length > MAX_GLOSSARY_EXCERPT_CHARS
-        ? `${raw.slice(0, MAX_GLOSSARY_EXCERPT_CHARS)}\n... (truncated; use \`workspace_context\` action="get" idOrPath="${doc.path}" for full glossary)`
-        : raw;
-    sections.push(`Workspace Glossary (${doc.path}):\n${excerpt}`);
-  }
-
-  return sections.join("\n\n");
-}
-
-export async function loadEffectiveDesignContext(
+async function loadEffectiveDesignContext(
   db: Database,
   workspaceId: string,
   storyArtifactId?: string | null,
@@ -99,15 +91,16 @@ export async function loadEffectiveDesignContext(
 ): Promise<LoadedWorkspaceDesignContext> {
   const linked = await loader(db, workspaceId, {
     storyArtifactId: storyArtifactId ?? undefined,
+    fullBriefs: true,
   });
   const hasBoards = linked.briefs.some((brief) => brief.boards.length > 0);
-  const hasNewerRevision = linked.gaps.some((gap) =>
-    gap.startsWith("A newer revision exists"),
-  );
-  if (storyArtifactId && (!hasBoards || hasNewerRevision)) {
-    const workspaceWide = await loader(db, workspaceId);
+  if (storyArtifactId && (!hasBoards || linked.hasNewerRevision)) {
+    const workspaceWide = await loader(db, workspaceId, { fullBriefs: true });
     if (workspaceWide.briefs.some((brief) => brief.boards.length > 0)) {
-      return workspaceWide;
+      return {
+        ...workspaceWide,
+        promptBlock: `Workspace-wide Penpot briefs (fallback; these briefs are not scoped to the linked story):\n${workspaceWide.promptBlock}`,
+      };
     }
   }
   return linked;
@@ -128,49 +121,16 @@ function glossaryArtifactFilter() {
   )!;
 }
 
-export async function loadWorkspaceContextSummary(
-  db: Database,
-  input: {
-    runId: string;
-    revision: string;
-    capabilities: Capability[];
-  },
-): Promise<string> {
-  const baseWhere = authoritativeArtifactWhere(input.runId, input.capabilities);
-  const [indexedRows, glossaryRows, countRows] = await Promise.all([
-    db
-      .select(SUMMARY_COLUMNS)
-      .from(indexedContextArtifacts)
-      .where(and(...baseWhere))
-      .orderBy(asc(indexedContextArtifacts.path))
-      .limit(MAX_INDEX_LINES),
-    db
-      .select({
-        ...SUMMARY_COLUMNS,
-        markdown: sql<string>`left(${indexedContextArtifacts.markdown}, ${MAX_GLOSSARY_EXCERPT_CHARS + 1})`,
-      })
-      .from(indexedContextArtifacts)
-      .where(and(...baseWhere, glossaryArtifactFilter()))
-      .orderBy(asc(indexedContextArtifacts.path))
-      .limit(MAX_GLOSSARY_DOCS),
-    db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(indexedContextArtifacts)
-      .where(and(...baseWhere)),
-  ]);
-
-  const glossaryByPath = new Map(glossaryRows.map((g) => [g.path, g]));
-  const mergedRows = [
-    ...indexedRows.map((row) => glossaryByPath.get(row.path) ?? row),
-    ...glossaryRows.filter(
-      (g) => !indexedRows.some((row) => row.path === g.path),
-    ),
-  ];
-  return formatWorkspaceContextSummary({
-    revision: input.revision,
-    artifacts: mergedRows,
-    totalCount: countRows[0]?.count ?? mergedRows.length,
-  });
+async function loadWorkspaceCapabilities(db: Database, workspaceId: string) {
+  const [workspace] = await db
+    .select({ capabilities: workspaces.capabilities })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  const capabilities = capabilitySchema
+    .array()
+    .safeParse(workspace?.capabilities);
+  return capabilities.success ? capabilities.data : null;
 }
 
 export async function loadThreadSystemContext(
@@ -187,144 +147,163 @@ export async function loadThreadSystemContext(
     latestContextRun: (
       workspaceId: string,
     ) => Promise<{ id: string; revision: string } | null | undefined>;
-    loadDesignContext?: typeof loadWorkspaceDesignContext;
   },
 ): Promise<string> {
   const { workspaceId, thread } = input;
-  const [workspaceRow, ctxRun] = await Promise.all([
-    db
-      .select({ capabilities: workspaces.capabilities })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1)
-      .then((rows) => rows[0] ?? null),
+  const sections = [
+    `Current Workbench thread ID: ${thread.id}`,
+    summarizeContextText(
+      `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
+      500,
+    ),
+    "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
+  ];
+  const storyReference = thread.storyArtifactId || thread.storyPath;
+  if (!storyReference) return sections.join("\n\n");
+  const storyLabel = JSON.stringify(summarizeContextText(storyReference, 500));
+
+  const [capabilities, ctxRun] = await Promise.all([
+    loadWorkspaceCapabilities(db, workspaceId),
     input.latestContextRun(workspaceId),
   ]);
-  const workspaceCapabilities = (workspaceRow?.capabilities ?? [
-    "core",
-  ]) as Capability[];
-  const designPromptBlock = workspaceCapabilities.includes("design")
-    ? (
-        await loadEffectiveDesignContext(
-          db,
-          workspaceId,
-          thread.storyArtifactId,
-          input.loadDesignContext,
-        )
-      ).promptBlock
-    : "";
-  let storySection = "";
-  let workspaceContextSummary = "";
-  if (ctxRun) {
-    const capabilityFilter = arrayContained(
-      indexedContextArtifacts.capabilities,
-      workspaceCapabilities,
+  if (!ctxRun) {
+    sections.push(
+      `Linked product story ${storyLabel} is unavailable: no canonical context index is available.`,
     );
-    const [linkedStory, summary] = await Promise.all([
-      thread.storyArtifactId || thread.storyPath
-        ? db
-            .select()
-            .from(indexedContextArtifacts)
-            .where(
-              and(
-                eq(indexedContextArtifacts.runId, ctxRun.id),
-                capabilityFilter,
-                or(
-                  ...(thread.storyArtifactId
-                    ? [
-                        eq(
-                          indexedContextArtifacts.stableId,
-                          thread.storyArtifactId,
-                        ),
-                      ]
-                    : []),
-                  ...(thread.storyPath
-                    ? [eq(indexedContextArtifacts.path, thread.storyPath)]
-                    : []),
-                ),
-              ),
-            )
-            .orderBy(
-              ...(thread.storyArtifactId
-                ? [
-                    sql`case when ${indexedContextArtifacts.stableId} = ${thread.storyArtifactId} then 0 else 1 end`,
-                  ]
-                : []),
-              asc(indexedContextArtifacts.path),
-              asc(indexedContextArtifacts.id),
-            )
-            .limit(1)
-            .then((rows) => rows[0] ?? null)
-        : Promise.resolve(null),
-      loadWorkspaceContextSummary(db, {
-        runId: ctxRun.id,
-        revision: ctxRun.revision,
-        capabilities: workspaceCapabilities,
-      }),
-    ]);
-    if (linkedStory) {
-      storySection = `Target Product Story (${linkedStory.path}):\nTitle: ${linkedStory.title}\n\n${linkedStory.markdown}`;
-    }
-    workspaceContextSummary = summary;
+    return sections.join("\n\n");
   }
-  return [
-    `Current Workbench thread ID: ${thread.id}`,
-    `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
-    "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
-    storySection,
-    workspaceContextSummary,
-    designPromptBlock,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  if (!capabilities) {
+    sections.push(
+      `Linked product story ${storyLabel} is unavailable: workspace capabilities are unavailable.`,
+    );
+    return sections.join("\n\n");
+  }
+  const [story] = await db
+    .select({
+      path: indexedContextArtifacts.path,
+      title: indexedContextArtifacts.title,
+      stableId: indexedContextArtifacts.stableId,
+      markdown: sql<string>`left(${indexedContextArtifacts.markdown}, ${MAX_STORY_EXCERPT_CHARS + 1})`,
+    })
+    .from(indexedContextArtifacts)
+    .where(
+      and(
+        ...authoritativeArtifactWhere(ctxRun.id, capabilities),
+        eq(indexedContextArtifacts.type, "story"),
+        eq(
+          thread.storyArtifactId
+            ? indexedContextArtifacts.stableId
+            : indexedContextArtifacts.path,
+          storyReference,
+        ),
+      ),
+    )
+    .orderBy(asc(indexedContextArtifacts.path))
+    .limit(1);
+  if (!story) {
+    sections.push(
+      `Linked product story ${storyLabel} is unavailable as an authoritative story at indexed revision ${ctxRun.revision}.`,
+    );
+    return sections.join("\n\n");
+  }
+
+  const excerpt = Array.from(story.markdown);
+  sections.push(
+    [
+      `Target Product Story (${summarizeContextText(story.path, 500)}):`,
+      `Title: ${summarizeContextText(story.title ?? story.path, 500)}`,
+      ...(story.stableId
+        ? [`ID: ${summarizeContextText(story.stableId, 500)}`]
+        : []),
+      `Indexed revision: ${ctxRun.revision}`,
+      "",
+      excerpt.slice(0, MAX_STORY_EXCERPT_CHARS).join(""),
+      ...(excerpt.length > MAX_STORY_EXCERPT_CHARS
+        ? [
+            '... (truncated; use `workspace_context` with action="get" for the linked story)',
+          ]
+        : []),
+    ].join("\n"),
+  );
+  return sections.join("\n\n");
 }
 
 export function createWorkspaceContextLookup(
   db: Database,
   options: {
     workspaceId: string;
-    capabilities: Capability[];
     latestContextRun: (
       workspaceId: string,
     ) => Promise<{ id: string; revision: string } | null | undefined>;
     defaultStoryArtifactId?: string | null;
+    defaultStoryPath?: string | null;
     loadDesignContext?: typeof loadWorkspaceDesignContext;
   },
 ): WorkspaceContextLookup {
   const {
     workspaceId,
-    capabilities,
     latestContextRun,
     defaultStoryArtifactId,
+    defaultStoryPath,
     loadDesignContext = loadWorkspaceDesignContext,
   } = options;
 
-  return async (input) => {
+  return async (input, actor) => {
+    const offset = input.offset ?? 0;
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      return { text: "offset must be a non-negative integer.", isError: true };
+    }
     if (input.action === "design") {
-      if (!capabilities.includes("design")) {
+      const access =
+        actor?.kind === "user" && idSchema.safeParse(actor.userId).success
+          ? await loadWorkspaceAccess(db, actor.userId, workspaceId)
+          : null;
+      if (
+        !access ||
+        !access.capabilities.includes("design") ||
+        decideWorkspaceAction(
+          access.role,
+          access.capabilities,
+          "workspace.view",
+          access.archived,
+        ).outcome !== "allow"
+      ) {
         return {
-          text: "Design capability is not enabled for this workspace.",
+          text: "The acting user cannot access Penpot design context.",
           isError: true,
         };
       }
-      let storyId =
-        input.idOrPath?.trim() || defaultStoryArtifactId || undefined;
-      if (storyId && storyId.includes("/")) {
+      const requested = input.idOrPath?.trim();
+      let storyId = requested || defaultStoryArtifactId || undefined;
+      const storyPath = requested
+        ? requested.includes("/")
+          ? requested
+          : undefined
+        : defaultStoryArtifactId
+          ? undefined
+          : defaultStoryPath;
+      if (storyPath) {
         const run = await latestContextRun(workspaceId);
+        storyId = undefined;
         if (run) {
           const [matched] = await db
             .select({ stableId: indexedContextArtifacts.stableId })
             .from(indexedContextArtifacts)
             .where(
               and(
-                ...authoritativeArtifactWhere(run.id, capabilities),
-                eq(indexedContextArtifacts.path, storyId),
+                ...authoritativeArtifactWhere(run.id, access.capabilities),
+                eq(indexedContextArtifacts.type, "story"),
+                eq(indexedContextArtifacts.path, storyPath),
               ),
             )
             .limit(1);
-          if (matched?.stableId) {
-            storyId = matched.stableId;
-          }
+          storyId = matched?.stableId ?? undefined;
+        }
+        if (!storyId) {
+          return {
+            text: `No authoritative story was found at ${JSON.stringify(storyPath)}.`,
+            isError: true,
+          };
         }
       }
       const designCtx = await loadEffectiveDesignContext(
@@ -333,21 +312,31 @@ export function createWorkspaceContextLookup(
         storyId,
         loadDesignContext,
       );
-      const parts = [
-        designCtx.promptBlock.trim(),
-        ...(designCtx.gaps.length > 0
-          ? [
-              `Design context notes:\n${designCtx.gaps.map((g) => `- ${g}`).join("\n")}`,
-            ]
-          : []),
-      ].filter(Boolean);
+      const content = designCtx.promptBlock.trim();
+      const revision = createHash("sha256").update(content).digest("hex");
+      if (
+        (offset > 0 || input.revision !== undefined) &&
+        input.revision !== revision
+      ) {
+        return contextChanged();
+      }
+      const { body, nextOffset } = readContextPage(content, offset);
+      if (nextOffset !== null) {
+        return {
+          text: `${nextContextPage(nextOffset, revision)}\n\n${body}`,
+        };
+      }
       return {
-        text:
-          parts.join("\n\n") ||
-          "No Penpot design briefs are currently indexed for this workspace.",
+        text: content
+          ? body
+          : "No Penpot design briefs are currently indexed for this workspace.",
       };
     }
 
+    const capabilities = await loadWorkspaceCapabilities(db, workspaceId);
+    if (!capabilities) {
+      return { text: "Workspace capabilities are unavailable.", isError: true };
+    }
     const run = await latestContextRun(workspaceId);
     if (!run) {
       return {
@@ -356,9 +345,10 @@ export function createWorkspaceContextLookup(
     }
 
     const baseWhere = authoritativeArtifactWhere(run.id, capabilities);
-
+    const scope = [run.id, [...capabilities].sort()];
     if (input.action === "get") {
-      const idOrPath = input.idOrPath?.trim();
+      const requested = input.idOrPath?.trim();
+      const idOrPath = requested || defaultStoryArtifactId || defaultStoryPath;
       if (!idOrPath) {
         return {
           text: 'idOrPath is required for action="get".',
@@ -371,10 +361,20 @@ export function createWorkspaceContextLookup(
         .where(
           and(
             ...baseWhere,
-            or(
-              eq(indexedContextArtifacts.stableId, idOrPath),
-              eq(indexedContextArtifacts.path, idOrPath),
-            ),
+            requested
+              ? or(
+                  eq(indexedContextArtifacts.stableId, idOrPath),
+                  eq(indexedContextArtifacts.path, idOrPath),
+                )
+              : and(
+                  eq(indexedContextArtifacts.type, "story"),
+                  eq(
+                    defaultStoryArtifactId
+                      ? indexedContextArtifacts.stableId
+                      : indexedContextArtifacts.path,
+                    idOrPath,
+                  ),
+                ),
           ),
         )
         .limit(1);
@@ -384,6 +384,14 @@ export function createWorkspaceContextLookup(
           isError: true,
         };
       }
+      const revision = createHash("sha256")
+        .update(JSON.stringify([...scope, artifact.id]))
+        .digest("hex");
+      if (
+        (offset > 0 || input.revision !== undefined) &&
+        input.revision !== revision
+      )
+        return contextChanged();
       const rels = await db
         .select({
           type: indexedContextRelationships.type,
@@ -396,19 +404,20 @@ export function createWorkspaceContextLookup(
             eq(indexedContextRelationships.runId, run.id),
             eq(indexedContextRelationships.sourceArtifactId, artifact.id),
           ),
+        )
+        .orderBy(
+          asc(indexedContextRelationships.type),
+          asc(indexedContextRelationships.target),
+          asc(indexedContextRelationships.targetPath),
         );
-      const body =
-        artifact.markdown.length > MAX_ARTIFACT_MARKDOWN_CHARS
-          ? `${artifact.markdown.slice(0, MAX_ARTIFACT_MARKDOWN_CHARS)}\n... (truncated)`
-          : artifact.markdown;
-      const header = [
+      const metadata = [
         `Path: ${artifact.path}`,
         ...(artifact.stableId ? [`ID: ${artifact.stableId}`] : []),
         ...(artifact.type ? [`Type: ${artifact.type}`] : []),
         ...(artifact.title ? [`Title: ${artifact.title}`] : []),
         ...(artifact.status ? [`Status: ${artifact.status}`] : []),
-        `Revision: ${run.revision}`,
       ].join("\n");
+      const header = `Revision: ${run.revision}\n${summarizeContextText(metadata, 4_000)}`;
       const relSection =
         rels.length > 0
           ? `\n\nRelationships:\n${rels
@@ -418,11 +427,28 @@ export function createWorkspaceContextLookup(
               )
               .join("\n")}`
           : "";
-      return { text: `${header}${relSection}\n\n${body}` };
+      const properties = Object.keys(artifact.properties ?? {}).length
+        ? `\n\nProperties:\n${JSON.stringify(artifact.properties, null, 2)}`
+        : "";
+      const { body, nextOffset } = readContextPage(
+        artifact.markdown + properties + relSection,
+        offset,
+      );
+      const continuation =
+        nextOffset !== null ? `\n${nextContextPage(nextOffset, revision)}` : "";
+      return { text: `${header}${continuation}\n\n${body}` };
     }
 
     const typeFilter = input.type?.trim().toLowerCase();
     const query = input.query?.trim();
+    const revision = createHash("sha256")
+      .update(JSON.stringify([...scope, input.action, typeFilter, query]))
+      .digest("hex");
+    if (
+      (offset > 0 || input.revision !== undefined) &&
+      input.revision !== revision
+    )
+      return contextChanged();
     const conditions = [...baseWhere];
     if (typeFilter === "glossary") {
       conditions.push(glossaryArtifactFilter());
@@ -452,7 +478,8 @@ export function createWorkspaceContextLookup(
       .from(indexedContextArtifacts)
       .where(and(...conditions))
       .orderBy(asc(indexedContextArtifacts.path))
-      .limit(50);
+      .limit(51)
+      .offset(offset);
 
     if (rows.length === 0) {
       return {
@@ -462,10 +489,24 @@ export function createWorkspaceContextLookup(
       };
     }
 
+    const lines: string[] = [];
+    let indexChars = 0;
+    for (const row of rows.slice(0, 50)) {
+      const line = summarizeContextText(formatArtifactIndexLine(row), 4_000);
+      if (lines.length && indexChars + line.length > MAX_CONTEXT_PAGE_CHARS)
+        break;
+      lines.push(line);
+      indexChars += line.length + 1;
+    }
+    const nextPage =
+      rows.length > lines.length
+        ? [nextContextPage(offset + lines.length, revision)]
+        : [];
     return {
       text: [
-        `Canonical context artifacts (revision ${run.revision.slice(0, 12)}, ${rows.length} result${rows.length === 1 ? "" : "s"}):`,
-        ...rows.map(formatArtifactIndexLine),
+        `Canonical context artifacts (revision ${run.revision.slice(0, 12)}, ${lines.length} result${lines.length === 1 ? "" : "s"}):`,
+        ...nextPage,
+        ...lines,
       ].join("\n"),
     };
   };
