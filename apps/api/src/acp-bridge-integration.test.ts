@@ -18,7 +18,7 @@ import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { eq, inArray, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { createAcpBridge } from "@concord/acp-bridge";
 import {
@@ -850,6 +850,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
           ]),
         },
       });
+      expect(driver.bridge.getSession(threadId)).toBeUndefined();
 
       driver.send({
         jsonrpc: "2.0",
@@ -1623,6 +1624,133 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       expect(assistantText).toContain("vitest");
     } finally {
       llmMode = "fast";
+      await driver.close();
+    }
+  });
+
+  test("lost admission acknowledgments resolve one ACP reply through the scoped API", async () => {
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: writePatSecret,
+    });
+    const path = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+    const text = "Reply with a lost acknowledgment";
+    const fetch = globalThis.fetch;
+    let lostAcknowledgment = false;
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (url, init) => {
+        const response = await fetch(url, init);
+        if (
+          url === `${serverUrl}${path}/messages` &&
+          init?.method === "POST" &&
+          response.ok
+        ) {
+          await response.arrayBuffer();
+          lostAcknowledgment = true;
+          throw new TypeError("Connection lost before confirmation");
+        }
+        return response;
+      });
+    try {
+      driver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/load",
+        params: { sessionId: threadId, cwd: "/", mcpServers: [] },
+      });
+      expect(await driver.waitForMessage((m) => m.id === 1)).toHaveProperty(
+        "result",
+      );
+      const executions = llmRequests.length;
+      driver.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/prompt",
+        params: { sessionId: threadId, prompt: [{ type: "text", text }] },
+      });
+      expect(await driver.waitForMessage((m) => m.id === 2)).toMatchObject({
+        result: { stopReason: "end_turn" },
+      });
+      expect(lostAcknowledgment).toBe(true);
+      expect(llmRequests.length - executions).toBe(1);
+      const detail = await app.inject({
+        method: "GET",
+        url: path,
+        headers: { cookie: teammateCookie },
+      });
+      expect(detail.statusCode).toBe(200);
+      expect(
+        detail
+          .json()
+          .view.items.filter((item: { text: string }) => item.text === text),
+      ).toEqual([
+        expect.objectContaining({
+          kind: "user",
+          author: expect.objectContaining({ id: ownerUserId }),
+        }),
+      ]);
+    } finally {
+      transport.mockRestore();
+      await driver.close();
+    }
+  });
+
+  test("an idle loaded session catches up with teammate replies after the API connection drops", async () => {
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: patSecret,
+    });
+    const replies = [
+      "Before disconnect",
+      "While disconnected",
+      "After reconnect",
+    ];
+    const teammateReply = z.object({
+      update: z.object({
+        sessionUpdate: z.literal("user_message_chunk"),
+        content: z.object({ text: z.enum(replies) }),
+        _meta: z.object({
+          concord: z.object({
+            author: z.object({ id: z.literal(teammateUserId) }),
+          }),
+        }),
+      }),
+    });
+    try {
+      driver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/load",
+        params: { sessionId: threadId, cwd: "/", mcpServers: [] },
+      });
+      expect(await driver.waitForMessage((m) => m.id === 1)).toHaveProperty(
+        "result",
+      );
+      for (const text of replies) {
+        if (text === "While disconnected") app.server.closeAllConnections();
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+          headers: { cookie: teammateCookie },
+          payload: { content: text },
+        });
+        expect(response.statusCode).toBe(202);
+        await driver.waitForMessage(
+          (message) =>
+            teammateReply.safeParse(message.params).data?.update.content
+              .text === text,
+        );
+      }
+      expect(
+        driver.received.flatMap(({ params }) => {
+          const reply = teammateReply.safeParse(params);
+          return reply.success ? [reply.data.update.content.text] : [];
+        }),
+      ).toEqual(replies);
+    } finally {
       await driver.close();
     }
   });

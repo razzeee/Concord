@@ -8,6 +8,7 @@ import {
 import {
   ConcordApiError,
   ConcordClient,
+  isTransientHttpError,
   type InteractiveThreadView,
   type ThreadStreamSubscription,
   type WorkbenchAgentProfile,
@@ -161,6 +162,7 @@ export interface ActiveSession {
   threadRef: PathSanitizeContext;
   translator: SessionViewTranslator;
   subscription: ThreadStreamSubscription | null;
+  lifetime: AbortController;
   lastView: InteractiveThreadView | null;
   pendingPrompts: PendingPrompt[];
   inFlightQuestions: Map<string, InFlightClientRequest>;
@@ -352,6 +354,7 @@ export class AcpBridge {
     const threadId = thread.id;
     const existing = this.sessions.get(threadId);
     if (existing) {
+      existing.lifetime.abort();
       this.cancelSessionInFlightRequests(existing);
       if (existing.subscription) {
         existing.subscription.close();
@@ -371,6 +374,7 @@ export class AcpBridge {
       threadRef,
       translator,
       subscription: null,
+      lifetime: new AbortController(),
       lastView: initialView ?? null,
       pendingPrompts: existing?.pendingPrompts ?? [],
       inFlightQuestions: new Map(),
@@ -414,7 +418,9 @@ export class AcpBridge {
       });
     }
 
-    const subscribe = (connectSignal?: AbortSignal) =>
+    let recoverable = true;
+    let retryDelayMs = 1000;
+    const subscribe = (connectSignal: AbortSignal) =>
       this.client.subscribeThreadStream(
         threadId,
         {
@@ -433,6 +439,7 @@ export class AcpBridge {
             )
               return;
             session.lastView = view;
+            retryDelayMs = 1000;
             const updates = translator.translateSnapshot(history);
             for (const update of updates) {
               this.emitSessionUpdate(threadId, update);
@@ -444,6 +451,7 @@ export class AcpBridge {
             this.scheduleCommandRefresh(session);
           },
           onStreamError: (payload) => {
+            recoverable = payload.recoverable;
             this.transport.log(
               `SSE stream error for thread ${threadId}: ${payload.message} (recoverable=${payload.recoverable})`,
             );
@@ -460,7 +468,8 @@ export class AcpBridge {
 
     const isCurrent = () =>
       !this.closed && this.sessions.get(threadId) === session;
-    const connect = async (connectSignal?: AbortSignal) => {
+    const { signal } = session.lifetime;
+    const connect = async (connectSignal: AbortSignal) => {
       const subscription = await subscribe(connectSignal);
       if (!isCurrent()) {
         subscription.close();
@@ -470,22 +479,27 @@ export class AcpBridge {
       void subscription.done.then(async () => {
         if (!isCurrent()) return;
         session.subscription = null;
-        while (session.pendingPrompts.length && isCurrent()) {
-          await delay(1000);
-          if (!session.pendingPrompts.length || !isCurrent()) return;
+        while (recoverable && isCurrent()) {
+          await delay(retryDelayMs, undefined, { signal }).catch(() => {});
+          if (!isCurrent()) return;
+          retryDelayMs = Math.min(30_000, retryDelayMs * 2);
           try {
-            await connect();
+            await connect(signal);
             if (isCurrent()) this.scheduleCommandRefresh(session);
             return;
           } catch (error) {
+            if (!isCurrent()) return;
             this.transport.log(
               `Failed to reconnect thread ${threadId}: ${error}`,
             );
+            if (!isTransientHttpError(error)) return;
           }
         }
       });
     };
-    await connect(setupSignal);
+    await connect(
+      setupSignal ? AbortSignal.any([signal, setupSignal]) : signal,
+    );
     return session;
   }
 
@@ -494,6 +508,7 @@ export class AcpBridge {
     this.closed = true;
     for (const { retries } of this.admissions.values()) retries.abort();
     for (const session of this.sessions.values()) {
+      session.lifetime.abort();
       for (const prompt of session.pendingPrompts.splice(0)) {
         prompt.abort(
           new JsonRpcError(
