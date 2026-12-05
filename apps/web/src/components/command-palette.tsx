@@ -38,12 +38,12 @@ const destinations: Array<{
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
   {
     label: "Import code",
-    path: "/import",
+    path: "/repositories/import",
     actions: ["repositories.manage"],
   },
   {
     label: "Import stories",
-    path: "/import",
+    path: "/repositories/import",
     capability: "product",
     actions: ["product.use"],
   },

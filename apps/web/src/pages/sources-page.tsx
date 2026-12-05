@@ -341,7 +341,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             </span>
             {!isArchived && canImportWorkspace(workspace) && (
               <Link
-                to="/$workspaceSlug/import"
+                to="/$workspaceSlug/repositories/import"
                 params={{ workspaceSlug }}
                 className={buttonVariants({ size: "sm" })}
               >

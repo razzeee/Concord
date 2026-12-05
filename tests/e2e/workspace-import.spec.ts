@@ -114,41 +114,40 @@ test.describe("Workspace Import", () => {
     const navigation = await workspaceNavigation(page);
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
-    ).toBeVisible();
+    ).toHaveCount(0);
     const callout = page.getByTestId("import-onboarding-callout");
-    await expect(callout).toBeVisible();
+    await callout.getByRole("link", { name: "Open import" }).click();
+    await expect(page).toHaveURL(/\/repositories\/import$/);
+    await page.goBack();
     await callout.getByRole("button", { name: "Dismiss" }).click();
     await expect(callout).toHaveCount(0);
-    await expect(
-      navigation.getByRole("link", { name: "Import", exact: true }),
-    ).toBeVisible();
-
-    await page.goto(`/acme-product/repositories`);
-    await expect(
-      page.getByRole("link", { name: /Import existing sources/i }),
-    ).toBeVisible();
+    await navigation
+      .getByRole("link", { name: "Sources", exact: true })
+      .click();
+    await page.getByRole("link", { name: /Import existing sources/i }).click();
+    await expect(page).toHaveURL(/\/repositories\/import$/);
+    await page.getByRole("link", { name: "Back to Sources" }).click();
+    await expect(page).toHaveURL(/\/repositories$/);
 
     await page.goto(`/acme-product/product`);
-    await expect(
-      page.getByRole("link", { name: /Import stories/i }),
-    ).toBeVisible();
+    await page.getByRole("link", { name: /Import stories/i }).click();
+    await expect(page).toHaveURL(/\/repositories\/import$/);
 
-    await page.keyboard.press("Control+k");
-    await expect(
-      page.getByRole("option", { name: "Import code" }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("option", { name: "Import stories" }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
+    for (const name of ["Import code", "Import stories"]) {
+      await page.getByRole("link", { name: "Back to Sources" }).click();
+      await page.keyboard.press("Control+k");
+      await page.getByRole("option", { name, exact: true }).click();
+      await expect(page).toHaveURL(/\/repositories\/import$/);
+    }
 
     role = "product_owner";
     await page.goto(`/acme-product/import`);
+    await expect(page).toHaveURL(/\/repositories\/import$/);
     await expect(page).toHaveTitle(/^Import · /);
     await workspaceNavigation(page);
     await expect(
-      navigation.getByRole("link", { name: "Import", exact: true }),
-    ).toBeVisible();
+      navigation.getByRole("link", { name: "Sources", exact: true }),
+    ).toHaveAttribute("href", "/acme-product/repositories/import");
     await expect(
       page.getByText("Import Stories", { exact: true }),
     ).toBeVisible();
@@ -158,7 +157,7 @@ test.describe("Workspace Import", () => {
     await page.goto("/acme-product");
     await workspaceNavigation(page);
     await expect(
-      navigation.getByRole("link", { name: "Import", exact: true }),
+      navigation.getByRole("link", { name: "Sources", exact: true }),
     ).toHaveCount(0);
   });
 
@@ -346,7 +345,7 @@ test.describe("Workspace Import", () => {
       },
     );
 
-    await page.goto(`/acme-product/import`);
+    await page.goto(`/acme-product/repositories/import`);
 
     await expect(
       page.getByText(/Failure occurred before pushing/i),
