@@ -100,6 +100,20 @@ export const createWorkbenchRequestSchema = object({
   permissionMode: c.workbenchPermissionModeSchema.optional(),
 });
 
+export const workbenchThreadListQuerySchema = object({
+  cursor: z
+    .string()
+    .min(1)
+    .max(128)
+    .optional()
+    .describe(
+      `Continuation from the previous page's ${c.workbenchThreadNextCursorHeader} response header. The final page omits this header.`,
+    ),
+  scheduled: z.enum(["true", "false"]).optional(),
+  storyArtifactId: z.string().min(1).optional(),
+  storyPath: z.string().min(1).optional(),
+});
+
 type HttpContract = {
   consumes?: string[];
   deprecated?: boolean;
@@ -806,12 +820,15 @@ export const workspaceContracts: Record<string, HttpContract> = {
     ),
   ),
   "GET /workbench/threads": read(
-    c.workbenchThreadListSchema,
-    object({
-      scheduled: z.enum(["true", "false"]).optional(),
-      storyArtifactId: z.string().min(1).optional(),
-      storyPath: z.string().min(1).optional(),
+    c.workbenchThreadListSchema.meta({
+      headers: {
+        [c.workbenchThreadNextCursorHeader]: {
+          type: "string",
+          description: "Pass this value as cursor to fetch the next page.",
+        },
+      },
     }),
+    workbenchThreadListQuerySchema,
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
   "POST /schedules/preview": response(

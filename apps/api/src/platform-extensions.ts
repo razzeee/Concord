@@ -2,6 +2,7 @@ import {
   reviewRunRequestSchema,
   mergePullRequestRequestSchema,
   createWorkbenchRequestSchema,
+  workbenchThreadListQuerySchema,
   pullRequestsQuerySchema,
 } from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -39,6 +40,7 @@ import {
   agentSkillUseCaseSchema,
   codeReviewFindingSchema,
   workbenchThreadPresenceEventSchema,
+  workbenchThreadNextCursorHeader,
   codeReviewSchema,
   createAgentProfileSchema,
   createAgentSkillSchema,
@@ -6688,11 +6690,22 @@ export function registerPlatformExtensionRoutes(
         requiredAction: "workspace.view",
       });
       if (!ctx) return;
-      const query = (request.query ?? {}) as {
-        scheduled?: string;
-        storyArtifactId?: string;
-        storyPath?: string;
-      };
+      const query = workbenchThreadListQuerySchema.parse(request.query);
+      const [cursorUpdatedAt, cursorThreadId] =
+        query.cursor === undefined
+          ? []
+          : z
+              .tuple([
+                z.iso
+                  .datetime({ precision: 6 })
+                  .refine(
+                    (timestamp) => !timestamp.startsWith("0000-"),
+                    "Cursor year must be positive",
+                  ),
+                z.uuid(),
+              ])
+              .parse(query.cursor.split("~"));
+      const pageSize = 30;
       const scheduledFilter =
         query.scheduled === "true"
           ? or(
@@ -6705,11 +6718,12 @@ export function registerPlatformExtensionRoutes(
                 isNull(interactiveThreads.scheduleRunId),
               )
             : null;
-      const [rows, pendingApprovalsByThread, workspaceSlug] = await Promise.all(
-        [
+      const [candidates, pendingApprovalsByThread, workspaceSlug] =
+        await Promise.all([
           db
             .select({
               thread: interactiveThreads,
+              cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
               creatorName: users.name,
               creatorEmail: users.email,
               profileProvider: workspaceAgentProfiles.provider,
@@ -6734,6 +6748,9 @@ export function registerPlatformExtensionRoutes(
             .where(
               and(
                 eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                cursorUpdatedAt
+                  ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${cursorUpdatedAt}::timestamptz, ${cursorThreadId}::uuid)`
+                  : undefined,
                 scheduledFilter ?? undefined,
                 or(
                   query.storyArtifactId
@@ -6753,12 +6770,22 @@ export function registerPlatformExtensionRoutes(
                 ),
               ),
             )
-            .orderBy(desc(interactiveThreads.updatedAt))
-            .limit(30),
+            .orderBy(
+              desc(interactiveThreads.updatedAt),
+              desc(interactiveThreads.id),
+            )
+            .limit(pageSize + 1),
           countPendingWorkbenchApprovals(ctx.workspaceId),
           loadWorkspaceSlug(ctx.workspaceId),
-        ],
-      );
+        ]);
+      const rows = candidates.slice(0, pageSize);
+      const last = rows.at(-1);
+      if (candidates.length > pageSize && last) {
+        reply.header(
+          workbenchThreadNextCursorHeader,
+          `${last.cursorTime}~${last.thread.id}`,
+        );
+      }
       const liveStatusByThread = new Map(
         await Promise.all(
           rows

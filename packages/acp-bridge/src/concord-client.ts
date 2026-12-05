@@ -5,6 +5,7 @@ import {
   workbenchSubmissionReceiptSchema,
   workbenchThreadCreatedSchema,
   workbenchThreadListSchema,
+  workbenchThreadNextCursorHeader,
   workbenchThreadSchema,
   workbenchThreadSummarySchema,
   type WorkbenchThreadEntriesPage,
@@ -281,6 +282,12 @@ export async function consumeSseStream(
   }
 }
 
+interface ConcordRequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
 export class ConcordClient {
   readonly config: BridgeConfig;
 
@@ -299,14 +306,10 @@ export class ConcordClient {
     };
   }
 
-  async requestJson<T>(
+  private async request(
     suffix: string,
-    init: {
-      method?: string;
-      body?: unknown;
-      signal?: AbortSignal;
-    } = {},
-  ): Promise<T> {
+    init: ConcordRequestOptions = {},
+  ): Promise<Response> {
     const headers = this.authHeaders({
       Accept: "application/json",
       ...(init.body !== undefined
@@ -322,6 +325,14 @@ export class ConcordClient {
     if (!response.ok) {
       throw await parseApiError(response);
     }
+    return response;
+  }
+
+  async requestJson<T>(
+    suffix: string,
+    init: ConcordRequestOptions = {},
+  ): Promise<T> {
+    const response = await this.request(suffix, init);
     if (response.status === 204) {
       return undefined as T;
     }
@@ -329,9 +340,17 @@ export class ConcordClient {
   }
 
   async listThreads(): Promise<WorkbenchThreadSummary[]> {
-    return workbenchThreadListSchema.parse(
-      await this.requestJson<unknown>("/workbench/threads"),
-    );
+    return (await this.listThreadPage()).threads;
+  }
+
+  async listThreadPage(cursor?: string) {
+    const query =
+      cursor === undefined ? "" : `?${new URLSearchParams({ cursor })}`;
+    const response = await this.request(`/workbench/threads${query}`);
+    return {
+      threads: workbenchThreadListSchema.parse(await response.json()),
+      nextCursor: response.headers.get(workbenchThreadNextCursorHeader),
+    };
   }
 
   async listAgents(): Promise<WorkbenchAgentProfile[]> {

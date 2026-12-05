@@ -7,6 +7,12 @@
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams = {
+  /**
+   * Continuation from the previous page's x-concord-next-cursor response header. The final page omits this header.
+   * @minLength 1
+   * @maxLength 128
+   */
+  cursor?: string;
   scheduled?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled;
   /** @minLength 1 */
   storyArtifactId?: string;

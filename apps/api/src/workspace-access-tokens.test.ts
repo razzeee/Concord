@@ -436,6 +436,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
   });
 
   test("bearer auth fails closed on revoked, expired, missing scope, cross-workspace, removed member, deactivated user, missing capability, and archived workspace", async () => {
+    const continuationUrl = `/api/workspaces/${workspaceId}/workbench/threads?cursor=2026-01-01T00:00:00.000000Z~${randomUUID()}`;
     const writeOnlyRes = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/access-tokens`,
@@ -450,7 +451,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
 
     const missingScopeRes = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/workbench/threads`,
+      url: continuationUrl,
       headers: { authorization: `Bearer ${writeOnlySecret}` },
     });
     expect(missingScopeRes.statusCode).toBe(403);
@@ -470,7 +471,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
 
     const crossWsRes = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/workbench/threads`,
+      url: continuationUrl,
       headers: { authorization: `Bearer ${otherWsSecret}` },
     });
     expect(crossWsRes.statusCode).toBe(401);

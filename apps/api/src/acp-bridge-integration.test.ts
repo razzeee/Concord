@@ -17,7 +17,7 @@ import { PassThrough } from "node:stream";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { eq } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
 import { createAcpBridge } from "@concord/acp-bridge";
@@ -155,6 +155,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
   let workspaceId = "";
   let workspaceSlug = "";
   let ownerUserId = "";
+  let ownerCookie = "";
   let teammateUserId = "";
   let teammateCookie = "";
   let repoConnectionId = "";
@@ -577,7 +578,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     });
 
     const session = await createSession(database.db, owner!.id);
-    const ownerCookie = `${sessionCookieName}=${session.token}`;
+    ownerCookie = `${sessionCookieName}=${session.token}`;
     const teammateSession = await createSession(database.db, teammateUserId);
     teammateCookie = `${sessionCookieName}=${teammateSession.token}`;
     const tokenRes = await app.inject({
@@ -652,6 +653,117 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     await writeFile(join(destination, name), "current");
     await prepareAgentsViewArchive(url!, root, workspaceId);
     expect(await readFile(join(destination, name), "utf8")).toBe("current");
+  });
+
+  test("session/list finds an older teammate thread past a page of tied activity", async () => {
+    const tokenUrl = `/api/workspaces/${workspaceId}/access-tokens`;
+    const issued = await app.inject({
+      method: "POST",
+      url: tokenUrl,
+      headers: { cookie: ownerCookie },
+      payload: { name: "Thread discovery", scopes: ["workbench:read"] },
+    });
+    expect(issued.statusCode).toBe(201);
+    const { token, secret } = issued.json();
+    const fixtures = Array.from({ length: 32 }, (_, i) => ({
+      id: randomUUID(),
+      workspaceId,
+      createdByUserId: i === 0 ? teammateUserId : ownerUserId,
+      agentProfileId: botProfileId,
+      title: i === 0 ? "Teammate investigation" : `Thread ${i}`,
+      branch: `workbench/discovery-${i}`,
+      worktreePath: join(tempDir, `worktree-${i}`),
+      storagePath: join(tempDir, `storage-${i}`),
+      status: "archived" as const,
+      updatedAt: new Date("2020-01-01T00:00:00Z"),
+    }));
+    const inserted = await database.db
+      .insert(interactiveThreads)
+      .values(fixtures)
+      .returning({
+        id: interactiveThreads.id,
+        number: interactiveThreads.number,
+      });
+    const older = inserted.find((thread) => thread.id === fixtures[0]!.id)!;
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: secret,
+    });
+    const listSessions = (id: number, cursor?: string) => {
+      driver.send({
+        jsonrpc: "2.0",
+        id,
+        method: "session/list",
+        params: { cursor },
+      });
+      return driver.waitForMessage((m) => m.id === id);
+    };
+    try {
+      await database.db
+        .update(interactiveThreads)
+        .set({ updatedAt: sql`'2021-01-01T00:00:00.123456Z'::timestamptz` })
+        .where(
+          inArray(
+            interactiveThreads.id,
+            fixtures.slice(1).map((f) => f.id),
+          ),
+        );
+      const page = z.object({
+        sessions: z.array(z.object({ sessionId: z.string() }).passthrough()),
+        nextCursor: z.string().optional(),
+      });
+      const first = page.parse((await listSessions(1)).result);
+      expect(first.sessions).toHaveLength(30);
+      expect(first.nextCursor).toEqual(expect.any(String));
+      expect(first.sessions.map((s) => s.sessionId)).not.toContain(older.id);
+      const second = page.parse(
+        (await listSessions(2, first.nextCursor)).result,
+      );
+      expect(second.nextCursor).toBeUndefined();
+      expect(second.sessions.at(-1)).toMatchObject({
+        sessionId: older.id,
+        title: "Teammate investigation",
+        updatedAt: "2020-01-01T00:00:00.000Z",
+        _meta: {
+          concord: {
+            workspaceId,
+            threadNumber: older.number,
+            createdBy: { id: teammateUserId, name: "ACP Teammate" },
+          },
+        },
+      });
+      expect(
+        [...first.sessions, ...second.sessions].map((s) => s.sessionId).sort(),
+      ).toEqual([threadId, ...fixtures.map((f) => f.id)].sort());
+
+      const revoked = await app.inject({
+        method: "DELETE",
+        url: `${tokenUrl}/${token.id}`,
+        headers: { cookie: ownerCookie },
+      });
+      expect(revoked.statusCode).toBe(204);
+      const denied = await listSessions(3, first.nextCursor);
+      expect(denied.error).toMatchObject({ data: { status: 401 } });
+      expect(denied).not.toHaveProperty("result");
+    } finally {
+      await driver.close();
+      await database.db.delete(interactiveThreads).where(
+        inArray(
+          interactiveThreads.id,
+          fixtures.map((f) => f.id),
+        ),
+      );
+    }
+  });
+
+  test("rejects a thread list cursor with a year outside PostgreSQL's date format", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/workbench/threads?cursor=0000-01-01T00:00:00.000000Z~${threadId}`,
+      headers: { authorization: `Bearer ${patSecret}` },
+    });
+    expect(response.statusCode).toBe(400);
   });
 
   test("read tokens can page the thread transcript", async () => {
