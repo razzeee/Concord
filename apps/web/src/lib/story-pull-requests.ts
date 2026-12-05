@@ -1,13 +1,13 @@
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem } from "@/api/generated/models";
 
 export function batchStoryPaths(stories: readonly { path: string }[]) {
+  const maxEncodedStoryPathBytes = 4096;
   const batches: string[][] = [];
   let batch: string[] = [];
   let length = 0;
   for (const { path } of stories) {
     const size = new URLSearchParams({ storyPath: path }).toString().length + 1;
-    // Leave room for the route and revision in the proxy's request-line buffer.
-    if (batch.length && length + size > 4096) {
+    if (batch.length && length + size > maxEncodedStoryPathBytes) {
       batches.push(batch);
       batch = [];
       length = 0;
