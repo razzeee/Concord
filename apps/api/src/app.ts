@@ -8,10 +8,6 @@ import {
   createWorkspace,
   addWorkspaceMembership,
 } from "./workspace-creation.js";
-import {
-  acquireMaintenanceOwnership,
-  pilotMaintenanceOptions,
-} from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
@@ -323,22 +319,6 @@ async function authorizeWorkspace(
 }
 
 export async function createApp(options: AppOptions) {
-  const maintenance = pilotMaintenanceOptions(
-    process.env.CONCORD_POOL_ID ?? "",
-  );
-  if (!maintenance) return createOwnedApp(options);
-  const ownership = await acquireMaintenanceOwnership(maintenance, "normal");
-  try {
-    const app = await createOwnedApp(options);
-    app.addHook("onClose", async () => ownership.close());
-    return app;
-  } catch (error) {
-    await ownership.close();
-    throw error;
-  }
-}
-
-async function createOwnedApp(options: AppOptions) {
   const { db, pool } = createDatabase(options.databaseUrl);
   const publicApiUrl = (options.publicApiUrl ?? options.webOrigin).replace(
     /\/+$/,
@@ -3220,7 +3200,7 @@ async function createOwnedApp(options: AppOptions) {
               fullName: null,
               defaultBranch: null,
               credentialEncrypted: null,
-              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'stale'::repository_status when ${repositoryConnections.status} = 'synchronizing' then 'never_synchronized'::repository_status else ${repositoryConnections.status} end`,
+              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'stale'::repository_status else ${repositoryConnections.status} end`,
               ...clearedPendingFields,
             })
             .where(

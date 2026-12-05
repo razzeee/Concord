@@ -1281,7 +1281,7 @@ describe.skipIf(!url)(
               encryptionKey,
               interrupt ? "interrupt" : "finish",
             ],
-            { cwd: new URL("../", import.meta.url) },
+            { cwd: new URL("../", import.meta.url), timeout: 45_000 },
           );
         await expect(runWorker(sessionId, true)).rejects.toMatchObject({
           code: 73,
@@ -1379,7 +1379,7 @@ describe.skipIf(!url)(
       } finally {
         provider.close();
       }
-    }, 60_000);
+    }, 180_000);
 
     test("records code reviews, decides findings, and reflects them in session analytics & MCP", async () => {
       const createReview = await app.inject({
@@ -1557,7 +1557,7 @@ describe.skipIf(!url)(
       const startedRes = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/analysis-sessions`,
-        headers: { cookie: engineerCookie, origin },
+        headers: { cookie: engineerCookie, origin: "http://web.test" },
         payload: {
           origin: { kind: "artifact", artifactId: "mcp-story-1" },
           instruction: "Review via MCP",

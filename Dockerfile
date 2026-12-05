@@ -1,5 +1,4 @@
 ARG NODE_IMAGE=node:26-alpine
-ARG PLAYWRIGHT_IMAGE=scratch
 ARG PNPM_VERSION=10.33.2
 FROM ${NODE_IMAGE} AS acceptance-artifact-permissions
 RUN apk add --no-cache acl && mkdir -p /var/lib/concord-artifacts && chown 1000:1000 /var/lib/concord-artifacts
@@ -47,14 +46,3 @@ RUN apk add --no-cache git util-linux && mkdir -p /var/lib/concord-runner && cho
 USER node
 EXPOSE 4102
 CMD ["node", "--enable-source-maps", "apps/runner/dist/server.js"]
-
-FROM ${PLAYWRIGHT_IMAGE} AS browser
-WORKDIR /app
-COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml /app/tsconfig.json ./
-COPY --from=build /app/node_modules ./node_modules
-COPY --from=build /app/packages ./packages
-COPY --from=build /app/tests ./tests
-COPY --from=build /app/scripts ./scripts
-COPY playwright.command-runtime.config.ts playwright.config.ts ./
-USER 1000:1000
-ENTRYPOINT ["node", "scripts/concord-setup/browser-entrypoint.mjs"]

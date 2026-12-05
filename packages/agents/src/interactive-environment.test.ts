@@ -12,7 +12,6 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   classifyRunFailure,
-  cloneInteractiveStorage,
   normalizeConversationView,
   openInteractivePiSession,
   readInteractivePendingQuestions,
@@ -1501,93 +1500,6 @@ test("stores interactive threads in SQLite and reads pending questions read-only
     await session?.close();
     provider.mockRestore();
     await rm(storageDir, { recursive: true, force: true });
-  }
-});
-
-test("clones an active WAL-backed SQLite thread into an independent forked session", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-sqlite-fork-"));
-  const parentDir = join(root, "parent");
-  const forkDir = join(root, "fork");
-  const emptyDir = join(root, "empty");
-  const emptyForkDir = join(root, "empty-fork");
-  await mkdir(parentDir, { recursive: true });
-  await mkdir(emptyDir, { recursive: true });
-
-  const baseConfig = {
-    worktreeDir: root,
-    model: "fixture",
-    provider: "fixture",
-  };
-  const models = await pi.createConfiguredModelsWithStore(baseConfig);
-  const faux = fauxProvider({
-    provider: baseConfig.provider,
-    models: [{ id: baseConfig.model }],
-  });
-  faux.setResponses([
-    fauxAssistantMessage("Parent reply"),
-    fauxAssistantMessage("Fork reply"),
-    fauxAssistantMessage("Parent second reply"),
-  ]);
-  models.models.setProvider(faux.provider);
-  const provider = vi
-    .spyOn(pi, "createConfiguredModelsWithStore")
-    .mockResolvedValue(models);
-
-  let parentSession;
-  let forkSession;
-  try {
-    await cloneInteractiveStorage(emptyDir, emptyForkDir);
-    expect(await readdir(emptyForkDir)).toEqual([]);
-
-    parentSession = await openInteractivePiSession({
-      ...baseConfig,
-      storageDir: parentDir,
-    });
-    await parentSession.submit("Hello from parent");
-    await parentSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    await cloneInteractiveStorage(parentDir, forkDir);
-    expect(await readdir(forkDir)).toEqual(["session.sqlite"]);
-
-    forkSession = await openInteractivePiSession({
-      ...baseConfig,
-      storageDir: forkDir,
-    });
-    const forkBefore = await forkSession.snapshot();
-    expect(forkBefore.items).toContainEqual(
-      expect.objectContaining({ kind: "assistant", text: "Parent reply" }),
-    );
-
-    await forkSession.submit("Hello from fork");
-    await forkSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
-    await parentSession.submit("Follow-up on parent");
-    await parentSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    const forkAfter = await forkSession.snapshot();
-    const parentAfter = await parentSession.snapshot();
-    expect(forkAfter.items).toContainEqual(
-      expect.objectContaining({ kind: "assistant", text: "Fork reply" }),
-    );
-    expect(forkAfter.items).not.toContainEqual(
-      expect.objectContaining({
-        kind: "assistant",
-        text: "Parent second reply",
-      }),
-    );
-    expect(parentAfter.items).toContainEqual(
-      expect.objectContaining({
-        kind: "assistant",
-        text: "Parent second reply",
-      }),
-    );
-    expect(parentAfter.items).not.toContainEqual(
-      expect.objectContaining({ kind: "assistant", text: "Fork reply" }),
-    );
-  } finally {
-    await forkSession?.close();
-    await parentSession?.close();
-    provider.mockRestore();
-    await rm(root, { recursive: true, force: true });
   }
 });
 

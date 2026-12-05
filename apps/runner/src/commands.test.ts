@@ -97,11 +97,11 @@ test("runner is unavailable without provisioning and rejects unsigned execution 
   }
 });
 
-test("fresh Podman state cannot replay old deliveries, cancel them or clean cached historical receipts", async () => {
+test("an unbound store refuses signed side effects but can replay a cached receipt", async () => {
   const fixture = await signedExecutionFixture();
-  const root = await mkdtemp(join(tmpdir(), "command-cutover-route-"));
+  const root = await mkdtemp(join(tmpdir(), "command-unbound-route-"));
   const effect = vi.fn(async () => {
-    throw new Error("old engine effect");
+    throw new Error("unexpected unbound store effect");
   });
   const runtime = {
     available: async () => true,

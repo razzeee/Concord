@@ -1,6 +1,6 @@
 # Penpot live acceptance
 
-Issue 20's disposable qualification runs real Penpot **2.17.2**, Concord's built API and exported worker handlers, PostgreSQL, and a local artifact volume. No fixture provider participates in this path. It does not use the normal application compose stack.
+Disposable acceptance runs real Penpot **2.19.5**, Concord's built API and exported worker handlers, PostgreSQL, and a local artifact volume. The test uses a separate Compose project with its own volumes.
 
 ## Run
 
@@ -36,8 +36,8 @@ Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node r
 - The stack publishes no host ports. Neither PostgreSQL service is reachable through port 55439.
 - `concord-penpot-test-db` belongs to the separate database integration suites. This runner never connects to, truncates, stops, or removes it.
 - All service, network and volume names belong to `concord-penpot-acceptance`. Cleanup does not use Docker prune or the normal `compose.yaml`; unrelated `backend-*` containers are untouched.
-- Penpot backend, frontend, and exporter all use the `2.17.2` image tag. Backend and exporter share Redis; Penpot has its own PostgreSQL 15 database and asset volume. Concord uses a separate PostgreSQL 17 database and applies the real migrations.
-- Flags explicitly enable registration, password login, access tokens and webhooks. Email verification and secure cookies are disabled only for this private HTTP deployment. Telemetry is disabled.
+- Penpot backend, frontend, and exporter use the same image tag. Backend and exporter share Redis; Penpot and Concord have separate PostgreSQL 19 databases. Concord applies the checked-in baseline.
+- Flags enable registration, password login, access tokens and webhooks. The optional Penpot admin console and telemetry are disabled. Email verification and secure cookies are disabled for this private HTTP deployment.
 - The public URI is `http://penpot-frontend:8080`. Native callbacks go to `http://receiver:3000` on the project network.
 - `PENPOT_SSRF_ALLOWED_HOSTS=receiver` permits that exact callback hostname. It does not disable SSRF checks globally or allow all private-network destinations.
 - Credentials in the compose file are disposable test credentials. Do not reuse this configuration for production or publish its services to the internet.
@@ -54,7 +54,7 @@ The runner uses JSON RPC at `/api/main/methods/<method>`, with `Accept: applicat
 
 Explicit activation matters: the 2.17.2 `create-webhook` handler passes a nullable `is-active` value to its insert, and webhook lookup requires `is_active=true`. Creating a URL without activating it passed HEAD validation but did not produce a POST in the initial qualification attempt.
 
-Primary sources, pinned to the same release:
+Primary sources for the original 2.17.2 test protocol:
 
 - [Official compose example](https://github.com/penpot/penpot/blob/2.17.2/docker/images/docker-compose.yaml).
 - [Registration and password login](https://github.com/penpot/penpot/blob/2.17.2/backend/src/app/rpc/commands/auth.clj).

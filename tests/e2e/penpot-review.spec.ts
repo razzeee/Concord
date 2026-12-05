@@ -1,3 +1,4 @@
+import { artifactUrl, workspaceUrl } from "./workspace-url";
 import { expect, test } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 import { createRequire } from "node:module";
@@ -54,7 +55,7 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
     return (await response.json()).reviewedMappings;
   };
   const path = `context/product/features/${id}.md`;
-  await page.goto(`/workspaces/${workspace}/drafts/new`);
+  await page.goto(`${await workspaceUrl(page, workspace!)}/drafts/new`);
   for (const [label, value] of Object.entries({
     "Repository path": path,
     "Stable ID": id,
@@ -156,9 +157,7 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
       unavailable: false,
     }),
   ]);
-  await page.goto(
-    `/workspaces/${workspace}/artifact?path=${encodeURIComponent(path)}`,
-  );
+  await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   await expect(
     page.getByText(/proposed by agent, published through draft/),
   ).toBeVisible();
@@ -223,7 +222,7 @@ test("compare two recorded design snapshots and cite the linked feature", async 
     const pin = initial.find(
       (mapping: { objectId: string }) => mapping.objectId === objectId,
     );
-    await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+    await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
     const row = page.getByRole("group", {
       name: `Mapping: ${name}`,
       exact: true,
@@ -322,7 +321,10 @@ test("an unavailable design source retains snapshot citations and unknown curren
         (snapshot: { id: string }) => snapshot.id === pin.snapshotId,
       );
       await page.goto(
-        `/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`,
+        artifactUrl(
+          await workspaceUrl(page, workspace!),
+          "context/product/features/partial-refunds.md",
+        ),
       );
       const row = page.getByRole("group", {
         name: `Mapping: ${pin.name}`,
@@ -406,7 +408,10 @@ test("validation and impact review keep the published design pin after synchroni
     expect(advanced.rowCount).toBe(1);
     await login(page);
     await page.goto(
-      `/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`,
+      artifactUrl(
+        await workspaceUrl(page, workspace!),
+        "context/product/features/partial-refunds.md",
+      ),
     );
     await page.getByRole("button", { name: "Edit draft" }).click();
     await page
@@ -526,7 +531,10 @@ test("a published feature keeps inspectable pins after remapping and object dele
     const first = await advance("with-components", [board, ...fixtures]);
     await login(page);
     await page.goto(
-      `/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`,
+      artifactUrl(
+        await workspaceUrl(page, workspace!),
+        "context/product/features/partial-refunds.md",
+      ),
     );
     const read = async () => {
       const response = await page.request.get(mappings);
@@ -736,7 +744,7 @@ test("publish a linked design comparison with both recorded snapshot citations",
     (snapshot: { sourceRevision: string }) =>
       snapshot.sourceRevision === "previous-confirmation",
   );
-  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   const row = page.getByRole("group", {
     name: `Mapping: ${pin.name}`,
     exact: true,
@@ -774,7 +782,7 @@ test("publish a linked design comparison with both recorded snapshot citations",
   const response = await created;
   expect(response.status()).toBe(201);
   const draft = await response.json();
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.number}$`));
   await page.reload();
   await expect(page.getByLabel("Markdown body")).toHaveValue(
     draft.artifact.markdown,

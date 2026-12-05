@@ -195,7 +195,7 @@ usage() {
     'Only the read-only doctor is run with sudo, after explicit confirmation.' \
     'No automatic package, filesystem, account, or service changes; no .env writes.' \
     'A successful check proves prerequisites only, not workload enforcement.' \
-    'Pool provisioning, runtime cutover, and enforcement tests are separate steps.'
+    'Pool provisioning, runtime initialization, and enforcement tests are separate steps.'
 }
 
 die() { printf '%sError: %s%s\n' "$RED" "$1" "$RESET" >&2; exit 1; }
@@ -304,5 +304,5 @@ fi
 
 printf '\nHost prerequisites passed only. Workload enforcement is NOT verified.\n'
 printf 'Service account: %s (UID %s)\nWorkspace mount root: %s\n' "$runner_user" "$runner_uid" "$workspace_root"
-say 'Next: explicit marker-only bootstrap, root-owned command-pool-v2 inventory, quiesced cross-store activation and real enforcement acceptance.'
-say 'Use scripts/command-runtime-cutover.mjs only after the separately reviewed operator procedure. No .env or Compose environment was emitted; no values were persisted by this wizard.'
+say 'Next: initialize the pool marker, finalize the root-owned command-pool-v2 inventory and run enforcement acceptance.'
+say 'Use scripts/command-runtime-setup.mjs as described in docs/runner-host.md. No .env or Compose environment was emitted; no values were persisted by this wizard.'

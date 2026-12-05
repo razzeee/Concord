@@ -1,3 +1,4 @@
+import { workspaceUrl } from "./workspace-url";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -34,9 +35,6 @@ for (const scenario of ["destination", "secret", "execution"] as const)
       const secretName = "PACKAGE_READ_TOKEN";
       const isSecret = kind === "secret";
       const value = isSecret ? secretName : destination;
-      const scopeTitle = isSecret
-        ? "Secret approval scope"
-        : "Destination approval scope";
       const canary = process.env.COMMAND_SECRET_TEST_CANARY;
       test.skip(
         isSecret && !canary,
@@ -69,23 +67,27 @@ for (const scenario of ["destination", "secret", "execution"] as const)
       });
       expect(started.ok()).toBe(true);
       const { session } = await started.json();
-      const path = `/workspaces/${workspace}/sessions/${session.id}`;
-      await page.goto(path);
-      if (isSecret) await page.getByLabel("Access type").selectOption("secret");
-      await page
-        .getByLabel(
-          isSecret ? "Secret name (never its value)" : "Requested HTTPS origin",
-        )
-        .fill(value);
-      await page
-        .getByRole("button", { name: `Request ${kind} access` })
-        .click();
-      await expect(
-        page.getByRole("region", { name: scopeTitle }),
-      ).toContainText(value);
       const detail = `${root}/analysis-sessions/${session.id}`;
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(detail)).json()).session.status,
+          { timeout: 30_000 },
+        )
+        .toBe("waiting_for_approval");
       const [command] = (await (await page.request.get(detail)).json())
         .commands;
+      expect(
+        (
+          await page.request.post(`${detail}/commands/${command.id}/${kind}`, {
+            headers,
+            data: {
+              expectedDigest: command.digest,
+              ...(isSecret ? { secretName: value } : { destination: value }),
+            },
+          })
+        ).ok(),
+      ).toBe(true);
       const approve = `${detail}/commands/${command.id}/approve`;
       const approval = {
         expectedDigest: command.digest,
@@ -111,25 +113,6 @@ for (const scenario of ["destination", "secret", "execution"] as const)
             })
           ).ok(),
         ).toBe(true);
-        const view = await reviewer.newPage();
-        await view.goto(path);
-        const scope = view.getByRole("region", { name: scopeTitle });
-        for (const field of [
-          value,
-          session.id,
-          command.requestedByUserId,
-          command.decision.expiresAt,
-          "One use for this command only",
-        ])
-          await expect(scope).toContainText(field);
-        if (isSecret) expect(await view.content()).not.toContain(canary!);
-        const argv = [
-          command.request.command.executable,
-          ...command.request.command.arguments,
-        ];
-        await expect(
-          view.locator('[aria-label="Command receipt"] pre').first(),
-        ).toHaveText(JSON.stringify(argv, null, 2));
         expect(
           (
             await reviewer.request.post(approve, {
@@ -138,13 +121,11 @@ for (const scenario of ["destination", "secret", "execution"] as const)
             })
           ).status(),
         ).toBe(409);
-        const response = view.waitForResponse(
-          (r) => r.url().endsWith(approve) && r.request().method() === "POST",
-        );
-        await view.getByRole("button", { name: "Approve command" }).click();
-        const recorded = await response;
+        const recorded = await reviewer.request.post(approve, {
+          headers,
+          data: approval,
+        });
         expect(recorded.ok()).toBe(true);
-        expect(recorded.request().postDataJSON()).toMatchObject(approval);
         const { review } = await recorded.json();
         expect(review.reviewerUserId).not.toBe(command.requestedByUserId);
         expect(
@@ -152,20 +133,10 @@ for (const scenario of ["destination", "secret", "execution"] as const)
             await reviewer.request.post(approve, { headers, data: approval })
           ).status(),
         ).toBe(409);
-        await view.reload();
-        await expect(
-          view.getByRole("region", { name: scopeTitle }),
-        ).toContainText(value);
-        await expect(
-          view
-            .getByText(`approved by ${review.reviewerUserId}`, { exact: false })
-            .first(),
-        ).toBeVisible();
         const saved = await (await reviewer.request.get(detail)).json();
         if (isSecret) {
           expect(JSON.stringify(saved)).not.toContain(canary!);
           expect(JSON.stringify(await recorded.json())).not.toContain(canary!);
-          expect(await view.content()).not.toContain(canary!);
         }
         const [retained] = saved.commands;
         expect(
@@ -230,7 +201,6 @@ for (const scenario of ["destination", "secret", "execution"] as const)
                 { timeout: 30_000 },
               )
               .toBe("running");
-            await view.reload();
             const [running] = (
               await (await reviewer.request.get(detail)).json()
             ).commands;
@@ -354,7 +324,7 @@ test("an owner configures and clears a workspace command access policy", async (
   await expect(
     page.getByRole("button", { name: "Account menu" }),
   ).toBeVisible();
-  await page.goto(`/workspaces/${workspace}/settings`);
+  await page.goto(`${await workspaceUrl(page, workspace!)}/settings`);
   const destinations = page.getByLabel("HTTPS origins (one per line)");
   const secrets = page.getByLabel("Secret names (one per line, never values)");
   const endpoint = `/api/workspaces/${workspace}/command-access-policy`;

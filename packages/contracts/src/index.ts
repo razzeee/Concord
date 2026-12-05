@@ -19,7 +19,6 @@ export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
 export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
-export * from "./pilot.js";
 export * from "./theme.js";
 export * from "./schedules.js";
 export * from "./workspace-access-tokens.js";
@@ -193,9 +192,9 @@ export const workspaceSchema = z.object({
   capabilities: capabilitiesSchema,
   role: workspaceRoleSchema,
   actions: z.array(workspaceActionSchema),
-  contextPublicationMode: contextPublicationModeSchema.default("direct"),
-  workbenchPermissionMode: workbenchPermissionModeSchema.default("supervised"),
-  archivedAt: z.string().datetime().nullable().default(null),
+  contextPublicationMode: contextPublicationModeSchema,
+  workbenchPermissionMode: workbenchPermissionModeSchema,
+  archivedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
 export const createWorkspaceSchema = workspaceSchema

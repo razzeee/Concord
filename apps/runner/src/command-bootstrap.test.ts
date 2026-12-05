@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, readFile, unlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,12 +6,8 @@ import { expect, test, vi } from "vitest";
 import {
   bootstrapCommandPool,
   finalizeCommandPool,
-  activateCommandEngine,
 } from "./command-bootstrap.js";
-import {
-  readEngineCheckpoint,
-  type EngineActivation,
-} from "./command-engine-state.js";
+import { verifyCommandStore } from "./command-admission.js";
 import {
   inventory,
   podmanContainerFixture,
@@ -67,63 +63,23 @@ test("interrupted marker creation reconciles one mount-free marker without start
     expect(client.start).not.toHaveBeenCalled();
     expect(client.list).not.toHaveBeenCalled();
     expect(client.control).not.toHaveBeenCalled();
-    await expect(readEngineCheckpoint(root)).rejects.toThrow();
-    const finalized = await finalizeCommandPool(
-      root,
-      { ...inventory, journalId: state.journalId, markerId: state.markerId! },
-      client,
-    );
-    await mkdir(join(root, "command-state"));
-    const activation: EngineActivation = {
-      version: "command-engine-activation-v1",
-      activationId: crypto.randomUUID(),
-      storeId: crypto.randomUUID(),
+    await expect(verifyCommandStore(root, state.journalId)).rejects.toThrow();
+    const configuredPool = {
+      ...inventory,
       journalId: state.journalId,
-      poolId: state.poolId,
       markerId: state.markerId!,
-      engineKind: "rootless-podman",
-      serviceUid: state.serviceUid,
-      serviceGid: state.serviceGid,
-      inventoryDigest: finalized.inventoryDigest!,
-      assessmentDigest: "d".repeat(64),
     };
-    const reassess = async () => ({
-      digest: activation.assessmentDigest,
-      history: [],
-    });
-    await activateCommandEngine(root, activation, reassess);
-    expect(await readEngineCheckpoint(root)).toEqual(activation);
-    for (const boundary of [
-      "signed-prepared",
-      "runtime-checkpoint-missing",
-      "checkpoint-file-missing",
-    ]) {
-      const signed = new DatabaseSync(
-        join(root, "command-state", "operations.sqlite"),
-      );
-      signed.exec("UPDATE engine_activations SET state='prepared'");
-      signed.close();
-      if (boundary === "runtime-checkpoint-missing") {
-        const runtime = new DatabaseSync(
-          join(root, "command-runtime", "runtime.sqlite"),
-        );
-        runtime.exec("DELETE FROM engine_checkpoint");
-        runtime.close();
-      }
-      if (boundary === "checkpoint-file-missing")
-        await unlink(join(root, "command-runtime", "activation.json"));
-      await expect(readEngineCheckpoint(root)).rejects.toThrow();
-      await activateCommandEngine(root, activation, reassess);
-      expect(await readEngineCheckpoint(root)).toEqual(activation);
-      expect(client.create).toHaveBeenCalledTimes(1);
-    }
-    await activateCommandEngine(root, activation, reassess);
+    await finalizeCommandPool(root, configuredPool, client);
+    await verifyCommandStore(root, state.journalId);
+    await finalizeCommandPool(root, configuredPool, client);
+    expect(client.create).toHaveBeenCalledTimes(1);
+    const signedPath = join(root, "command-state", "operations.sqlite");
+    const signed = new DatabaseSync(signedPath);
+    signed.exec("DELETE FROM runtime_binding");
+    signed.close();
+    await expect(verifyCommandStore(root, state.journalId)).rejects.toThrow();
     await expect(
-      activateCommandEngine(
-        root,
-        { ...activation, storeId: crypto.randomUUID() },
-        reassess,
-      ),
+      finalizeCommandPool(root, configuredPool, client),
     ).rejects.toThrow();
     expect(
       await readFile(join(root, "command-runtime", "identity"), "utf8"),
@@ -134,7 +90,7 @@ test("interrupted marker creation reconciles one mount-free marker without start
 });
 
 test("bootstrap refuses an existing untagged journal directory before any engine effects", async () => {
-  const root = await mkdtemp(join(tmpdir(), "command-bootstrap-legacy-"));
+  const root = await mkdtemp(join(tmpdir(), "command-bootstrap-untagged-"));
   await mkdir(join(root, "command-runtime"));
   const effect = vi.fn(async (): Promise<never> => {
     throw new Error("unexpected engine effect");

@@ -23,8 +23,8 @@ import {
   imagePattern,
   type PodmanTransport,
 } from "./command-podman.js";
-import { createEngineGuard } from "./command-engine-state.js";
 import { verifyCommandPoolMarker } from "./command-bootstrap.js";
+import { verifyCommandStore } from "./command-admission.js";
 import {
   createCommandPool,
   readCommandPoolInventory,
@@ -34,11 +34,6 @@ import { createCommandRuntime } from "./command-runtime.js";
 import type { CommandSources } from "./command-sources.js";
 import type { CommandRuntime } from "./commands.js";
 import { createRuntimeSocketCheck } from "./command-socket.js";
-import {
-  acquireMaintenanceOwnership,
-  pilotMaintenanceOptions,
-  withMaintenanceAdmission,
-} from "@concord/commands/runtime-maintenance";
 export { createRuntimeSocketCheck } from "./command-socket.js";
 
 // Called with the slot locked and claimed for verification. Maintenance
@@ -146,49 +141,6 @@ export async function createHostCommandRuntime(options: {
   transport?: PodmanTransport;
 }) {
   const env = options.environment ?? process.env;
-  if (!env.CONCORD_INSTALLATION_ID)
-    return createOwnedHostCommandRuntime(options);
-  const inventory = await readCommandPoolInventory(env.RUNNER_POOL_CONFIG!);
-  const maintenance = pilotMaintenanceOptions(inventory.poolId, env)!;
-  const owner = await acquireMaintenanceOwnership(
-    maintenance,
-    env.CONCORD_PHYSICAL_ACCEPTANCE === "1" ? "physical" : "normal",
-  );
-  try {
-    const runtime = await createOwnedHostCommandRuntime(options);
-    if (!runtime) {
-      await owner.close();
-      return runtime;
-    }
-    return {
-      ...runtime,
-      execute: (...args: Parameters<typeof runtime.execute>) =>
-        withMaintenanceAdmission(
-          maintenance,
-          args[0].executionOperationId,
-          () => runtime.execute(...args),
-        ),
-      close: async () => {
-        try {
-          await runtime.close();
-        } finally {
-          await owner.close();
-        }
-      },
-    };
-  } catch (error) {
-    await owner.close();
-    throw error;
-  }
-}
-
-async function createOwnedHostCommandRuntime(options: {
-  root: string;
-  sources: Pick<CommandSources, "fence" | "cleanup">;
-  environment?: NodeJS.ProcessEnv;
-  transport?: PodmanTransport;
-}) {
-  const env = options.environment ?? process.env;
   const settings = [
     env.RUNNER_ROOTLESS_SOCKET,
     env.RUNNER_POOL_CONFIG,
@@ -212,18 +164,6 @@ async function createOwnedHostCommandRuntime(options: {
   const store = createCommandArtifactStore(env);
   if (!store) throw new Error("command_runtime_store_missing");
   const podman = createCommandPodman(inventory.socket, options.transport);
-  const engineGuard = createEngineGuard(options.root);
-  const activation = await engineGuard.activation().catch((error) => {
-    store.close();
-    throw error;
-  });
-  if (
-    activation.inventoryDigest !==
-    createHash("sha256").update(JSON.stringify(inventory)).digest("hex")
-  ) {
-    store.close();
-    throw new Error("command_pool_inventory_changed");
-  }
   let checkedAt = 0,
     closed = false,
     probing: Promise<void> | undefined;
@@ -241,6 +181,7 @@ async function createOwnedHostCommandRuntime(options: {
     },
   });
   async function hostChecks() {
+    await verifyCommandStore(options.root, inventory.journalId);
     if (
       JSON.stringify(
         await readCommandPoolInventory(env.RUNNER_POOL_CONFIG!),
@@ -427,7 +368,6 @@ async function createOwnedHostCommandRuntime(options: {
     root: options.root,
     podman,
     pool,
-    engineGuard,
     checkSocket,
     image: env.RUNNER_COMMAND_IMAGE!,
     store,

@@ -121,7 +121,6 @@ import { createUuid } from "@/lib/uuid";
 import {
   isAgentsTab,
   isUuid,
-  mapLegacyWorkspaceRedirect,
   type AgentsTab,
   useWorkspaceRoute,
   useWorkspaceSlug,
@@ -459,51 +458,6 @@ const adminAuthRoute = createRoute({
   path: "/admin/auth",
   component: AdminAuthPage,
 });
-async function redirectLegacyWorkspace(
-  workspaceId: string,
-  splat: string,
-  location: { searchStr: string; hash: string },
-) {
-  const workspaces = await queryClient.ensureQueryData(
-    concord.getGetApiWorkspacesQueryOptions(),
-  );
-  const workspace = workspaces.find((item) => item.id === workspaceId);
-  if (!workspace) return;
-  throw redirect({
-    href: mapLegacyWorkspaceRedirect(
-      workspace.slug,
-      splat,
-      location.searchStr,
-      location.hash,
-    ),
-    replace: true,
-  });
-}
-
-function LegacyWorkspaceNotFound() {
-  return (
-    <div className={pagePad}>
-      <ErrorAlert message="Workspace was not found." />
-    </div>
-  );
-}
-
-const legacyWorkspaceRedirectRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId",
-  beforeLoad: ({ params: { workspaceId }, location }) =>
-    redirectLegacyWorkspace(workspaceId, "", location),
-  component: LegacyWorkspaceNotFound,
-});
-
-const legacyWorkspaceSplatRedirectRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/$",
-  beforeLoad: ({ params: { workspaceId, _splat }, location }) =>
-    redirectLegacyWorkspace(workspaceId, _splat ?? "", location),
-  component: LegacyWorkspaceNotFound,
-});
-
 const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/$workspaceSlug",
@@ -589,7 +543,7 @@ const repositoriesRoute = createRoute({
 });
 const artifactsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/artifacts",
+  path: "/artifacts/",
   validateSearch: (search: Record<string, unknown>) => ({
     q: normalizedSearchValues(search.q)[0] ?? "",
     type: normalizedEnumValues(search.type, artifactTypes),
@@ -616,7 +570,7 @@ const artifactsRoute = createRoute({
 });
 const codeRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/code",
+  path: "/code/",
   validateSearch: (search: Record<string, unknown>) => ({
     q:
       typeof search.q === "string" && search.q.length <= 200
@@ -955,18 +909,6 @@ const agentsRoute = createRoute({
   },
   component: WorkspaceAgentsPage,
 });
-const agentsViewRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/agentsview",
-  beforeLoad: ({ params: { workspaceSlug } }) => {
-    throw redirect({
-      to: "/$workspaceSlug/agents",
-      params: { workspaceSlug },
-      search: { tab: "usage" },
-      replace: true,
-    });
-  },
-});
 const importRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/import",
@@ -978,8 +920,6 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminUsersRoute,
     adminAuthRoute,
-    legacyWorkspaceRedirectRoute,
-    legacyWorkspaceSplatRedirectRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
@@ -1001,7 +941,6 @@ const routeTree = rootRoute.addChildren([
       workbenchThreadRoute,
       schedulesRoute,
       agentsRoute,
-      agentsViewRoute,
     ]),
   ]),
 ]);
@@ -1386,7 +1325,9 @@ function WorkspacesPage() {
             <PlusIcon data-icon="inline-start" />
             New workspace
           </DialogTrigger>
-          <WorkspaceDialog key={open ? "open" : "closed"} create={create} />
+          <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
+            <WorkspaceForm key={open ? "open" : "closed"} create={create} />
+          </DialogContent>
         </Dialog>
       </section>
       {workspaces.isError ? (
@@ -1445,7 +1386,7 @@ const DEFAULT_WORKSPACE_CAPABILITIES: OptionalCapability[] = [
   "delivery",
 ];
 
-function WorkspaceDialog({
+function WorkspaceForm({
   create,
 }: {
   create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>>;
@@ -1469,113 +1410,107 @@ function WorkspaceDialog({
     setCapabilities(DEFAULT_WORKSPACE_CAPABILITIES);
   };
   return (
-    <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          create.mutate({
-            data: {
-              name: name.trim(),
-              slug: slug.trim(),
-              capabilities: ["core", ...capabilities],
-            },
-          });
-        }}
-      >
-        <DialogHeader className="mb-6">
-          <DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">
-            New workspace
-          </DialogTitle>
-          <DialogDescription>
-            Name it and choose what your team will use it for.
-          </DialogDescription>
-        </DialogHeader>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
-            <Input
-              id="workspace-name"
-              name="name"
-              value={name}
-              onChange={(event) => {
-                const nextName = event.target.value;
-                setName(nextName);
-                if (!slugManuallyEdited) {
-                  setSlug(slugifyWorkspaceName(nextName));
-                }
-              }}
-              placeholder="Acme Product"
-              required
-              minLength={2}
-              autoFocus
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="workspace-slug">Slug</FieldLabel>
-            <Input
-              id="workspace-slug"
-              name="slug"
-              value={slug}
-              onChange={(event) => {
-                const nextSlug = event.target.value;
-                setSlug(nextSlug);
-                setSlugManuallyEdited(nextSlug.length > 0);
-              }}
-              placeholder="acme-product"
-              className="font-mono text-xs"
-              required
-              pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-            />
-            <p className="text-xs text-muted-foreground">
-              Lowercase letters, numbers, and hyphens only (for example,{" "}
-              <code className="font-mono">acme-product</code>).
-            </p>
-          </Field>
-          <FieldSet className="border p-4">
-            <FieldLegend>Capabilities</FieldLegend>
-            <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field orientation="horizontal" data-disabled>
-                <Checkbox id="capability-core" checked disabled />
-                <FieldLabel htmlFor="capability-core">Core</FieldLabel>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        create.mutate({
+          data: {
+            name: name.trim(),
+            slug: slug.trim(),
+            capabilities: ["core", ...capabilities],
+          },
+        });
+      }}
+    >
+      <DialogHeader className="mb-6">
+        <DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">
+          New workspace
+        </DialogTitle>
+        <DialogDescription>
+          Name it and choose what your team will use it for.
+        </DialogDescription>
+      </DialogHeader>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
+          <Input
+            id="workspace-name"
+            name="name"
+            value={name}
+            onChange={(event) => {
+              const nextName = event.target.value;
+              setName(nextName);
+              if (!slugManuallyEdited) {
+                setSlug(slugifyWorkspaceName(nextName));
+              }
+            }}
+            placeholder="Acme Product"
+            required
+            minLength={2}
+            autoFocus
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="workspace-slug">Slug</FieldLabel>
+          <Input
+            id="workspace-slug"
+            name="slug"
+            value={slug}
+            onChange={(event) => {
+              const nextSlug = event.target.value;
+              setSlug(nextSlug);
+              setSlugManuallyEdited(nextSlug.length > 0);
+            }}
+            placeholder="acme-product"
+            className="font-mono text-xs"
+            required
+            pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+          />
+          <p className="text-xs text-muted-foreground">
+            Lowercase letters, numbers, and hyphens only (for example,{" "}
+            <code className="font-mono">acme-product</code>).
+          </p>
+        </Field>
+        <FieldSet className="border p-4">
+          <FieldLegend>Capabilities</FieldLegend>
+          <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field orientation="horizontal" data-disabled>
+              <Checkbox id="capability-core" checked disabled />
+              <FieldLabel htmlFor="capability-core">Core</FieldLabel>
+            </Field>
+            {(["product", "design", "delivery"] as const).map((capability) => (
+              <Field key={capability} orientation="horizontal">
+                <Checkbox
+                  id={`capability-${capability}`}
+                  checked={capabilities.includes(capability)}
+                  onCheckedChange={(checked) =>
+                    toggleCapability(capability, checked)
+                  }
+                />
+                <FieldLabel
+                  htmlFor={`capability-${capability}`}
+                  className="capitalize"
+                >
+                  {capability}
+                </FieldLabel>
               </Field>
-              {(["product", "design", "delivery"] as const).map(
-                (capability) => (
-                  <Field key={capability} orientation="horizontal">
-                    <Checkbox
-                      id={`capability-${capability}`}
-                      checked={capabilities.includes(capability)}
-                      onCheckedChange={(checked) =>
-                        toggleCapability(capability, checked)
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor={`capability-${capability}`}
-                      className="capitalize"
-                    >
-                      {capability}
-                    </FieldLabel>
-                  </Field>
-                ),
-              )}
-            </FieldGroup>
-          </FieldSet>
-          {create.isError ? (
-            <ErrorAlert message={create.error.message} />
-          ) : null}
-        </FieldGroup>
-        <DialogFooter className="mt-6 rounded-none bg-transparent">
-          <DialogClose
-            render={<Button type="button" variant="outline" />}
-            onClick={resetForm}
-          >
-            Cancel
-          </DialogClose>
-          <Button type="submit" disabled={create.isPending}>
-            Create workspace
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
+            ))}
+          </FieldGroup>
+        </FieldSet>
+        {create.isError ? <ErrorAlert message={create.error.message} /> : null}
+      </FieldGroup>
+      <DialogFooter className="mt-6 rounded-none bg-transparent">
+        <DialogClose
+          render={<Button type="button" variant="outline" />}
+          onClick={resetForm}
+        >
+          Cancel
+        </DialogClose>
+        <Button type="submit" disabled={create.isPending}>
+          Create workspace
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 

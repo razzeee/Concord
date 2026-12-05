@@ -11,11 +11,10 @@ import {
 } from "./command-pool.js";
 import { imagePattern, type CommandPodman } from "./command-podman.js";
 import {
-  engineCheckpointDigest,
-  installEngineActivation,
-  type EngineActivation,
-  type EngineEligibility,
-} from "./command-engine-state.js";
+  bindCommandStore,
+  requireCommandStoreBinding,
+} from "./command-admission.js";
+import { openCommandStore } from "./command-store.js";
 
 const bootstrapSchema = z
   .object({
@@ -43,10 +42,15 @@ const bootstrapSchema = z
   })
   .strict();
 type Bootstrap = z.infer<typeof bootstrapSchema>;
-export type BootstrapRequest = Pick<
-  Bootstrap,
-  "poolId" | "serviceUid" | "serviceGid" | "image"
->;
+const bootstrapRequestSchema = bootstrapSchema.pick({
+  poolId: true,
+  serviceUid: true,
+  serviceGid: true,
+  image: true,
+});
+export type BootstrapRequest = z.infer<typeof bootstrapRequestSchema>;
+export const parseBootstrapRequest = (input: unknown) =>
+  bootstrapRequestSchema.parse(input);
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -73,7 +77,7 @@ async function exclusiveFile(directory: string, name: string, value: string) {
         (await existing.stat()).size !== Buffer.byteLength(value) ||
         (await existing.readFile("utf8")) !== value
       )
-        throw new Error("command_engine_identity_conflict");
+        throw new Error("command_bootstrap_identity_conflict");
       await existing.sync();
     } finally {
       await existing.close();
@@ -143,21 +147,21 @@ export async function verifyCommandPoolMarker(
 }
 
 // Explicit operator action only. A pre-existing directory without bootstrap state
-// is legacy/unknown, never a request to initialize it as an empty Podman journal.
+// has unknown ownership, never a request to initialize it as an empty Podman journal.
 export async function bootstrapCommandPool(
   root: string,
   input: BootstrapRequest,
   client: CommandPodman,
 ) {
   const directory = join(root, "command-runtime");
-  let fresh = false;
-  try {
-    await mkdir(directory, { mode: 0o700 });
-    fresh = true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  return withCommandLock(directory, "bootstrap", async () => {
+  return withCommandLock(root, "command-pool-bootstrap", async () => {
+    let fresh = false;
+    try {
+      await mkdir(directory, { mode: 0o700 });
+      fresh = true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
     const db = new DatabaseSync(join(directory, "runtime.sqlite"));
     try {
       db.exec(
@@ -244,54 +248,6 @@ export async function bootstrapCommandPool(
   });
 }
 
-export async function verifyCommandBootstrap(
-  root: string,
-  input: BootstrapRequest,
-  client: CommandPodman,
-) {
-  const database = new DatabaseSync(
-    join(root, "command-runtime/runtime.sqlite"),
-    { readOnly: true },
-  );
-  try {
-    const row = database
-      .prepare("SELECT value FROM bootstrap WHERE id=1")
-      .get() as { value: string } | undefined;
-    const state = bootstrapSchema.parse(
-      row ? JSON.parse(row.value) : undefined,
-    );
-    if (
-      !["marker_recorded", "inventory_finalized"].includes(state.state) ||
-      state.poolId !== input.poolId ||
-      state.serviceUid !== input.serviceUid ||
-      state.serviceGid !== input.serviceGid ||
-      state.image !== input.image ||
-      !(await marker(client, state))
-    )
-      throw Error("command_bootstrap_identity_conflict");
-    const identity = await open(
-      join(root, "command-runtime/identity"),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    );
-    try {
-      const info = await identity.stat();
-      if (
-        !info.isFile() ||
-        info.nlink !== 1 ||
-        info.uid !== process.getuid!() ||
-        info.mode & 0o077 ||
-        (await identity.readFile("utf8")) !== state.journalId
-      )
-        throw Error("command_bootstrap_identity_conflict");
-    } finally {
-      await identity.close();
-    }
-    return state;
-  } finally {
-    database.close();
-  }
-}
-
 export async function finalizeCommandPool(
   root: string,
   input: CommandPoolInventory,
@@ -299,7 +255,7 @@ export async function finalizeCommandPool(
 ) {
   const inventory = commandPoolInventorySchema.parse(input);
   const directory = join(root, "command-runtime");
-  return withCommandLock(directory, "bootstrap", async () => {
+  return withCommandLock(root, "command-pool-bootstrap", async () => {
     const db = new DatabaseSync(join(directory, "runtime.sqlite"));
     try {
       db.exec("PRAGMA synchronous=FULL");
@@ -323,6 +279,24 @@ export async function finalizeCommandPool(
         !(await marker(client, state))
       )
         throw new Error("command_bootstrap_inventory_conflict");
+      if (state.state === "inventory_finalized") {
+        const signed = new DatabaseSync(
+          join(root, "command-state", "operations.sqlite"),
+          { readOnly: true },
+        );
+        try {
+          requireCommandStoreBinding(signed, state.journalId);
+        } finally {
+          signed.close();
+        }
+        return state;
+      }
+      const signed = await openCommandStore(root);
+      try {
+        bindCommandStore(signed, state.journalId);
+      } finally {
+        signed.close();
+      }
       state.inventoryDigest = hash(inventory);
       state.state = "inventory_finalized";
       db.exec(
@@ -350,107 +324,4 @@ export async function finalizeCommandPool(
       db.close();
     }
   });
-}
-
-// Caller must hold operator quiescence and re-assess all stores immediately
-// before this boundary. No route or startup calls this finalization function.
-export async function activateCommandEngine(
-  root: string,
-  activation: EngineActivation,
-  reassess: () => Promise<{ digest: string; history: EngineEligibility[] }>,
-) {
-  return withCommandLock(
-    join(root, "command-runtime"),
-    "bootstrap",
-    async () => {
-      const assessment = await reassess();
-      if (assessment.digest !== activation.assessmentDigest)
-        throw new Error("command_cutover_assessment_changed");
-      const runtime = new DatabaseSync(
-        join(root, "command-runtime", "runtime.sqlite"),
-      );
-      const signed = new DatabaseSync(
-        join(root, "command-state", "operations.sqlite"),
-      );
-      try {
-        runtime.exec("PRAGMA synchronous=FULL");
-        signed.exec("PRAGMA synchronous=FULL");
-        const bootstrap = bootstrapSchema.parse(
-          JSON.parse(
-            (
-              runtime
-                .prepare("SELECT value FROM bootstrap WHERE id=1")
-                .get() as { value: string }
-            ).value,
-          ),
-        );
-        if (
-          bootstrap.state !== "inventory_finalized" ||
-          bootstrap.journalId !== activation.journalId ||
-          bootstrap.poolId !== activation.poolId ||
-          bootstrap.markerId !== activation.markerId ||
-          bootstrap.inventoryDigest !== activation.inventoryDigest ||
-          bootstrap.serviceUid !== activation.serviceUid ||
-          bootstrap.serviceGid !== activation.serviceGid
-        )
-          throw new Error("command_engine_activation_conflict");
-        try {
-          await exclusiveFile(
-            join(root, "command-state"),
-            "identity",
-            activation.storeId,
-          );
-        } catch (error) {
-          if (
-            (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-            (await readFile(
-              join(root, "command-state", "identity"),
-              "utf8",
-            )) !== activation.storeId
-          )
-            throw error;
-        }
-        installEngineActivation(signed, activation, assessment.history);
-        const checkpoint = engineCheckpointDigest(activation);
-        runtime.exec(
-          "CREATE TABLE IF NOT EXISTS engine_checkpoint(id INTEGER PRIMARY KEY CHECK(id=1),checkpoint TEXT NOT NULL)",
-        );
-        runtime
-          .prepare("INSERT OR IGNORE INTO engine_checkpoint VALUES(1,?)")
-          .run(checkpoint);
-        if (
-          (
-            runtime
-              .prepare("SELECT checkpoint FROM engine_checkpoint WHERE id=1")
-              .get() as { checkpoint: string }
-          ).checkpoint !== checkpoint
-        )
-          throw new Error("command_engine_activation_conflict");
-        try {
-          await exclusiveFile(
-            join(root, "command-runtime"),
-            "activation.json",
-            JSON.stringify(activation),
-          );
-        } catch (error) {
-          if (
-            (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-            (await readFile(
-              join(root, "command-runtime", "activation.json"),
-              "utf8",
-            )) !== JSON.stringify(activation)
-          )
-            throw error;
-        }
-        signed
-          .prepare(
-            "UPDATE engine_activations SET state='finalized' WHERE id=1 AND checkpoint=?",
-          )
-          .run(checkpoint);
-      } finally {
-        runtime.close();
-        signed.close();
-      }
-    },
-  );
 }

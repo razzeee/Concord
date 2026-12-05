@@ -97,7 +97,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     listRepositoryTags.mockResolvedValue([]);
 
     await database.db.execute(
-      sql`truncate table workspace_imports, job_outbox, audit_events, repository_revisions, repository_connections, forgejo_connections, workspace_provisioning, workspace_memberships, workspaces, sessions, users restart identity cascade`,
+      sql`truncate table workspace_imports, job_outbox, audit_events, repository_revisions, repository_connections, git_forge_connections, workspace_provisioning, workspace_memberships, workspaces, sessions, users restart identity cascade`,
     );
 
     const adminHash = await hashPassword("AdminPassword123!");

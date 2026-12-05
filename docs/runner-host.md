@@ -6,9 +6,9 @@ Concord's isolated-command runtime uses Podman 5.8.4 with crun 1.28, a dedicated
 
 ## Current status
 
-Command approval, signed requests, durable continuation, receipts, reviewer controls and signed source preparation are implemented. The Podman adaptation includes a bounded native Unix API client, explicit bootstrap and activation, durable execution eligibility, quota-pool leases, protected supervisor attestation/control, recovery/fencing, readiness probes and an opt-in Compose override. Software verification and independent review passed. Dedicated-host/XFS acceptance has not passed, and configuring keys alone cannot enable execution.
+The runner uses the Podman Unix API. Pool finalization binds the signed operation store to the pool journal. The runner allocates a workspace only after its readiness probes pass.
 
-The development host has no verified dedicated service or XFS pool. Disposable native API probes have verified binary exec after stdin EOF, qualified image/container inspection and the image-owned Rust control client. They are not full supervisor or quota acceptance. Do not substitute a rootful sandbox. Issue 14 remains incomplete until real isolation, fresh-volume and browser acceptance pass.
+Dedicated-host acceptance is still pending. The development host has no verified rootless Podman service or XFS pool for the isolation and signed-command acceptance suites.
 
 The deployment has a one-time administrator-guided host provisioning step followed by normal Compose startup. See [Guided setup](#guided-setup) for the current entry point.
 
@@ -121,7 +121,7 @@ RUNNER_WORKSPACE_ROOT=/srv/concord-workspaces
 RUNNER_COMMAND_IMAGE=registry.example/concord-command@sha256:REPLACE_WITH_PUBLISHED_MANIFEST_DIGEST
 ```
 
-Use `docker compose -f compose.yaml -f compose.runner-rootless.yaml ...` only after provisioning and explicit activation below. The normal Compose stack can still serve repository operations without the override. Missing configuration reports `runtime_not_provisioned`; configured but probing, unhealthy, exhausted or quarantined capacity reports `runtime_unavailable`. `/health` remains independent.
+Use `docker compose -f compose.yaml -f compose.runner-rootless.yaml ...` only after pool provisioning and finalization below. The normal Compose stack can still serve repository operations without the override. Missing configuration reports `runtime_not_provisioned`; configured but probing, unhealthy, exhausted or quarantined capacity reports `runtime_unavailable`. `/health` remains independent.
 
 ### Controlled Podman service
 
@@ -150,52 +150,23 @@ Preflight checks `EnvironmentFiles`, `PassEnvironment`, `PAMName`, unconditional
 
 For a running API, preflight also reads the bounded NUL-delimited `/proc/<pid>/cmdline`, verifies `/proc/<pid>/exe` against the installed `/usr/bin/podman` inode, and checks the exact `/usr/bin/podman system service` invocation. PID starttime, executable identity, arguments and `MainPID` must remain stable across the environment inspection. A corrected unit followed only by `daemon-reload` does not qualify an old process still running different flags; the operator must restart it before retrying preflight.
 
-### Bootstrap and activation
+### Initialize a new pool
 
-Build packages before running `scripts/command-runtime-cutover.mjs`. None of these operator commands runs at normal startup. Bootstrap needs a new `command-runtime` directory under the retained private root, plus a root-owned JSON request containing `poolId`, `serviceUid`, `serviceGid` and the pinned `image`. Run it as the dedicated service identity with an explicit root:
+Build packages with `pnpm build`. Create a root-owned JSON request containing `poolId` (a new UUID), `serviceUid`, `serviceGid` and the pinned `image`. As the dedicated runner user, run:
 
 ```sh
-node scripts/command-runtime-cutover.mjs bootstrap \
+node scripts/command-runtime-setup.mjs bootstrap \
   --root /srv/concord-runner --request /etc/concord/bootstrap-request.json
 ```
 
-Bootstrap persists and flushes the journal identity before creating only the stopped, mount-free pool marker. It does not start a container, probe quotas or enable work. Repeating it reconciles that exact marker after a lost response; ambiguous absence or conflicting identity stays unavailable. The administrator records the returned full marker ID and journal UUID in `command-pool-v2` inventory, then runs `finalize-pool --root /srv/concord-runner --inventory /etc/concord/runner-pool.json`. This still does not activate execution.
-
-Before activation, stop API mutations and worker/outbox/source reconciliation dispatch, settle all transports, drain old command work using the old deployment, and stop the old runner. Keep them stopped through both assessments and finalization. Preserve signed state, nonces, fences and source storage. Keep the old runtime journal separately for assessment; never pass it as the new Podman runtime directory. Do not reset databases, cancel all jobs, delete old journals or change inventory hashes to manufacture an empty deployment.
-
-The root-owned evidence file uses `version=command-cutover-quiescence-v2`. Bare stopped flags, arbitrary queue digests and a `neverDispatched` ID list are no longer accepted. Supply these identified records:
-
-- `deployment`: `id`, canonical private `root`, `legacyRuntime` path or null, PostgreSQL `database`, `databaseOid`, `systemIdentifier`, and host `bootId`. The tool checks these against live PostgreSQL and the host boot ID. The operator database role needs read access to `pg_control_system()`.
-- `writers`: every API, worker, runner and transport-proxy instance. Docker entries identify `kind=docker`, full container `id`, explicit application Docker `context`, Compose `project` and `service`, `role`, immutable `imageId` and `stoppedGeneration` equal to the inspected `FinishedAt`. The tool checks stopped state, no restart policy, labels and image, and lists project writer containers to detect omitted replicas. This Docker access is read-only inspection of the application stack, not a command execution backend.
-- Systemd writer entries identify `kind=systemd`, service-unit `id`, `role`, `stoppedGeneration` from `InactiveEnterTimestampMonotonic`, `fragmentPath`, `workingDirectory`, and `execStartDigest` of the inspected `ExecStart` property using the assessor's canonical SHA-256 digest. The tool requires loaded, inactive, disabled units with no pending job or triggers, `MainPID=0`, control-group killing and an empty remaining cgroup. A masked unit whose original executable identity is unavailable is not treated as sufficient evidence.
-- `transports`: a UUID `epoch`, `settledAt` timestamp, exact `ownerIds` matching all identified writers/proxies, and an empty `pending` list. This remains an administrator attestation of complete transport ownership and settlement; it is checked against the current stopped writer generations rather than accepted as a boolean.
-- `legacyEngine`: `kind=rootless-docker`, an identified `inspectionId` and `inspectedAt`, `journalId`, `inventoryDigest`, and the inspected `containers` and `retainedMounts` arrays. Both arrays must be empty. The journal/inventory values must match the preserved old runtime when one exists. Obtain this evidence from the old deployment, not by adding a Docker backend to the new runner.
-- `queuedAdmissions`: explicitly reviewed candidate records with `executionId`, `authorityDigest`, `outboxDigest` and `queueDigest`. The read-only assessment emits `queuedCandidates` for review. Each admission must match current authority, its exact undispatched execute outbox row, and the live queue snapshot; missing or inconsistent evidence blocks activation.
-
-Every assessment reads the actual `pgboss.job` table, including pending, active and terminal command jobs. Outbox-only, queue-only and source-action identities are not ignored. Missing execution authority blocks cutover, except positively identified non-executable denial continuations, which are tracked separately. A null outbox timestamp or an empty queue alone is insufficient. Keep all writers stopped while reviewing and finalizing these records.
-
-From the operator environment with `DATABASE_URL` selecting the existing deployment, run:
+Bootstrap persists the journal identity before creating the stopped, mount-free pool marker. Retrying against the same root reconciles the exact marker after a lost response; ambiguous or conflicting state stays unavailable. Record the returned `markerId` and `journalId` in the root-owned pool inventory, then run as the same user:
 
 ```sh
-node scripts/command-runtime-cutover.mjs assess \
-  --root /srv/concord-runner --legacy-runtime /srv/concord-legacy-runtime \
-  --evidence /etc/concord/cutover-quiescence.json
+node scripts/command-runtime-setup.mjs finalize-pool \
+  --root /srv/concord-runner --inventory /etc/concord/runner-pool.json
 ```
 
-Assessment uses read-only PostgreSQL and SQLite transactions, including committed WAL state. It emits hashes/classifications rather than tokens, credentials or command output. Missing/inconsistent stores, unresolved delivery/intent, retained leases/mounts and source cleanup block activation. Omit `--legacy-runtime` only for a positively established deployment without historical identities; populated history then fails closed. Existing signed/source stores must still be assessed. An empty runtime directory is never evidence that PostgreSQL or the signed store is empty.
-
-The administrator reviews the exact emitted assessment and authors the root-owned activation JSON matching `engineActivationSchema`: activation/store UUIDs, journal/pool UUIDs, marker ID, service UID/GID, `engineKind=rootless-podman`, inventory digest and assessment digest, with `version=command-engine-activation-v1`. Finalization requires both approved files:
-
-```sh
-node scripts/command-runtime-cutover.mjs activate \
-  --root /srv/concord-runner --legacy-runtime /srv/concord-legacy-runtime \
-  --inventory /etc/concord/runner-pool.json \
-  --evidence /etc/concord/cutover-quiescence.json \
-  --assessment /etc/concord/cutover-assessment.json \
-  --activation /etc/concord/command-activation.json
-```
-
-The final live database/queue/writer/transport and inventory/marker recheck runs inside the exclusive bootstrap/cutover lock, before any activation write. The tool then prepares signed-store ledger rows, publishes the matching runtime checkpoint and finalizes signed activation last. Interrupted/mismatched checkpoints remain non-ready. Resume only with the same identities and unchanged assessment, never by replacing state. New engine eligibility does not remove any existing cancellation/failure fence or replace PostgreSQL authority. Historical Docker receipts remain readable unchanged; old identities cannot execute, prepare, cancel or clean through Podman. Resume writers only after normal readiness succeeds. A live engine switch or automatic rollback is unsupported.
+Finalization binds the signed operation store to the pool journal. Keep both private stores together across restarts and restores. Start the Compose stack after finalization; the runner still needs to pass its readiness probes before allocating a workspace.
 
 Adopting a trusted replacement socket still invalidates allocation readiness. The runtime revalidates socket/store identity and readiness under the pool lock before committing a lease or create intent, then checks readiness again after its last pre-create identity validation. Recovery remains permitted through a validated replacement while readiness is false. If readiness is lost after intent but before dispatch, the durable pre-dispatch failure is recovered without rerunning that operation.
 
@@ -219,13 +190,13 @@ The worker's deterministic command adapter requests one fixed local Node write. 
 
 `RUNNER_VERIFICATION_TOKEN` is a separate bearer credential of at least 32 bytes shared only by runner and API. `INTERNAL_API_URL` tells the runner where to call the narrow policy verification endpoint. Browser sessions and requests with cookies or an Origin header cannot use that endpoint. It reconstructs the execution body from PostgreSQL and compares the complete digest before returning verification, without exposing repository access information.
 
-The API, worker and runner share `CONCORD_ARTIFACT_DIR`. When the rootless runner uses a different UID, grant its UID and the application UID (1000) read/write access and directory traversal, including default ACLs for new children. Pilot planning checks `/var/lib/concord/app-data/artifacts` before deployment. If the plan reports `artifact_directory_acl_required` or `artifact_directory_unverified`, ensure that directory exists on a writable mount of the application data filesystem. On Btrfs, its containing subvolume must also be writable. `artifact_filesystem_unverified` means the planner could not confirm that this directory and the Docker data root share the filesystem reserved for application data. Use root or one of the two service UIDs as owner. Grant access and default `rwx` ACLs to UID 1000 and the runner UID in the plan, with `rwx` owner entries and masks. Set group and other entries to `---` on both ACLs and omit other named users and groups. The acceptance script initializes these ACLs on its own fresh volume. Do not mount the artifact directory inside command execution containers. Authenticated downloads check size and SHA-256 before returning bytes.
+The API, worker and runner share `CONCORD_ARTIFACT_DIR`. When the rootless runner uses a different UID, grant its UID and the application UID (1000) read/write access and directory traversal, including default ACLs for new children. The acceptance script initializes these ACLs on its own fresh volume. Do not mount the artifact directory inside command execution containers. Authenticated downloads check size and SHA-256 before returning bytes.
 
 ### Runtime and source integration
 
 The `CommandRuntime` interface separates `available`, `reconcile`, `execute`, `recover`, `fenceStart`, and `cancel`. Non-launching `reconcile(request)` returns `existing`, `safe_to_create`, or `unknown` under the same durable operation lock used by allocation. `safe_to_create` neither installs a permanent fence nor grants future launch authority. `recover` never creates a sandbox; a null result proves neither historical absence nor mount release. Both `fenceStart` and `cancel` return `{ state: "not_started" | "started" | "unknown" }`. Only authoritative `not_started` proves historical absence, no in-flight launch, and a permanent same-operation launch fence. `fenceStart` may receive a credential-free source-failure identity when the original execution delivery never reached the runner. It leaves existing execution history available for collection rather than inventing user cancellation.
 
-Fresh `execute` receives the credential-free execution request, verification digest, private prepared-source handle and a `launch(create)` guard. The concrete provider rechecks durable history and allocates inside that guard; collection runs outside it. The guard still serializes against publication/failure/cancellation fences, validates the bases and re-verifies PostgreSQL authority. Server wiring shares one source store between routes and runtime. Sources are released only after the sandbox is confirmed gone, independently of workspace cleanup. An allocation intent with an uncertain Docker outcome remains pending rather than authorizing another container. Same-operation cancellation requires an explicit supervisor acknowledgement; revocation fencing never cancels existing work.
+Fresh `execute` receives the credential-free execution request, verification digest, private prepared-source handle and a `launch(create)` guard. The concrete provider rechecks durable history and allocates inside that guard; collection runs outside it. The guard still serializes against publication/failure/cancellation fences, validates the bases and re-verifies PostgreSQL authority. Server wiring shares one source store between routes and runtime. Sources are released only after the sandbox is confirmed gone, independently of workspace cleanup. An allocation intent with an uncertain Podman outcome remains pending rather than authorizing another container. Same-operation cancellation requires an explicit supervisor acknowledgement; revocation fencing never cancels existing work.
 
 Pool ownership and creation intent commit together in `command-runtime/runtime.sqlite`. The runtime retains original verification, image, command/body/descriptor bindings, configuration digest, artifact metadata and cleanup retry state. A private identity file and a stopped daemon identity container detect lost or replacement journals. SQLite and `flock` protect multiple processes, while the sweep resumes due collection after restart. Quarantine is retained after five cleanup failures, with five-minute reclamation retries that cannot turn the sealed failure into success or rerun the command.
 
@@ -261,7 +232,7 @@ The fixed defaults are a persisted 15-minute deadline and three shared attempts;
 
 One `CommandSourceDeadline` begins at preparation HTTP handling and is passed through verifier calls, locks, both recovery checks, Git work and publication. Verification receives its abort signal, and each lock wait uses only the remaining budget. Expiration leaves unfinished staging for durable cleanup rather than starting a new cleanup budget in the expired pass. Cleanup flushes both surviving parent directories before recording `completed`, including retries where deletion already happened. Capacity admission reclaims stale reservations only while holding each corresponding slot lock; surviving Git subprocesses retain their reservation through inherited locks.
 
-See the [approved addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md), [source plan](superpowers/plans/2026-09-07-command-source-preparation.md) and [runtime plan](superpowers/plans/2026-09-07-isolated-command-runtime.md). Local tests use real temporary Git repositories, HTTP/HTTPS fixtures, PostgreSQL and local artifact directories, plus injected runtime history. They require Git, util-linux `flock` and OpenSSL; native supervisor tests additionally require Cargo and a C linker. They do not prove real read-only mounts, UID isolation, quotas, resource enforcement or Docker recovery. The administrator-provisioned host and real isolation acceptance remain outstanding.
+See the [approved addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md), [source plan](superpowers/plans/2026-09-07-command-source-preparation.md) and [runtime plan](superpowers/plans/2026-09-07-isolated-command-runtime.md). Local tests use real temporary Git repositories, HTTP/HTTPS fixtures, PostgreSQL and local artifact directories, plus injected runtime history. They require Git, util-linux `flock` and OpenSSL; native supervisor tests additionally require Cargo and a C linker. Real read-only mounts, UID isolation, quotas, resource enforcement and Podman recovery require isolation acceptance on the administrator-provisioned host.
 
 ## Daemon socket replacement
 
@@ -300,15 +271,13 @@ This is an operator-run recovery prerequisite, not an automatic remount feature.
 
 ## Runtime verification
 
-Run `pnpm test:command-supervisor` for local native tests, and targeted runner tests for Podman/pool/runtime injection. `pnpm exec tsc -p tests/isolation/tsconfig.json` checks the real-test driver without executing it. For approved local transport qualification, build the musl supervisor with Cargo, then run `CONCORD_PODMAN_NATIVE_TEST=1 pnpm --filter @concord/runner exec vitest run src/command-podman.native.test.ts --maxWorkers=1 --no-file-parallelism`. That test requires the documented existing Node 22 image, starts only a transient API process, builds/removes its own temporary image without pulling, and is not the mandatory physical suite.
+Run targeted runner tests for Podman/pool/runtime injection. `pnpm exec tsc -p tests/isolation/tsconfig.json` checks the real-test driver without executing it. For approved local transport qualification, build the musl supervisor with Cargo, then run `CONCORD_PODMAN_NATIVE_TEST=1 pnpm --filter @concord/runner exec vitest run src/command-podman.native.test.ts --maxWorkers=1 --no-file-parallelism`. That test requires the documented existing Node 22 image, starts only a transient API process, builds/removes its own temporary image without pulling, and is not the mandatory physical suite.
 
 `pnpm test:isolation` is a separate fail-closed gate, not part of ordinary unit-test selection. It requires all runtime and artifact directory settings and `RUNNER_ISOLATION_POOL_ID` equal to the UUID of an administrator-designated test pool. It fails during setup when prerequisites are missing; there is no skip switch or fake runtime fallback. It creates only operation-owned fixtures and reclaims leases through runtime cleanup. Do not point it at a production pool.
 
 `pnpm test:acceptance` first runs the read-only `scripts/check-command-runtime-config.mjs` preflight, requiring built runner modules and administrator inspection access. It calls the existing host diagnostic and checks the actual daemon/image, subordinate ranges, per-slot hard quotas/inheritance, private-path ownership and recursive fixture. It never invokes sudo or changes services/quotas. A failed check exits before registering application-volume cleanup. On a provisioned host it selects the rootless override, mounts the shared artifact volume, and runs isolation inside the runner service under the dedicated UID. Then `playwright.command-runtime.config.ts` runs mandatory desktop/narrow approval through managed Forgejo sources and the production signed runner path, before the other browser cases. The separate `COMMAND_UI_TEST` unavailable-runtime regressions retain their original expectations. Rootless daemon state, its identity marker, the XFS pool and private bind-mounted runtime storage are never teardown targets.
 
-The native transport and temporary image/control probes do not exercise a real XFS-backed supervisor workload. Physical security/resource cases and the browser flow remain unverified until administrator provisioning is available. No XFS backing-file size or location is selected here. No full-suite or commit is claimed by this delegated task; both remain with the parent.
-
-The acceptance script also selects `compose.command-acceptance.yaml`. Its transport-only fixture holds one selected signed execution delivery after PostgreSQL start, forwards real cancellation unchanged, and releases the original bytes after cancellation has won. It creates no fake runner result and changes no production adapter. `ACCEPTANCE_PROXY_TOKEN` is generated by the acceptance script, and the control port binds only to `127.0.0.1` at `COMMAND_PROXY_PORT`, default 4103. The browser test verifies the signed cancellation response and native SSE `Last-Event-ID` replay of missed durable events on desktop and narrow layouts. These no-sandbox cancellation semantics complement the separate physical running-process cancellation tests. The unavailable-runtime browser suite keeps its existing selection and assertions.
+The acceptance override enables the deterministic analysis adapter and starts a transport fixture. It holds one signed execution delivery, forwards cancellation unchanged, and releases the original bytes after the runner acknowledges cancellation. The browser tests open the workspace on desktop and narrow layouts and verify cancellation, durable evidence after denial, approval receipts, and authenticated output downloads. The control port binds only to `127.0.0.1` at `COMMAND_PROXY_PORT` (default 4103) and requires the test token generated by the script. Physical isolation separately verifies cancellation of a running process.
 
 The physical retained-supervisor attack test uses an explicit workload barrier rather than a short-lived process. It closes the collector before releasing the workload, then attacks the retained terminal supervisor. A local Node fixture test exercises the same barrier without Docker. `pnpm test:runner-host` includes both transport and barrier fixture tests.
 

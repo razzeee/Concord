@@ -926,10 +926,6 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
     c.retryWorkbenchThreadSchema.optional(),
   ),
-  "POST /workbench/threads/:threadId/fork": {
-    ...response(201, thread),
-    deprecated: true,
-  },
   "POST /workbench/threads/:threadId/push-pr": response(
     200,
     object({

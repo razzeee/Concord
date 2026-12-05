@@ -1,3 +1,4 @@
+import { workspaceUrl } from "./workspace-url";
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
@@ -32,7 +33,6 @@ test.describe("retained Product story authoring", () => {
     const feature = required("PO_STORY_FEATURE_ID");
     const gitDir = required("PO_STORY_GIT_DIR");
     const root = `/api/workspaces/${workspace}`;
-    const product = `/workspaces/${workspace}/modules/product`;
     const run = `${testInfo.project.name}-${randomUUID()}`;
     const evidence: object[] = [];
     const errors: string[] = [];
@@ -49,6 +49,7 @@ test.describe("retained Product story authoring", () => {
       ).toBeVisible();
     }
     await login(page, email, password);
+    const product = `${await workspaceUrl(page, workspace)}/product`;
     const json = async (url: string) => {
       const response = await page.request.get(url);
       expect(response.ok(), `GET ${url}: ${response.status()}`).toBe(true);
@@ -201,7 +202,7 @@ test.describe("retained Product story authoring", () => {
         const preamble = "Human editorial preamble.\n\n";
         const notes =
           "## Notes\n\nKeep [receipt details][receipt] and this human note.\n\n[receipt]: https://example.com/receipt\n";
-        await page.goto(`/workspaces/${workspace}`);
+        await page.goto(await workspaceUrl(page, workspace!));
         await page
           .getByRole("link", { name: "Write a story", exact: true })
           .click();

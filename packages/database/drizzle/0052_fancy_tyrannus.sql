@@ -1,1 +1,0 @@
-ALTER TABLE "users" ADD COLUMN "theme_config" jsonb DEFAULT '{"lightThemeId":"default","darkThemeId":"default","customThemes":[]}'::jsonb NOT NULL;

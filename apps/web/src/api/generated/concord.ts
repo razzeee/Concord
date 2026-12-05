@@ -268,7 +268,6 @@ import type {
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody,
-  PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200,
@@ -6668,80 +6667,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetryMutationOptions(options), queryClient);
-    }
-
-export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkUrl = (workspaceId: string,
-    threadId: string,) => {
-
-
-
-
-  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/fork`
-}
-
-/**
- * @deprecated
- */
-export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork = async (workspaceId: string,
-    threadId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201> => {
-
-  return concordFetch<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201>(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkUrl(workspaceId,threadId),
-  {
-    ...options,
-    method: 'POST'
-
-
-  }
-);}
-
-
-
-
-
-export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationKey = () => ['postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork'] as const;
-
-export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationVariables, TContext> => {
-
-const mutationKey = getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork>>, PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationVariables> = (props) => {
-          const {workspaceId,threadId} = props ?? {};
-
-          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork(workspaceId,threadId,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork>>>
-
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationError = ErrorType<ApiError>
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationVariables = {workspaceId: string;threadId: string}
-
-    /** @deprecated */
-export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork>>,
-        TError,
-        PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationVariables,
-        TContext
-      > => {
-      return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdForkMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinueUrl = (workspaceId: string,

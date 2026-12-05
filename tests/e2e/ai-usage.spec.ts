@@ -41,6 +41,7 @@ test("switches between workspace and personal provider usage", async ({
         {
           id,
           name: "Workspace",
+          slug: "workspace",
           role: "admin",
           actions: ["workspace.setup", "workspace.view", "engineering.use"],
           capabilities: ["core"],
@@ -49,7 +50,7 @@ test("switches between workspace and personal provider usage", async ({
     };
     return route.fulfill({ json: responses[url.pathname] ?? [] });
   });
-  await page.goto(`/workspaces/${id}/agents`);
+  await page.goto(`/workspace/agents`);
   await page.getByRole("tab", { name: "Usage", exact: true }).click();
   const usage = page.getByRole("region", { name: "AI usage" });
   await expect(usage.getByText("Not reported", { exact: true })).toHaveCount(2);
@@ -64,7 +65,7 @@ test("switches between workspace and personal provider usage", async ({
     ),
   ).toBe(true);
   await expect(
-    usage.getByText("Analysis session", { exact: true }),
+    usage.getByText("Analysis session", { exact: true }).first(),
   ).toBeVisible();
   await expect(
     usage.getByRole("link", { name: "Analysis session" }),

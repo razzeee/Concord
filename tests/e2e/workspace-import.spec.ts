@@ -109,7 +109,7 @@ test.describe("Workspace Import", () => {
       },
     );
 
-    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await page.goto(`/acme-product`);
     const navigation = page.getByRole("navigation", { name: "Workspace" });
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
@@ -122,12 +122,12 @@ test.describe("Workspace Import", () => {
       navigation.getByRole("link", { name: "Import", exact: true }),
     ).toBeVisible();
 
-    await page.goto(`/workspaces/${WORKSPACE_ID}/repositories`);
+    await page.goto(`/acme-product/repositories`);
     await expect(
       page.getByRole("link", { name: /Import existing sources/i }),
     ).toBeVisible();
 
-    await page.goto(`/workspaces/${WORKSPACE_ID}/modules/product`);
+    await page.goto(`/acme-product/product`);
     await expect(
       page.getByRole("link", { name: /Import stories/i }),
     ).toBeVisible();
@@ -142,7 +142,7 @@ test.describe("Workspace Import", () => {
     await page.keyboard.press("Escape");
 
     role = "product_owner";
-    await page.goto(`/workspaces/${WORKSPACE_ID}/import`);
+    await page.goto(`/acme-product/import`);
     await expect(page).toHaveTitle(/^Import · /);
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
@@ -153,7 +153,7 @@ test.describe("Workspace Import", () => {
     await expect(page.getByText("Import Code", { exact: true })).toHaveCount(0);
 
     role = "viewer";
-    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await page.goto(`/acme-product`);
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
     ).toHaveCount(0);
@@ -343,7 +343,7 @@ test.describe("Workspace Import", () => {
       },
     );
 
-    await page.goto(`/workspaces/${WORKSPACE_ID}/import`);
+    await page.goto(`/acme-product/import`);
 
     await expect(
       page.getByText(/Failure occurred before pushing/i),

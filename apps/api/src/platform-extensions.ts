@@ -140,7 +140,6 @@ import {
   commitAndPushWorktree,
   createInteractiveReportLogger,
   createSessionWorktree,
-  forkSessionWorktree,
   getOrOpenInteractiveSession,
   getThreadViewers,
   readThreadLiveStatus,
@@ -8048,88 +8047,6 @@ export function registerPlatformExtensionRoutes(
           message,
         );
       }
-    },
-  );
-
-  app.post(
-    "/api/workspaces/:workspaceId/workbench/threads/:threadId/fork",
-    async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
-      if (!ctx) return;
-      if (
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome !== "allow"
-      ) {
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Your workspace role cannot fork interactive threads",
-        );
-      }
-      const threadId = idSchema.parse(
-        (request.params as { threadId: string }).threadId,
-      );
-      const [parent] = await db
-        .select()
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.id, threadId),
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!parent)
-        throw new ExtensionHttpError(
-          404,
-          "thread_not_found",
-          "Interactive thread not found",
-        );
-
-      const newThreadId = crypto.randomUUID();
-      const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
-      const { worktreePath, storagePath } = await forkSessionWorktree({
-        workspaceId: ctx.workspaceId,
-        parentThreadId: parent.id,
-        parentWorktreePath: parent.worktreePath,
-        parentStoragePath: parent.storagePath,
-        newThreadId,
-        newBranch,
-      });
-
-      const [created] = await db
-        .insert(interactiveThreads)
-        .values({
-          id: newThreadId,
-          workspaceId: ctx.workspaceId,
-          createdByUserId: ctx.user.id,
-          agentProfileId: parent.agentProfileId,
-          title: `${parent.title} (fork)`.slice(0, 120),
-          storyArtifactId: parent.storyArtifactId,
-          storyPath: parent.storyPath,
-          branch: newBranch,
-          baseBranch: parent.baseBranch,
-          baseRevision: parent.baseRevision,
-          worktreePath,
-          storagePath,
-          status: "active",
-          permissionMode: parent.permissionMode,
-        })
-        .returning();
-
-      return reply.code(201).send({
-        id: created!.id,
-        number: created!.number,
-        title: created!.title,
-        branch: created!.branch,
-        baseBranch: created!.baseBranch,
-        status: created!.status,
-        permissionMode: created!.permissionMode,
-      });
     },
   );
 

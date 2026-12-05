@@ -8,7 +8,6 @@ import {
   vi,
 } from "vitest";
 import { createHmac } from "node:crypto";
-import { readFile } from "node:fs/promises";
 import { asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
 import {
@@ -352,21 +351,8 @@ integration("walking-skeleton API", () => {
     ).toMatchObject({ user: { themePreference: "dark" } });
   });
 
-  test("the theme migration gives an existing account a system preference", async () => {
+  test("a new account defaults to the system theme", async () => {
     const cookie = await signIn();
-    const migration = await readFile(
-      new URL(
-        "../../../packages/database/drizzle/0012_tricky_violations.sql",
-        import.meta.url,
-      ),
-      "utf8",
-    );
-    // Recreate the pre-theme schema inside a transaction on the disposable test database.
-    await database.db.transaction(async (tx) => {
-      await tx.execute(sql`alter table users drop column theme_preference`);
-      await tx.execute(sql`drop type theme_preference`);
-      await tx.execute(sql.raw(migration));
-    });
     expect(
       (
         await app.inject({
@@ -2818,6 +2804,7 @@ integration("walking-skeleton API", () => {
         "errorCode",
         "generation",
         "id",
+        "provider",
         "status",
         "updatedAt",
         "workspaceId",
@@ -3222,7 +3209,7 @@ integration("walking-skeleton API", () => {
 
     const saved = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: {
         baseUrl: "https://external.example.test",
@@ -3255,23 +3242,23 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}`,
       headers: { cookie, origin },
-      payload: { contextPublicationMode: "forgejo_review" },
+      payload: { contextPublicationMode: "forge_review" },
     });
     expect(reviewMode.statusCode).toBe(200);
-    expect(reviewMode.json().contextPublicationMode).toBe("forgejo_review");
+    expect(reviewMode.json().contextPublicationMode).toBe("forge_review");
 
     const disconnected = await app.inject({
       method: "DELETE",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
     });
-    expect(disconnected.statusCode).toBe(204);
+    expect(disconnected.statusCode, disconnected.body).toBe(204);
 
     expect(
       (
         await app.inject({
           method: "GET",
-          url: `/api/workspaces/${workspaceId}/forgejo`,
+          url: `/api/workspaces/${workspaceId}/git-forge`,
           headers: { cookie },
         })
       ).statusCode,

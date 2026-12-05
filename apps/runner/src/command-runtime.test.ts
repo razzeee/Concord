@@ -314,8 +314,8 @@ test("the attested configure and status exchange keep a destination bound to its
 
 test("runtime independently rejects ineligible identities before reconciliation, fencing or allocation", async () => {
   const f = await runtimeFixture();
-  f.options.engineGuard.assert = async () => {
-    throw new Error("Docker history");
+  f.options.admission.assert = async () => {
+    throw new Error("missing admission");
   };
   try {
     expect(await f.runtime.reconcile(f.request)).toEqual({ state: "unknown" });

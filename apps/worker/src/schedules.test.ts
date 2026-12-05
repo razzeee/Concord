@@ -201,7 +201,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
       .select()
       .from(workspaceScheduleRuns)
       .where(eq(workspaceScheduleRuns.scheduleId, schedule!.id))
-      .orderBy(desc(workspaceScheduleRuns.createdAt));
+      .orderBy(desc(workspaceScheduleRuns.scheduledFor));
     expect(runs).toHaveLength(2);
     expect(runs[0]!.status).toBe("skipped");
     expect(runs[0]!.statusReason).toContain("previous run is still active");

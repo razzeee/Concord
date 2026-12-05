@@ -42,6 +42,7 @@ import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
   ForgejoError,
+  GitForgeError,
   RepositoryPublicationError,
   type ApplicationRepositorySnapshotReader,
   type ForgejoProvider,
@@ -3105,7 +3106,7 @@ integration("workspace worker durability", () => {
               signal: null,
               limits: commandLimits,
               runtime: {
-                kind: "rootless-docker",
+                kind: "rootless-podman",
                 imageDigest: `sha256:${"a".repeat(64)}`,
               },
               stdout: {
@@ -4117,7 +4118,7 @@ integration("workspace worker durability", () => {
 
       await expect(
         processWorkspaceCreated(database.db, data, "failed-job", options),
-      ).rejects.toBeInstanceOf(ForgejoError);
+      ).rejects.toBeInstanceOf(GitForgeError);
       await processWorkspaceCreated(database.db, data, "retry-job", options);
 
       expect(

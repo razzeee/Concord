@@ -1,5 +1,4 @@
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
-import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import {
   commandAccessPolicies,
   commandSourceTargets,
@@ -332,7 +331,6 @@ async function transition(
 export async function prepareCommandExecution(db: Database, input: CommandJob) {
   const job = commandJobSchema.parse(input);
   return db.transaction(async (tx) => {
-    await assertPilotAdmission(tx, job.operationId);
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${job.analysisSessionId}`}))`,
     );
@@ -487,7 +485,6 @@ export async function verifyExecutionAuthority(
 ) {
   return db.transaction(async (tx) => {
     if (!claimWorkbench) await tx.execute(sql`set transaction read only`);
-    await assertPilotAdmission(tx, operationId);
     if (claimWorkbench) {
       const [execution] = await tx
         .select({ sessionId: commandExecutions.analysisSessionId })
@@ -1057,7 +1054,6 @@ export async function reconcileStaleCommands(db: Database) {
     .limit(100);
   for (const candidate of candidates)
     await db.transaction(async (tx) => {
-      await assertPilotRecovery(tx);
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${candidate.sessionId}`}))`,
       );

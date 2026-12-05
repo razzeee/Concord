@@ -27,6 +27,7 @@ test("the members page refreshes its prefetched list after each change", async (
           {
             id: workspaceId,
             name: "Members",
+            slug: "members",
             role: "admin",
             capabilities: ["core"],
             actions: ["members.manage"],
@@ -53,7 +54,7 @@ test("the members page refreshes its prefetched list after each change", async (
     return route.fulfill({ status: 404 });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/members`);
+  await page.goto(`/members/members`);
   await expect(
     page.getByRole("heading", { name: owner.name, exact: true }),
   ).toBeVisible();
@@ -68,6 +69,10 @@ test("the members page refreshes its prefetched list after each change", async (
   await role.selectOption("engineer");
   await expect(role).toHaveValue("engineer");
   await guest.getByRole("button", { name: "Remove" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Remove member" })
+    .click();
   await expect(guest).toHaveCount(0);
   await expect(
     page.getByRole("heading", { name: owner.name, exact: true }),

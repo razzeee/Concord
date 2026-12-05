@@ -1,8 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import {
   mkdtemp,
-  readdir,
   readFile,
   rm,
   symlink,
@@ -14,15 +12,9 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
   captureWorktreeArchive,
-  closeInteractiveSession,
   createSessionWorktree,
-  forkSessionWorktree,
-  getActiveInteractiveSessionCount,
-  getOrOpenInteractiveSession,
-  readThreadLiveStatus,
   readWorktreeDiff,
   removeExpiredWorktrees,
-  removeSessionStorage,
   syncThreadToAgentsView,
 } from "./interactive-workbench.js";
 
@@ -154,110 +146,9 @@ test("opens the pinned application commit, preserves existing threads and includ
     expect(captured.base.length).toBeGreaterThan(0);
     expect(captured.worktree.length).toBeGreaterThan(0);
     expect(captured.reviewDiff).toContain("+proposal");
-    await expect(
-      forkSessionWorktree({
-        workspaceId: "project",
-        parentWorktreePath: join(directory, "missing"),
-        parentStoragePath: thread.storagePath,
-        newThreadId: "two",
-        newBranch: "fork",
-      }),
-    ).rejects.toThrow();
   } finally {
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("forkSessionWorktree flushes an active SQLite parent handle into a clean fork and removeSessionStorage cleans up WAL/SHM sidecars", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-fork-sqlite-"));
-  vi.stubEnv("CONCORD_WORKTREE_ROOT", join(root, "workspaces"));
-  const workspaceId = crypto.randomUUID();
-  const parentThreadId = crypto.randomUUID();
-  const forkThreadId = crypto.randomUUID();
-  const repo = join(root, "upstream");
-
-  try {
-    execFileSync("git", ["init", "-q", "-b", "main", repo]);
-    await writeFile(join(repo, "README.md"), "hello\n");
-    execFileSync("git", ["add", "README.md"], { cwd: repo });
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=fixture@example.test",
-        "commit",
-        "-qm",
-        "init",
-      ],
-      { cwd: repo },
-    );
-
-    const parent = await createSessionWorktree({
-      workspaceId,
-      threadId: parentThreadId,
-      repoCloneUrl: repo,
-      baseBranch: "main",
-      branch: "parent-branch",
-      username: "fixture",
-      token: "unused",
-    });
-
-    const parentSession = await getOrOpenInteractiveSession(
-      parentThreadId,
-      async () => ({
-        storageDir: parent.storagePath,
-        worktreeDir: parent.worktreePath,
-        provider: "openai",
-        model: "gpt-4o",
-      }),
-    );
-    await parentSession.setModel({ provider: "openai", model: "gpt-4o-mini" });
-    expect(getActiveInteractiveSessionCount()).toBe(1);
-
-    const forked = await forkSessionWorktree({
-      workspaceId,
-      parentThreadId,
-      parentWorktreePath: parent.worktreePath,
-      parentStoragePath: parent.storagePath,
-      newThreadId: forkThreadId,
-      newBranch: "fork-branch",
-    });
-
-    expect(getActiveInteractiveSessionCount()).toBe(0);
-    expect(await readdir(forked.storagePath)).toEqual(["session.sqlite"]);
-
-    const forkSession = await getOrOpenInteractiveSession(
-      forkThreadId,
-      async () => ({
-        storageDir: forked.storagePath,
-        worktreeDir: forked.worktreePath,
-        provider: "openai",
-        model: "gpt-4o-mini",
-      }),
-    );
-    expect((await forkSession.snapshot()).busy).toBe(false);
-    await closeInteractiveSession(forkThreadId);
-
-    expect(
-      await readThreadLiveStatus(forkThreadId, forked.storagePath),
-    ).toEqual({
-      busy: false,
-      pendingQuestionCount: 0,
-    });
-    expect(getActiveInteractiveSessionCount()).toBe(0);
-
-    await writeFile(join(forked.storagePath, "session.sqlite-wal"), "wal");
-    await writeFile(join(forked.storagePath, "session.sqlite-shm"), "shm");
-    removeSessionStorage(forked.storagePath);
-    expect(existsSync(forked.storagePath)).toBe(false);
-  } finally {
-    await closeInteractiveSession(parentThreadId);
-    await closeInteractiveSession(forkThreadId);
-    vi.unstubAllEnvs();
-    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -8,9 +8,9 @@ import {
 } from "./command-execution.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
-test("historical Docker and new Podman receipts retain their finite provenance without rewriting history", () => {
+test("receipts require Podman provenance", () => {
   const empty = { head: "", tail: "", omittedBytes: 0, artifact: null };
-  const historical = commandResultSchema.parse({
+  const receipt = commandResultSchema.parse({
     version: "command-result-v1",
     executionOperationId: id,
     commandDigest: "a".repeat(64),
@@ -21,7 +21,7 @@ test("historical Docker and new Podman receipts retain their finite provenance w
     signal: null,
     limits: commandLimits,
     runtime: {
-      kind: "rootless-docker",
+      kind: "rootless-podman",
       imageDigest: `sha256:${"c".repeat(64)}`,
     },
     stdout: empty,
@@ -33,20 +33,14 @@ test("historical Docker and new Podman receipts retain their finite provenance w
     startedAt: "2026-09-08T00:00:00.000Z",
     completedAt: "2026-09-08T00:00:01.000Z",
   });
-  const bytes = JSON.stringify(historical);
+  const bytes = JSON.stringify(receipt);
   expect(JSON.stringify(commandResultSchema.parse(JSON.parse(bytes)))).toBe(
     bytes,
   );
   expect(
-    commandResultSchema.parse({
-      ...historical,
-      runtime: { ...historical.runtime, kind: "rootless-podman" },
-    }).runtime.kind,
-  ).toBe("rootless-podman");
-  expect(
     commandResultSchema.safeParse({
-      ...historical,
-      runtime: { ...historical.runtime, kind: "docker-compat" },
+      ...receipt,
+      runtime: { ...receipt.runtime, kind: "rootless-docker" },
     }).success,
   ).toBe(false);
 });

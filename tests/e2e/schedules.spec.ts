@@ -54,16 +54,13 @@ test("shows actionable empty state linking to Sources when no primary repo is co
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto(`/acme/schedules`);
   await expect(
     page.getByText("Connect a primary application repository first"),
   ).toBeVisible();
   const sourcesLink = page.getByRole("link", { name: "Open Sources" });
   await expect(sourcesLink).toBeVisible();
-  await expect(sourcesLink).toHaveAttribute(
-    "href",
-    `/workspaces/${workspaceId}/repositories`,
-  );
+  await expect(sourcesLink).toHaveAttribute("href", `/acme/repositories`);
 });
 
 test("create Schedule with live preview, Run now, Needs attention loop in Workbench, Overview, and ⌘K", async ({
@@ -395,7 +392,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto(`/acme/schedules`);
   await page.getByRole("button", { name: "New schedule" }).first().click();
 
   const botSelect = page.getByLabel("Workspace bot profile");
@@ -443,7 +440,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await questionRegion.getByRole("radio", { name: /Yes/ }).click();
   await expect(questionRegion).toBeHidden();
 
-  await page.goto(`/workspaces/${workspaceId}`);
+  await page.goto(`/acme`);
   const scheduleAttentionLink = page.getByRole("link", {
     name: /Nightly cleanup/,
   });
@@ -550,7 +547,7 @@ test("renders Schedules in read-only mode for workspace viewers", async ({
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto(`/acme/schedules`);
   await expect(page.getByText("Weekly audit").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "New schedule" })).toHaveCount(
     0,

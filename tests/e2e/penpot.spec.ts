@@ -52,6 +52,7 @@ async function fixtures(page: Page, role = "admin", design = true) {
       return route.fulfill({
         json: [workspaceId, otherWorkspaceId].map((id) => ({
           id,
+          slug: id === workspaceId ? "design-workspace" : "other-workspace",
           name: id === workspaceId ? "Design workspace" : "Other workspace",
           role,
           capabilities: design ? ["core", "design"] : ["core"],
@@ -99,8 +100,10 @@ test("owner opens Penpot from Design, tests and saves credentials without retain
     }
     await route.fulfill({ json: { connection: saved ? connection : null } });
   });
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.goto(`/design-workspace/design`);
+  await page
+    .getByRole("link", { name: "Configure manually in Sources" })
+    .click();
   await expect(
     page.getByRole("heading", { name: "Penpot connection" }),
   ).toBeVisible();
@@ -113,14 +116,20 @@ test("owner opens Penpot from Design, tests and saves credentials without retain
   await page
     .getByRole("button", { name: "Test connection", exact: true })
     .click();
-  await expect(page.getByRole("status")).toContainText(
-    "Connected as Design team",
-  );
+  await expect(
+    page.getByText(
+      "Connected as Design team. Credentials have not been saved.",
+    ),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Save connection", exact: true })
     .click();
   await expect(page.getByLabel("Access token")).toHaveValue("");
-  await expect(page.getByRole("status")).toContainText("Connection saved");
+  await expect(
+    page.getByText(
+      "Connection saved. Any previous callback URL is now invalid.",
+    ),
+  ).toBeVisible();
 });
 
 test("connection health refreshes while open after credential revocation and recovery", async ({
@@ -141,7 +150,7 @@ test("connection health refreshes while open after credential revocation and rec
       },
     }),
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto("/design-workspace/repositories");
   await expect(page.getByText("Current", { exact: true })).toBeVisible();
 
   revoked = true;
@@ -182,7 +191,7 @@ test("retained history refreshes while open without changing the current live sn
       json: { snapshots: imported ? [snapshot, historical] : [snapshot] },
     }),
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto(`/design-workspace/design`);
   const card = page.getByLabel("Design source Checkout", { exact: true });
   const live = card
     .locator("summary")
@@ -264,7 +273,7 @@ test("readers inspect all source health states and retained objects without owne
       },
     }),
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto(`/design-workspace/design`);
   for (const status of ["Current", "Stale", "Unavailable", "Failed"]) {
     const card = page.getByLabel(
       `Design source Checkout ${status.toLowerCase()}`,
@@ -357,7 +366,7 @@ test("owner adds a UUID and retries failed manual synchronization while keeping 
         : { status: 202, json: { source: { ...source, status: "stale" } } },
     );
   });
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto("/design-workspace/repositories");
   await page.getByLabel("File UUID").fill("not-a-uuid");
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await expect(
@@ -368,6 +377,8 @@ test("owner adds a UUID and retries failed manual synchronization while keeping 
   expect(added).toBe(false);
   await page.getByLabel("File UUID").fill(fileId);
   await page.getByRole("button", { name: "Add file", exact: true }).click();
+  await expect.poll(() => added).toBe(true);
+  await page.getByRole("link", { name: "Design", exact: true }).click();
   const card = page.getByLabel("Design source Checkout", { exact: true });
   await expect(card.getByText("Failed", { exact: true })).toBeVisible();
   await page
@@ -401,7 +412,7 @@ test("callback generation is explicit, rotates, clears on save and never follows
     generations++;
     return route.fulfill({ json: { url: `${secret}${generations}` } });
   });
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto("/design-workspace/repositories");
   await expect(
     page.getByRole("button", { name: "Generate new callback URL" }),
   ).toBeVisible();
@@ -435,7 +446,7 @@ test("callback generation is explicit, rotates, clears on save and never follows
   await page.getByLabel("Access token").fill("unsaved-token");
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Other workspace/ }).click();
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(page.getByLabel("Access token")).toHaveValue("");
   await expect(page.getByLabel("Instance URL")).toHaveValue("");
   await expect(page.getByLabel("One-time callback URL")).toHaveCount(0);
@@ -462,7 +473,7 @@ test("design-disabled workspaces make no Penpot requests and expose no controls"
     )
       requests.push(request.url());
   });
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto(`/design-workspace/design`);
   await expect(
     page.getByText("Design unavailable", { exact: true }),
   ).toBeVisible();
@@ -503,7 +514,7 @@ test("failed credential and callback requests can be retried without displaying 
         : { json: { url: "https://example.test/secret-callback" } },
     ),
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto("/design-workspace/repositories");
   await page.getByLabel("Access token").fill("fixture-token");
   await page
     .getByRole("button", { name: "Test connection", exact: true })
@@ -532,9 +543,11 @@ test("failed credential and callback requests can be retried without displaying 
   await page
     .getByRole("button", { name: "Test connection", exact: true })
     .click();
-  await expect(page.getByRole("status")).toContainText(
-    "Connected as Design team",
-  );
+  await expect(
+    page.getByText(
+      "Connected as Design team. Credentials have not been saved.",
+    ),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Save connection", exact: true })
     .click();
@@ -563,14 +576,14 @@ test("late source and callback responses cannot populate a different workspace",
     await gate;
     await route.fulfill({ json: { url: "https://example.test/late-secret" } });
   });
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto("/design-workspace/repositories");
   await page.getByRole("button", { name: "Generate new callback URL" }).click();
   await expect(
     page.getByRole("button", { name: "Generating..." }),
   ).toBeDisabled();
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Other workspace/ }).click();
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(page.getByLabel("Instance URL")).toHaveValue("");
   const callbackResponse = page.waitForResponse((response) =>
     response.url().endsWith(`${base}/webhook`),
@@ -583,7 +596,7 @@ test("late source and callback responses cannot populate a different workspace",
   ).toHaveCount(0);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Design workspace/ }).click();
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "Sources", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Generate new callback URL" }),
   ).toBeEnabled();
@@ -618,9 +631,9 @@ test("connection, source and snapshot reads announce loading and recover through
         : { json: { snapshots: [snapshot] } },
     ),
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/design`);
+  await page.goto(`/design-workspace/design`);
   await expect(
-    page.getByText("Loading Penpot connection...", { exact: true }),
+    page.getByText("Loading Penpot workspace...", { exact: true }),
   ).toBeVisible();
   release();
   await expect(
@@ -644,7 +657,9 @@ test("connection, source and snapshot reads announce loading and recover through
     .filter({ hasText: "Could not load design sources" })
     .getByRole("button", { name: "Retry" })
     .click();
-  await expect(page.getByText("Design team", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Connected as Design team", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("alert").filter({ hasText: "Could not load snapshots" }),
   ).toBeVisible();

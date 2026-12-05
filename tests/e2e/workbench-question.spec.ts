@@ -8,6 +8,7 @@ for (const theme of ["light", "dark"] as const)
     const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
     const thread = {
       id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
+      number: 1,
       title: "Review tax rounding",
       status: "active",
       branch: "rounding",
@@ -100,6 +101,7 @@ for (const theme of ["light", "dark"] as const)
           {
             id: workspaceId,
             name: "Billing",
+            slug: "billing",
             role: "engineer",
             actions: ["engineering.use"],
             capabilities: ["core"],
@@ -134,7 +136,7 @@ for (const theme of ["light", "dark"] as const)
       };
       return route.fulfill({ json: fixtures[path] ?? { sessions: [] } });
     });
-    await page.goto(`/workspaces/${workspaceId}/workbench?thread=${thread.id}`);
+    await page.goto(`/billing/workbench/${thread.number}`);
     const dock = page.getByRole("region", { name: "Pending question" });
     await expect(dock).toBeVisible();
     await expect(
