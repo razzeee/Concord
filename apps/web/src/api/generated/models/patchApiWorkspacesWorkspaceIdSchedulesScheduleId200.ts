@@ -48,6 +48,7 @@ export type PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200 = {
   needsAttention: boolean;
   attentionKind: PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200AttentionKind;
   attentionThreadId: string | null;
+  attentionThreadNumber?: number | null;
   latestRun: PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200LatestRun;
   createdByUserId: string | null;
   updatedByUserId: string | null;

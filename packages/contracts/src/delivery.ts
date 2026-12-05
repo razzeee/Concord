@@ -35,6 +35,7 @@ export const deliveryPullRequestsSchema = z.object({
       mergeSha: commitShaSchema.nullable().optional(),
       commitStatus: commitStatusSchema.optional(),
       workbenchThreadId: z.string().nullable().optional(),
+      workbenchThreadNumber: z.number().int().positive().nullable().optional(),
     }),
   ),
   delivery: z.object({ unavailable: z.boolean() }).optional(),

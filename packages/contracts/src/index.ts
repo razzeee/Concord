@@ -1676,6 +1676,7 @@ export const aiUsageResponseSchema = z.object({
   runs: z.array(
     aiUsageTotalsSchema.extend({
       runId: idSchema,
+      runNumber: z.number().int().positive().nullable().optional(),
       kind: aiUsageKindSchema,
       lastCallAt: z.string().datetime(),
       models: z.array(z.string()),

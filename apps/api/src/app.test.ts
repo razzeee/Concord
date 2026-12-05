@@ -2818,6 +2818,7 @@ integration("walking-skeleton API", () => {
         "errorCode",
         "generation",
         "id",
+        "provider",
         "status",
         "updatedAt",
         "workspaceId",
@@ -3222,7 +3223,7 @@ integration("walking-skeleton API", () => {
 
     const saved = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: {
         baseUrl: "https://external.example.test",
@@ -3255,23 +3256,23 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}`,
       headers: { cookie, origin },
-      payload: { contextPublicationMode: "forgejo_review" },
+      payload: { contextPublicationMode: "forge_review" },
     });
     expect(reviewMode.statusCode).toBe(200);
-    expect(reviewMode.json().contextPublicationMode).toBe("forgejo_review");
+    expect(reviewMode.json().contextPublicationMode).toBe("forge_review");
 
     const disconnected = await app.inject({
       method: "DELETE",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
     });
-    expect(disconnected.statusCode).toBe(204);
+    expect(disconnected.statusCode, disconnected.body).toBe(204);
 
     expect(
       (
         await app.inject({
           method: "GET",
-          url: `/api/workspaces/${workspaceId}/forgejo`,
+          url: `/api/workspaces/${workspaceId}/git-forge`,
           headers: { cookie },
         })
       ).statusCode,

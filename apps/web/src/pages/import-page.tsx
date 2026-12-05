@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import { browserForgeUrl } from "@/lib/git-forge";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -829,7 +830,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                     {run.summary?.pullRequestUrl && (
                       <div className="text-xs">
                         <a
-                          href={run.summary.pullRequestUrl}
+                          href={browserForgeUrl(run.summary.pullRequestUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-primary underline"
@@ -845,7 +846,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                         Atomic commit:{" "}
                         {run.summary.commitUrl ? (
                           <a
-                            href={run.summary.commitUrl}
+                            href={browserForgeUrl(run.summary.commitUrl)}
                             target="_blank"
                             rel="noreferrer"
                             className="font-mono text-primary underline"

@@ -1,6 +1,6 @@
 # Product story authoring
 
-**Status:** ready-for-agent
+**Status:** completed
 
 ## Problem statement
 

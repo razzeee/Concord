@@ -37,7 +37,7 @@ function NewThreadDialogForm({
   initialPrompt: string;
   initialModel: SelectedModel | null;
   onCancel: () => void;
-  onCreated: (threadId: string) => void;
+  onCreated: (thread: { id: string; number?: number }) => void;
 }) {
   const client = useQueryClient();
   const { data: workspace } = useWorkspace(workspaceId);
@@ -60,7 +60,7 @@ function NewThreadDialogForm({
               workspaceId,
             ),
         });
-        onCreated(res.id);
+        onCreated({ id: res.id, number: res.number });
       },
     },
   });
@@ -177,7 +177,7 @@ export function NewThreadDialog({
   workspaceId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (threadId: string) => void;
+  onCreated: (thread: { id: string; number?: number }) => void;
   initialTitle?: string;
   initialPrompt?: string;
   initialModel?: SelectedModel | null;
@@ -199,9 +199,9 @@ export function NewThreadDialog({
             initialPrompt={initialPrompt}
             initialModel={initialModel}
             onCancel={() => onOpenChange(false)}
-            onCreated={(threadId) => {
+            onCreated={(thread) => {
               onOpenChange(false);
-              onCreated(threadId);
+              onCreated(thread);
             }}
           />
         ) : null}

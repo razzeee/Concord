@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { browserForgeUrl } from "@/lib/git-forge";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -635,8 +636,8 @@ export function SchedulesView({
                 </h2>
                 <p className="text-sm text-muted-foreground">
                   Schedules run inside isolated Workbench threads against your
-                  workspace&apos;s primary application repository. Connect a
-                  Forgejo repository in Sources before creating a Schedule.
+                  workspace&apos;s primary application repository. Connect a Git
+                  forge repository in Sources before creating a Schedule.
                 </p>
               </div>
               <Button
@@ -1030,7 +1031,7 @@ export function SchedulesView({
                                 {run.pullRequestNumber &&
                                   run.pullRequestUrl && (
                                     <a
-                                      href={run.pullRequestUrl}
+                                      href={browserForgeUrl(run.pullRequestUrl)}
                                       target="_blank"
                                       rel="noreferrer"
                                       className="inline-flex items-center gap-1 text-primary hover:underline"
@@ -1052,7 +1053,9 @@ export function SchedulesView({
                                           to="/$workspaceSlug/workbench/$threadNumber"
                                           params={{
                                             workspaceSlug,
-                                            threadNumber: run.threadId,
+                                            threadNumber: String(
+                                              run.threadNumber ?? run.threadId,
+                                            ),
                                           }}
                                         />
                                       }
@@ -1076,7 +1079,9 @@ export function SchedulesView({
                                           to="/$workspaceSlug/workbench/$threadNumber"
                                           params={{
                                             workspaceSlug,
-                                            threadNumber: run.threadId,
+                                            threadNumber: String(
+                                              run.threadNumber ?? run.threadId,
+                                            ),
                                           }}
                                         />
                                       }
@@ -1261,10 +1266,13 @@ function LedgerGroup({
                         to="/$workspaceSlug/workbench/$threadNumber"
                         params={{
                           workspaceSlug,
-                          threadNumber:
-                            item.attentionThreadId ??
-                            item.latestRun?.threadId ??
-                            "",
+                          threadNumber: String(
+                            item.attentionThreadNumber ??
+                              item.latestRun?.threadNumber ??
+                              item.attentionThreadId ??
+                              item.latestRun?.threadId ??
+                              "",
+                          ),
                         }}
                       />
                     }

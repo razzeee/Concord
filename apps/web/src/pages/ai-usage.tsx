@@ -619,7 +619,9 @@ export function AiUsagePanel({
                               to="/$workspaceSlug/workbench/$threadNumber"
                               params={{
                                 workspaceSlug,
-                                threadNumber: run.runId,
+                                threadNumber: String(
+                                  run.runNumber ?? run.runId,
+                                ),
                               }}
                             >
                               {label}

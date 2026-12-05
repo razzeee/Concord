@@ -22,4 +22,5 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   commitStatus?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus;
   /** @nullable */
   workbenchThreadId?: string | null;
+  workbenchThreadNumber?: number | null;
 };

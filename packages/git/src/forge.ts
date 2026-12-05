@@ -235,6 +235,17 @@ export function gitHttpUsername(
   return provider === "gitlab" ? "oauth2" : accountUsername;
 }
 
+export function gitForgeCommitUrl(
+  provider: GitForgeProviderType,
+  baseUrl: string,
+  fullName: string,
+  revision: string,
+): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  const commitPath = provider === "gitlab" ? "/-/commit/" : "/commit/";
+  return `${base}/${fullName}${commitPath}${revision}`;
+}
+
 export class GitForgeRequestError extends Error {
   constructor(
     public readonly status: number,
