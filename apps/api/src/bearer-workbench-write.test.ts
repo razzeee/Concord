@@ -1,7 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename as renameFile,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,6 +44,11 @@ import {
 } from "@concord/database";
 import { createApp } from "./app.js";
 import * as workbench from "./interactive-workbench.js";
+import {
+  startWorkbenchAttachmentSweeper,
+  sweepAllStalePendingWorkbenchAttachments,
+} from "./workbench-attachments.js";
+import { withThreadMutation } from "./workbench-thread-lock.js";
 
 const execFileAsync = promisify(execFile);
 const url = process.env.TEST_DATABASE_URL;
@@ -83,6 +96,26 @@ describe.skipIf(!url)(
     let teammateWriteToken = "";
     let viewerWriteToken = "";
     let viewerApproveToken = "";
+
+    async function ageReservedUpload(
+      threadId: string,
+      attachmentId: string,
+      requestId: string,
+    ) {
+      const path = join(
+        tempRoot,
+        "worktrees-root",
+        workspaceId,
+        "sessions",
+        threadId,
+        "attachments",
+        "reserved",
+        `${attachmentId}.meta.json.${engineerId}.${requestId}`,
+      );
+      const meta = JSON.parse(await readFile(path, "utf8"));
+      meta.createdAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+      await writeFile(path, JSON.stringify(meta));
+    }
 
     async function createPat(
       cookie: string,
@@ -665,6 +698,111 @@ describe.skipIf(!url)(
       ).toMatchObject(selection);
     });
 
+    test.each(["same-key retry", "idle timer"])(
+      "expires an interrupted upload before journal acceptance: %s",
+      async (recovery) => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const created = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        expect(created.statusCode).toBe(201);
+        const id = created.json().id;
+        const url = `${root}/${id}`;
+        const upload = await app.inject({
+          method: "POST",
+          url: `${url}/attachments?name=notes.txt`,
+          headers: { ...headers, "content-type": "application/octet-stream" },
+          payload: Buffer.from("notes"),
+        });
+        expect(upload.statusCode).toBe(201);
+        const attachmentId = upload.json().id;
+        const payload = {
+          requestId: randomUUID(),
+          attachmentIds: [attachmentId],
+        };
+        const send = () =>
+          app.inject({
+            method: "POST",
+            url: `${url}/messages`,
+            headers,
+            payload,
+          });
+        const handle = await workbench.getCachedInteractiveSession(id);
+        const submit = vi
+          .spyOn(handle!, "submit")
+          .mockRejectedValueOnce(new Error("Interrupted"));
+        const lookup = vi
+          .spyOn(handle!, "findSubmission")
+          .mockRejectedValueOnce(new Error("Journal unavailable"));
+        try {
+          expect((await send()).statusCode).toBe(500);
+        } finally {
+          submit.mockRestore();
+          lookup.mockRestore();
+        }
+        await workbench.closeInteractiveSession(id);
+        await ageReservedUpload(id, attachmentId, payload.requestId);
+        if (recovery === "idle timer") {
+          const worktrees = join(tempRoot, "worktrees-root");
+          const storage = join(worktrees, workspaceId, "sessions", id);
+          const data = join(
+            storage,
+            "attachments",
+            "claimed",
+            `${attachmentId}.txt`,
+          );
+          const markerName = `${attachmentId}.meta.json.${engineerId}.${payload.requestId}`;
+          const marker = join(storage, "attachments", "reserved", markerName);
+          const download = () =>
+            app.inject({ url: `${url}/attachments/${attachmentId}`, headers });
+          expect((await download()).statusCode).toBe(404);
+          await withThreadMutation(id, () =>
+            sweepAllStalePendingWorkbenchAttachments(worktrees),
+          );
+          expect(existsSync(marker)).toBe(true);
+
+          const journal = join(storage, "session.sqlite");
+          await renameFile(journal, `${journal}.offline`);
+          const expiredPart = join(
+            storage,
+            "attachments",
+            "pending",
+            "unrelated.part",
+          );
+          await writeFile(expiredPart, "incomplete");
+          await utimes(expiredPart, new Date(0), new Date(0));
+          const reportError = vi.fn();
+          vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+          const stop = startWorkbenchAttachmentSweeper(worktrees, reportError);
+          try {
+            await vi.waitFor(() => expect(reportError).toHaveBeenCalled());
+            expect(existsSync(expiredPart)).toBe(false);
+            expect(existsSync(marker)).toBe(true);
+            expect(existsSync(data)).toBe(true);
+            await renameFile(`${journal}.offline`, journal);
+            await vi.advanceTimersByTimeAsync(60_000);
+            await vi.waitFor(() => expect(existsSync(marker)).toBe(false));
+            expect(existsSync(data)).toBe(false);
+          } finally {
+            await stop();
+            vi.useRealTimers();
+          }
+          return;
+        }
+        const retry = await send();
+        expect(retry.statusCode, retry.body).toBe(400);
+        expect(retry.json().error.code).toBe("attachment_not_found");
+        const recovered = await workbench.getCachedInteractiveSession(id);
+        expect(
+          await recovered!.findSubmission(engineerId, payload.requestId),
+        ).toBeNull();
+      },
+    );
+
     test("bearer messages update default idle title, preserve custom titles, attribute author & audit log, and enforce user_agent ownership", async () => {
       const idleRes = await app.inject({
         method: "POST",
@@ -693,18 +831,133 @@ describe.skipIf(!url)(
       expect(viewerMsgRes.statusCode).toBe(403);
       expect(viewerMsgRes.json().error.code).toBe("role_forbidden");
 
-      const firstMsgRes = await app.inject({
+      const requestId = randomUUID();
+      const attachment = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/messages`,
-        headers: { authorization: `Bearer ${writeToken}` },
-        payload: {
-          content: "Fix OAuth redirect handling\nDetails on second line",
-          mode: "follow-up",
-          agentProfileId: secondBotProfileId,
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/attachments?name=notes.txt`,
+        headers: {
+          cookie: engineerCookie,
+          origin: "http://web.test",
+          "content-type": "application/octet-stream",
         },
+        payload: Buffer.from("notes"),
       });
+      expect(attachment.statusCode, attachment.body).toBe(201);
+      const firstSend = (id: string = requestId) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/messages`,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload: {
+            requestId: id,
+            attachmentIds: [attachment.json().id],
+            content: "Fix OAuth redirect handling\nDetails on second line",
+            mode: "follow-up",
+            agentProfileId: secondBotProfileId,
+          },
+        });
+      const rejectSubmissionIdConstraint = `reject_${requestId.replaceAll("-", "")}`;
+      await database.pool.query(
+        `ALTER TABLE workbench_message_requests ADD CONSTRAINT ${rejectSubmissionIdConstraint} CHECK (request_id <> '${requestId}' OR submission_id IS NULL)`,
+      );
+      try {
+        expect((await firstSend()).statusCode).toBe(500);
+      } finally {
+        await database.pool.query(
+          `ALTER TABLE workbench_message_requests DROP CONSTRAINT ${rejectSubmissionIdConstraint}`,
+        );
+      }
+      await workbench.closeInteractiveSession(idleThreadId);
+      await ageReservedUpload(idleThreadId, attachment.json().id, requestId);
+      const archive = join(
+        tempRoot,
+        "worktrees-root",
+        workspaceId,
+        "sessions",
+        idleThreadId,
+        "attachments",
+      );
+      const marker = `${attachment.json().id}.meta.json.${engineerId}.${requestId}`;
+      const cleanupError = vi.fn();
+      await startWorkbenchAttachmentSweeper(
+        join(tempRoot, "worktrees-root"),
+        cleanupError,
+      )();
+      expect(cleanupError).not.toHaveBeenCalled();
+      expect(existsSync(join(archive, "reserved", marker))).toBe(false);
+      expect(
+        existsSync(
+          join(archive, "claimed", `${attachment.json().id}.meta.json`),
+        ),
+      ).toBe(true);
+      const reopened = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}`,
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(reopened.statusCode, reopened.body).toBe(200);
+      expect(reopened.json().thread).toMatchObject({
+        agentProfileId: secondBotProfileId,
+        activeModel: "gpt-4.1-mini",
+      });
+      const receiptUrl = `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/messages/${requestId.toUpperCase()}`;
+      const unfinished = await app.inject({
+        url: receiptUrl,
+        headers: { authorization: `Bearer ${writeToken}` },
+      });
+      expect(unfinished.statusCode, unfinished.body).toBe(404);
+      expect(unfinished.json().error.code).toBe("message_not_found");
+      const [firstMsgRes, retry] = await Promise.all([
+        firstSend(requestId.toUpperCase()),
+        firstSend(),
+      ]);
+      expect(retry.json()).toEqual(firstMsgRes.json());
       expect(firstMsgRes.statusCode).toBe(202);
+      const download = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/attachments/${attachment.json().id}`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(download.statusCode).toBe(200);
+      expect(download.body).toBe("notes");
       expect(firstMsgRes.json().model).toBe("gpt-4.1-mini");
+      const receipt = await app.inject({
+        method: "GET",
+        url: receiptUrl,
+        headers: { authorization: `Bearer ${writeToken}` },
+      });
+      expect(receipt.statusCode, receipt.body).toBe(200);
+      expect(receipt.json()).toMatchObject({
+        submissionId: firstMsgRes.json().submissionId,
+        status: expect.stringMatching(/^(queued|placed|done|unanswered)$/),
+      });
+      expect(
+        (
+          await app.inject({
+            method: "GET",
+            url: receiptUrl,
+            headers: { authorization: `Bearer ${viewerWriteToken}` },
+          })
+        ).statusCode,
+      ).toBe(403);
+
+      const teammateReceipt = await app.inject({
+        method: "GET",
+        url: receiptUrl,
+        headers: { authorization: `Bearer ${teammateWriteToken}` },
+      });
+      expect(teammateReceipt.statusCode).toBe(404);
+      expect(teammateReceipt.json().error.code).toBe("message_not_found");
+      const sendOnly = await createPat(engineerCookie, "send without history", [
+        "workbench:write",
+      ]);
+      for (const url of [receiptUrl, `${receiptUrl}?afterEntryId=0`]) {
+        const historyReceipt = await app.inject({
+          method: "GET",
+          url,
+          headers: { authorization: `Bearer ${sendOnly}` },
+        });
+        expect(historyReceipt.statusCode).toBe(403);
+        expect(historyReceipt.json().error.code).toBe("insufficient_scope");
+      }
 
       let detailBody: {
         thread: { title: string };
@@ -736,10 +989,13 @@ describe.skipIf(!url)(
       const userItem = detailBody!.view.items.find(
         (item) => item.kind === "user",
       );
+      expect(
+        detailBody!.view.items.filter((item) => item.kind === "user"),
+      ).toHaveLength(1);
       expect(userItem?.author?.id).toBe(engineerId);
       expect(userItem?.author?.name).toBe("PAT Engineer");
 
-      const [msgAudit] = await database.db
+      const messageAudits = await database.db
         .select()
         .from(auditEvents)
         .where(
@@ -748,10 +1004,16 @@ describe.skipIf(!url)(
             eq(auditEvents.action, "workbench.thread_message_sent"),
             eq(auditEvents.targetId, idleThreadId),
           ),
-        )
-        .orderBy(desc(auditEvents.id))
-        .limit(1);
-      expect(msgAudit?.actorId).toBe(engineerId);
+        );
+      expect(messageAudits.map((event) => event.actorId)).toEqual([engineerId]);
+      const followUp = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${idleThreadId}/messages`,
+        headers: { authorization: `Bearer ${writeToken}` },
+        payload: { content: "Continue with the current model" },
+      });
+      expect(followUp.statusCode, followUp.body).toBe(202);
+      expect(followUp.json().model).toBe("gpt-4.1-mini");
 
       const customRes = await app.inject({
         method: "POST",
@@ -822,6 +1084,59 @@ describe.skipIf(!url)(
       expect(crossThreadAbort.statusCode).toBe(400);
       expect(crossThreadAbort.json().error.code).toBe("agent_profile_required");
 
+      const personalUrl = `/api/workspaces/${workspaceId}/workbench/threads/${personalThreadId}`;
+      for (const cached of [true, false]) {
+        if (!cached) await workbench.closeInteractiveSession(personalThreadId);
+        for (const path of [
+          personalUrl,
+          `${personalUrl}/entries`,
+          `${personalUrl}/stream`,
+        ]) {
+          const denied = await app.inject({
+            url: path,
+            headers: { cookie: teammateCookie },
+          });
+          expect(denied.json().error?.code, denied.body).toBe(
+            "agent_profile_required",
+          );
+        }
+        expect(
+          Boolean(
+            await workbench.getCachedInteractiveSession(personalThreadId),
+          ),
+        ).toBe(cached);
+      }
+      const ownerRead = await app.inject({
+        url: personalUrl,
+        headers: { cookie: engineerCookie },
+      });
+      expect(ownerRead.statusCode, ownerRead.body).toBe(200);
+      const teammateHeaders = { authorization: `Bearer ${teammateWriteToken}` };
+      const rename = await app.inject({
+        method: "PATCH",
+        url: personalUrl,
+        headers: teammateHeaders,
+        payload: { title: "Shared title" },
+      });
+      expect(rename.statusCode, rename.body).toBe(200);
+      const mixed = await app.inject({
+        method: "PATCH",
+        url: personalUrl,
+        headers: teammateHeaders,
+        payload: { title: "Forbidden change", status: "archived" },
+      });
+      expect(mixed.json().error?.code, mixed.body).toBe(
+        "agent_profile_required",
+      );
+      const [unchanged] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, personalThreadId));
+      expect(unchanged).toMatchObject({
+        title: "Shared title",
+        status: "active",
+      });
+
       const crossThreadQuestion = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/workbench/threads/${personalThreadId}/questions/task-1/respond`,
@@ -832,7 +1147,577 @@ describe.skipIf(!url)(
       expect(crossThreadQuestion.json().error.code).toBe(
         "agent_profile_required",
       );
+      await database.db
+        .update(workspaceAgentProfiles)
+        .set({ enabled: false })
+        .where(eq(workspaceAgentProfiles.id, engineerPersonalProfileId));
+      try {
+        for (const [cookie, restriction] of [
+          [engineerCookie, "disabled"],
+          [teammateCookie, "private"],
+        ] as const) {
+          const list = await app.inject({
+            url: `/api/workspaces/${workspaceId}/workbench/threads`,
+            headers: { cookie },
+          });
+          expect(
+            list
+              .json()
+              .find((row: { id: string }) => row.id === personalThreadId)
+              ?.profileRestriction,
+          ).toBe(restriction);
+          const reset = await app.inject({
+            method: "POST",
+            url: `${personalUrl}/reset`,
+            headers: { cookie, origin: "http://web.test" },
+            payload: {},
+          });
+          expect(reset.json().error?.code, reset.body).toBe(
+            "agent_profile_required",
+          );
+        }
+        await workbench.closeInteractiveSession(personalThreadId);
+        const switchProfile = (cookie: string) =>
+          app.inject({
+            method: "PATCH",
+            url: personalUrl,
+            headers: { cookie, origin: "http://web.test" },
+            payload: { agentProfileId: _botProfileId },
+          });
+        expect((await switchProfile(teammateCookie)).json().error?.code).toBe(
+          "agent_profile_required",
+        );
+        const switched = await switchProfile(engineerCookie);
+        expect(switched.statusCode, switched.body).toBe(200);
+        expect(
+          await workbench.getCachedInteractiveSession(personalThreadId),
+        ).toBeUndefined();
+        const nextDetail = await app.inject({
+          url: personalUrl,
+          headers: { cookie: teammateCookie },
+        });
+        expect(nextDetail.json().thread?.agentProfileId, nextDetail.body).toBe(
+          _botProfileId,
+        );
+      } finally {
+        await database.db
+          .update(workspaceAgentProfiles)
+          .set({ enabled: true })
+          .where(eq(workspaceAgentProfiles.id, engineerPersonalProfileId));
+      }
     });
+
+    test.each(["messages", "retry"])(
+      "opens a cold disabled profile with the authorized replacement for %s",
+      async (action) => {
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const created = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: { agentProfileId: engineerPersonalProfileId },
+        });
+        expect(created.statusCode, created.body).toBe(201);
+        const id = created.json().id;
+        await workbench.closeInteractiveSession(id);
+        await database.db
+          .update(workspaceAgentProfiles)
+          .set({ enabled: false })
+          .where(eq(workspaceAgentProfiles.id, engineerPersonalProfileId));
+        try {
+          const request = (cookie: string, agentProfileId: string) =>
+            app.inject({
+              method: "POST",
+              url: `${root}/${id}/${action}`,
+              headers: { ...headers, cookie },
+              payload: {
+                agentProfileId,
+                ...(action === "messages"
+                  ? { content: "Review this change" }
+                  : {}),
+              },
+            });
+          for (const [cookie, profile] of [
+            [teammateCookie, secondBotProfileId],
+            [engineerCookie, ownerPersonalProfileId],
+          ] as const) {
+            expect((await request(cookie, profile)).json().error?.code).toBe(
+              "agent_profile_required",
+            );
+            expect(
+              await workbench.getCachedInteractiveSession(id),
+            ).toBeUndefined();
+          }
+          const result = await request(engineerCookie, secondBotProfileId);
+          expect(result.statusCode, result.body).toBe(202);
+          expect(result.json()).toMatchObject({
+            model: "gpt-4.1-mini",
+            submissionId: expect.any(String),
+          });
+          expect(
+            (await workbench.getCachedInteractiveSession(id))?.getModel()
+              .agentProfileId,
+          ).toBe(secondBotProfileId);
+          const [saved] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, id));
+          expect(saved?.agentProfileId).toBe(secondBotProfileId);
+        } finally {
+          await workbench.closeInteractiveSession(id);
+          await database.db
+            .update(workspaceAgentProfiles)
+            .set({ enabled: true })
+            .where(eq(workspaceAgentProfiles.id, engineerPersonalProfileId));
+        }
+      },
+    );
+
+    test.each(["abort", "answer"])(
+      "checks the journal-accepted profile before a teammate can %s on a cached handle",
+      async (firstAction) => {
+        const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const ownerHeaders = { authorization: `Bearer ${writeToken}` };
+        const otherHeaders = { authorization: `Bearer ${teammateWriteToken}` };
+        const otherCookie = {
+          cookie: teammateCookie,
+          origin: "http://web.test",
+        };
+        const created = await app.inject({
+          method: "POST",
+          url: threads,
+          headers: ownerHeaders,
+          payload: { agentProfileId: _botProfileId },
+        });
+        expect(created.statusCode).toBe(201);
+        const threadId = created.json().id;
+        const url = `${threads}/${threadId}`;
+        const requestId = randomUUID();
+        const constraint = `reject_${requestId.replaceAll("-", "")}`;
+        await database.pool.query(
+          `ALTER TABLE workbench_message_requests ADD CONSTRAINT ${constraint} CHECK (request_id <> '${requestId}' OR submission_id IS NULL)`,
+        );
+        try {
+          const accepted = await app.inject({
+            method: "POST",
+            url: `${url}/messages`,
+            headers: ownerHeaders,
+            payload: {
+              requestId,
+              content: "Review privately",
+              agentProfileId: engineerPersonalProfileId,
+            },
+          });
+          expect(accepted.statusCode).toBe(500);
+        } finally {
+          await database.pool.query(
+            `ALTER TABLE workbench_message_requests DROP CONSTRAINT ${constraint}`,
+          );
+        }
+
+        const profileId = async () =>
+          (
+            await database.db
+              .select({ id: interactiveThreads.agentProfileId })
+              .from(interactiveThreads)
+              .where(eq(interactiveThreads.id, threadId))
+          )[0]?.id;
+        expect(await profileId()).toBe(_botProfileId);
+        const handle = await workbench.getOrOpenInteractiveSession(
+          threadId,
+          async () => {
+            throw new Error("Expected cached session");
+          },
+        );
+        expect(handle.getModel().agentProfileId).toBe(
+          engineerPersonalProfileId,
+        );
+        const abort = vi.spyOn(handle, "abort");
+        const respond = vi.spyOn(handle, "respond");
+        const abortRequest = {
+          method: "POST",
+          url: `${url}/abort`,
+          headers: otherHeaders,
+        } as const;
+        const questionRequest = {
+          method: "POST",
+          url: `${url}/questions/1/respond`,
+          headers: otherHeaders,
+          payload: { kind: "dismissed" },
+        } as const;
+        const denied = await app.inject(
+          firstAction === "abort" ? abortRequest : questionRequest,
+        );
+        expect(denied.json().error?.code, denied.body).toBe(
+          "agent_profile_required",
+        );
+        expect(await profileId()).toBe(engineerPersonalProfileId);
+        for (const request of [
+          firstAction === "abort" ? questionRequest : abortRequest,
+          {
+            method: "PATCH",
+            url,
+            headers: otherHeaders,
+            payload: { agentProfileId: _botProfileId },
+          },
+          {
+            method: "PATCH",
+            url,
+            headers: otherHeaders,
+            payload: { status: "archived" },
+          },
+          {
+            method: "POST",
+            url: `${url}/messages`,
+            headers: otherHeaders,
+            payload: {
+              content: "Use a different profile",
+              agentProfileId: _botProfileId,
+            },
+          },
+          {
+            method: "POST",
+            url: `${url}/retry`,
+            headers: otherCookie,
+            payload: { agentProfileId: _botProfileId },
+          },
+          {
+            method: "POST",
+            url: `${url}/compact`,
+            headers: otherCookie,
+            payload: {},
+          },
+          {
+            method: "POST",
+            url: `${url}/reset`,
+            headers: otherCookie,
+            payload: {},
+          },
+          { method: "DELETE", url, headers: otherCookie },
+        ] as const) {
+          const result = await app.inject(request);
+          expect(result.json().error?.code, result.body).toBe(
+            "agent_profile_required",
+          );
+        }
+        const mcp = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/mcp`,
+          headers: otherCookie,
+          payload: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "abort_workbench_thread", arguments: { threadId } },
+          },
+        });
+        expect(mcp.json().error?.message).toContain(
+          "agent profile is unavailable",
+        );
+        expect(abort).not.toHaveBeenCalled();
+        expect(respond).not.toHaveBeenCalled();
+        const ownerAbort = await app.inject({
+          ...abortRequest,
+          headers: ownerHeaders,
+        });
+        expect(ownerAbort.statusCode, ownerAbort.body).toBe(200);
+        expect(abort).toHaveBeenCalledOnce();
+      },
+    );
+
+    test("admits concurrent messages without exhausting the database pool", async () => {
+      const headers = { authorization: `Bearer ${writeToken}` };
+      const threadsUrl = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const created = await app.inject({
+        method: "POST",
+        url: threadsUrl,
+        headers,
+        payload: {},
+      });
+      expect(created.statusCode).toBe(201);
+      const replies = await Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+          app.inject({
+            method: "POST",
+            url: `${threadsUrl}/${created.json().id}/messages`,
+            headers,
+            payload: {
+              requestId: randomUUID(),
+              content: `Review item ${i + 1}`,
+            },
+          }),
+        ),
+      );
+      expect(replies.map((reply) => reply.statusCode)).toEqual(
+        Array(12).fill(202),
+      );
+      expect(
+        new Set(replies.map((reply) => reply.json().submissionId)).size,
+      ).toBe(12);
+    });
+
+    test("a retry after failed admission uses the currently selected model", async () => {
+      const headers = { authorization: `Bearer ${writeToken}` };
+      const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const created = await app.inject({
+        method: "POST",
+        url: root,
+        headers,
+        payload: { agentProfileId: _botProfileId },
+      });
+      expect(created.statusCode).toBe(201);
+      const id = created.json().id;
+      const url = `${root}/${id}`;
+      const opened = await app.inject({
+        url,
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(opened.statusCode).toBe(200);
+      const handle = await workbench.getOrOpenInteractiveSession(
+        id,
+        async () => {
+          throw new Error("Expected an open thread");
+        },
+      );
+      const payload = {
+        content: "Describe this change",
+        requestId: randomUUID(),
+      };
+      const send = () =>
+        app.inject({
+          method: "POST",
+          url: `${url}/messages`,
+          headers,
+          payload,
+        });
+      const submit = vi
+        .spyOn(handle, "submit")
+        .mockRejectedValueOnce(new Error("Admission failed"));
+      try {
+        expect((await send()).statusCode).toBe(500);
+      } finally {
+        submit.mockRestore();
+      }
+      const switched = await app.inject({
+        method: "PATCH",
+        url,
+        headers,
+        payload: { agentProfileId: secondBotProfileId },
+      });
+      expect(switched.statusCode).toBe(200);
+      const retried = await send();
+      expect(retried.statusCode).toBe(202);
+      expect(retried.json().model).toBe("gpt-4.1-mini");
+      expect(handle.getModel().model).toBe(retried.json().model);
+      const mcpRetry = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie, origin: "http://web.test" },
+        payload: {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "send_workbench_message",
+            arguments: { threadId: id, ...payload },
+          },
+        },
+      });
+      expect(mcpRetry.json().error).toBeUndefined();
+      expect(
+        JSON.parse(mcpRetry.json().result.content[0].text).submissionId,
+      ).toBe(retried.json().submissionId);
+    });
+
+    test.each([
+      "same request",
+      "new message",
+      "implicit retry",
+      "profile patch",
+      "teammate compact",
+      "teammate compact after journal lookup failure",
+    ] as const)(
+      "recovers a failed model-switch admission: %s",
+      async (recovery) => {
+        const headers = { authorization: `Bearer ${writeToken}` };
+        const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const created = await app.inject({
+          method: "POST",
+          url: threads,
+          headers,
+          payload: { agentProfileId: _botProfileId },
+        });
+        expect(created.statusCode).toBe(201);
+        const id = created.json().id;
+        const url = `${threads}/${id}`;
+        const opened = await app.inject({
+          url,
+          headers: { authorization: `Bearer ${readToken}` },
+        });
+        expect(opened.statusCode).toBe(200);
+        const getCachedHandle = () =>
+          workbench.getOrOpenInteractiveSession(id, async () => {
+            throw new Error("Expected an open thread");
+          });
+        const handle = await getCachedHandle();
+        const originalModel = "gpt-4o-mini";
+        const compact = recovery.startsWith("teammate compact");
+        const personal = recovery === "profile patch" || compact;
+        const model = personal ? originalModel : "gpt-4.1-mini";
+        const payload = {
+          content: "Review the change",
+          model,
+          ...(personal ? { agentProfileId: engineerPersonalProfileId } : {}),
+          requestId: randomUUID(),
+        };
+        const send = () =>
+          app.inject({
+            method: "POST",
+            url: `${url}/messages`,
+            headers,
+            payload,
+          });
+        const submit = vi
+          .spyOn(handle, "submit")
+          .mockImplementationOnce(
+            async (_content, _mode, _actor, _images, nextModel) => {
+              expect(nextModel).toBeDefined();
+              await handle.setModel(nextModel!);
+              throw new Error("Interrupted after model switch");
+            },
+          );
+        const lookup =
+          recovery === "teammate compact after journal lookup failure"
+            ? vi
+                .spyOn(handle, "findSubmission")
+                .mockRejectedValueOnce(
+                  new Error("Journal temporarily unavailable"),
+                )
+            : undefined;
+        try {
+          expect((await send()).statusCode).toBe(500);
+        } finally {
+          submit.mockRestore();
+          lookup?.mockRestore();
+        }
+        expect(handle.getModel().model).toBe(model);
+        const distinctMessage = () =>
+          app.inject({
+            method: "POST",
+            url: `${url}/messages`,
+            headers,
+            payload: { content: "A distinct request", requestId: randomUUID() },
+          });
+        if (recovery === "same request") {
+          expect((await send()).statusCode).toBe(202);
+          const next = await distinctMessage();
+          expect(next.statusCode, next.body).toBe(202);
+          expect(next.json().model).toBe(model);
+        } else if (compact) {
+          expect(handle.getModel().agentProfileId).toBe(
+            engineerPersonalProfileId,
+          );
+          const compact = vi.spyOn(handle, "compact");
+          const res = await app.inject({
+            method: "POST",
+            url: `${url}/compact`,
+            headers: { cookie: teammateCookie },
+            payload: {},
+          });
+          expect(res.statusCode, res.body).toBe(202);
+          expect(compact).not.toHaveBeenCalled();
+        } else if (recovery === "profile patch") {
+          expect(handle.getModel().agentProfileId).toBe(
+            engineerPersonalProfileId,
+          );
+          const res = await app.inject({
+            method: "PATCH",
+            url,
+            headers,
+            payload: { agentProfileId: _botProfileId },
+          });
+          expect(res.statusCode, res.body).toBe(200);
+        } else {
+          const res =
+            recovery === "new message"
+              ? await distinctMessage()
+              : await app.inject({
+                  method: "POST",
+                  url: `${url}/retry`,
+                  headers: { cookie: engineerCookie },
+                  payload: {},
+                });
+          expect(res.statusCode, res.body).toBe(202);
+          expect(res.json().model).toBe(originalModel);
+        }
+        expect((await getCachedHandle()).getModel()).toMatchObject({
+          model: recovery === "same request" ? model : originalModel,
+          agentProfileId: _botProfileId,
+        });
+        const [saved] = await database.db
+          .select()
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, id));
+        expect(saved?.agentProfileId).toBe(_botProfileId);
+        expect(saved?.modelOverride).toBe(
+          recovery === "same request" ? model : null,
+        );
+      },
+    );
+
+    test.each(["patch", "retry"] as const)(
+      "discards the live personal model when %s cannot persist a switch",
+      async (entryPoint) => {
+        const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const created = await app.inject({
+          method: "POST",
+          url: threads,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload: { agentProfileId: _botProfileId },
+        });
+        expect(created.statusCode).toBe(201);
+        const id = created.json().id;
+        const url = `${threads}/${id}`;
+        const getCachedHandle = () =>
+          workbench.getOrOpenInteractiveSession(id, async () => {
+            throw new Error("Expected cached session");
+          });
+        const initial = await getCachedHandle();
+        const constraint = `reject_${randomUUID().replaceAll("-", "")}`;
+        await database.pool.query(
+          `ALTER TABLE interactive_threads ADD CONSTRAINT ${constraint} CHECK (id <> '${id}' OR agent_profile_id <> '${engineerPersonalProfileId}')`,
+        );
+        try {
+          const switched = await app.inject({
+            method: entryPoint === "patch" ? "PATCH" : "POST",
+            url: entryPoint === "patch" ? url : `${url}/retry`,
+            headers: { cookie: engineerCookie },
+            payload: { agentProfileId: engineerPersonalProfileId },
+          });
+          expect(switched.statusCode, switched.body).toBe(500);
+        } finally {
+          await database.pool.query(
+            `ALTER TABLE interactive_threads DROP CONSTRAINT ${constraint}`,
+          );
+        }
+        expect(initial.getModel().agentProfileId).toBe(
+          engineerPersonalProfileId,
+        );
+        const compact = vi.spyOn(initial, "compact");
+        const res = await app.inject({
+          method: "POST",
+          url: `${url}/compact`,
+          headers: { cookie: teammateCookie },
+          payload: {},
+        });
+        expect(res.statusCode, res.body).toBe(202);
+        expect(compact).not.toHaveBeenCalled();
+        expect((await getCachedHandle()).getModel().agentProfileId).toBe(
+          _botProfileId,
+        );
+      },
+    );
 
     test("bearer PATCH thread switches agentProfileId, enforces workbench:write scope, and rejects unauthorized user_agent profiles", async () => {
       const createRes = await app.inject({

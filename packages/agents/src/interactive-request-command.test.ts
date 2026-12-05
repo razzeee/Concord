@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
   openInteractivePiSession,
+  readInteractiveSubmissionReceipt,
   type WorkbenchCommandResult,
 } from "./interactive.js";
 import * as pi from "./pi-durable.js";
@@ -53,6 +54,7 @@ test("request_command parks durably across close/reopen and resumes when signale
   };
 
   const models1 = await makeModels([
+    fauxAssistantMessage("Earlier answer"),
     fauxAssistantMessage(fauxToolCall("request_command", command), {
       stopReason: "toolUse",
     }),
@@ -89,6 +91,8 @@ test("request_command parks durably across close/reopen and resumes when signale
       requestCommand,
     });
     const requester = crypto.randomUUID();
+    await session.submit("Earlier prompt", "follow-up", requester);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
     const submissionActor = { id: requester, requestId: crypto.randomUUID() };
     const submitted = await session.submit(
       "Check git status",
@@ -111,9 +115,24 @@ test("request_command parks durably across close/reopen and resumes when signale
 
     await session.close();
     session = undefined;
+    const readReceipt = () =>
+      readInteractiveSubmissionReceipt(
+        storageDir,
+        requester,
+        submissionActor.requestId,
+      );
+    expect(await readReceipt()).toEqual({ ...submitted, status: "placed" });
+    expect(
+      await readInteractiveSubmissionReceipt(
+        storageDir,
+        crypto.randomUUID(),
+        submissionActor.requestId,
+      ),
+    ).toBeNull();
 
     const models2 = await makeModels([
       fauxAssistantMessage("The working tree has modified README.md."),
+      fauxAssistantMessage("Later answer"),
     ]);
     provider.mockResolvedValueOnce(models2);
 
@@ -144,8 +163,25 @@ test("request_command parks durably across close/reopen and resumes when signale
     expect(delivered).toBe("delivered");
 
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
     const finalView = await session.snapshot();
+    const turnItems = finalView.items.slice(
+      finalView.items.findIndex(
+        (item) => item.kind === "user" && item.text === "Check git status",
+      ),
+    );
+    expect(turnItems.map((item) => item.kind)).toEqual([
+      "user",
+      "tool_call",
+      "tool_result",
+      "assistant",
+    ]);
+    await session.submit("Later prompt", "follow-up", requester);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    expect(await readReceipt()).toEqual({
+      ...submitted,
+      status: "done",
+      answerEntryId: turnItems.at(-1)!.id,
+    });
     expect(finalView.busy).toBe(false);
     expect(finalView.items).toContainEqual(
       expect.objectContaining({
@@ -206,7 +242,8 @@ test("aborting a Workbench thread while request_command is parked invokes cancel
       requestCommand,
       cancelCommand,
     });
-    await session.submit("Run tests");
+    const actor = { id: crypto.randomUUID(), requestId: crypto.randomUUID() };
+    const submitted = await session.submit("Run tests", "follow-up", actor);
 
     await waitUntil(async () => {
       const view = await session!.snapshot();
@@ -215,8 +252,32 @@ test("aborting a Workbench thread while request_command is parked invokes cancel
       );
     });
 
+    const queuedActor = { ...actor, requestId: crypto.randomUUID() };
+    const queued = await session.submit("Follow up", "follow-up", queuedActor);
+    expect(
+      await readInteractiveSubmissionReceipt(
+        storageDir,
+        actor.id,
+        queuedActor.requestId,
+      ),
+    ).toEqual({
+      ...queued,
+      status: "queued",
+    });
     await session.abort();
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    for (const [requestId, submission] of [
+      [actor.requestId, submitted],
+      [queuedActor.requestId, queued],
+    ] as const) {
+      expect(
+        await readInteractiveSubmissionReceipt(storageDir, actor.id, requestId),
+      ).toEqual({
+        ...submission,
+        status: "unanswered",
+        reason: "aborted",
+      });
+    }
 
     expect(cancelCommand).toHaveBeenCalledWith(commandId);
     expect((await session.snapshot()).busy).toBe(false);

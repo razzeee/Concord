@@ -21,9 +21,19 @@ For local development:
 
 1. Copy `.env.example` to `.env` and replace the placeholder values for `REPOSITORY_ENCRYPTION_KEY` and `RUNNER_TOKEN`.
 2. Start PostgreSQL with `docker compose up -d postgres`. Add `forgejo` if you want local Git hosting.
-3. Install dependencies with `pnpm install`.
-4. Apply the checked-in migration with `pnpm db:migrate`.
-5. Export the variables from `.env`, then create the first admin account with `pnpm db:bootstrap`.
+3. Install dependencies with `pnpm install` and build the workspace packages with `pnpm --filter './packages/*' build`.
+4. Load the local settings and apply the checked-in migrations:
+
+   ```sh
+   set -a
+   . ./.env
+   set +a
+   export DATABASE_URL="postgres://concord:concord@localhost:${POSTGRES_PORT:-5432}/concord"
+   export RUNNER_URL="http://127.0.0.1:${RUNNER_PORT:-4102}"
+   pnpm db:migrate
+   ```
+
+5. Set `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to your admin credentials and run `pnpm db:bootstrap`.
 6. Start the API, worker, runner, and web app with `pnpm dev`.
 7. Open `http://localhost:5173`.
 

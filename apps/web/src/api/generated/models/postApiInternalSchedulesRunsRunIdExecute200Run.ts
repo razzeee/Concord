@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiInternalSchedulesRunsRunIdExecute200RunProfileRestriction } from './postApiInternalSchedulesRunsRunIdExecute200RunProfileRestriction';
 import type { PostApiInternalSchedulesRunsRunIdExecute200RunStatus } from './postApiInternalSchedulesRunsRunIdExecute200RunStatus';
 import type { PostApiInternalSchedulesRunsRunIdExecute200RunTriggerSource } from './postApiInternalSchedulesRunsRunIdExecute200RunTriggerSource';
 
@@ -14,6 +15,7 @@ export type PostApiInternalSchedulesRunsRunIdExecute200Run = {
   scheduleId: string;
   threadId: string | null;
   threadNumber?: number | null;
+  profileRestriction?: PostApiInternalSchedulesRunsRunIdExecute200RunProfileRestriction;
   triggerSource: PostApiInternalSchedulesRunsRunIdExecute200RunTriggerSource;
   triggeredByUserId: string | null;
   /** @nullable */

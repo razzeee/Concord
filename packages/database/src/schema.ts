@@ -2697,6 +2697,38 @@ export const interactiveThreads = pgTable(
   ],
 );
 
+export const workbenchMessageRequests = pgTable(
+  "workbench_message_requests",
+  {
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+    actorId: uuid("actor_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    requestId: uuid("request_id").notNull(),
+    inputHash: text("input_hash").notNull(),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    autoTitle: text("auto_title"),
+    modelUpdate: jsonb("model_update").$type<{
+      previousProfileId: string;
+      previousOverride: string | null;
+      agentProfileId: string;
+      modelOverride: string | null;
+    }>(),
+    submissionId: text("submission_id"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.threadId, table.actorId, table.requestId] }),
+    index("workbench_message_pending_model_idx")
+      .on(table.threadId)
+      .where(
+        sql`${table.submissionId} is null and ${table.modelUpdate} is not null`,
+      ),
+  ],
+);
+
 export const workbenchCommandGrants = pgTable(
   "workbench_command_grants",
   {

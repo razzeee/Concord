@@ -1,4 +1,10 @@
 import type { Readable, Writable } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  workbenchImageMimeTypeSchema,
+  workbenchMessageRequestIdSchema,
+  type WorkbenchImageInput,
+} from "@concord/contracts";
 import {
   ConcordApiError,
   ConcordClient,
@@ -143,14 +149,7 @@ export function buildModelConfigOptions(
   ];
 }
 
-export interface PendingPrompt {
-  lastAssistantItemId: string | undefined;
-  postCompleted: boolean;
-  sawBusy: boolean;
-  cancelled: boolean;
-  resolve: (result: { stopReason: "end_turn" | "cancelled" }) => void;
-  reject: (error: Error) => void;
-}
+export type PendingPrompt = AbortController;
 
 export interface InFlightClientRequest {
   requestId: string;
@@ -197,7 +196,7 @@ function requireSessionId(
 
 function parsePromptBlocks(rawPrompt: unknown): {
   content: string;
-  images: Array<{ mimeType: string; data: string }>;
+  images: WorkbenchImageInput[];
 } {
   if (!Array.isArray(rawPrompt)) {
     throw new JsonRpcError(
@@ -206,7 +205,7 @@ function parsePromptBlocks(rawPrompt: unknown): {
     );
   }
   const textParts: string[] = [];
-  const images: Array<{ mimeType: string; data: string }> = [];
+  const images: WorkbenchImageInput[] = [];
 
   for (const block of rawPrompt) {
     if (typeof block !== "object" || block === null || Array.isArray(block)) {
@@ -239,7 +238,13 @@ function parsePromptBlocks(rawPrompt: unknown): {
       typeof rec.mimeType === "string" &&
       rec.mimeType.length > 0
     ) {
-      images.push({ mimeType: rec.mimeType, data: rec.data });
+      const mimeType = workbenchImageMimeTypeSchema.safeParse(rec.mimeType);
+      if (!mimeType.success)
+        throw new JsonRpcError(
+          JSON_RPC_ERRORS.INVALID_PARAMS,
+          "Unsupported prompt image MIME type",
+        );
+      images.push({ mimeType: mimeType.data, data: rec.data });
     }
   }
 
@@ -253,15 +258,6 @@ function parsePromptBlocks(rawPrompt: unknown): {
   return { content, images };
 }
 
-function hasCompletedTurnInView(
-  view: InteractiveThreadView,
-  lastAssistantItemId: string | undefined,
-): boolean {
-  if (view.runFailure) return true;
-  const assistant = view.items.findLast((item) => item.kind === "assistant");
-  return assistant !== undefined && assistant.id !== lastAssistantItemId;
-}
-
 export class AcpBridge {
   readonly config: BridgeConfig;
   readonly client: ConcordClient;
@@ -272,6 +268,10 @@ export class AcpBridge {
     NotificationHandler
   >();
   private readonly sessions = new Map<string, ActiveSession>();
+  private readonly admissions = new Map<
+    string,
+    { tail: Promise<unknown>; retries: AbortController }
+  >();
   private clientCapabilities: AcpClientCapabilities = {};
   private closed = false;
 
@@ -345,6 +345,7 @@ export class AcpBridge {
     initialCommands?: WorkbenchCommandReceipt[],
     canApproveCommands?: boolean,
     previousTranslator?: SessionViewTranslator,
+    setupSignal?: AbortSignal,
   ): Promise<ActiveSession> {
     const threadId = thread.id;
     const existing = this.sessions.get(threadId);
@@ -384,7 +385,15 @@ export class AcpBridge {
     this.sessions.set(threadId, session);
 
     if (initialView) {
-      const replayUpdates = translator.translateSnapshot(initialView);
+      const history = await this.loadHistory(
+        threadId,
+        initialView,
+        translator.lastDeliveredEntryId,
+        setupSignal,
+      );
+      if (this.closed || this.sessions.get(threadId) !== session)
+        return session;
+      const replayUpdates = translator.translateSnapshot(history);
       for (const update of replayUpdates) {
         this.emitSessionUpdate(threadId, update);
       }
@@ -403,76 +412,88 @@ export class AcpBridge {
       });
     }
 
-    const subscription = await this.client.subscribeThreadStream(threadId, {
-      onUpdate: (view) => {
-        if (this.closed || this.sessions.get(threadId) !== session) return;
-        session.lastView = view;
-        const updates = session.translator.translateSnapshot(view);
-        for (const update of updates) {
-          this.emitSessionUpdate(threadId, update);
-        }
-        this.reconcilePendingQuestions(session, view);
-        this.settlePendingPrompts(session, view);
-      },
-      onThreadUpdated: () => {
-        if (this.closed || this.sessions.get(threadId) !== session) return;
-        this.scheduleCommandRefresh(session);
-      },
-      onStreamError: (payload) => {
-        this.transport.log(
-          `SSE stream error for thread ${threadId}: ${payload.message} (recoverable=${payload.recoverable})`,
-        );
-      },
-      onError: (error) => {
-        if (this.sessions.get(threadId) !== session) return;
-        this.transport.log(
-          `SSE connection error for thread ${threadId}: ${error.message}`,
-        );
-        if (session.pendingPrompts.length > 0) {
-          const pending = session.pendingPrompts.splice(0);
-          for (const prompt of pending) {
-            prompt.reject(
-              new JsonRpcError(
-                JSON_RPC_ERRORS.INTERNAL_ERROR,
-                `Live update stream interrupted: ${error.message}`,
-              ),
+    const subscribe = (connectSignal?: AbortSignal) =>
+      this.client.subscribeThreadStream(
+        threadId,
+        {
+          onUpdate: async (view, signal) => {
+            if (this.closed || this.sessions.get(threadId) !== session) return;
+            const history = await this.loadHistory(
+              threadId,
+              view,
+              translator.lastDeliveredEntryId,
+              signal,
+            );
+            if (
+              signal.aborted ||
+              this.closed ||
+              this.sessions.get(threadId) !== session
+            )
+              return;
+            session.lastView = view;
+            const updates = translator.translateSnapshot(history);
+            for (const update of updates) {
+              this.emitSessionUpdate(threadId, update);
+            }
+            this.reconcilePendingQuestions(session, view);
+          },
+          onThreadUpdated: () => {
+            if (this.closed || this.sessions.get(threadId) !== session) return;
+            this.scheduleCommandRefresh(session);
+          },
+          onStreamError: (payload) => {
+            this.transport.log(
+              `SSE stream error for thread ${threadId}: ${payload.message} (recoverable=${payload.recoverable})`,
+            );
+          },
+          onError: (error) => {
+            if (this.sessions.get(threadId) !== session) return;
+            this.transport.log(
+              `SSE connection error for thread ${threadId}: ${error.message}`,
+            );
+          },
+        },
+        connectSignal,
+      );
+
+    const isCurrent = () =>
+      !this.closed && this.sessions.get(threadId) === session;
+    const connect = async (connectSignal?: AbortSignal) => {
+      const subscription = await subscribe(connectSignal);
+      if (!isCurrent()) {
+        subscription.close();
+        return;
+      }
+      session.subscription = subscription;
+      void subscription.done.then(async () => {
+        if (!isCurrent()) return;
+        session.subscription = null;
+        while (session.pendingPrompts.length && isCurrent()) {
+          await delay(1000);
+          if (!session.pendingPrompts.length || !isCurrent()) return;
+          try {
+            await connect();
+            if (isCurrent()) this.scheduleCommandRefresh(session);
+            return;
+          } catch (error) {
+            this.transport.log(
+              `Failed to reconnect thread ${threadId}: ${error}`,
             );
           }
         }
-      },
-    });
-
-    if (this.closed || this.sessions.get(threadId) !== session) {
-      subscription.close();
-      return session;
-    }
-
-    session.subscription = subscription;
-    void subscription.done.then(() => {
-      if (
-        session.subscription !== subscription ||
-        this.sessions.get(threadId) !== session
-      )
-        return;
-      session.subscription = null;
-      for (const prompt of session.pendingPrompts.splice(0)) {
-        prompt.reject(
-          new JsonRpcError(
-            JSON_RPC_ERRORS.INTERNAL_ERROR,
-            "Live update stream closed",
-          ),
-        );
-      }
-    });
+      });
+    };
+    await connect(setupSignal);
     return session;
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    for (const { retries } of this.admissions.values()) retries.abort();
     for (const session of this.sessions.values()) {
       for (const prompt of session.pendingPrompts.splice(0)) {
-        prompt.reject(
+        prompt.abort(
           new JsonRpcError(
             JSON_RPC_ERRORS.INTERNAL_ERROR,
             "ACP bridge closed before prompt completed",
@@ -486,41 +507,6 @@ export class AcpBridge {
     }
     this.sessions.clear();
     this.transport.close();
-  }
-
-  private settlePendingPrompts(
-    session: ActiveSession,
-    view: InteractiveThreadView,
-  ): void {
-    if (session.pendingPrompts.length === 0) return;
-
-    if (view.busy || (view.pendingQuestions?.length ?? 0) > 0) {
-      for (const prompt of session.pendingPrompts) {
-        prompt.sawBusy = true;
-      }
-      return;
-    }
-
-    if ((view.queuedInputs ?? 0) > 0) {
-      return;
-    }
-
-    const remaining: PendingPrompt[] = [];
-    for (const prompt of session.pendingPrompts) {
-      if (
-        prompt.postCompleted &&
-        (prompt.sawBusy ||
-          prompt.cancelled ||
-          hasCompletedTurnInView(view, prompt.lastAssistantItemId))
-      ) {
-        prompt.resolve({
-          stopReason: prompt.cancelled ? "cancelled" : "end_turn",
-        });
-      } else {
-        remaining.push(prompt);
-      }
-    }
-    session.pendingPrompts = remaining;
   }
 
   private async dispatchRequest(
@@ -1007,26 +993,48 @@ export class AcpBridge {
     );
     await this.attachSessionStream(
       detail.thread,
-      await this.loadHistory(sessionId, detail.view),
+      detail.view,
       detail.commands,
       detail.canApproveCommands,
     );
     return configOptions.length > 0 ? { configOptions } : {};
   }
 
-  private async loadHistory(sessionId: string, view: InteractiveThreadView) {
-    const pages = [view.items];
-    let before = view.beforeEntryId;
+  private async loadHistory(
+    sessionId: string,
+    view: InteractiveThreadView,
+    afterEntryId: number,
+    signal?: AbortSignal,
+  ) {
+    if (!view.beforeEntryId || Number(view.beforeEntryId) <= afterEntryId)
+      return view;
+    const earlier = await this.readHistoryThrough(
+      sessionId,
+      view.beforeEntryId,
+      afterEntryId,
+      signal,
+    );
+    return { ...view, items: earlier.concat(view.items) };
+  }
+
+  private async readHistoryThrough(
+    sessionId: string,
+    throughEntryId: string,
+    afterEntryId: number,
+    signal?: AbortSignal,
+  ) {
+    const pages: InteractiveThreadView["items"][] = [];
+    let before: string | null = throughEntryId;
     const visited = new Set<string>();
-    while (before) {
+    while (before && Number(before) > afterEntryId) {
       if (visited.has(before))
         throw new Error("Repeated Workbench history cursor");
       visited.add(before);
-      const page = await this.client.getEarlierItems(sessionId, before);
+      const page = await this.client.getEarlierItems(sessionId, before, signal);
       pages.push(page.items);
       before = page.hasEarlier ? page.beforeEntryId : null;
     }
-    return { ...view, items: pages.reverse().flat() };
+    return pages.reverse().flat();
   }
 
   private async handleSessionPrompt(
@@ -1035,69 +1043,138 @@ export class AcpBridge {
     const { record, sessionId } = requireSessionId(params, "session/prompt");
 
     const { content, images } = parsePromptBlocks(record.prompt);
-
-    let session = this.sessions.get(sessionId);
-    if (!session || !session.subscription) {
-      const detail = await this.client.getThread(sessionId);
-      session = await this.attachSessionStream(
-        detail.thread,
-        await this.loadHistory(sessionId, detail.view),
-        detail.commands,
-        detail.canApproveCommands,
-        session?.translator,
+    const meta = record._meta;
+    const concord =
+      typeof meta === "object" && meta !== null && "concord" in meta
+        ? meta.concord
+        : null;
+    const requestId = workbenchMessageRequestIdSchema
+      .optional()
+      .safeParse(
+        typeof concord === "object" &&
+          concord !== null &&
+          "requestId" in concord
+          ? concord.requestId
+          : undefined,
       );
-    }
-
-    const lastAssistantItemId = session.lastView?.items.findLast(
-      (item) => item.kind === "assistant",
-    )?.id;
-    if (!session.subscription)
+    if (!requestId.success)
       throw new JsonRpcError(
-        JSON_RPC_ERRORS.INTERNAL_ERROR,
-        "Live update stream closed",
+        JSON_RPC_ERRORS.INVALID_PARAMS,
+        "_meta.concord.requestId must be a UUID",
       );
-    const wasBusyAtStart = session.lastView?.busy === true;
 
-    let resolvePrompt!: (result: {
-      stopReason: "end_turn" | "cancelled";
-    }) => void;
-    let rejectPrompt!: (error: Error) => void;
-    const promptPromise = new Promise<{
-      stopReason: "end_turn" | "cancelled";
-    }>((resolve, reject) => {
-      resolvePrompt = resolve;
-      rejectPrompt = reject;
-    });
-
-    const pending: PendingPrompt = {
-      lastAssistantItemId,
-      postCompleted: false,
-      sawBusy: wasBusyAtStart,
-      cancelled: false,
-      resolve: resolvePrompt,
-      reject: rejectPrompt,
-    };
-    session.pendingPrompts.push(pending);
-
+    const pending = new AbortController();
+    const { signal } = pending;
     try {
-      const posting = this.client.postMessage(session.threadId, {
-        ...(content ? { content } : {}),
-        ...(images.length > 0 ? { images } : {}),
-        mode: "follow-up",
-      });
-      await Promise.race([posting, promptPromise]);
+      const admission = await this.orderAdmission(
+        sessionId,
+        async (stopRetrying) => {
+          if (stopRetrying.aborted) return null;
+          let session = this.sessions.get(sessionId);
+          if (!session || !session.subscription) {
+            try {
+              const detail = await this.client.getThread(
+                sessionId,
+                stopRetrying,
+              );
+              stopRetrying.throwIfAborted();
+              session = await this.attachSessionStream(
+                detail.thread,
+                detail.view,
+                detail.commands,
+                detail.canApproveCommands,
+                session?.translator,
+                stopRetrying,
+              );
+            } catch (error) {
+              if (!this.closed && stopRetrying.aborted) return null;
+              throw error;
+            }
+          }
+
+          if (this.closed || !session.subscription)
+            throw new JsonRpcError(
+              JSON_RPC_ERRORS.INTERNAL_ERROR,
+              "Live update stream closed",
+            );
+          session.pendingPrompts.push(pending);
+          return this.client.admitMessage(
+            session.threadId,
+            {
+              requestId: requestId.data,
+              ...(content ? { content } : {}),
+              ...(images.length > 0 ? { images } : {}),
+              mode: "follow-up",
+            },
+            signal,
+            stopRetrying,
+          );
+        },
+      );
+      if (!admission) return { stopReason: "cancelled" };
+      for (;;) {
+        const translator = this.sessions.get(sessionId)?.translator;
+        if (!translator) throw new Error("Workbench session closed");
+        const receipt = await this.client.getMessageReceipt(
+          sessionId,
+          admission.requestId,
+          signal,
+        );
+        if (receipt.submissionId !== admission.submissionId)
+          throw new Error(
+            "Workbench returned a different submission for this prompt",
+          );
+        if (receipt.status === "done") {
+          const items = await this.readHistoryThrough(
+            sessionId,
+            receipt.answerEntryId,
+            translator.lastDeliveredEntryId,
+            signal,
+          );
+          if (translator !== this.sessions.get(sessionId)?.translator) continue;
+          for (const update of translator.translateReceipt(
+            receipt.answerEntryId,
+            items,
+          ))
+            this.emitSessionUpdate(sessionId, update);
+          return { stopReason: "end_turn" };
+        }
+        if (receipt.status === "unanswered") {
+          if (receipt.reason === "aborted") return { stopReason: "cancelled" };
+          throw new Error(
+            `Workbench prompt ended without an answer: ${receipt.reason}`,
+          );
+        }
+        await delay(1000, undefined, { signal });
+      }
     } catch (error) {
-      const idx = session.pendingPrompts.indexOf(pending);
-      if (idx >= 0) session.pendingPrompts.splice(idx, 1);
+      signal.throwIfAborted();
       throw error;
+    } finally {
+      const prompts = this.sessions.get(sessionId)?.pendingPrompts;
+      if (prompts?.includes(pending))
+        prompts.splice(prompts.indexOf(pending), 1);
     }
+  }
 
-    pending.postCompleted = true;
-    if (session.lastView) {
-      this.settlePendingPrompts(session, session.lastView);
+  private async orderAdmission<T>(
+    sessionId: string,
+    operation: (stopRetrying: AbortSignal) => Promise<T>,
+  ) {
+    const previous = this.admissions.get(sessionId);
+    const retries =
+      previous && !previous.retries.signal.aborted
+        ? previous.retries
+        : new AbortController();
+    const run = () => operation(retries.signal);
+    const tail = (previous?.tail ?? Promise.resolve()).then(run, run);
+    this.admissions.set(sessionId, { tail, retries });
+    try {
+      return await tail;
+    } finally {
+      if (this.admissions.get(sessionId)?.tail === tail)
+        this.admissions.delete(sessionId);
     }
-
-    return promptPromise;
   }
 
   private async handleSessionCancel(
@@ -1105,31 +1182,10 @@ export class AcpBridge {
   ): Promise<Record<string, unknown>> {
     const { sessionId } = requireSessionId(params, "session/cancel");
 
-    const session = this.sessions.get(sessionId);
-    const affectedPrompts = session ? [...session.pendingPrompts] : [];
-    for (const prompt of affectedPrompts) {
-      prompt.cancelled = true;
-    }
-
-    try {
-      await this.client.abortThread(sessionId);
-    } catch (error) {
-      for (const prompt of affectedPrompts) {
-        prompt.cancelled = false;
-      }
-      throw error;
-    }
-
-    if (
-      session &&
-      session.pendingPrompts.length > 0 &&
-      !session.lastView?.busy
-    ) {
-      const pending = session.pendingPrompts.splice(0);
-      for (const prompt of pending) {
-        prompt.resolve({ stopReason: "cancelled" });
-      }
-    }
+    this.admissions.get(sessionId)?.retries.abort();
+    await this.orderAdmission(sessionId, () =>
+      this.client.abortThread(sessionId),
+    );
 
     return {};
   }

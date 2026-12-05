@@ -9,6 +9,7 @@ import {
   WorkspaceSetupHint,
 } from "@/components/workspace-readiness";
 import { isUuid, useWorkspaceSlug } from "@/lib/workspace-route";
+import { createUuid } from "@/lib/uuid";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import {
   WorkbenchActiveToolsTrace,
@@ -870,6 +871,7 @@ export function InteractiveWorkbenchPanel({
     : undefined;
 
   const detailTargetId = matchedThread?.id ?? rawActiveId ?? "";
+  const profileRestriction = matchedThread?.profileRestriction;
   const detailKey =
     concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
       workspaceId,
@@ -881,7 +883,7 @@ export function InteractiveWorkbenchPanel({
       detailTargetId,
       {
         query: {
-          enabled: Boolean(detailTargetId),
+          enabled: Boolean(detailTargetId) && !profileRestriction,
           refetchInterval: (q) =>
             q.state.data?.view.busy ||
             q.state.data?.view.compacting ||
@@ -900,6 +902,18 @@ export function InteractiveWorkbenchPanel({
     matchedThread?.id ??
     detailQuery.data?.thread.id ??
     (rawActiveId && isUuid(rawActiveId) ? rawActiveId : null);
+  const profileUnavailable = Boolean(
+    profileRestriction ||
+    (detailQuery.isError &&
+      detailQuery.error.code === "agent_profile_required"),
+  );
+  const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
+  const replacementProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(
+    workspaceId,
+    {
+      query: { enabled: canEdit && profileRestriction === "disabled" },
+    },
+  );
 
   const threadSkillsQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills(
@@ -985,7 +999,7 @@ export function InteractiveWorkbenchPanel({
     setLivePresence(null);
     setStreamError(null);
     setStreamState(activeId ? "connecting" : "connected");
-    if (!activeId) return;
+    if (!activeId || profileUnavailable) return;
     let disconnected = false;
     let closedForError = false;
     const source = new EventSource(
@@ -1104,22 +1118,27 @@ export function InteractiveWorkbenchPanel({
       );
       source.close();
     };
-  }, [workspaceId, activeId, streamNonce, refetchThread]);
+  }, [workspaceId, activeId, streamNonce, refetchThread, profileUnavailable]);
 
   const currentLiveView =
-    liveView && liveView.threadId === activeId ? liveView : null;
+    !profileUnavailable && liveView && liveView.threadId === activeId
+      ? liveView
+      : null;
   const view =
     currentLiveView && currentLiveView.receivedAt >= detailQuery.dataUpdatedAt
       ? currentLiveView.view
-      : (detailQuery.data?.view ?? currentLiveView?.view ?? null);
-  const thread =
-    detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
+      : (accessibleDetail?.view ?? currentLiveView?.view ?? null);
+  const thread = accessibleDetail?.thread ?? matchedThread ?? null;
+  const canAccessProfile = Boolean(accessibleDetail);
+  const canManageRun =
+    canEdit && (canAccessProfile || profileRestriction === "disabled");
+  const canEditRun = canEdit && canAccessProfile;
   const threadViewers =
-    livePresence && livePresence.threadId === activeId
+    !profileUnavailable && livePresence && livePresence.threadId === activeId
       ? livePresence.viewers
-      : (detailQuery.data?.viewers ?? []);
-  const diff = detailQuery.data?.diff ?? null;
-  const threadCommands = detailQuery.data?.commands ?? [];
+      : (accessibleDetail?.viewers ?? []);
+  const diff = accessibleDetail?.diff ?? null;
+  const threadCommands = accessibleDetail?.commands ?? [];
   const approvalNow = useCommandExpiryClock(threadCommands);
   const activePendingApprovalCount = useMemo(
     () =>
@@ -1128,8 +1147,13 @@ export function InteractiveWorkbenchPanel({
     [threadCommands, approvalNow],
   );
   const mergedTranscript = useMemo(
-    () => mergeTranscriptWindow(earlierTranscript, activeId, view),
-    [earlierTranscript, activeId, view],
+    () =>
+      mergeTranscriptWindow(
+        profileUnavailable ? null : earlierTranscript,
+        activeId,
+        view,
+      ),
+    [profileUnavailable, earlierTranscript, activeId, view],
   );
   const groupedTurns = useMemo(
     () => groupTranscriptItems(mergedTranscript.items),
@@ -1703,10 +1727,14 @@ export function InteractiveWorkbenchPanel({
     Boolean(s.id && s.authoritative),
   );
 
+  const pendingSend = useRef<{ draft: string; requestId: string } | null>(null);
   const sendMessage =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({
       mutation: {
+        retry: (count, error) =>
+          count === 0 && (error instanceof TypeError || error.status >= 500),
         onSuccess: async (_data, variables) => {
+          pendingSend.current = null;
           setComposer("");
           attachments.clearAfterSend(variables.threadId);
           await Promise.all([
@@ -1734,7 +1762,7 @@ export function InteractiveWorkbenchPanel({
 
   const canDropAttachments = (dataTransfer: DataTransfer | null | undefined) =>
     Boolean(
-      canEdit &&
+      canEditRun &&
       thread?.status === "active" &&
       !sendMessage.isPending &&
       hasDraggedFiles(dataTransfer),
@@ -1750,21 +1778,34 @@ export function InteractiveWorkbenchPanel({
     const collected = attachments.collectForSend();
     if (!collected) return;
     const { images, attachmentIds } = collected;
+    const data = {
+      ...(content ? { content } : {}),
+      ...(images.length > 0 ? { images } : {}),
+      ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
+      mode,
+      ...(selectedModel
+        ? {
+            agentProfileId: selectedModel.agentProfileId,
+            model: selectedModel.model,
+          }
+        : {}),
+    };
+    const draft = JSON.stringify([
+      activeId,
+      content,
+      mode,
+      selectedModel?.agentProfileId,
+      selectedModel?.model,
+      collected.imageIds,
+      attachmentIds,
+    ]);
+    if (pendingSend.current?.draft !== draft) {
+      pendingSend.current = { draft, requestId: createUuid() };
+    }
     sendMessage.mutate({
       workspaceId,
       threadId: activeId ?? "",
-      data: {
-        ...(content ? { content } : {}),
-        ...(images.length > 0 ? { images } : {}),
-        ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
-        mode,
-        ...(selectedModel
-          ? {
-              agentProfileId: selectedModel.agentProfileId,
-              model: selectedModel.model,
-            }
-          : {}),
-      },
+      data: { ...data, requestId: pendingSend.current.requestId },
     });
   }
 
@@ -1816,7 +1857,7 @@ export function InteractiveWorkbenchPanel({
     });
 
   useEffect(() => {
-    if (!canEdit || !thread || thread.status !== "active") return;
+    if (!canEditRun || !thread || thread.status !== "active") return;
     function onResetCommand() {
       setResetHandoff("");
       setResetDialogOpen(true);
@@ -1827,7 +1868,7 @@ export function InteractiveWorkbenchPanel({
         "concord:workbench-reset-context",
         onResetCommand,
       );
-  }, [canEdit, thread]);
+  }, [canEditRun, thread]);
 
   const retryThread =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry({
@@ -2677,7 +2718,7 @@ export function InteractiveWorkbenchPanel({
                       <span className="truncate">{thread.createdBy.name}</span>
                     </span>
                   ) : null}
-                  {!(canEdit && thread.status === "active") ? (
+                  {!(canEditRun && thread.status === "active") ? (
                     <Badge
                       variant={
                         thread.permissionMode === "full_access"
@@ -2757,7 +2798,12 @@ export function InteractiveWorkbenchPanel({
                   <Link
                     to="/$workspaceSlug/schedules"
                     params={{ workspaceSlug }}
-                    search={{ scheduleId: thread.scheduleId }}
+                    search={{
+                      scheduleId: thread.scheduleId,
+                      ...(thread.scheduleRunId
+                        ? { runId: thread.scheduleRunId }
+                        : {}),
+                    }}
                     className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
                   >
                     <span>
@@ -2828,7 +2874,7 @@ export function InteractiveWorkbenchPanel({
                     </Button>
                   </>
                 ) : null}
-                {canEdit && thread.status === "archived" ? (
+                {canManageRun && thread.status === "archived" ? (
                   <Button
                     type="button"
                     size="sm"
@@ -2873,7 +2919,7 @@ export function InteractiveWorkbenchPanel({
                         <PencilIcon className="size-3.5" />
                         Rename thread
                       </DropdownMenuItem>
-                      {thread.status === "active" ? (
+                      {canEditRun && thread.status === "active" ? (
                         <DropdownMenuItem
                           disabled={resetThread.isPending}
                           onClick={() => {
@@ -2885,7 +2931,7 @@ export function InteractiveWorkbenchPanel({
                           Reset context
                         </DropdownMenuItem>
                       ) : null}
-                      {thread.status === "archived" ? (
+                      {canManageRun && thread.status === "archived" ? (
                         <DropdownMenuItem
                           disabled={updateThread.isPending}
                           onClick={() => setThreadStatus(thread.id, "active")}
@@ -2893,7 +2939,7 @@ export function InteractiveWorkbenchPanel({
                           <ArchiveRestoreIcon className="size-3.5" />
                           Restore thread
                         </DropdownMenuItem>
-                      ) : thread.status === "active" ? (
+                      ) : canManageRun && thread.status === "active" ? (
                         <DropdownMenuItem
                           disabled={updateThread.isPending}
                           onClick={() => setThreadStatus(thread.id, "archived")}
@@ -2902,19 +2948,72 @@ export function InteractiveWorkbenchPanel({
                           Archive thread
                         </DropdownMenuItem>
                       ) : null}
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => setDeleteDialogOpen(true)}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                        Delete thread
-                      </DropdownMenuItem>
+                      {canManageRun && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setDeleteDialogOpen(true)}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                            Delete thread
+                          </DropdownMenuItem>
+                        </>
+                      )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 ) : null}
               </div>
             </header>
+
+            {profileUnavailable && (
+              <Alert>
+                <AlertTitle>
+                  {profileRestriction === "disabled"
+                    ? "This thread uses a disabled agent profile."
+                    : "The agent profile for this thread is unavailable."}
+                </AlertTitle>
+                {canManageRun && profileRestriction === "disabled" && (
+                  <AlertDescription>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              !replacementProfiles.data?.some(
+                                (profile) => profile.enabled,
+                              ) || updateThread.isPending
+                            }
+                          />
+                        }
+                      >
+                        Switch agent profile
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent>
+                        {replacementProfiles.data
+                          ?.filter((profile) => profile.enabled)
+                          .map((profile) => (
+                            <DropdownMenuItem
+                              key={profile.id}
+                              onClick={() =>
+                                updateThread.mutate({
+                                  workspaceId,
+                                  threadId: thread.id,
+                                  data: { agentProfileId: profile.id },
+                                })
+                              }
+                            >
+                              {profile.name}
+                            </DropdownMenuItem>
+                          ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </AlertDescription>
+                )}
+              </Alert>
+            )}
 
             <div
               className="relative flex min-h-0 flex-1 flex-col"
@@ -3024,7 +3123,7 @@ export function InteractiveWorkbenchPanel({
                         {view.runFailure.detail ? (
                           <span>{view.runFailure.detail}</span>
                         ) : null}
-                        {canEdit &&
+                        {canEditRun &&
                         thread.status === "active" &&
                         !view.busy &&
                         !view.compacting &&
@@ -3085,7 +3184,7 @@ export function InteractiveWorkbenchPanel({
                       <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
                         <span>{view.compactionFailure.error}</span>
                         {!view?.runFailure &&
-                        canEdit &&
+                        canEditRun &&
                         thread.status === "active" &&
                         !view.busy &&
                         !view.compacting ? (
@@ -3112,7 +3211,7 @@ export function InteractiveWorkbenchPanel({
               ) : null}
 
               <div className="min-h-0 flex-1">
-                {!view && detailQuery.isPending ? (
+                {profileUnavailable ? null : !view && detailQuery.isPending ? (
                   <TranscriptSkeleton label="Loading transcript" />
                 ) : !view && detailQuery.isError ? (
                   <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-8">
@@ -3653,8 +3752,9 @@ export function InteractiveWorkbenchPanel({
                 const isScheduledThread = Boolean(
                   thread.scheduleId || thread.scheduleRunId,
                 );
-                const showComposer = canEdit && thread.status === "active";
+                const showComposer = canEditRun && thread.status === "active";
                 const canAnswerQuestion =
+                  canAccessProfile &&
                   thread.status === "active" &&
                   (canEdit || (isScheduledThread && canManageSchedules));
                 const pendingQuestions = canAnswerQuestion
@@ -3798,7 +3898,7 @@ export function InteractiveWorkbenchPanel({
                           })
                         }
                         onApproveAndAllowThread={
-                          canUseEngineering && thread.status === "active"
+                          canEditRun && thread.status === "active"
                             ? () =>
                                 updateThread.mutateAsync({
                                   workspaceId,
@@ -3930,7 +4030,9 @@ export function InteractiveWorkbenchPanel({
             <SheetHeader className="flex shrink-0 flex-col items-start gap-2.5 border-b px-4 py-3 pr-12 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-5 sm:py-3.5">
               <div className="flex min-w-0 flex-col gap-0.5">
                 <SheetTitle className="text-sm font-semibold">
-                  Changes ({diff?.changedFiles.length ?? 0})
+                  {profileUnavailable
+                    ? "Changes"
+                    : `Changes (${diff?.changedFiles.length ?? 0})`}
                 </SheetTitle>
                 <SheetDescription className="truncate font-mono text-xs">
                   {thread.branch} into {thread.baseBranch}
@@ -3942,6 +4044,7 @@ export function InteractiveWorkbenchPanel({
                   variant="outline"
                   className="h-7 px-2.5 text-xs"
                   aria-label="Side-by-side diff"
+                  disabled={profileUnavailable}
                   aria-pressed={split}
                   onClick={() => setSplit(!split)}
                 >
@@ -4041,49 +4144,55 @@ export function InteractiveWorkbenchPanel({
               </div>
             ) : null}
 
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[232px_minmax(0,1fr)]">
-              <div className="max-h-44 shrink-0 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0">
-                {diff?.changedFiles.length ? (
-                  <ChangedFilesTree
-                    files={diff.changedFiles}
-                    selectedPath={selectedDiffFile}
-                    onSelect={setSelectedDiffFile}
-                    findingCounts={fileFindingCounts}
-                  />
-                ) : (
-                  <p className="px-2 py-4 text-xs text-muted-foreground">
-                    No file edits yet.
-                  </p>
-                )}
+            {profileUnavailable ? (
+              <p className="p-5 text-sm text-muted-foreground">
+                The diff is unavailable for this agent profile.
+              </p>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[232px_minmax(0,1fr)]">
+                <div className="max-h-44 shrink-0 overflow-y-auto border-b p-3 md:max-h-none md:border-r md:border-b-0">
+                  {diff?.changedFiles.length ? (
+                    <ChangedFilesTree
+                      files={diff.changedFiles}
+                      selectedPath={selectedDiffFile}
+                      onSelect={setSelectedDiffFile}
+                      findingCounts={fileFindingCounts}
+                    />
+                  ) : (
+                    <p className="px-2 py-4 text-xs text-muted-foreground">
+                      No file edits yet.
+                    </p>
+                  )}
+                </div>
+                <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
+                  {diff?.diff ? (
+                    <UnifiedDiffViewer
+                      split={split}
+                      diff={diff.diff}
+                      selectedFile={selectedDiffFile}
+                      findings={filteredReviewFindings}
+                      activeFindingId={activeFindingId}
+                      showFindings={showInlineFindings}
+                      canDecide={canEdit}
+                      deciding={decideReviewFinding.isPending}
+                      onDecideFinding={(findingId, decision) =>
+                        submitDecideReviewFinding({ findingId, decision })
+                      }
+                      onSelectFinding={setActiveFindingId}
+                      onAskAgent={
+                        canEditRun && thread.status === "active"
+                          ? askAgentToFixFinding
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <p className="py-12 text-center text-xs text-muted-foreground">
+                      No diff recorded yet.
+                    </p>
+                  )}
+                </div>
               </div>
-              <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
-                {diff?.diff ? (
-                  <UnifiedDiffViewer
-                    split={split}
-                    diff={diff.diff}
-                    selectedFile={selectedDiffFile}
-                    findings={filteredReviewFindings}
-                    activeFindingId={activeFindingId}
-                    showFindings={showInlineFindings}
-                    canDecide={canEdit}
-                    deciding={decideReviewFinding.isPending}
-                    onDecideFinding={(findingId, decision) =>
-                      submitDecideReviewFinding({ findingId, decision })
-                    }
-                    onSelectFinding={setActiveFindingId}
-                    onAskAgent={
-                      canEdit && thread.status === "active"
-                        ? askAgentToFixFinding
-                        : undefined
-                    }
-                  />
-                ) : (
-                  <p className="py-12 text-center text-xs text-muted-foreground">
-                    No diff recorded yet.
-                  </p>
-                )}
-              </div>
-            </div>
+            )}
           </SheetContent>
         </Sheet>
       ) : null}
@@ -4145,7 +4254,10 @@ export function InteractiveWorkbenchPanel({
             </DialogContent>
           </Dialog>
 
-          <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+          <Dialog
+            open={canEditRun && resetDialogOpen}
+            onOpenChange={setResetDialogOpen}
+          >
             <DialogContent className="sm:max-w-md">
               <DialogHeader>
                 <DialogTitle>Reset context</DialogTitle>
@@ -4199,7 +4311,10 @@ export function InteractiveWorkbenchPanel({
             </DialogContent>
           </Dialog>
 
-          <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+          <Dialog
+            open={canManageRun && deleteDialogOpen}
+            onOpenChange={setDeleteDialogOpen}
+          >
             <DialogContent className="sm:max-w-md">
               <DialogHeader>
                 <DialogTitle>Delete thread?</DialogTitle>

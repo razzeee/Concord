@@ -8,6 +8,7 @@ image=${RECOVERY_IMAGE:-postgres:17}
 dir=$(mktemp -d)
 src="concord_recovery_${RANDOM}_$$"
 dst="${src}_restored"
+orphan=
 volumes=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data agentsview-12345678-0000-4000-8000-000000000001 penpot-db penpot-assets)
 export GNUPGHOME="$dir/keys"
 mkdir -m 700 "$GNUPGHOME"
@@ -19,6 +20,7 @@ cleanup() {
   for project in "$src" "$dst"; do
     for volume in "${volumes[@]}"; do "$engine" volume rm "${project}_$volume" >/dev/null 2>&1 || true; done
   done
+  if [[ -n $orphan ]]; then "$engine" volume rm "$orphan" >/dev/null 2>&1 || true; fi
   gpgconf --kill gpg-agent
   rm -rf -- "$dir"
 }
@@ -51,7 +53,7 @@ start_penpot() {
   done
   "$engine" run -d --name "${project}_penpot" --network "$project" -p 127.0.0.1::6060 \
     -e PENPOT_PUBLIC_URI=http://localhost:6060 -e PENPOT_SECRET_KEY=disposable-concord-recovery-fixture \
-    -e 'PENPOT_FLAGS=enable-registration enable-login-with-password enable-access-tokens disable-email-verification disable-secure-session-cookies disable-telemetry' \
+    -e 'PENPOT_FLAGS=enable-registration enable-login-with-password enable-access-tokens disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry' \
     -e PENPOT_DATABASE_URI=postgresql://database/penpot -e PENPOT_DATABASE_USERNAME=penpot -e PENPOT_DATABASE_PASSWORD=fixture \
     -e PENPOT_REDIS_URI=redis://redis/0 -e PENPOT_OBJECTS_STORAGE_BACKEND=fs -e PENPOT_OBJECTS_STORAGE_FS_DIRECTORY=/opt/data/assets \
     -v "${project}_penpot-assets:/opt/data/assets" docker.io/penpotapp/backend:2.19.5 >/dev/null
@@ -147,6 +149,13 @@ cp "$dir/bundle/artifact-data.tar.gpg" "$dir/original"
 echo 'damaged' >> "$dir/bundle/artifact-data.tar.gpg"
 if "${restore[@]}"; then echo "Damaged volume accepted" >&2; exit 1; fi
 mv "$dir/original" "$dir/bundle/artifact-data.tar.gpg"
+for index in agentsview-12345678-0000-4000-8000-000000000002 agentsview-disabled; do
+  orphan="${dst}_$index"
+  "$engine" volume create "$orphan" >/dev/null
+  if "${restore[@]}"; then echo "Restore accepted destination volume $orphan" >&2; exit 1; fi
+  "$engine" volume rm "$orphan" >/dev/null
+  orphan=
+done
 "${restore[@]}"
 [[ $("$engine" volume inspect -f '{{index .Labels "com.docker.compose.volume"}}' "${dst}_agentsview-12345678-0000-4000-8000-000000000001") == agentsview-data ]]
 cmp "$dir/source.env" "$dir/restored.env"

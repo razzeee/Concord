@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+export const workbenchProfileRestrictionSchema = z.enum([
+  "private",
+  "disabled",
+]);
+
 export const gitForgeProviderSchema = z.enum(["forgejo", "gitlab"]);
 export const commitShaSchema = z
   .string()

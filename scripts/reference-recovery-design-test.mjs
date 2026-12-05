@@ -43,7 +43,7 @@ if (mode === "seed") {
   const account = {
     fullname: "Recovery tester",
     email: "restore@example.com",
-    password: randomUUID(),
+    password: `Recovery!1-${randomUUID()}`,
   };
   const prepared = await rpc("prepare-register-profile", account);
   await rpc("register-profile", { token: prepared.token });

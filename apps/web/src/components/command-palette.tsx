@@ -151,6 +151,20 @@ export function CommandPalette({
             thread.status === "active",
         )
       : undefined;
+  const activeThreadDetail =
+    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
+      workspaceId ?? "",
+      activeWorkbenchThread?.id ?? "",
+      {
+        query: {
+          enabled:
+            open &&
+            canUseEngineering &&
+            Boolean(activeWorkbenchThread) &&
+            !activeWorkbenchThread?.profileRestriction,
+        },
+      },
+    );
   const publishedStories = (artifacts.data?.artifacts ?? []).filter(
     (item) => item.type === "story",
   );
@@ -212,7 +226,11 @@ export function CommandPalette({
           <CommandList>
             <CommandEmpty>No matches.</CommandEmpty>
             <CommandGroup heading="Actions">
-              {canUseEngineering && activeWorkbenchThread ? (
+              {canUseEngineering &&
+              activeWorkbenchThread &&
+              !activeWorkbenchThread.profileRestriction &&
+              activeThreadDetail.data &&
+              !activeThreadDetail.isError ? (
                 <CommandItem
                   value="Reset context clear workbench thread handoff"
                   onSelect={() => {

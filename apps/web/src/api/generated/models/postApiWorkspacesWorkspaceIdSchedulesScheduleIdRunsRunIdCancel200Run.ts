@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunProfileRestriction } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunProfileRestriction';
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunStatus } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunStatus';
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunTriggerSource } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunTriggerSource';
 
@@ -14,6 +15,7 @@ export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200Run
   scheduleId: string;
   threadId: string | null;
   threadNumber?: number | null;
+  profileRestriction?: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunProfileRestriction;
   triggerSource: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200RunTriggerSource;
   triggeredByUserId: string | null;
   /** @nullable */

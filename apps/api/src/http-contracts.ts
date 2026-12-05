@@ -31,6 +31,7 @@ const designLink = designObject.extend({
   pinnedSnapshotId: nullableString,
 });
 const view = z.looseObject({
+  ...c.workbenchSnapshotCursorSchema.shape,
   busy: boolean,
   compacting: boolean.optional(),
   streamingText: string,
@@ -825,10 +826,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /schedules/:scheduleId": read(
     c.scheduleDetailResponseSchema,
-    object({
-      limit: z.coerce.number().int().min(1).max(100).optional(),
-      offset: z.coerce.number().int().min(0).optional(),
-    }),
+    c.scheduleDetailQuerySchema,
   ),
   "PATCH /schedules/:scheduleId": response(
     200,
@@ -909,22 +907,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
       },
     },
   },
+  "GET /workbench/threads/:threadId/messages/:requestId": read(
+    c.workbenchSubmissionReceiptSchema,
+  ),
   "POST /workbench/threads/:threadId/messages": response(
     202,
-    object({
-      submissionId: string,
-      mode: string,
-      provider: nullableString,
-      model: nullableString,
-    }),
-    object({
-      content: optionalString,
-      images: c.workbenchImagesInputSchema.optional(),
-      attachmentIds: c.workbenchMessageAttachmentIdsSchema.optional(),
-      mode: z.enum(["steer", "follow-up"]).optional(),
-      agentProfileId: optionalString,
-      model: optionalString,
-    }),
+    c.postWorkbenchMessageResponseSchema,
+    c.postWorkbenchMessageSchema,
   ),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
   "POST /workbench/threads/:threadId/compact": response(

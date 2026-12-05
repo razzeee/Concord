@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
 const botId = "11111111-1111-4111-8111-111111111111";
@@ -75,6 +75,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   let schedules: Array<Record<string, unknown>> = [];
   let runs: Array<Record<string, unknown>> = [];
   let questionAnswered = false;
+  let hasPrimaryRepo = true;
 
   const buildSchedule = (
     name: string,
@@ -147,6 +148,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
       });
     }
     if (path === `/api/workspaces/${workspaceId}/repositories`) {
+      if (!hasPrimaryRepo) return route.fulfill({ json: [] });
       return route.fulfill({
         json: [
           {
@@ -231,8 +233,8 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         json: {
           schedules,
           attentionCount: schedules.filter((s) => s.needsAttention).length,
-          hasPrimaryApplicationRepository: true,
-          primaryDefaultBranch: "main",
+          hasPrimaryApplicationRepository: hasPrimaryRepo,
+          primaryDefaultBranch: hasPrimaryRepo ? "main" : null,
         },
       });
     }
@@ -251,6 +253,10 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         schedules = [updated];
         return route.fulfill({ json: updated });
       }
+      const selectedRunId = url.searchParams.get("runId");
+      const visibleRuns = selectedRunId
+        ? runs.filter((run) => run.id === selectedRunId)
+        : runs;
       return route.fulfill({
         json: {
           schedule: schedules[0],
@@ -259,8 +265,8 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
             "2026-12-06T02:00:00.000Z",
             "2026-12-07T02:00:00.000Z",
           ],
-          runs,
-          totalRuns: runs.length,
+          runs: visibleRuns,
+          totalRuns: visibleRuns.length,
           hasMore: false,
         },
       });
@@ -290,7 +296,16 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         pendingQuestionCount: 1,
         pendingApprovalCount: 0,
       };
-      runs = [waitingRun];
+      runs = [
+        {
+          ...waitingRun,
+          id: "88888888-8888-4888-8888-888888888888",
+          threadNumber: 8,
+          status: "completed",
+          statusReason: "Later run completed",
+        },
+        waitingRun,
+      ];
       schedules = [
         buildSchedule("Nightly cleanup", "Run nightly cleanup", true),
       ];
@@ -458,6 +473,45 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await questionRegion.getByRole("radio", { name: /Yes/ }).click();
   await expect(questionRegion).toBeHidden();
 
+  await page.getByRole("link", { name: /Scheduled: Nightly cleanup/ }).click();
+  await expect(page).toHaveURL(new RegExp(`runId=${runId}`));
+  await expect(
+    page.getByRole("heading", { name: "Selected run" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Answer in Workbench" }),
+  ).toHaveAttribute("href", "/acme/workbench/7");
+  await expect(page.getByText("Later run completed")).toHaveCount(0);
+  for (const profileRestriction of ["private", "disabled"] as const) {
+    const approval = profileRestriction === "disabled";
+    runs = runs.map((run) =>
+      run.id === runId
+        ? { ...run, profileRestriction, pendingApprovalCount: approval ? 1 : 0 }
+        : run,
+    );
+    schedules = schedules.map((schedule) => ({
+      ...schedule,
+      attentionProfileRestriction: profileRestriction,
+      attentionKind: approval ? "approval" : "question",
+    }));
+    await page.reload();
+    await expect(
+      page.getByRole("link", { name: "Open in Workbench" }).first(),
+    ).toHaveAttribute("href", "/acme/workbench/7");
+    await expect(page.getByRole("link", { name: /^Answer/ })).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "Review command", includeHidden: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Cancel", exact: true }),
+    ).toHaveCount(profileRestriction === "disabled" ? 1 : 0);
+  }
+  await page.getByRole("button", { name: "Show all runs" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Run history" }),
+  ).toBeVisible();
+  await expect(page.getByText("Later run completed")).toBeVisible();
+
   await page.goto(`/acme`);
   const scheduleAttentionLink = page.getByRole("link", {
     name: /Nightly cleanup/,
@@ -473,11 +527,28 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await expect(
     page.getByRole("option", { name: "New schedule" }),
   ).toBeVisible();
+
+  hasPrimaryRepo = false;
+  await page.goto(`/acme/schedules?scheduleId=${scheduleId}&runId=${runId}`);
+  await expect(
+    page.getByRole("heading", { name: "Selected run" }),
+  ).toBeVisible();
+  await expect(page.getByText("Parked on agent question")).toBeVisible();
+  await expect(page.getByText("Later run completed")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Run now", exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByRole("button", { name: "New schedule" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Show all runs" }).click();
+  await expect(page.getByText("Later run completed")).toBeVisible();
 });
 
-test("renders Schedules in read-only mode for workspace viewers", async ({
-  page,
-}) => {
+async function mockSchedules(page: Page, canManage = false) {
   const nowIso = new Date().toISOString();
   const schedule = {
     id: scheduleId,
@@ -534,8 +605,10 @@ test("renders Schedules in read-only mode for workspace viewers", async ({
             id: workspaceId,
             name: "Acme",
             slug: "acme",
-            role: "viewer",
-            actions: ["workspace.view"],
+            role: canManage ? "product_owner" : "viewer",
+            actions: canManage
+              ? ["workspace.view", "schedules.manage"]
+              : ["workspace.view"],
             capabilities: ["core"],
           },
         ],
@@ -564,9 +637,39 @@ test("renders Schedules in read-only mode for workspace viewers", async ({
     }
     return route.fulfill({ json: [] });
   });
+  return schedule;
+}
 
-  await page.goto(`/acme/schedules`);
-  await expect(page.getByText("Weekly audit").first()).toBeVisible();
+test("viewers can retry a failed selected run lookup in read-only mode", async ({
+  page,
+}) => {
+  await mockSchedules(page);
+  const pendingDetail = Promise.withResolvers<void>();
+  let detailUnavailable = true;
+  await page.route(`**/schedules/${scheduleId}?*`, async (route) => {
+    await pendingDetail.promise;
+    if (detailUnavailable) {
+      return route.fulfill({
+        status: 503,
+        json: { error: { message: "Schedule detail is unavailable." } },
+      });
+    }
+    return route.fallback();
+  });
+  await page.goto(`/acme/schedules?scheduleId=${scheduleId}&runId=${runId}`);
+  await expect(
+    page.getByRole("status", { name: "Loading schedule runs" }),
+  ).toBeVisible();
+  await expect(page.getByText("This run was not found.")).toHaveCount(0);
+  pendingDetail.resolve();
+  await expect(page.getByText("Could not load schedule runs")).toBeVisible();
+  await expect(page.getByText("This run was not found.")).toHaveCount(0);
+  detailUnavailable = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText("This run was not found.")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Weekly audit" }),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "New schedule" })).toHaveCount(
     0,
   );
@@ -574,4 +677,158 @@ test("renders Schedules in read-only mode for workspace viewers", async ({
   await expect(page.getByRole("button", { name: "Pause" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Edit" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Delete" })).toHaveCount(0);
+});
+
+test("run history pages past 100 without mixing filters or schedules", async ({
+  page,
+}, testInfo) => {
+  const first = await mockSchedules(page, true);
+  const second = {
+    ...first,
+    id: "88888888-8888-4888-8888-888888888888",
+    name: "Monthly audit",
+  };
+  let schedules = [first, second];
+  const schedulesPath = `/api/workspaces/${workspaceId}/schedules`;
+  const historyRequests: number[] = [];
+
+  await page.route(`**${schedulesPath}`, (route) =>
+    route.fulfill({
+      json: {
+        schedules,
+        hasPrimaryApplicationRepository: true,
+        attentionCount: 0,
+        primaryDefaultBranch: "main",
+      },
+    }),
+  );
+  await page.route(`**${schedulesPath}/*`, (route) => {
+    const url = new URL(route.request().url());
+    const schedule = schedules.find((item) =>
+      url.pathname.endsWith(`/${item.id}`),
+    );
+    if (!schedule) return route.fulfill({ status: 404 });
+    if (route.request().method() === "DELETE") {
+      schedules = schedules.filter((item) => item !== schedule);
+      return route.fulfill({ json: { deleted: true } });
+    }
+
+    const runs = Array.from(
+      { length: schedule === first ? 103 : 22 },
+      (_, i) => ({
+        id: i === 102 ? runId : `${schedule.id}-${i}`,
+        status: "completed",
+        statusReason: `${schedule.name} run ${i + 1}`,
+        createdAt: schedule.createdAt,
+      }),
+    );
+    const selected = url.searchParams.get("runId");
+    const matching = selected
+      ? runs.filter((run) => run.id === selected)
+      : runs;
+    const offset = Number(url.searchParams.get("offset"));
+    const limit = Number(url.searchParams.get("limit"));
+    expect(limit).toBeLessThanOrEqual(100);
+    if (!selected && schedule === first) historyRequests.push(offset);
+    return route.fulfill({
+      json: {
+        schedule,
+        nextRuns: [],
+        runs: matching.slice(offset, offset + limit),
+        totalRuns: matching.length,
+        hasMore: offset + limit < matching.length,
+      },
+    });
+  });
+
+  await page.goto(`/acme/schedules?scheduleId=${first.id}&runId=${runId}`);
+  const more = page.getByRole("button", { name: "Show more runs" });
+  await expect(
+    page.getByText("Weekly audit run 103", { exact: true }),
+  ).toBeVisible();
+  await expect(more).toHaveCount(0);
+  await page.getByRole("button", { name: "Show all runs" }).click();
+  await expect(
+    page.getByText("Weekly audit run 103", { exact: true }),
+  ).toHaveCount(0);
+  for (const last of [40, 60, 80, 100, 103]) {
+    await more.click();
+    await expect(
+      page.getByText(`Weekly audit run ${last}`, { exact: true }),
+    ).toBeVisible();
+  }
+  await expect(more).toHaveCount(0);
+  expect([...new Set(historyRequests)]).toEqual([0, 20, 40, 60, 80, 100]);
+
+  if (testInfo.project.name === "narrow") {
+    await page.getByRole("button", { name: "Back to schedules" }).click();
+  }
+  await page.getByRole("button", { name: /^Monthly audit/ }).click();
+  await expect(
+    page.getByText("Monthly audit run 20", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Weekly audit run 103", { exact: true }),
+  ).toHaveCount(0);
+  await more.click();
+  await expect(
+    page.getByText("Monthly audit run 22", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("This schedule was not found.")).toBeVisible();
+  await page.getByRole("button", { name: "Back to schedules" }).click();
+  await page.getByRole("button", { name: /^Weekly audit/ }).click();
+  await expect(
+    page.getByText("Weekly audit run 1", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Monthly audit run 22", { exact: true }),
+  ).toHaveCount(0);
+});
+
+test("a missing schedule link never loads another schedule's history", async ({
+  page,
+}) => {
+  await mockSchedules(page);
+  const pendingList = Promise.withResolvers<void>();
+  let listUnavailable = true;
+  const detailRequests: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith(`/api/workspaces/${workspaceId}/schedules/`))
+      detailRequests.push(path);
+  });
+  await page.route(
+    `**/api/workspaces/${workspaceId}/schedules`,
+    async (route) => {
+      await pendingList.promise;
+      if (listUnavailable) {
+        return route.fulfill({
+          status: 503,
+          json: { error: { message: "Schedule list is unavailable." } },
+        });
+      }
+      return route.fallback();
+    },
+  );
+  const missingId = "66666666-6666-4666-8666-666666666666";
+  await page.goto(`/acme/schedules?scheduleId=${missingId}&runId=${runId}`);
+  const missing = page.getByText("This schedule was not found.");
+  await expect(
+    page.getByRole("status", { name: "Loading schedules" }),
+  ).toBeVisible();
+  await expect(missing).toHaveCount(0);
+  pendingList.resolve();
+  await expect(page.getByText("Could not load schedules")).toBeVisible();
+  await expect(missing).toHaveCount(0);
+  listUnavailable = false;
+  await page.getByRole("button", { name: "Retry" }).click();
+  await expect(missing).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Run history" })).toHaveCount(
+    0,
+  );
+  expect(detailRequests).toEqual([]);
+  await page.getByRole("button", { name: "Back to schedules" }).click();
+  await expect(page).toHaveURL(/\/acme\/schedules$/);
+  await expect(page.getByText("Weekly audit").first()).toBeVisible();
 });

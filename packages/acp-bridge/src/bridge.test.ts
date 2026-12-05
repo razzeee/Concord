@@ -8,7 +8,7 @@ import {
 import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { createAcpBridge } from "./bridge.js";
 import { parseBridgeConfig } from "./config.js";
 
@@ -323,6 +323,10 @@ interface FakeRouteResult {
 
 async function startFakeConcordServer(handlers: {
   basePath?: string;
+  stallRequest?: (
+    request: FakeConcordRequest,
+    response: ServerResponse,
+  ) => boolean;
   threads?: unknown[];
   threadDetails?: Record<string, unknown>;
   earlierPages?: Record<string, unknown>;
@@ -341,6 +345,9 @@ async function startFakeConcordServer(handlers: {
     threadId: string,
     body: unknown,
     req: FakeConcordRequest,
+  ) => FakeRouteResult | Promise<FakeRouteResult>;
+  messageReceipt?: (
+    requestId: string,
   ) => FakeRouteResult | Promise<FakeRouteResult>;
   onAbortThread?: (
     threadId: string,
@@ -388,6 +395,7 @@ async function startFakeConcordServer(handlers: {
         ...(body !== undefined ? { body } : {}),
       };
       requests.push(recorded);
+      if (handlers.stallRequest?.(recorded, res)) return;
 
       if (handlers.authStatus) {
         res.writeHead(handlers.authStatus.status, {
@@ -476,6 +484,13 @@ async function startFakeConcordServer(handlers: {
       const messagesMatch = parsedUrl.pathname.match(
         /^\/api\/workspaces\/([^/]+)\/workbench\/threads\/([^/]+)\/messages$/,
       );
+      const receiptMatch = parsedUrl.pathname.match(/\/messages\/([^/]+)$/);
+      if (receiptMatch && req.method === "GET" && handlers.messageReceipt) {
+        const result = await handlers.messageReceipt(receiptMatch[1]!);
+        res.writeHead(result.status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result.body));
+        return;
+      }
       if (messagesMatch && req.method === "POST" && handlers.onPostMessage) {
         const threadId = decodeURIComponent(messagesMatch[2]!);
         const result = await handlers.onPostMessage(threadId, body, recorded);
@@ -1397,6 +1412,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
   test("session/prompt posts prompt, streams thought/tool/text updates, resolves with end_turn, and rejects read-only tokens", async () => {
     const postedMessages: Array<{ threadId: string; body: unknown }> = [];
+    const finished = new Set<string>();
     const fake = await startFakeConcordServer({
       agents: sampleAgents,
       threadDetails: {
@@ -1435,6 +1451,23 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           permissionMode: "supervised",
         },
       }),
+      messageReceipt: (requestId) => {
+        if (postedMessages.length <= 2)
+          return {
+            status: 404,
+            body: { error: { code: "message_not_found" } },
+          };
+        return {
+          status: 200,
+          body: finished.has(requestId)
+            ? {
+                submissionId: requestId,
+                status: "done",
+                answerEntryId: "21",
+              }
+            : { submissionId: requestId, status: "placed" },
+        };
+      },
       onPostMessage: (threadId, body, req) => {
         if (req.authorization === "Bearer concord_pat_readonly") {
           return {
@@ -1448,6 +1481,20 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           };
         }
         postedMessages.push({ threadId, body });
+        if (postedMessages.length <= 2) {
+          return { status: 503, body: { message: "Temporarily unavailable" } };
+        }
+        const { requestId } = body as { requestId: string };
+        const accepted = {
+          status: 202,
+          body: {
+            submissionId: requestId,
+            mode: "follow-up",
+            provider: "anthropic",
+            model: "claude-sonnet-4-5",
+          },
+        };
+        if (finished.has(requestId)) return accepted;
 
         setTimeout(() => {
           fake.pushSse(threadId, "update", {
@@ -1522,6 +1569,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         setTimeout(() => {
           fake.pushSse(threadId, "update", {
             busy: false,
+            lastEntryId: 21,
             streamingText: "",
             activeTools: [],
             pendingQuestions: [],
@@ -1555,23 +1603,15 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
                 isError: false,
               },
               {
-                id: "item-a1",
+                id: "21",
                 kind: "assistant",
                 text: "Here is the summary.",
               },
             ],
           });
+          finished.add(requestId);
         }, 40);
-
-        return {
-          status: 202,
-          body: {
-            submissionId: "sub-1",
-            mode: "follow-up",
-            provider: "anthropic",
-            model: "claude-sonnet-4-5",
-          },
-        };
+        return accepted;
       },
     });
     servers.push(fake);
@@ -1642,15 +1682,29 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       for (const stream of fake.sseClients.get(promptThreadId)!) stream.end();
       await currentStream.done;
       expect(h.bridge.getSession(promptThreadId)!.subscription).toBeNull();
-      h.send({
-        jsonrpc: "2.0",
-        id: 5,
-        method: "session/prompt",
-        params: {
-          sessionId: promptThreadId,
-          prompt: [{ type: "text", text: "Explain src/app.ts" }],
-        },
+      const requestId = "ABCDEF00-0000-4000-8000-000000000001";
+      const prompt = {
+        sessionId: promptThreadId,
+        prompt: [{ type: "text", text: "Explain src/app.ts" }],
+      };
+      const sendPrompt = (id: number, clientRequestId?: string) =>
+        h.send({
+          jsonrpc: "2.0",
+          id,
+          method: "session/prompt",
+          params: {
+            ...prompt,
+            ...(clientRequestId
+              ? { _meta: { concord: { requestId: clientRequestId } } }
+              : {}),
+          },
+        });
+      sendPrompt(40, "not-a-uuid");
+      expect(await h.waitForMessage((m) => m.id === 40)).toMatchObject({
+        error: { code: -32602 },
       });
+      expect(postedMessages).toHaveLength(0);
+      sendPrompt(5, requestId);
 
       const promptRes = await h.waitForMessage((m) => m.id === 5);
       expect(promptRes).toEqual({
@@ -1659,15 +1713,16 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         result: { stopReason: "end_turn" },
       });
 
-      expect(postedMessages).toEqual([
-        {
+      expect(postedMessages).toHaveLength(3);
+      for (const message of postedMessages)
+        expect(message).toEqual({
           threadId: promptThreadId,
           body: {
+            requestId: requestId.toLowerCase(),
             content: "Explain src/app.ts",
             mode: "follow-up",
           },
-        },
-      ]);
+        });
 
       const promptResIdx = h.received.findIndex((m) => m.id === 5);
       const updates = h.received
@@ -1700,25 +1755,156 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         .map((u) => (u.content as { text: string }).text)
         .join("");
       expect(assistantText).toBe("Here is the summary.");
+      sendPrompt(44, requestId);
+      expect(await h.waitForMessage((m) => m.id === 44)).toMatchObject({
+        result: { stopReason: "end_turn" },
+      });
+      for (const id of [42, 43]) {
+        sendPrompt(id);
+        expect(await h.waitForMessage((m) => m.id === id)).toMatchObject({
+          result: { stopReason: "end_turn" },
+        });
+      }
+      const keys = postedMessages.map(
+        ({ body }) => (body as { requestId: string }).requestId,
+      );
+      expect(new Set(keys).size).toBe(3);
     } finally {
       await h.close();
     }
   });
 
-  test("session/prompt while thread is already busy queues with mode: follow-up and resolves once idle with queuedInputs === 0", async () => {
+  test("a bounded stream snapshot fills the journal gap before advancing the receipt cursor", async () => {
+    const fake = await startFakeConcordServer({
+      earlierPages: {
+        "16": {
+          items: [{ id: "16", kind: "assistant", text: "First answer" }],
+          beforeEntryId: "15",
+          hasEarlier: true,
+        },
+        "15": {
+          items: [{ id: "12", kind: "user", text: "First prompt" }],
+          beforeEntryId: "10",
+          hasEarlier: true,
+        },
+      },
+    });
+    servers.push(fake);
+    const h = createStdioHarness({
+      url: fake.url,
+      workspaceId: workspaceOneId,
+      token: "concord_pat_test",
+    });
+    try {
+      const base = {
+        busy: false,
+        streamingText: "",
+        activeTools: [],
+        pendingQuestions: [],
+      };
+      const session = await h.bridge.attachSessionStream(
+        { id: promptThreadId, url: "/ws/workbench/1" },
+        { ...base, lastEntryId: 10, items: [] },
+      );
+      fake.pushSse(promptThreadId, "update", {
+        ...base,
+        lastEntryId: 19,
+        beforeEntryId: "16",
+        items: [{ id: "19", kind: "user", text: "Second prompt" }],
+      });
+      fake.pushSse(promptThreadId, "update", {
+        ...base,
+        lastEntryId: 21,
+        beforeEntryId: "19",
+        items: [{ id: "21", kind: "assistant", text: "Second answer" }],
+      });
+      await h.waitForMessage(
+        (m) =>
+          m.method === "session/update" &&
+          (m.params as { update: { content: { text: string } } }).update.content
+            .text === "Second answer",
+      );
+      expect(
+        h.received
+          .filter((m) => m.method === "session/update")
+          .map(
+            (m) =>
+              (m.params as { update: { content: { text: string } } }).update
+                .content.text,
+          ),
+      ).toEqual([
+        "First prompt",
+        "First answer",
+        "Second prompt",
+        "Second answer",
+      ]);
+      expect(session.translator.lastDeliveredEntryId).toBe(21);
+      expect(
+        fake.requests
+          .filter((r) => r.url.includes("/entries?"))
+          .map((r) => new URL(r.url, fake.url).searchParams.get("before")),
+      ).toEqual(["16", "15"]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("a receipt ahead of the stream replays the prior answer before the accepted prompt and its answer", async () => {
     const postedBodies: unknown[] = [];
+    let status = "queued";
+    const receiptKeys: string[] = [];
+    const answer = {
+      id: "34",
+      kind: "assistant",
+      text: "Handling follow-up... complete.",
+    };
+    const turnItems = [
+      { id: "30", kind: "user", text: "Follow up after Bob" },
+      {
+        id: "31-call-read",
+        kind: "tool_call",
+        toolCallId: "read",
+        toolName: "read",
+        text: "{}",
+      },
+      {
+        id: "32",
+        kind: "tool_result",
+        toolCallId: "read",
+        toolName: "read",
+        text: "README contents",
+      },
+      answer,
+    ];
     const threadId = "10000000-0000-4000-8000-000000000051";
     const initialItems = [
       {
-        id: "item-mate-1",
+        id: "26",
         kind: "user",
         text: "Teammate prompt already running",
         author: { id: "u-2", name: "Bob" },
       },
     ];
+    const previousAnswer = {
+      id: "28",
+      kind: "assistant",
+      text: "Done with Bob's task.",
+    };
 
     const fake = await startFakeConcordServer({
       agents: sampleAgents,
+      earlierPages: {
+        "34": {
+          items: turnItems.slice(2),
+          beforeEntryId: "31",
+          hasEarlier: true,
+        },
+        "31": {
+          items: [previousAnswer, ...turnItems.slice(0, 2)],
+          beforeEntryId: "26",
+          hasEarlier: true,
+        },
+      },
       threadDetails: {
         [threadId]: {
           thread: {
@@ -1737,6 +1923,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
             busy: true,
             queuedInputs: 0,
             streamingText: "Working on Bob's task...",
+            lastEntryId: 26,
             activeTools: [],
             pendingQuestions: [],
             items: initialItems,
@@ -1744,6 +1931,20 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           diff: { files: [] },
           commands: [],
         },
+      },
+      messageReceipt: (key) => {
+        receiptKeys.push(key);
+        if (receiptKeys.length === 1) return { status: 503, body: {} };
+        return {
+          status: 200,
+          body: {
+            submissionId: "sub-followup-1",
+            status,
+            ...(status === "done" && {
+              answerEntryId: answer.id,
+            }),
+          },
+        };
       },
       onPostMessage: (_tid, body) => {
         postedBodies.push(body);
@@ -1788,6 +1989,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       await new Promise((r) => setTimeout(r, 40));
       expect(postedBodies).toEqual([
         {
+          requestId: expect.any(String),
           content: "Follow up after Bob",
           mode: "follow-up",
         },
@@ -1795,244 +1997,569 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
       fake.pushSse(threadId, "update", {
         busy: false,
-        queuedInputs: 1,
+        queuedInputs: 0,
         streamingText: "",
         activeTools: [],
         pendingQuestions: [],
-        items: [
-          ...initialItems,
-          {
-            id: "item-mate-a1",
-            kind: "assistant",
-            text: "Done with Bob's task.",
-          },
-        ],
+        items: [...initialItems],
       });
-      await new Promise((r) => setTimeout(r, 30));
+      await new Promise((r) => setTimeout(r, 1100));
       expect(h.received.find((m) => m.id === 2)).toBeUndefined();
 
-      fake.pushSse(threadId, "update", {
-        busy: true,
-        queuedInputs: 0,
-        streamingText: "Handling follow-up...",
-        activeTools: [],
-        pendingQuestions: [],
-        items: [
-          ...initialItems,
-          {
-            id: "item-mate-a1",
-            kind: "assistant",
-            text: "Done with Bob's task.",
-          },
-          {
-            id: "item-fu-u1",
-            kind: "user",
-            text: "Follow up after Bob",
-            author: { id: "u-1", name: "Alice" },
-          },
-        ],
-      });
-
-      fake.pushSse(threadId, "update", {
-        busy: false,
-        queuedInputs: 0,
-        streamingText: "",
-        activeTools: [],
-        pendingQuestions: [],
-        items: [
-          ...initialItems,
-          {
-            id: "item-mate-a1",
-            kind: "assistant",
-            text: "Done with Bob's task.",
-          },
-          {
-            id: "item-fu-u1",
-            kind: "user",
-            text: "Follow up after Bob",
-            author: { id: "u-1", name: "Alice" },
-          },
-          {
-            id: "item-fu-a1",
-            kind: "assistant",
-            text: "Handling follow-up... complete.",
-          },
-        ],
-      });
-
+      const beforeReceipt = h.received.length;
+      status = "done";
       const promptRes = await h.waitForMessage((m) => m.id === 2);
       expect(promptRes).toEqual({
         jsonrpc: "2.0",
         id: 2,
         result: { stopReason: "end_turn" },
       });
-    } finally {
-      await h.close();
-    }
-  });
-
-  test("session/cancel invokes Concord abort, resolves in-flight session/prompt with cancelled, and rejects read-only tokens", async () => {
-    const abortedThreads: string[] = [];
-    const threadId = "10000000-0000-4000-8000-000000000052";
-
-    const fake = await startFakeConcordServer({
-      agents: sampleAgents,
-      threadDetails: {
-        [threadId]: {
-          thread: {
-            ...threadDefaults,
-            id: threadId,
-            number: 12,
-            url: "/workspace-one/workbench/12",
-            workspaceId: workspaceOneId,
-            agentProfileId: botProfileId,
-            title: "Cancel test",
-            status: "active",
-            updatedAt: "2026-12-01T12:00:00.000Z",
-          },
-          view: {
-            busy: false,
-            streamingText: "",
-            activeTools: [],
-            pendingQuestions: [],
-            items: [],
-          },
-          diff: { files: [] },
-          commands: [],
+      expect(postedBodies).toHaveLength(1);
+      expect(receiptKeys.length).toBeGreaterThanOrEqual(3);
+      expect(new Set(receiptKeys)).toEqual(
+        new Set([(postedBodies[0] as { requestId: string }).requestId]),
+      );
+      const updatesSince = (start: number, end?: number) =>
+        h.received
+          .slice(start, end)
+          .filter((m) => m.method === "session/update")
+          .map(
+            (m) => (m.params as { update: { sessionUpdate: string } }).update,
+          );
+      expect(
+        updatesSince(beforeReceipt, h.received.indexOf(promptRes)),
+      ).toMatchObject([
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { text: previousAnswer.text },
         },
-      },
-      onPostMessage: (tid) => {
-        setTimeout(() => {
-          fake.pushSse(tid, "update", {
-            busy: true,
-            streamingText: "Working on a long task...",
-            activeTools: [],
-            pendingQuestions: [],
-            items: [
-              {
-                id: "item-u1",
-                kind: "user",
-                text: "Do something long",
-              },
-            ],
-          });
-        }, 10);
-        return {
-          status: 202,
-          body: {
-            submissionId: "sub-cancel-1",
-            mode: "follow-up",
-            provider: "openai-completions",
-            model: "gpt-4o-mini",
-          },
-        };
-      },
-      onAbortThread: (tid, req) => {
-        if (req.authorization === "Bearer concord_pat_readonly") {
-          return {
-            status: 403,
-            body: {
-              error: {
-                code: "insufficient_scope",
-                message: "Token requires workbench:write scope",
-              },
-            },
-          };
-        }
-        abortedThreads.push(tid);
-        setTimeout(() => {
-          fake.pushSse(tid, "update", {
-            busy: false,
-            streamingText: "",
-            activeTools: [],
-            pendingQuestions: [],
-            items: [
-              {
-                id: "item-u1",
-                kind: "user",
-                text: "Do something long",
-              },
-            ],
-          });
-        }, 15);
-        return { status: 200, body: { aborted: true } };
-      },
-    });
-    servers.push(fake);
-
-    const readOnly = createStdioHarness({
-      url: fake.url,
-      workspaceId: workspaceOneId,
-      token: "concord_pat_readonly",
-    });
-    try {
-      readOnly.send({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "session/cancel",
-        params: { sessionId: threadId },
-      });
-      const errRes = await readOnly.waitForMessage((m) => m.id === 1);
-      expect(errRes).toMatchObject({
-        jsonrpc: "2.0",
-        id: 1,
-        error: {
-          code: -32000,
-          data: { status: 403, code: "insufficient_scope" },
+        {
+          sessionUpdate: "user_message_chunk",
+          content: { text: "Follow up after Bob" },
         },
+        { sessionUpdate: "tool_call", toolCallId: "read" },
+        {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "read",
+          rawOutput: "README contents",
+        },
+        {
+          sessionUpdate: "agent_message_chunk",
+          content: { text: answer.text },
+        },
+      ]);
+      fake.pushSse(threadId, "update", {
+        busy: true,
+        streamingText: "Handling follow-up...",
+        activeTools: [],
+        pendingQuestions: [],
+        lastEntryId: 32,
+        items: [previousAnswer, ...turnItems.slice(0, -1)],
       });
-    } finally {
-      await readOnly.close();
-    }
-
-    const h = createStdioHarness({
-      url: fake.url,
-      workspaceId: workspaceOneId,
-      token: "concord_pat_write",
-    });
-    try {
-      h.send({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "session/load",
-        params: { sessionId: threadId, cwd: "/tmp", mcpServers: [] },
+      fake.pushSse(threadId, "update", {
+        busy: false,
+        streamingText: "",
+        activeTools: [],
+        pendingQuestions: [],
+        lastEntryId: 35,
+        items: [
+          previousAnswer,
+          ...turnItems,
+          { id: "35", kind: "user", text: "Next prompt" },
+        ],
       });
-      await h.waitForMessage((m) => m.id === 2);
-
+      await h.waitForMessage(
+        (m) =>
+          m.method === "session/update" &&
+          (m.params as { update: { content?: { text?: string } } }).update
+            .content?.text === "Next prompt",
+      );
+      expect(updatesSince(h.received.indexOf(promptRes) + 1)).toMatchObject([
+        {
+          sessionUpdate: "user_message_chunk",
+          content: { text: "Next prompt" },
+        },
+      ]);
+      const beforeRetry = h.received.length;
       h.send({
         jsonrpc: "2.0",
         id: 3,
         method: "session/prompt",
         params: {
           sessionId: threadId,
-          prompt: [{ type: "text", text: "Do something long" }],
+          prompt: [{ type: "text", text: "Follow up after Bob" }],
+          _meta: { concord: { requestId: receiptKeys[0] } },
         },
       });
-
-      await h.waitForMessage(
-        (m) =>
-          m.method === "session/update" &&
-          (m.params as { update: { content?: { text?: string } } }).update
-            .content?.text === "Working on a long task...",
-      );
-
-      h.send({
-        jsonrpc: "2.0",
-        method: "session/cancel",
-        params: { sessionId: threadId },
+      expect(await h.waitForMessage((m) => m.id === 3)).toMatchObject({
+        result: { stopReason: "end_turn" },
       });
-
-      const promptRes = await h.waitForMessage((m) => m.id === 3);
-      expect(promptRes).toEqual({
-        jsonrpc: "2.0",
-        id: 3,
-        result: { stopReason: "cancelled" },
-      });
-      expect(abortedThreads).toEqual([threadId]);
+      expect(updatesSince(beforeRetry)).toEqual([]);
+      expect(
+        fake.requests
+          .filter((r) => r.url.includes("/entries?"))
+          .map((r) => new URL(r.url, fake.url).search),
+      ).toEqual(["?before=34&limit=200", "?before=31&limit=200"]);
     } finally {
       await h.close();
     }
   });
+
+  test("a caller-supplied key with a different payload requires POST confirmation", async () => {
+    const requestId = crypto.randomUUID();
+    const bodies: unknown[] = [];
+    const fake = await startFakeConcordServer({
+      messageReceipt: () => ({
+        status: 200,
+        body: { submissionId: "original", status: "done", answerEntryId: "1" },
+      }),
+      earlierPages: {
+        "1": { items: [], beforeEntryId: null, hasEarlier: false },
+      },
+      onPostMessage: (_threadId, body) => {
+        bodies.push(body);
+        return bodies.length <= 2
+          ? { status: 502, body: {} }
+          : { status: 409, body: { error: { code: "request_conflict" } } };
+      },
+    });
+    servers.push(fake);
+    const h = createStdioHarness({
+      url: fake.url,
+      workspaceId: workspaceOneId,
+      token: "concord_pat_write",
+    });
+    try {
+      await h.bridge.attachSessionStream({
+        id: promptThreadId,
+        url: "/workspace-one/workbench/10",
+      });
+      h.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/prompt",
+        params: {
+          sessionId: promptThreadId,
+          prompt: [{ type: "text", text: "Different payload" }],
+          _meta: { concord: { requestId } },
+        },
+      });
+      expect(await h.waitForMessage((m) => m.id === 1)).toMatchObject({
+        error: { data: { status: 409, code: "request_conflict" } },
+      });
+      expect(bodies).toHaveLength(3);
+      for (const body of bodies)
+        expect(body).toEqual({
+          requestId,
+          content: "Different payload",
+          mode: "follow-up",
+        });
+      expect(fake.requests.some((r) => r.url.includes("/messages/"))).toBe(
+        false,
+      );
+    } finally {
+      await h.close();
+    }
+  });
+
+  test.each(["detail", "history", "subscribe"] as const)(
+    "cancel interrupts disconnected prompt setup during %s without posting",
+    async (stage) => {
+      const thread = {
+        ...threadDefaults,
+        id: promptThreadId,
+        number: 10,
+        url: "/workspace-one/workbench/10",
+        workspaceId: workspaceOneId,
+        title: "Disconnected thread",
+        status: "active",
+        updatedAt: threadDefaults.createdAt,
+      };
+      let reconnecting = false;
+      const blocked: ServerResponse[] = [];
+      const fake = await startFakeConcordServer({
+        threadDetails: {
+          [thread.id]: {
+            thread,
+            view: {
+              busy: false,
+              items: [],
+              beforeEntryId: stage === "history" ? "20" : null,
+            },
+          },
+        },
+        stallRequest: (req, res) => {
+          const path = new URL(req.url, "http://localhost").pathname;
+          if (
+            !reconnecting ||
+            !path.endsWith(
+              stage === "detail"
+                ? thread.id
+                : stage === "history"
+                  ? "/entries"
+                  : "/stream",
+            )
+          )
+            return false;
+          blocked.push(res);
+          return true;
+        },
+        onAbortThread: () => ({ status: 200, body: { aborted: false } }),
+      });
+      servers.push(fake);
+      const h = createStdioHarness({
+        url: fake.url,
+        workspaceId: workspaceOneId,
+        token: "concord_pat_write",
+      });
+      try {
+        const session = await h.bridge.attachSessionStream(thread);
+        const stream = session.subscription!;
+        stream.close();
+        await stream.done;
+        expect(session.subscription).toBeNull();
+        reconnecting = true;
+        h.send({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "session/prompt",
+          params: {
+            sessionId: thread.id,
+            prompt: [{ type: "text", text: "Reconnect and send" }],
+          },
+        });
+        await vi.waitFor(() => expect(blocked).toHaveLength(1));
+        h.send({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "session/cancel",
+          params: { sessionId: thread.id },
+        });
+        expect(await h.waitForMessage((m) => m.id === 2)).toMatchObject({
+          result: {},
+        });
+        expect(await h.waitForMessage((m) => m.id === 1)).toMatchObject({
+          result: { stopReason: "cancelled" },
+        });
+        await vi.waitFor(() => expect(blocked[0]!.destroyed).toBe(true));
+        expect(
+          fake.requests.filter((r) => r.method === "POST").map((r) => r.url),
+        ).toEqual([
+          `/api/workspaces/${workspaceOneId}/workbench/threads/${thread.id}/abort`,
+        ]);
+      } finally {
+        reconnecting = false;
+        await h.close();
+        for (const response of blocked) response.destroy();
+      }
+    },
+  );
+
+  test.each([
+    "posting",
+    "ambiguous post",
+    "admission backoff",
+    "receipt backoff",
+    "lost acknowledgments",
+    "accepted",
+    "disconnected",
+  ] as const)(
+    "session/cancel orders abort after prompt admission when %s",
+    async (phase) => {
+      const abortedThreads: string[] = [];
+      let admit!: () => void;
+      const admission = new Promise<void>((resolve) => {
+        admit = resolve;
+      });
+      let accepted = false;
+      const backingOff =
+        phase === "admission backoff" || phase === "receipt backoff";
+      const threadId = "10000000-0000-4000-8000-000000000052";
+
+      const fake = await startFakeConcordServer({
+        agents: sampleAgents,
+        threadDetails: {
+          [threadId]: {
+            thread: {
+              ...threadDefaults,
+              id: threadId,
+              number: 12,
+              url: "/workspace-one/workbench/12",
+              workspaceId: workspaceOneId,
+              agentProfileId: botProfileId,
+              title: "Cancel test",
+              status: "active",
+              updatedAt: "2026-12-01T12:00:00.000Z",
+            },
+            view: {
+              busy: false,
+              streamingText: "",
+              activeTools: [],
+              pendingQuestions: [],
+              items: [],
+            },
+            diff: { files: [] },
+            commands: [],
+          },
+        },
+        onPostMessage: async (tid) => {
+          if (backingOff) {
+            accepted = true;
+            return { status: 503, body: {} };
+          }
+          if (phase === "lost acknowledgments")
+            return { status: 502, body: {} };
+          await admission;
+          accepted = true;
+          if (phase === "ambiguous post") return { status: 502, body: {} };
+          setTimeout(() => {
+            fake.pushSse(tid, "update", {
+              busy: true,
+              streamingText: "Working on a long task...",
+              activeTools: [],
+              pendingQuestions: [],
+              items: [
+                {
+                  id: "item-u1",
+                  kind: "user",
+                  text: "Do something long",
+                },
+              ],
+            });
+          }, 10);
+          return {
+            status: 202,
+            body: {
+              submissionId: "sub-cancel-1",
+              mode: "follow-up",
+              provider: "openai-completions",
+              model: "gpt-4o-mini",
+            },
+          };
+        },
+        messageReceipt: async () => {
+          if (phase === "admission backoff")
+            return {
+              status: 404,
+              body: { error: { code: "message_not_found" } },
+            };
+          if (phase === "receipt backoff") return { status: 503, body: {} };
+          if (phase === "lost acknowledgments") {
+            await admission;
+            accepted = true;
+          }
+          return {
+            status: 200,
+            body: abortedThreads.length
+              ? {
+                  submissionId: "sub-cancel-1",
+                  status: "unanswered",
+                  reason: "aborted",
+                }
+              : { submissionId: "sub-cancel-1", status: "placed" },
+          };
+        },
+        onAbortThread: (tid, req) => {
+          if (req.authorization === "Bearer concord_pat_readonly") {
+            return {
+              status: 403,
+              body: {
+                error: {
+                  code: "insufficient_scope",
+                  message: "Token requires workbench:write scope",
+                },
+              },
+            };
+          }
+          if (accepted) abortedThreads.push(tid);
+          setTimeout(() => {
+            fake.pushSse(tid, "update", {
+              busy: false,
+              streamingText: "",
+              activeTools: [],
+              pendingQuestions: [],
+              items: [
+                {
+                  id: "item-u1",
+                  kind: "user",
+                  text: "Do something long",
+                },
+              ],
+            });
+          }, 15);
+          return { status: 200, body: { aborted: true } };
+        },
+      });
+      servers.push(fake);
+
+      const readOnly = createStdioHarness({
+        url: fake.url,
+        workspaceId: workspaceOneId,
+        token: "concord_pat_readonly",
+      });
+      try {
+        readOnly.send({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "session/cancel",
+          params: { sessionId: threadId },
+        });
+        const errRes = await readOnly.waitForMessage((m) => m.id === 1);
+        expect(errRes).toMatchObject({
+          jsonrpc: "2.0",
+          id: 1,
+          error: {
+            code: -32000,
+            data: { status: 403, code: "insufficient_scope" },
+          },
+        });
+      } finally {
+        await readOnly.close();
+      }
+
+      const h = createStdioHarness({
+        url: fake.url,
+        workspaceId: workspaceOneId,
+        token: "concord_pat_write",
+      });
+      try {
+        h.send({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "session/load",
+          params: { sessionId: threadId, cwd: "/tmp", mcpServers: [] },
+        });
+        await h.waitForMessage((m) => m.id === 2);
+
+        h.send({
+          jsonrpc: "2.0",
+          id: 3,
+          method: "session/prompt",
+          params: {
+            sessionId: threadId,
+            prompt: [{ type: "text", text: "Do something long" }],
+          },
+        });
+
+        if (phase === "lost acknowledgments" || backingOff) {
+          await vi.waitFor(() =>
+            expect(
+              fake.requests.some((r) => r.url.includes("/messages/")),
+            ).toBe(true),
+          );
+        } else if (phase === "posting" || phase === "ambiguous post") {
+          await vi.waitFor(() =>
+            expect(fake.requests.some((r) => r.url.endsWith("/messages"))).toBe(
+              true,
+            ),
+          );
+        } else {
+          admit();
+          await h.waitForMessage(
+            (m) =>
+              m.method === "session/update" &&
+              (m.params as { update: { content?: { text?: string } } }).update
+                .content?.text === "Working on a long task...",
+          );
+        }
+
+        if (phase === "disconnected") {
+          const stream = h.bridge.getSession(threadId)!.subscription!;
+          for (const response of fake.sseClients.get(threadId)!)
+            response.destroy();
+          await stream.done;
+          await vi.waitFor(
+            () => {
+              expect(h.bridge.getSession(threadId)!.subscription).toBeTruthy();
+            },
+            { timeout: 2500 },
+          );
+        }
+
+        if (phase === "ambiguous post")
+          h.send({
+            jsonrpc: "2.0",
+            id: 5,
+            method: "session/prompt",
+            params: {
+              sessionId: threadId,
+              prompt: [{ type: "text", text: "Queued before cancel" }],
+            },
+          });
+        h.send({
+          jsonrpc: "2.0",
+          ...(phase === "accepted" ? {} : { id: 6 }),
+          method: "session/cancel",
+          params: { sessionId: threadId },
+        });
+        if (phase === "lost acknowledgments") {
+          h.send({ jsonrpc: "2.0", id: 4, method: "session/list", params: {} });
+          await h.waitForMessage((m) => m.id === 4);
+          expect(
+            fake.requests.some(
+              (request) =>
+                request.url.endsWith("/abort") &&
+                request.authorization === "Bearer concord_pat_write",
+            ),
+          ).toBe(false);
+          admit();
+        } else if (phase === "posting" || phase === "ambiguous post") {
+          admit();
+        }
+
+        if (phase !== "accepted")
+          expect(await h.waitForMessage((m) => m.id === 6)).toMatchObject({
+            result: {},
+          });
+        if (phase === "ambiguous post")
+          expect(await h.waitForMessage((m) => m.id === 5)).toMatchObject({
+            result: { stopReason: "cancelled" },
+          });
+        const promptRes = await h.waitForMessage((m) => m.id === 3);
+        expect(promptRes).toEqual({
+          jsonrpc: "2.0",
+          id: 3,
+          result: { stopReason: "cancelled" },
+        });
+        expect(abortedThreads).toEqual([threadId]);
+        const posts = fake.requests.filter(
+          (request) =>
+            request.method === "POST" && request.url.endsWith("/messages"),
+        );
+        expect(posts).toHaveLength(
+          phase === "lost acknowledgments" || backingOff ? 2 : 1,
+        );
+        if (backingOff)
+          expect(
+            fake.requests.filter((r) => r.url.includes("/messages/")),
+          ).toHaveLength(1);
+        if (phase === "ambiguous post") {
+          const receiptIndex = fake.requests.findIndex((r) =>
+            r.url.includes("/messages/"),
+          );
+          const abortIndex = fake.requests.findIndex(
+            (r) =>
+              r.url.endsWith("/abort") &&
+              r.authorization === "Bearer concord_pat_write",
+          );
+          expect(receiptIndex).toBeGreaterThan(-1);
+          expect(abortIndex).toBeGreaterThan(receiptIndex);
+        }
+        if (phase === "lost acknowledgments") {
+          const key = (posts[0]!.body as { requestId: string }).requestId;
+          expect(posts[1]!.body).toEqual(posts[0]!.body);
+          expect(
+            fake.requests
+              .filter((r) => r.url.includes("/messages/"))
+              .every((r) => r.url.endsWith(`/messages/${key}`)),
+          ).toBe(true);
+        }
+      } finally {
+        admit();
+        await h.close();
+      }
+    },
+  );
 });
 
 describe("ACP parked questions, command approvals, and multiplayer cancellation", () => {

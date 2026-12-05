@@ -41,15 +41,33 @@ export class SessionViewTranslator {
   private readonly announcedToolCallIds = new Set<string>();
   private readonly activeTools = new Map<string, ActiveToolSnapshot>();
   private streamedAssistantText = "";
+  private lastSnapshotEntryId = 0;
+  private highestReplayedAnswerEntryId = 0;
+
+  get lastDeliveredEntryId(): number {
+    return Math.max(
+      this.lastSnapshotEntryId,
+      this.highestReplayedAnswerEntryId,
+    );
+  }
 
   constructor(pathContext: PathSanitizeContext) {
     this.pathContext = pathContext;
   }
 
-  translateSnapshot(view: InteractiveThreadView): AcpSessionUpdate[] {
-    const updates: AcpSessionUpdate[] = [];
-    const items = Array.isArray(view.items) ? view.items : [];
+  translateReceipt(
+    answerEntryId: string,
+    items: readonly WorkbenchViewItem[],
+  ): AcpSessionUpdate[] {
+    if (Number(answerEntryId) <= this.lastDeliveredEntryId) return [];
+    this.highestReplayedAnswerEntryId = Number(answerEntryId);
+    return this.translateItems(items);
+  }
 
+  private translateItems(
+    items: readonly WorkbenchViewItem[],
+  ): AcpSessionUpdate[] {
+    const updates: AcpSessionUpdate[] = [];
     for (const item of items) {
       if (this.seenItemIds.has(item.id)) continue;
       this.seenItemIds.add(item.id);
@@ -58,7 +76,17 @@ export class SessionViewTranslator {
         updates.push(mapped);
       }
     }
+    return updates;
+  }
 
+  translateSnapshot(view: InteractiveThreadView): AcpSessionUpdate[] {
+    if (view.lastEntryId !== undefined) {
+      if (view.lastEntryId < this.lastDeliveredEntryId) return [];
+      this.lastSnapshotEntryId = view.lastEntryId;
+    }
+    const updates = this.translateItems(
+      Array.isArray(view.items) ? view.items : [],
+    );
     const rawStreaming =
       typeof view.streamingText === "string" ? view.streamingText : "";
     const streamingText = stripWorktreePaths(rawStreaming, this.pathContext);

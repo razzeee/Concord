@@ -5,9 +5,16 @@ import {
   commandSecretNameSchema,
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
+import { workbenchProfileRestrictionSchema } from "./delivery.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
-import { workbenchTranscriptAttachmentSchema } from "./workbench-files.js";
-import { workbenchTranscriptImageSchema } from "./workbench-images.js";
+import {
+  workbenchMessageAttachmentIdsSchema,
+  workbenchTranscriptAttachmentSchema,
+} from "./workbench-files.js";
+import {
+  workbenchImagesInputSchema,
+  workbenchTranscriptImageSchema,
+} from "./workbench-images.js";
 
 export * from "./admin.js";
 export * from "./commands.js";
@@ -210,6 +217,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   {
     workspaceId: idSchema,
     agentProfileId: idSchema,
+    profileRestriction: workbenchProfileRestrictionSchema.optional(),
     activeProvider: z.string().nullable(),
     activeModel: z.string().nullable(),
     modelOverride: z.string().nullable(),
@@ -228,6 +236,30 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   },
 );
 export const workbenchThreadListSchema = z.array(workbenchThreadSummarySchema);
+export const workbenchMessageRequestIdSchema = idSchema
+  .toLowerCase()
+  .describe("Reuse this ID when retrying the same message in this thread.");
+export const postWorkbenchMessageSchema = z.object({
+  content: z.string().optional(),
+  images: workbenchImagesInputSchema.optional(),
+  attachmentIds: workbenchMessageAttachmentIdsSchema.optional(),
+  requestId: workbenchMessageRequestIdSchema.optional(),
+  mode: z.enum(["steer", "follow-up"]).optional(),
+  agentProfileId: z.string().optional(),
+  model: z.string().optional(),
+});
+export type PostWorkbenchMessageInput = z.infer<
+  typeof postWorkbenchMessageSchema
+>;
+export const postWorkbenchMessageResponseSchema = z.object({
+  submissionId: z.string(),
+  mode: z.string(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+});
+export type PostWorkbenchMessageResponse = z.infer<
+  typeof postWorkbenchMessageResponseSchema
+>;
 export type WorkbenchThread = z.infer<typeof workbenchThreadSchema>;
 export type WorkbenchThreadCreated = z.infer<
   typeof workbenchThreadCreatedSchema
@@ -2593,6 +2625,28 @@ export const workbenchThreadEntriesPageSchema = z.object({
   beforeEntryId: z.string().nullable(),
   hasEarlier: z.boolean(),
 });
+export const workbenchSnapshotCursorSchema = z.object({
+  lastEntryId: z.number().int().nonnegative().optional(),
+});
+export type WorkbenchSnapshotCursor = z.infer<
+  typeof workbenchSnapshotCursorSchema
+>;
+export const workbenchSubmissionReceiptSchema = z.discriminatedUnion("status", [
+  z.object({
+    submissionId: z.string(),
+    status: z.enum(["queued", "placed"]),
+  }),
+  z.object({
+    submissionId: z.string(),
+    status: z.literal("done"),
+    answerEntryId: z.string().regex(/^\d+$/),
+  }),
+  z.object({
+    submissionId: z.string(),
+    status: z.literal("unanswered"),
+    reason: z.string(),
+  }),
+]);
 export type WorkbenchThreadEntriesPage = z.infer<
   typeof workbenchThreadEntriesPageSchema
 >;

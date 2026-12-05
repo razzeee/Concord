@@ -14,10 +14,66 @@ import {
   captureWorktreeArchive,
   commitAndPushWorktree,
   createSessionWorktree,
+  closeInteractiveSession,
+  getOrOpenInteractiveSession,
   readWorktreeDiff,
+  refreshThreadExportTitle,
   removeExpiredWorktrees,
-  syncThreadToAgentsView,
+  observeThreadExport,
 } from "./interactive-workbench.js";
+
+test("a reset exports without a viewer only in the configured workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-journal-observer-"));
+  const workspaceId = crypto.randomUUID();
+  vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  try {
+    for (const id of [workspaceId, crypto.randomUUID()]) {
+      const threadId = crypto.randomUUID();
+      const storageDir = await mkdtemp(join(root, "session-"));
+      const reportError = vi.fn();
+      const loadTitle = vi.fn(async () => "Scheduled task");
+      try {
+        const handle = await getOrOpenInteractiveSession(
+          threadId,
+          async () => ({
+            storageDir,
+            worktreeDir: storageDir,
+            provider: "fixture",
+            model: "fixture",
+            threadExport: {
+              workspaceId: id,
+              worktreePath: storageDir,
+              loadTitle,
+              reportError,
+            },
+          }),
+        );
+        await handle.reset("Continue with the new context");
+        const path = join(root, "scoped-agentsview", id, `${threadId}.jsonl`);
+        if (id === workspaceId) {
+          await vi.waitFor(async () =>
+            expect(await readFile(path, "utf8")).toContain(
+              "Continue with the new context",
+            ),
+          );
+        } else {
+          await closeInteractiveSession(threadId);
+          await expect(readFile(path)).rejects.toMatchObject({
+            code: "ENOENT",
+          });
+          expect(loadTitle).not.toHaveBeenCalled();
+        }
+        expect(reportError).not.toHaveBeenCalled();
+      } finally {
+        await closeInteractiveSession(threadId);
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-clone-error-"));
@@ -186,10 +242,11 @@ test("opens the pinned application commit, preserves existing threads and includ
   }
 });
 
-test("syncThreadToAgentsView pages full conversation history beyond the watch window", async () => {
+test("the session observer exports the latest journal revision and resumes across handles", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-agentsview-export-"));
   vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
   const workspaceId = crypto.randomUUID();
+  vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
   const threadId = crypto.randomUUID();
   try {
     const makeItem = (n: number) => ({
@@ -217,30 +274,49 @@ test("syncThreadToAgentsView pages full conversation history beyond the watch wi
       return { items: [], beforeEntryId: null, hasEarlier: false };
     });
 
-    await syncThreadToAgentsView({
+    const view = {
+      busy: true,
+      compacting: false,
+      streamingText: "",
+      activeTools: [],
+      pendingQuestions: [],
+      queuedInputs: 0,
+      runFailure: null,
+      compactionFailure: null,
+      beforeEntryId: "10",
+      hasEarlier: true,
+      items: [11, 12, 13, 14, 15].map(makeItem),
+    };
+    type ExportHandle = Parameters<typeof observeThreadExport>[0];
+    let update!: Parameters<ExportHandle["subscribe"]>[0];
+    const detach = vi.fn(async () => {});
+    const context = {
       workspaceId,
-      threadId,
-      title: "Long thread",
       worktreePath: join(root, "wt"),
-      provider: "openai",
-      model: "gpt-4o",
-      handle: { entries },
-      view: {
-        busy: false,
-        compacting: false,
-        streamingText: "",
-        activeTools: [],
-        pendingQuestions: [],
-        queuedInputs: 0,
-        runFailure: null,
-        compactionFailure: null,
-        beforeEntryId: "10",
-        hasEarlier: true,
-        items: [11, 12, 13, 14, 15].map(makeItem),
-      },
-    });
-
-    expect(entries).toHaveBeenCalledTimes(2);
+      loadTitle: vi.fn(async () => "Long thread"),
+      reportError: vi.fn(),
+    };
+    const observe = (revision: string) =>
+      observeThreadExport(
+        {
+          getModel: () => ({ provider: "openai", model: "gpt-4o" }),
+          entries,
+          subscribe: async (callback, options) => {
+            expect(options?.transcriptOnly).toBe(true);
+            update = callback;
+            callback(view, revision);
+            return detach;
+          },
+        },
+        context,
+        threadId,
+      );
+    const stop = observe("first branch:15");
+    update(view, "first branch:16");
+    update(view, "second branch:15");
+    await stop();
+    expect(detach).toHaveBeenCalledOnce();
+    expect(entries).toHaveBeenCalledTimes(4);
     const exportedPath = join(
       root,
       "scoped-agentsview",
@@ -252,9 +328,29 @@ test("syncThreadToAgentsView pages full conversation history beyond the watch wi
       .split("\n")
       .map((line) => JSON.parse(line) as Record<string, unknown>);
     const messageEntries = lines.filter((line) => line.type === "message");
+    expect(lines[0]?.concordJournalRevision).toBe("second branch:15");
     expect(messageEntries.map((line) => line.id)).toEqual(
       Array.from({ length: 15 }, (_, idx) => String(idx + 1)),
     );
+    const body = (await readFile(exportedPath, "utf8")).split("\n").slice(1);
+    context.loadTitle.mockResolvedValue("Renamed while closed");
+    await refreshThreadExportTitle(workspaceId, threadId, context.loadTitle);
+    const renamed = (await readFile(exportedPath, "utf8")).split("\n");
+    expect(JSON.parse(renamed[0]!).name).toBe("Renamed while closed");
+    expect(renamed.slice(1)).toEqual(body);
+    context.loadTitle.mockResolvedValue("New title on reopen");
+    await observe("second branch:15")();
+    const reopened = (await readFile(exportedPath, "utf8")).split("\n");
+    expect(JSON.parse(reopened[0]!).name).toBe("New title on reopen");
+    expect(reopened.slice(1)).toEqual(body);
+    expect(entries).toHaveBeenCalledTimes(4);
+    const old = await readFile(exportedPath, "utf8");
+    entries.mockRejectedValueOnce(new Error("journal unavailable"));
+    const stopAfterFailure = observe("third branch:15");
+    await vi.waitFor(() => expect(context.reportError).toHaveBeenCalledOnce());
+    expect(await readFile(exportedPath, "utf8")).toEqual(old);
+    await stopAfterFailure();
+    expect(await readFile(exportedPath, "utf8")).toContain("third branch:15");
   } finally {
     vi.unstubAllEnvs();
     await rm(root, { recursive: true, force: true });

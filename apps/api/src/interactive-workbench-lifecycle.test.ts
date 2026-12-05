@@ -72,6 +72,7 @@ function createFakeHandle(initialView?: Partial<InteractiveThreadView>) {
     signalCommandResult: vi.fn(async () => "delivered" as const),
     submit: vi.fn(async () => ({ submissionId: "1" })),
     getEntryImage: vi.fn(async () => null),
+    findSubmission: vi.fn(async () => null),
     continue: vi.fn(async () => ({ submissionId: "2" })),
     compactAndContinue: vi.fn(async () => ({
       taskId: "3",

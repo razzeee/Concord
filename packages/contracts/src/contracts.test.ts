@@ -15,6 +15,7 @@ import {
   contextDraftSchema,
   contextPublicationModeSchema,
   patchWorkbenchThreadSchema,
+  postWorkbenchMessageSchema,
   workbenchPermissionModeSchema,
   contextReindexJobSchema,
   contextReviewOpeningJobSchema,
@@ -52,6 +53,15 @@ import {
 } from "./index.js";
 
 describe("workspace contract", () => {
+  it("uses the same Workbench message key for either UUID casing", () => {
+    const requestId = "abcd1234-0000-4000-8000-0123456789ab";
+    expect(
+      postWorkbenchMessageSchema.parse({ requestId: requestId.toUpperCase() }),
+    ).toEqual({
+      requestId,
+    });
+  });
+
   it("defines strict account theme preferences", () => {
     expect(themePreferenceSchema.options).toEqual(["system", "light", "dark"]);
     expect(

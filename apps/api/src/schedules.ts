@@ -1,4 +1,5 @@
 import crypto, { timingSafeEqual } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
@@ -18,7 +19,10 @@ import {
   loadWorkspaceAccess,
   sessionCookieName,
 } from "@concord/auth";
-import { decideWorkspaceAction } from "@concord/policy";
+import {
+  workbenchProfileRestriction,
+  decideWorkspaceAction,
+} from "@concord/policy";
 import { recordAudit } from "@concord/audit";
 import {
   decryptRepositoryCredential,
@@ -30,6 +34,7 @@ import {
   createScheduleInputSchema,
   idSchema,
   previewScheduleTimingInputSchema,
+  scheduleDetailQuerySchema,
   updateScheduleInputSchema,
   type ScheduleAttentionKind,
   type ScheduleRunStatus,
@@ -58,6 +63,7 @@ export interface ScheduleRouteDependencies {
     workspaceId: string,
     userId: string,
     thread: typeof interactiveThreads.$inferSelect,
+    purpose?: "abort",
   ) => Promise<
     Parameters<
       typeof workbench.getOrOpenInteractiveSession
@@ -69,6 +75,13 @@ export interface ScheduleRouteDependencies {
     workspaceId: string,
     threadId?: string,
   ) => Promise<Map<string, number>>;
+  withRunCancellationAccess: (
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+    cancel: (
+      current: typeof interactiveThreads.$inferSelect,
+    ) => Promise<boolean>,
+  ) => Promise<boolean>;
 }
 
 class ScheduleHttpError extends Error {
@@ -82,6 +95,7 @@ class ScheduleHttpError extends Error {
 }
 
 const activeRunMonitors = new Map<string, () => void>();
+const cancellingThread = new AsyncLocalStorage<string>();
 
 export async function withActiveScheduleRun<T>(
   db: Db,
@@ -191,6 +205,7 @@ export async function finalizeScheduleRun(
   outcome: {
     status: "completed" | "failed" | "cancelled";
     statusReason?: string | null;
+    onlyIfUnattached?: boolean;
     now?: Date;
   },
 ): Promise<boolean> {
@@ -207,7 +222,7 @@ export async function finalizeScheduleRun(
       )
       .for("update")
       .limit(1);
-    if (!run) return null;
+    if (!run || (outcome.onlyIfUnattached && run.threadId)) return null;
 
     await tx
       .update(workspaceScheduleRuns)
@@ -493,7 +508,7 @@ export async function attachRunMonitor(
       }
     }
     unsubscribe = await handle.subscribe((view) => {
-      void processView(view);
+      if (cancellingThread.getStore() !== threadId) void processView(view);
     });
     if (activeRunMonitors.get(runId) !== stop) unsubscribe();
     void handle.closed.then(() => {
@@ -687,30 +702,28 @@ export function registerScheduleRoutes(
         threadBaseBranch: interactiveThreads.baseBranch,
         threadBaseRevision: interactiveThreads.baseRevision,
         threadStatus: interactiveThreads.status,
+        threadProfile: {
+          scope: workspaceAgentProfiles.scope,
+          ownerUserId: workspaceAgentProfiles.ownerUserId,
+          enabled: workspaceAgentProfiles.enabled,
+        },
       })
       .from(workspaceScheduleRuns)
       .leftJoin(users, eq(workspaceScheduleRuns.triggeredByUserId, users.id))
       .leftJoin(
         interactiveThreads,
         eq(workspaceScheduleRuns.threadId, interactiveThreads.id),
+      )
+      .leftJoin(
+        workspaceAgentProfiles,
+        eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
       );
   }
 
   async function buildRunSummaries(
     workspaceId: string,
-    runs: Array<{
-      run: typeof workspaceScheduleRuns.$inferSelect;
-      triggeredByName: string | null;
-      threadNumber: number | null;
-      branch: string | null;
-      pullRequestNumber: number | null;
-      pullRequestUrl: string | null;
-      threadStoragePath: string | null;
-      threadWorktreePath: string | null;
-      threadBaseBranch: string | null;
-      threadBaseRevision: string | null;
-      threadStatus: string | null;
-    }>,
+    runs: Awaited<ReturnType<typeof queryRunsWithThread>>,
+    viewerId?: string,
   ): Promise<ScheduleRunSummary[]> {
     const pendingApprovalsByThread =
       await deps.countPendingWorkbenchApprovals(workspaceId);
@@ -765,6 +778,10 @@ export function registerScheduleRoutes(
       scheduleId: entry.run.scheduleId,
       threadId: entry.run.threadId,
       threadNumber: entry.threadNumber ?? null,
+      profileRestriction:
+        viewerId && entry.run.threadId
+          ? workbenchProfileRestriction(entry.threadProfile, viewerId)
+          : undefined,
       triggerSource: entry.run.triggerSource,
       triggeredByUserId: entry.run.triggeredByUserId,
       triggeredByName: entry.triggeredByName,
@@ -843,6 +860,7 @@ export function registerScheduleRoutes(
       attentionKind: attention.attentionKind,
       attentionThreadId,
       attentionThreadNumber,
+      attentionProfileRestriction: attentionRun?.profileRestriction,
       latestRun,
       createdByUserId: s.createdByUserId,
       updatedByUserId: s.updatedByUserId,
@@ -852,9 +870,10 @@ export function registerScheduleRoutes(
   }
 
   async function loadScheduleSummaryById(
-    workspaceId: string,
+    ctx: { workspaceId: string; user: { id: string } },
     scheduleId: string,
   ): Promise<ScheduleSummary | null> {
+    const { workspaceId } = ctx;
     const [row] = await db
       .select({
         schedule: workspaceSchedules,
@@ -899,7 +918,11 @@ export function registerScheduleRoutes(
         (w) => !latestRunRows.some((l) => l.run.id === w.run.id),
       ),
     ];
-    const summaries = await buildRunSummaries(workspaceId, combinedRows);
+    const summaries = await buildRunSummaries(
+      workspaceId,
+      combinedRows,
+      ctx.user.id,
+    );
     const latestRun =
       summaries.find((s) => s.id === latestRunRows[0]?.run.id) ?? null;
     const activeWaitingRun =
@@ -1274,7 +1297,11 @@ export function registerScheduleRoutes(
         if (keep) relevantRuns.push(row);
       }
 
-      const summaries = await buildRunSummaries(ctx.workspaceId, relevantRuns);
+      const summaries = await buildRunSummaries(
+        ctx.workspaceId,
+        relevantRuns,
+        ctx.user.id,
+      );
       const byId = new Map(summaries.map((s) => [s.id, s]));
       for (const [sid, rid] of latestIdBySchedule) {
         const found = byId.get(rid);
@@ -1430,10 +1457,7 @@ export function registerScheduleRoutes(
         });
       });
 
-      const summary = await loadScheduleSummaryById(
-        ctx.workspaceId,
-        scheduleId,
-      );
+      const summary = await loadScheduleSummaryById(ctx, scheduleId);
       return reply.code(201).send(summary);
     } catch (error) {
       return sendScheduleError(request, reply, error);
@@ -1454,10 +1478,7 @@ export function registerScheduleRoutes(
         const scheduleId = idSchema.parse(
           (request.params as { scheduleId: string }).scheduleId,
         );
-        const schedule = await loadScheduleSummaryById(
-          ctx.workspaceId,
-          scheduleId,
-        );
+        const schedule = await loadScheduleSummaryById(ctx, scheduleId);
         if (!schedule) {
           throw new ScheduleHttpError(
             404,
@@ -1466,30 +1487,37 @@ export function registerScheduleRoutes(
           );
         }
 
-        const query = (request.query ?? {}) as {
-          limit?: number | string;
-          offset?: number | string;
-        };
-        const limit = Math.min(
-          100,
-          Math.max(1, Number(query.limit ?? 20) || 20),
-        );
-        const offset = Math.max(0, Number(query.offset ?? 0) || 0);
+        const {
+          runId,
+          limit = 20,
+          offset = 0,
+        } = scheduleDetailQuerySchema.parse(request.query ?? {});
 
+        const runFilter = and(
+          eq(workspaceScheduleRuns.scheduleId, scheduleId),
+          runId ? eq(workspaceScheduleRuns.id, runId) : undefined,
+        );
         const [runRows, [totalRow]] = await Promise.all([
           queryRunsWithThread()
-            .where(eq(workspaceScheduleRuns.scheduleId, scheduleId))
-            .orderBy(desc(workspaceScheduleRuns.createdAt))
+            .where(runFilter)
+            .orderBy(
+              desc(workspaceScheduleRuns.createdAt),
+              desc(workspaceScheduleRuns.id),
+            )
             .limit(limit)
             .offset(offset),
           db
             .select({ total: count() })
             .from(workspaceScheduleRuns)
-            .where(eq(workspaceScheduleRuns.scheduleId, scheduleId)),
+            .where(runFilter),
         ]);
 
         const totalRuns = Number(totalRow?.total ?? 0);
-        const runs = await buildRunSummaries(ctx.workspaceId, runRows);
+        const runs = await buildRunSummaries(
+          ctx.workspaceId,
+          runRows,
+          ctx.user.id,
+        );
         const now = new Date();
         const nextRuns =
           schedule.status === "active"
@@ -1662,10 +1690,7 @@ export function registerScheduleRoutes(
           });
         });
 
-        const summary = await loadScheduleSummaryById(
-          ctx.workspaceId,
-          scheduleId,
-        );
+        const summary = await loadScheduleSummaryById(ctx, scheduleId);
         return summary;
       } catch (error) {
         return sendScheduleError(request, reply, error);
@@ -1730,7 +1755,7 @@ export function registerScheduleRoutes(
           });
         });
 
-        return await loadScheduleSummaryById(ctx.workspaceId, scheduleId);
+        return await loadScheduleSummaryById(ctx, scheduleId);
       } catch (error) {
         return sendScheduleError(request, reply, error);
       }
@@ -1807,7 +1832,7 @@ export function registerScheduleRoutes(
           });
         });
 
-        return await loadScheduleSummaryById(ctx.workspaceId, scheduleId);
+        return await loadScheduleSummaryById(ctx, scheduleId);
       } catch (error) {
         return sendScheduleError(request, reply, error);
       }
@@ -1998,45 +2023,72 @@ export function registerScheduleRoutes(
             "Schedule run not found.",
           );
         }
-        const cancelled = await finalizeScheduleRun(db, run.id, {
-          status: "cancelled",
+        const outcome = {
+          status: "cancelled" as const,
           statusReason: "Cancelled by workspace member",
-        });
+        };
+        let cancelled =
+          !run.threadId &&
+          (await finalizeScheduleRun(db, run.id, {
+            ...outcome,
+            onlyIfUnattached: true,
+          }));
+        if (!cancelled) {
+          const [thread] = await db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.scheduleRunId, run.id))
+            .limit(1);
+          if (thread)
+            cancelled = await deps.withRunCancellationAccess(
+              ctx,
+              thread,
+              async (current) => {
+                const [active] = await db
+                  .select({ id: workspaceScheduleRuns.id })
+                  .from(workspaceScheduleRuns)
+                  .where(
+                    and(
+                      eq(workspaceScheduleRuns.id, run.id),
+                      eq(workspaceScheduleRuns.threadId, current.id),
+                      inArray(
+                        workspaceScheduleRuns.status,
+                        ACTIVE_SCHEDULE_RUN_STATUSES,
+                      ),
+                    ),
+                  );
+                if (!active) return false;
+                let openedForAbort = false;
+                const handle = await workbench.getOrOpenInteractiveSession(
+                  thread.id,
+                  async () => {
+                    openedForAbort = true;
+                    return deps.resolveInteractiveContext(
+                      ctx.workspaceId,
+                      ctx.user.id,
+                      current,
+                      "abort",
+                    );
+                  },
+                );
+                try {
+                  await cancellingThread.run(current.id, () =>
+                    handle.abort(ctx.user.id),
+                  );
+                } finally {
+                  if (openedForAbort)
+                    await workbench.closeInteractiveSession(thread.id);
+                }
+                return finalizeScheduleRun(db, run.id, outcome);
+              },
+            );
+        }
         if (!cancelled) {
           throw new ScheduleHttpError(
             409,
             "run_not_active",
             "Only active runs can be cancelled.",
           );
-        }
-
-        {
-          const [thread] = await db
-            .select()
-            .from(interactiveThreads)
-            .where(eq(interactiveThreads.scheduleRunId, run.id))
-            .limit(1);
-          if (thread) {
-            try {
-              const handle = await workbench.getOrOpenInteractiveSession(
-                thread.id,
-                async () => ({
-                  ...(await deps.resolveInteractiveContext(
-                    ctx.workspaceId,
-                    ctx.user.id,
-                    thread,
-                  )),
-                  openForAbort: true,
-                }),
-              );
-              await handle.abort(ctx.user.id);
-            } catch (abortError) {
-              request.log.warn(
-                { err: abortError, threadId: thread.id, runId: run.id },
-                "Failed to abort scheduled Workbench session during cancellation",
-              );
-            }
-          }
         }
 
         await db.transaction(async (tx) => {

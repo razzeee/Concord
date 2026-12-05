@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { workbenchProfileRestrictionSchema } from "./delivery.js";
 
 export const scheduleTriggerKindSchema = z.enum(["recurring", "once"]);
 export type ScheduleTriggerKind = z.infer<typeof scheduleTriggerKindSchema>;
@@ -99,6 +100,7 @@ export const scheduleRunSummarySchema = z
     scheduleId: z.string().uuid(),
     threadId: z.string().uuid().nullable(),
     threadNumber: z.number().int().positive().nullable().optional(),
+    profileRestriction: workbenchProfileRestrictionSchema.optional(),
     triggerSource: scheduleRunTriggerSourceSchema,
     triggeredByUserId: z.string().uuid().nullable(),
     triggeredByName: z.string().nullable(),
@@ -145,6 +147,7 @@ export const scheduleSummarySchema = z
     attentionKind: scheduleAttentionKindSchema.nullable(),
     attentionThreadId: z.string().uuid().nullable(),
     attentionThreadNumber: z.number().int().positive().nullable().optional(),
+    attentionProfileRestriction: workbenchProfileRestrictionSchema.optional(),
     latestRun: scheduleRunSummarySchema.nullable(),
     createdByUserId: z.string().uuid().nullable(),
     updatedByUserId: z.string().uuid().nullable(),
@@ -163,6 +166,12 @@ export const scheduleListResponseSchema = z
   })
   .strict();
 export type ScheduleListResponse = z.infer<typeof scheduleListResponseSchema>;
+
+export const scheduleDetailQuerySchema = z.object({
+  runId: z.string().uuid().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
+});
 
 export const scheduleDetailResponseSchema = z
   .object({

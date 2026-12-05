@@ -1,20 +1,28 @@
+import { setTimeout as delay } from "node:timers/promises";
 import {
   patchWorkbenchThreadSchema,
+  postWorkbenchMessageResponseSchema,
+  workbenchSubmissionReceiptSchema,
   workbenchThreadCreatedSchema,
   workbenchThreadListSchema,
   workbenchThreadSchema,
   workbenchThreadSummarySchema,
   type WorkbenchThreadEntriesPage,
+  type WorkbenchSnapshotCursor,
   type WorkbenchThread,
   type WorkbenchThreadCreated as CreateWorkbenchThreadResponse,
   type WorkbenchThreadSummary,
   type PatchWorkbenchThread as PatchWorkbenchThreadInput,
+  type PostWorkbenchMessageInput,
+  type PostWorkbenchMessageResponse,
 } from "@concord/contracts";
 import type { BridgeConfig } from "./config.js";
 
 export type {
   CreateWorkbenchThreadResponse,
   PatchWorkbenchThreadInput,
+  PostWorkbenchMessageInput,
+  PostWorkbenchMessageResponse,
   WorkbenchThreadSummary,
 };
 
@@ -66,7 +74,7 @@ export interface WorkbenchPendingQuestion {
   questions: WorkbenchPendingQuestionItem[];
 }
 
-export interface InteractiveThreadView {
+export interface InteractiveThreadView extends WorkbenchSnapshotCursor {
   beforeEntryId?: string | null;
   pendingQuestions?: WorkbenchPendingQuestion[];
   busy: boolean;
@@ -156,21 +164,6 @@ export interface CreateWorkbenchThreadInput {
   model?: string;
 }
 
-export interface PostWorkbenchMessageInput {
-  content?: string;
-  images?: Array<{ mimeType: string; data: string }>;
-  mode?: "steer" | "follow-up";
-  agentProfileId?: string;
-  model?: string;
-}
-
-export interface PostWorkbenchMessageResponse {
-  submissionId: string;
-  mode: string;
-  provider: string | null;
-  model: string | null;
-}
-
 export interface SseEvent {
   event: string;
   data: string;
@@ -191,6 +184,20 @@ export class ConcordApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+function isTransientHttpError(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    (error instanceof DOMException && error.name === "TimeoutError") ||
+    (error instanceof ConcordApiError &&
+      (error.status === 408 || error.status === 429 || error.status >= 500))
+  );
+}
+
+function withAdmissionAttemptTimeout(signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(10_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 async function parseApiError(response: Response): Promise<ConcordApiError> {
@@ -220,7 +227,7 @@ async function parseApiError(response: Response): Promise<ConcordApiError> {
 
 export async function consumeSseStream(
   body: ReadableStream<Uint8Array>,
-  onEvent: (event: SseEvent) => void,
+  onEvent: (event: SseEvent) => void | Promise<void>,
   signal?: AbortSignal,
 ): Promise<void> {
   const reader = body.getReader();
@@ -238,7 +245,7 @@ export async function consumeSseStream(
     const event = currentEvent;
     currentEvent = "message";
     dataLines = [];
-    onEvent({ event, data });
+    return onEvent({ event, data });
   };
 
   try {
@@ -253,7 +260,7 @@ export async function consumeSseStream(
         buffer = buffer.slice(newlineIndex + 1);
 
         if (line === "") {
-          flushEvent();
+          await flushEvent();
         } else if (line.startsWith("event:")) {
           currentEvent = line.slice("event:".length).trim() || "message";
         } else if (line.startsWith("data:")) {
@@ -265,7 +272,7 @@ export async function consumeSseStream(
       }
     }
     if (dataLines.length > 0) {
-      flushEvent();
+      await flushEvent();
     }
   } finally {
     try {
@@ -342,20 +349,28 @@ export class ConcordClient {
     );
   }
 
-  async getThread(threadId: string): Promise<WorkbenchThreadDetailResponse> {
+  async getThread(
+    threadId: string,
+    signal?: AbortSignal,
+  ): Promise<WorkbenchThreadDetailResponse> {
     const detail = await this.requestJson<
       Omit<WorkbenchThreadDetailResponse, "thread"> & { thread: unknown }
-    >(`/workbench/threads/${encodeURIComponent(threadId)}`);
+    >(`/workbench/threads/${encodeURIComponent(threadId)}`, { signal });
     return {
       ...detail,
       thread: workbenchThreadSummarySchema.parse(detail.thread),
     };
   }
 
-  async getEarlierItems(threadId: string, before: string) {
-    return this.requestJson<WorkbenchThreadEntriesPage>(
-      `/workbench/threads/${encodeURIComponent(threadId)}/entries?before=${encodeURIComponent(before)}&limit=200`,
-    );
+  async getEarlierItems(
+    threadId: string,
+    before: string,
+    signal?: AbortSignal,
+  ) {
+    const path = `/workbench/threads/${encodeURIComponent(threadId)}/entries?before=${encodeURIComponent(before)}&limit=200`;
+    return signal
+      ? this.readWithRetry<WorkbenchThreadEntriesPage>(path, signal)
+      : this.requestJson<WorkbenchThreadEntriesPage>(path);
   }
 
   async updateThread(
@@ -376,14 +391,129 @@ export class ConcordClient {
   async postMessage(
     threadId: string,
     input: PostWorkbenchMessageInput,
+    signal?: AbortSignal,
+    stopRetrying?: AbortSignal,
   ): Promise<PostWorkbenchMessageResponse> {
-    return this.requestJson<PostWorkbenchMessageResponse>(
-      `/workbench/threads/${encodeURIComponent(threadId)}/messages`,
-      {
-        method: "POST",
-        body: input,
-      },
+    const body = {
+      ...input,
+      requestId: input.requestId ?? crypto.randomUUID(),
+    };
+    const post = async () =>
+      postWorkbenchMessageResponseSchema.parse(
+        await this.requestJson<unknown>(
+          `/workbench/threads/${encodeURIComponent(threadId)}/messages`,
+          {
+            method: "POST",
+            body,
+            signal: stopRetrying ? withAdmissionAttemptTimeout(signal) : signal,
+          },
+        ),
+      );
+    try {
+      return await post();
+    } catch (error) {
+      if (
+        !signal?.aborted &&
+        !stopRetrying?.aborted &&
+        isTransientHttpError(error)
+      ) {
+        return post();
+      }
+      throw error;
+    }
+  }
+
+  async admitMessage(
+    threadId: string,
+    input: PostWorkbenchMessageInput,
+    signal: AbortSignal,
+    stopRetrying: AbortSignal,
+  ): Promise<{ submissionId: string; requestId: string } | null> {
+    const requestId = input.requestId ?? crypto.randomUUID();
+    const generatedRequestIdForThisPayload = input.requestId === undefined;
+    const body = { ...input, requestId };
+    let retryDelayMs = 1000;
+    const retrySignal = AbortSignal.any([signal, stopRetrying]);
+    while (!stopRetrying.aborted) {
+      try {
+        const { submissionId } = await this.postMessage(
+          threadId,
+          body,
+          signal,
+          stopRetrying,
+        );
+        return { submissionId, requestId };
+      } catch (error) {
+        if (signal.aborted || !isTransientHttpError(error)) throw error;
+      }
+
+      if (generatedRequestIdForThisPayload) {
+        try {
+          const { submissionId } = await this.getMessageReceipt(
+            threadId,
+            requestId,
+            signal,
+            stopRetrying,
+          );
+          return { submissionId, requestId };
+        } catch (error) {
+          signal.throwIfAborted();
+          if (
+            stopRetrying.aborted &&
+            (isTransientHttpError(error) ||
+              (error instanceof Error && error.name === "AbortError"))
+          )
+            return null;
+          if (
+            !(error instanceof ConcordApiError) ||
+            error.status !== 404 ||
+            error.code !== "message_not_found"
+          )
+            throw error;
+        }
+      }
+      await delay(retryDelayMs, undefined, { signal: retrySignal }).catch(
+        (error) => {
+          if (!stopRetrying.aborted || signal.aborted) throw error;
+        },
+      );
+      retryDelayMs = Math.min(30_000, retryDelayMs * 2);
+    }
+    return null;
+  }
+
+  async getMessageReceipt(
+    threadId: string,
+    requestId: string,
+    signal: AbortSignal,
+    stopRetrying?: AbortSignal,
+  ) {
+    const path = `/workbench/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(requestId)}`;
+    return workbenchSubmissionReceiptSchema.parse(
+      await this.readWithRetry(path, signal, stopRetrying),
     );
+  }
+
+  private async readWithRetry<T>(
+    path: string,
+    signal: AbortSignal,
+    stopRetrying?: AbortSignal,
+  ): Promise<T> {
+    let retryDelayMs = 1000;
+    const retrySignal = stopRetrying
+      ? AbortSignal.any([signal, stopRetrying])
+      : signal;
+    for (;;) {
+      try {
+        return await this.requestJson<T>(path, {
+          signal: stopRetrying ? withAdmissionAttemptTimeout(signal) : signal,
+        });
+      } catch (error) {
+        if (retrySignal.aborted || !isTransientHttpError(error)) throw error;
+        await delay(retryDelayMs, undefined, { signal: retrySignal });
+        retryDelayMs = Math.min(30_000, retryDelayMs * 2);
+      }
+    }
   }
 
   async abortThread(threadId: string): Promise<{ aborted: boolean }> {
@@ -440,7 +570,10 @@ export class ConcordClient {
   async subscribeThreadStream(
     threadId: string,
     handlers: {
-      onUpdate: (view: InteractiveThreadView) => void;
+      onUpdate: (
+        view: InteractiveThreadView,
+        signal: AbortSignal,
+      ) => void | Promise<void>;
       onThreadUpdated?: (payload: { threadId: string }) => void;
       onStreamError?: (payload: {
         message: string;
@@ -448,21 +581,30 @@ export class ConcordClient {
       }) => void;
       onError?: (error: Error) => void;
     },
+    setupSignal?: AbortSignal,
   ): Promise<ThreadStreamSubscription> {
     const controller = new AbortController();
-    const response = await fetch(
-      this.workspacePath(
-        `/workbench/threads/${encodeURIComponent(threadId)}/stream`,
-      ),
-      {
-        method: "GET",
-        headers: this.authHeaders({ Accept: "text/event-stream" }),
-        signal: controller.signal,
-      },
-    );
+    setupSignal?.throwIfAborted();
+    const abortSetup = () => controller.abort(setupSignal?.reason);
+    setupSignal?.addEventListener("abort", abortSetup, { once: true });
+    let response: Response;
+    try {
+      response = await fetch(
+        this.workspacePath(
+          `/workbench/threads/${encodeURIComponent(threadId)}/stream`,
+        ),
+        {
+          method: "GET",
+          headers: this.authHeaders({ Accept: "text/event-stream" }),
+          signal: controller.signal,
+        },
+      );
 
-    if (!response.ok) {
-      throw await parseApiError(response);
+      if (!response.ok) {
+        throw await parseApiError(response);
+      }
+    } finally {
+      setupSignal?.removeEventListener("abort", abortSetup);
     }
     if (!response.body) {
       throw new ConcordApiError(
@@ -474,11 +616,11 @@ export class ConcordClient {
 
     const done = consumeSseStream(
       response.body,
-      (sse) => {
+      async (sse) => {
         if (sse.event === "update") {
           try {
             const view = JSON.parse(sse.data) as InteractiveThreadView;
-            handlers.onUpdate(view);
+            await handlers.onUpdate(view, controller.signal);
           } catch (error) {
             handlers.onError?.(
               error instanceof Error ? error : new Error(String(error)),

@@ -26,11 +26,11 @@ import {
 } from "lucide-react";
 import {
   getGetApiWorkspacesWorkspaceIdSchedulesQueryKey,
-  getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdQueryKey,
+  getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey,
   useDeleteApiWorkspacesWorkspaceIdSchedulesScheduleId,
   useGetApiWorkspacesWorkspaceIdAgents,
   useGetApiWorkspacesWorkspaceIdSchedules,
-  useGetApiWorkspacesWorkspaceIdSchedulesScheduleId,
+  useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfinite,
   useGetApiWorkspacesWorkspaceIdSkills,
   usePatchApiWorkspacesWorkspaceIdSchedulesScheduleId,
   usePostApiWorkspacesWorkspaceIdSchedules,
@@ -439,11 +439,13 @@ export function SchedulesView({
   workspaceId,
   canManage,
   initialScheduleId,
+  runId,
   openNewOnMount = false,
 }: {
   workspaceId: string;
   canManage: boolean;
   initialScheduleId?: string;
+  runId?: string;
   openNewOnMount?: boolean;
 }) {
   const navigate = useNavigate();
@@ -457,7 +459,6 @@ export function SchedulesView({
   const [editingSchedule, setEditingSchedule] = useState<ScheduleItem | null>(
     null,
   );
-  const [runsLimit, setRunsLimit] = useState(20);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -467,13 +468,15 @@ export function SchedulesView({
 
   const schedules = listQuery.data?.schedules ?? [];
   const hasPrimaryRepo =
-    listQuery.data?.hasPrimaryApplicationRepository ?? true;
+    listQuery.data?.hasPrimaryApplicationRepository ?? false;
   const readiness = useWorkbenchReadiness(workspaceId, canManage, false);
   const isDrawerOpen =
     canManage &&
     (drawerOpen || openNewOnMount) &&
-    (editingSchedule !== null || (!readiness.checking && !readiness.missing));
+    (editingSchedule !== null ||
+      (hasPrimaryRepo && !readiness.checking && !readiness.missing));
   const canRunSchedule = (schedule: ScheduleItem) =>
+    hasPrimaryRepo &&
     !readiness.checking &&
     !readiness.missing &&
     !!schedule.agentProfileId &&
@@ -488,16 +491,26 @@ export function SchedulesView({
     return null;
   }, [selectedId, initialScheduleId, schedules]);
 
-  const desktopFallbackId = activeSelectedId ?? schedules[0]?.id ?? null;
+  const missingLinkedSchedule = Boolean(initialScheduleId && !activeSelectedId);
+  const desktopFallbackId = missingLinkedSchedule
+    ? null
+    : (activeSelectedId ?? schedules[0]?.id ?? null);
+  const selectedRunId =
+    activeSelectedId === initialScheduleId ? runId : undefined;
 
-  const detailQuery = useGetApiWorkspacesWorkspaceIdSchedulesScheduleId(
+  const detailQuery = useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfinite(
     workspaceId,
     desktopFallbackId ?? "",
-    { limit: runsLimit, offset: 0 },
+    { limit: 20, runId: selectedRunId },
     {
       query: {
         enabled: Boolean(desktopFallbackId),
         refetchInterval: 10_000,
+        initialPageParam: 0,
+        getNextPageParam: (lastPage, _pages, offset = 0) =>
+          !selectedRunId && lastPage.hasMore && lastPage.runs.length > 0
+            ? offset + lastPage.runs.length
+            : undefined,
       },
     },
   );
@@ -518,10 +531,11 @@ export function SchedulesView({
     });
     if (scheduleId) {
       await queryClient.invalidateQueries({
-        queryKey: getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdQueryKey(
-          workspaceId,
-          scheduleId,
-        ),
+        queryKey:
+          getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey(
+            workspaceId,
+            scheduleId,
+          ),
       });
     }
   };
@@ -567,7 +581,14 @@ export function SchedulesView({
     runScheduleAction(async () => {
       await deleteMutation.mutateAsync({ workspaceId, scheduleId });
       if (selectedId === scheduleId) setSelectedId(null);
-      await invalidateSchedules(scheduleId);
+      await invalidateSchedules();
+      queryClient.removeQueries({
+        queryKey:
+          getGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfiniteQueryKey(
+            workspaceId,
+            scheduleId,
+          ),
+      });
     }, "Failed to delete schedule.");
 
   const grouped = useMemo(() => {
@@ -585,12 +606,19 @@ export function SchedulesView({
     return { attention, active, paused, completed };
   }, [schedules]);
 
+  const detail = detailQuery.data?.pages[0];
   const detailSchedule =
-    detailQuery.data?.schedule ??
+    detail?.schedule ??
     schedules.find((s) => s.id === desktopFallbackId) ??
     null;
-  const detailRuns = detailQuery.data?.runs ?? [];
-  const detailNextRuns = detailQuery.data?.nextRuns ?? [];
+  const detailRuns = useMemo(() => {
+    const runs = new Map<string, RunItem>();
+    for (const page of detailQuery.data?.pages ?? []) {
+      for (const run of page.runs) runs.set(run.id, run);
+    }
+    return [...runs.values()];
+  }, [detailQuery.data]);
+  const detailNextRuns = detail?.nextRuns ?? [];
 
   const openCreateDrawer = () => {
     setEditingSchedule(null);
@@ -618,7 +646,6 @@ export function SchedulesView({
 
   const selectSchedule = (id: string) => {
     setSelectedId(id);
-    setRunsLimit(20);
     void navigate({
       to: "/$workspaceSlug/schedules",
       params: { workspaceSlug },
@@ -627,7 +654,7 @@ export function SchedulesView({
     });
   };
 
-  const clearSelectionMobile = () => {
+  const clearSelection = () => {
     setSelectedId(null);
     void navigate({
       to: "/$workspaceSlug/schedules",
@@ -658,7 +685,7 @@ export function SchedulesView({
     </div>
   );
 
-  if (!listQuery.isLoading && !listQuery.isError && !hasPrimaryRepo) {
+  if (listQuery.isSuccess && !initialScheduleId && !hasPrimaryRepo) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -704,7 +731,7 @@ export function SchedulesView({
         </Alert>
       )}
 
-      {listQuery.isLoading ? (
+      {listQuery.isPending ? (
         <ListSkeleton label="Loading schedules" rows={2} />
       ) : listQuery.isError ? (
         <ErrorAlert
@@ -712,6 +739,17 @@ export function SchedulesView({
           message={listQuery.error.message}
           onRetry={() => void listQuery.refetch()}
         />
+      ) : missingLinkedSchedule ? (
+        <Empty variant="outline">
+          <EmptyHeader>
+            <EmptyTitle>This schedule was not found.</EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button size="sm" variant="outline" onClick={clearSelection}>
+              Back to schedules
+            </Button>
+          </EmptyContent>
+        </Empty>
       ) : schedules.length === 0 ? (
         <Empty variant="outline">
           <EmptyHeader>
@@ -818,7 +856,7 @@ export function SchedulesView({
                 <div className="space-y-3 p-4">
                   <button
                     type="button"
-                    onClick={clearSelectionMobile}
+                    onClick={clearSelection}
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground md:hidden"
                   >
                     <ArrowLeftIcon className="size-3.5" />
@@ -997,19 +1035,39 @@ export function SchedulesView({
                 <div className="space-y-3 p-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                      Run history
+                      {selectedRunId ? "Selected run" : "Run history"}
                     </h3>
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {detailQuery.data?.totalRuns ?? detailRuns.length} run
-                      {(detailQuery.data?.totalRuns ?? detailRuns.length) === 1
-                        ? ""
-                        : "s"}
-                    </span>
+                    {detail && (
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {detail.totalRuns} run
+                        {detail.totalRuns === 1 ? "" : "s"}
+                      </span>
+                    )}
                   </div>
 
-                  {detailRuns.length === 0 ? (
+                  {selectedRunId && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => selectSchedule(detailSchedule.id)}
+                    >
+                      Show all runs
+                    </Button>
+                  )}
+                  {detailQuery.isPending ? (
+                    <ListSkeleton label="Loading schedule runs" rows={1} />
+                  ) : detailQuery.isError &&
+                    !detailQuery.isFetchNextPageError ? (
+                    <ErrorAlert
+                      title="Could not load schedule runs"
+                      message={detailQuery.error.message}
+                      onRetry={() => void detailQuery.refetch()}
+                    />
+                  ) : detailRuns.length === 0 ? (
                     <p className="py-4 text-xs text-muted-foreground">
-                      No runs recorded yet.
+                      {selectedRunId
+                        ? "This run was not found."
+                        : "No runs recorded yet."}
                     </p>
                   ) : (
                     <>
@@ -1021,6 +1079,15 @@ export function SchedulesView({
                           );
                           const isActiveRun =
                             ACTIVE_SCHEDULE_RUN_STATUSES.includes(run.status);
+                          const needsApproval =
+                            run.pendingApprovalCount > 0 ||
+                            run.statusReason
+                              ?.toLowerCase()
+                              .includes("approval");
+                          const offerAction =
+                            canManage &&
+                            run.status === "waiting_for_attention" &&
+                            !run.profileRestriction;
 
                           return (
                             <li
@@ -1090,52 +1157,31 @@ export function SchedulesView({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                                {run.threadNumber &&
-                                  canManage &&
-                                  run.status === "waiting_for_attention" && (
-                                    <Button
-                                      size="xs"
-                                      render={
-                                        <Link
-                                          to="/$workspaceSlug/workbench/$threadNumber"
-                                          params={{
-                                            workspaceSlug,
-                                            threadNumber: String(
-                                              run.threadNumber,
-                                            ),
-                                          }}
-                                        />
-                                      }
-                                    >
-                                      {run.pendingApprovalCount > 0 ||
-                                      run.statusReason
-                                        ?.toLowerCase()
-                                        .includes("approval")
+                                {run.threadNumber && (
+                                  <Button
+                                    size="xs"
+                                    variant={
+                                      offerAction ? "default" : "outline"
+                                    }
+                                    render={
+                                      <Link
+                                        to="/$workspaceSlug/workbench/$threadNumber"
+                                        params={{
+                                          workspaceSlug,
+                                          threadNumber: String(
+                                            run.threadNumber,
+                                          ),
+                                        }}
+                                      />
+                                    }
+                                  >
+                                    {offerAction
+                                      ? needsApproval
                                         ? "Review command"
-                                        : "Answer in Workbench"}
-                                    </Button>
-                                  )}
-                                {run.threadNumber &&
-                                  (!canManage ||
-                                    run.status !== "waiting_for_attention") && (
-                                    <Button
-                                      size="xs"
-                                      variant="outline"
-                                      render={
-                                        <Link
-                                          to="/$workspaceSlug/workbench/$threadNumber"
-                                          params={{
-                                            workspaceSlug,
-                                            threadNumber: String(
-                                              run.threadNumber,
-                                            ),
-                                          }}
-                                        />
-                                      }
-                                    >
-                                      Open in Workbench
-                                    </Button>
-                                  )}
+                                        : "Answer in Workbench"
+                                      : "Open in Workbench"}
+                                  </Button>
+                                )}
                                 {run.status === "missed" && canManage && (
                                   <Button
                                     size="xs"
@@ -1150,34 +1196,48 @@ export function SchedulesView({
                                     Run now
                                   </Button>
                                 )}
-                                {isActiveRun && canManage && (
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    className="text-destructive hover:text-destructive"
-                                    onClick={() =>
-                                      handleCancelRun(detailSchedule.id, run.id)
-                                    }
-                                    disabled={cancelRunMutation.isPending}
-                                  >
-                                    <SquareIcon className="mr-1 size-3" />
-                                    Cancel
-                                  </Button>
-                                )}
+                                {isActiveRun &&
+                                  canManage &&
+                                  run.profileRestriction !== "private" && (
+                                    <Button
+                                      size="xs"
+                                      variant="ghost"
+                                      className="text-destructive hover:text-destructive"
+                                      onClick={() =>
+                                        handleCancelRun(
+                                          detailSchedule.id,
+                                          run.id,
+                                        )
+                                      }
+                                      disabled={cancelRunMutation.isPending}
+                                    >
+                                      <SquareIcon className="mr-1 size-3" />
+                                      Cancel
+                                    </Button>
+                                  )}
                               </div>
                             </li>
                           );
                         })}
                       </ol>
-                      {detailQuery.data?.hasMore && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          onClick={() => setRunsLimit((n) => n + 20)}
-                        >
-                          Show more runs
-                        </Button>
+                      {detailQuery.isFetchNextPageError && (
+                        <ErrorAlert
+                          title="Could not load more runs"
+                          message={detailQuery.error.message}
+                          onRetry={() => void detailQuery.fetchNextPage()}
+                        />
                       )}
+                      {detailQuery.hasNextPage &&
+                        !detailQuery.isFetchNextPageError && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={detailQuery.isFetching}
+                            onClick={() => void detailQuery.fetchNextPage()}
+                          >
+                            Show more runs
+                          </Button>
+                        )}
                     </>
                   )}
                 </div>
@@ -1326,9 +1386,11 @@ function LedgerGroup({
                       />
                     }
                   >
-                    {item.attentionKind === "approval"
-                      ? "Review command"
-                      : "Answer"}
+                    {item.attentionProfileRestriction
+                      ? "Open in Workbench"
+                      : item.attentionKind === "approval"
+                        ? "Review command"
+                        : "Answer"}
                   </Button>
                 ) : item.needsAttention &&
                   item.attentionKind === "auto_paused" &&
