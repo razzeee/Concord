@@ -5490,23 +5490,12 @@ export function registerPlatformExtensionRoutes(
     userId: string,
     thread: typeof interactiveThreads.$inferSelect,
   ) {
-    const [{ profile, apiKey }, workspaceRow] = await Promise.all([
-      resolveAuthorizedAgentProfile(
-        workspaceId,
-        userId,
-        thread.agentProfileId,
-        "Configured agent profile is no longer enabled",
-      ),
-      db
-        .select({ capabilities: workspaces.capabilities })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1)
-        .then((rows) => rows[0] ?? null),
-    ]);
-    const workspaceCapabilities = (workspaceRow?.capabilities ?? [
-      "core",
-    ]) as Capability[];
+    const { profile, apiKey } = await resolveAuthorizedAgentProfile(
+      workspaceId,
+      userId,
+      thread.agentProfileId,
+      "Configured agent profile is no longer enabled",
+    );
 
     const commandArtifacts = options.commandArtifacts;
     const requestCommand =
@@ -5780,9 +5769,9 @@ export function registerPlatformExtensionRoutes(
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
-        capabilities: workspaceCapabilities,
         latestContextRun,
         defaultStoryArtifactId: thread.storyArtifactId,
+        defaultStoryPath: thread.storyPath,
       }),
       mcp: {
         tools: mcpTools,
@@ -8092,7 +8081,10 @@ export function registerPlatformExtensionRoutes(
         let submissionId: string | undefined;
         let taskId: string | undefined;
         if (compact) {
-          const res = await handle.compactAndContinue(instructions);
+          const res = await handle.compactAndContinue(
+            instructions,
+            ctx.user.id,
+          );
           taskId = res.taskId;
           void res.done.catch((err) => {
             request.log.error(
@@ -8101,7 +8093,7 @@ export function registerPlatformExtensionRoutes(
             );
           });
         } else {
-          const res = await handle.continue();
+          const res = await handle.continue(ctx.user.id);
           submissionId = res.submissionId;
         }
         await db.transaction(async (tx) => {

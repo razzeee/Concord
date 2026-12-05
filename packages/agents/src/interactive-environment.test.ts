@@ -16,6 +16,8 @@ import {
   fauxAssistantMessage,
   fauxProvider,
   fauxToolCall,
+  getCurrentSystemPrompt,
+  type Context as ModelContext,
   type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { expect, test, vi } from "vitest";
@@ -1139,11 +1141,14 @@ test("surfaces provider errors in runFailure, recovers with continue(), and noti
 
 test("compactAndContinue compacts and resumes a failed turn asynchronously", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-compact-retry-"));
+  const lookupWorkspaceContext = vi.fn(async () => ({ text: "Penpot brief" }));
+  const actorId = "b1f81802-5de3-43f2-b641-237319c9388a";
   const config = {
     storageDir,
     worktreeDir: storageDir,
     model: "fixture",
     provider: "fixture",
+    lookupWorkspaceContext,
   };
   const models = await pi.createConfiguredModelsWithStore(config);
   const faux = fauxProvider({
@@ -1155,6 +1160,10 @@ test("compactAndContinue compacts and resumes a failed turn asynchronously", asy
       stopReason: "error",
       errorMessage: "prompt is too long: 215000 tokens > 200000 maximum",
     }),
+    fauxAssistantMessage(
+      fauxToolCall("workspace_context", { action: "design" }),
+      { stopReason: "toolUse" },
+    ),
     fauxAssistantMessage("Recovered after compaction"),
   ]);
   models.models.setProvider(faux.provider);
@@ -1173,13 +1182,20 @@ test("compactAndContinue compacts and resumes a failed turn asynchronously", asy
       canCompactAndRetry: true,
     });
 
-    const { taskId, done } = await session.compactAndContinue();
+    const { taskId, done } = await session.compactAndContinue(
+      undefined,
+      actorId,
+    );
     expect(taskId).toBeTruthy();
     const { submissionId } = await done;
     expect(submissionId).toBeTruthy();
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
 
     const recovered = await session.snapshot();
+    expect(lookupWorkspaceContext).toHaveBeenCalledWith(
+      { action: "design" },
+      { kind: "user", userId: actorId },
+    );
     expect(recovered.runFailure).toBeNull();
     expect(recovered.items).toContainEqual(
       expect.objectContaining({
@@ -1439,6 +1455,86 @@ test("keeps concord-workspace-context deterministic across turns without appendi
     await session?.close();
     provider.mockRestore();
     await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("replaces effective Workbench context across reopen, fork, and reset", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-context-lifecycle-"));
+  const parentDir = join(root, "parent");
+  const forkDir = join(root, "fork");
+  await mkdir(parentDir);
+  const config = { worktreeDir: root, model: "fixture", provider: "fixture" };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const prompts: string[] = [];
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const reply = (context: ModelContext) => {
+    prompts.push(getCurrentSystemPrompt(context.messages));
+    return fauxAssistantMessage("Reply");
+  };
+  faux.setResponses([reply, reply, reply, reply, reply]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let parentContext = "Workbench parent\nTarget story: revision one";
+  let forkContext = "Workbench child\nTarget story: revision two";
+  const openParent = () =>
+    openInteractivePiSession({
+      ...config,
+      storageDir: parentDir,
+      loadSystemContext: async () => parentContext,
+    });
+  let parent;
+  let fork;
+  try {
+    parent = await openParent();
+    await parent.submit("Start work");
+    await parent.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    parentContext = "Workbench parent\nTarget story: revision two";
+    await parent.submit("Continue on the open thread");
+    await parent.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    await parent.close();
+    parent = undefined;
+
+    parent = await openParent();
+    await parent.submit("Continue work");
+    await parent.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    await cloneInteractiveStorage(parentDir, forkDir);
+    fork = await openInteractivePiSession({
+      ...config,
+      storageDir: forkDir,
+      loadSystemContext: async () => forkContext,
+    });
+    await fork.submit("Continue on the fork");
+    await fork.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    forkContext = "Workbench child\nLinked product story is unavailable";
+    await fork.reset();
+    await fork.submit("Continue after reset");
+    await fork.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(prompts).toHaveLength(5);
+    expect(prompts[0]).toContain(
+      "Workbench parent\nTarget story: revision one",
+    );
+    expect(prompts[1]).toContain(parentContext);
+    expect(prompts[1]).not.toContain("revision one");
+    expect(prompts[2]).toBe(prompts[1]);
+    expect(prompts[3]).toContain("Workbench child\nTarget story: revision two");
+    expect(prompts[3]).not.toContain("Workbench parent");
+    expect(prompts[4]).toContain(forkContext);
+    expect(prompts[4]).not.toContain("Target story:");
+  } finally {
+    try {
+      await Promise.all([fork?.close(), parent?.close()]);
+    } finally {
+      provider.mockRestore();
+      await rm(root, { recursive: true, force: true });
+    }
   }
 });
 

@@ -2323,6 +2323,7 @@ describe.skipIf(!url)(
           provider: "openai",
           model: "gpt-4o",
         });
+        expect(continueMock).toHaveBeenCalledWith(owner!.id);
 
         const compacted = await app.inject({
           method: "POST",
@@ -2337,6 +2338,7 @@ describe.skipIf(!url)(
         });
         expect(compactAndContinueMock).toHaveBeenCalledWith(
           "Keep failing tests",
+          owner!.id,
         );
 
         busy = true;
