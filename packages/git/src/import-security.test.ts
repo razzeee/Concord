@@ -258,7 +258,7 @@ describe("import URL and SSRF validation", () => {
   });
 
   it("rejects a declared response size over the byte limit", async () => {
-    const response = new Response("skill", {
+    const response = new Response("ok", {
       headers: { "content-length": "5" },
     });
     await expect(readBoundedText(response, 4)).rejects.toBeInstanceOf(
