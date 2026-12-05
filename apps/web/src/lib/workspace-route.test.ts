@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { isUuid, mapLegacyWorkspaceRedirect } from "./workspace-route";
+import {
+  isAgentsTab,
+  isUuid,
+  mapLegacyWorkspaceRedirect,
+} from "./workspace-route";
 
 describe("mapLegacyWorkspaceRedirect", () => {
   it("redirects workspace root", () => {
@@ -41,6 +45,12 @@ describe("mapLegacyWorkspaceRedirect", () => {
     );
   });
 
+  it("maps legacy agentsview route to agents usage tab", () => {
+    expect(mapLegacyWorkspaceRedirect("acme", "agentsview", "", "")).toBe(
+      "/acme/agents?tab=usage",
+    );
+  });
+
   it("maps workbench thread query to path segment", () => {
     const id = "11111111-1111-4111-8111-111111111111";
     expect(
@@ -64,5 +74,12 @@ describe("mapLegacyWorkspaceRedirect", () => {
     expect(isUuid("11111111-1111-4111-8111-111111111111")).toBe(true);
     expect(isUuid("12")).toBe(false);
     expect(isUuid("acme")).toBe(false);
+  });
+
+  it("validates agents tab search values", () => {
+    expect(isAgentsTab("usage")).toBe(true);
+    expect(isAgentsTab("providers")).toBe(true);
+    expect(isAgentsTab("invalid")).toBe(false);
+    expect(isAgentsTab(undefined)).toBe(false);
   });
 });

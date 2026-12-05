@@ -119,8 +119,10 @@ import {
 } from "@/lib/artifact-navigation";
 import { createUuid } from "@/lib/uuid";
 import {
+  isAgentsTab,
   isUuid,
   mapLegacyWorkspaceRedirect,
+  type AgentsTab,
   useWorkspaceRoute,
   useWorkspaceSlug,
   WorkspaceRouteContext,
@@ -130,11 +132,6 @@ const PenpotArea = lazy(() =>
 );
 const AgentWorkbenchView = lazy(() =>
   import("@/platform-views").then((m) => ({ default: m.AgentWorkbenchView })),
-);
-const AgentsViewAnalyticsView = lazy(() =>
-  import("@/platform-views").then((m) => ({
-    default: m.AgentsViewAnalyticsView,
-  })),
 );
 const DeliveryHubView = lazy(() =>
   import("@/platform-views").then((m) => ({ default: m.DeliveryHubView })),
@@ -222,7 +219,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { createThemeController, type ThemePreviewOverride } from "@/theme";
 import { useAccountTheme } from "@/theme/use-account-theme";
 import {
-  ActivityIcon,
   ArchiveIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -1043,6 +1039,8 @@ const workbenchThreadRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agents",
+  validateSearch: (search: Record<string, unknown>): { tab?: AgentsTab } =>
+    isAgentsTab(search.tab) ? { tab: search.tab } : {},
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
@@ -1054,7 +1052,14 @@ const agentsRoute = createRoute({
 const agentsViewRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agentsview",
-  component: AgentsViewPage,
+  beforeLoad: ({ params: { workspaceSlug } }) => {
+    throw redirect({
+      to: "/$workspaceSlug/agents",
+      params: { workspaceSlug },
+      search: { tab: "usage" },
+      replace: true,
+    });
+  },
 });
 const importRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
@@ -2793,7 +2798,6 @@ function activeWorkspaceTab(
   if (section === "code") return "code";
   if (section === "workbench" || section === "sessions") return "workbench";
   if (section === "schedules") return "schedules";
-  if (section === "agentsview") return "agentsview";
   if (section === "repositories") return "repositories";
   if (section === "import") return "import";
   if (section === "agents") return "agents";
@@ -3074,15 +3078,6 @@ function WorkspaceLayout() {
                         {!collapsed ? "Delivery" : null}
                       </Link>
                     ) : null}
-                    <Link
-                      to="/$workspaceSlug/agentsview"
-                      params={{ workspaceSlug }}
-                      title="AgentsView"
-                      className={navLink("agentsview")}
-                    >
-                      <ActivityIcon className="size-4 shrink-0" />
-                      {!collapsed ? "AgentsView" : null}
-                    </Link>
 
                     {hasWorkspaceSettings ? (
                       <>
@@ -3316,21 +3311,25 @@ function SchedulesPage() {
 }
 
 function WorkspaceAgentsPage() {
-  const { workspaceId } = useWorkspaceRoute();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
+  const { tab } = agentsRoute.useSearch();
+  const navigate = useNavigate();
   return (
     <WorkspaceShell workspace={workspace} active="agents">
-      <WorkspaceAgentsView workspace={workspace} workspaceId={workspaceId} />
-    </WorkspaceShell>
-  );
-}
-
-function AgentsViewPage() {
-  const { workspaceId } = useWorkspaceRoute();
-  const { data: workspace } = useWorkspace(workspaceId);
-  return (
-    <WorkspaceShell workspace={workspace} active="agentsview">
-      <AgentsViewAnalyticsView workspaceId={workspaceId} />
+      <WorkspaceAgentsView
+        workspace={workspace}
+        workspaceId={workspaceId}
+        activeTab={tab ?? "providers"}
+        onTabChange={(nextTab) => {
+          void navigate({
+            to: "/$workspaceSlug/agents",
+            params: { workspaceSlug },
+            search: nextTab === "providers" ? {} : { tab: nextTab },
+            replace: true,
+          });
+        }}
+      />
     </WorkspaceShell>
   );
 }

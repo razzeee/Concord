@@ -35,6 +35,23 @@ export function useWorkspaceSlug(workspaceId?: string): string {
   return matched?.slug ?? ctx?.workspaceSlug ?? workspaceId ?? "";
 }
 
+export const AGENTS_TABS = [
+  "providers",
+  "usage",
+  "skills",
+  "prompts",
+  "mcp",
+] as const;
+
+export type AgentsTab = (typeof AGENTS_TABS)[number];
+
+export function isAgentsTab(value: unknown): value is AgentsTab {
+  return (
+    typeof value === "string" &&
+    (AGENTS_TABS as readonly string[]).includes(value)
+  );
+}
+
 export function isUuid(value: string): boolean {
   return idSchema.safeParse(value).success;
 }
@@ -97,6 +114,11 @@ export function mapLegacyWorkspaceRedirect(
   }
   if (cleanSplat === "code/file") {
     return mapLegacyPathQueryRoute(workspaceSlug, "code", params, suffixHash);
+  }
+  if (cleanSplat === "agentsview") {
+    params.set("tab", "usage");
+    const q = params.toString();
+    return `/${workspaceSlug}/agents${q ? `?${q}` : ""}${suffixHash}`;
   }
   if (cleanSplat === "workbench") {
     const thread = params.get("thread");
