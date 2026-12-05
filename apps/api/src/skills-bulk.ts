@@ -3,6 +3,8 @@ import { eq } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { workspaceAgentSkills, type createDatabase } from "@concord/database";
 import type { AgentSkillUseCase } from "@concord/contracts";
+import { readBoundedText } from "@concord/git";
+import { fetchGitHubSkillText } from "./upstream-fetch.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -141,11 +143,14 @@ export async function discoverUpstreamSkills(
     const url = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/git/trees/${encodeURIComponent(candidateRef)}?recursive=1`;
     const res = await fetchImpl(url, {
       headers,
+      redirect: "error",
       signal: AbortSignal.timeout(15_000),
     });
     lastStatus = res.status;
     if (res.ok) {
-      const payload = (await res.json()) as {
+      const payload = JSON.parse(
+        await readBoundedText(res, 7 * 1024 * 1024),
+      ) as {
         tree?: Array<{ path?: string; type?: string }>;
       };
       if (Array.isArray(payload.tree)) {
@@ -153,6 +158,8 @@ export async function discoverUpstreamSkills(
         resolvedRef = candidateRef;
         break;
       }
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
     if (res.status === 403 || res.status === 429) {
       throw new Error("github_rate_limited");
@@ -207,17 +214,7 @@ async function fetchRawGitHubSkill(
   const cleanPath = skillPath.replace(/^\/+/, "");
   const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
   const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/${encodedPath}`;
-  const res = await fetchImpl(url, {
-    headers: {
-      Accept: "text/plain, text/markdown",
-      "User-Agent": "concord-skills",
-    },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  const raw = await res.text();
+  const raw = await fetchGitHubSkillText(url, fetchImpl);
   const slug = skillSlugFromPath(cleanPath, repo);
   return {
     source: `${owner}/${repo}`,

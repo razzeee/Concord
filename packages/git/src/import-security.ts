@@ -1,6 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { hasUnsafeUrlChar } from "@concord/contracts";
+import { Agent } from "undici";
 
 export type ImportSecurityErrorCode =
   "invalid_source_url" | "blocked_source_host";
@@ -22,12 +23,14 @@ export interface AllowedPrivateHosts {
 
 export interface ExternalUrlOptions {
   allowQuery?: boolean;
+  allowHttp?: boolean;
   allowInsecureHttpForTests?: boolean;
 }
 
 export interface SafeExternalUrlOptions extends ExternalUrlOptions {
   allowedPrivateHosts?: AllowedPrivateHosts;
   allowLoopbackForTests?: boolean;
+  allowLocalModelEndpoint?: boolean;
   lookup?: (
     hostname: string,
   ) => Promise<Array<{ address: string; family: number }>>;
@@ -77,7 +80,10 @@ function ipv4InCidr(ipNum: number, base: number, prefix: number): boolean {
 function normalizeIpv6(ip: string): string {
   const clean = ip.toLowerCase().replace(/^\[|\]$/g, "");
   const zoneIdx = clean.indexOf("%");
-  return zoneIdx >= 0 ? clean.slice(0, zoneIdx) : clean;
+  const address = zoneIdx >= 0 ? clean.slice(0, zoneIdx) : clean;
+  return isIP(address) === 6
+    ? new URL(`http://[${address}]`).hostname.slice(1, -1)
+    : address;
 }
 
 function extractMappedIpv4(ip: string): string | null {
@@ -243,9 +249,10 @@ export function validateExternalImportUrl(
       "Source URL is not a valid URL",
     );
   }
-  const allowedProtocol = options.allowInsecureHttpForTests
-    ? parsed.protocol === "https:" || parsed.protocol === "http:"
-    : parsed.protocol === "https:";
+  const allowedProtocol =
+    options.allowHttp || options.allowInsecureHttpForTests
+      ? parsed.protocol === "https:" || parsed.protocol === "http:"
+      : parsed.protocol === "https:";
   if (!allowedProtocol) {
     throw new ImportSecurityError(
       "invalid_source_url",
@@ -283,23 +290,29 @@ export async function assertSafeExternalUrl(
   rawUrl: string,
   options: SafeExternalUrlOptions = {},
 ): Promise<URL> {
-  const parsed = validateExternalImportUrl(rawUrl, options);
-  const hostname = parsed.hostname
+  return (await resolveSafeExternalUrl(rawUrl, options)).url;
+}
+
+async function resolveSafeExternalUrl(
+  rawUrl: string,
+  options: SafeExternalUrlOptions,
+) {
+  const url = validateExternalImportUrl(rawUrl, options);
+  const hostname = url.hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, "")
     .replace(/\.$/, "");
 
+  const localModelHost =
+    (options.allowLocalModelEndpoint || options.allowLoopbackForTests) &&
+    (hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "::1");
   if (
-    options.allowLoopbackForTests &&
-    (hostname === "127.0.0.1" || hostname === "::1" || hostname === "localhost")
-  ) {
-    return parsed;
-  }
-
-  if (
-    UNCONDITIONALLY_BLOCKED_HOSTNAMES.has(hostname) ||
-    hostname.endsWith(".localhost") ||
-    hostname.endsWith(".local")
+    !localModelHost &&
+    (UNCONDITIONALLY_BLOCKED_HOSTNAMES.has(hostname) ||
+      hostname.endsWith(".localhost") ||
+      hostname.endsWith(".local"))
   ) {
     throw new ImportSecurityError(
       "blocked_source_host",
@@ -311,6 +324,7 @@ export async function assertSafeExternalUrl(
   if (
     hostIpFamily === 0 &&
     !hostname.includes(".") &&
+    !localModelHost &&
     !options.allowedPrivateHosts?.hostnames.has(hostname)
   ) {
     throw new ImportSecurityError(
@@ -319,32 +333,37 @@ export async function assertSafeExternalUrl(
     );
   }
 
-  const addresses: string[] = [];
+  let addresses: Array<{ address: string; family: number }>;
   if (hostIpFamily !== 0) {
-    addresses.push(hostname);
+    addresses = [{ address: hostname, family: hostIpFamily }];
   } else {
     const lookupFn =
       options.lookup ??
       ((host: string) => dnsLookup(host, { all: true, verbatim: true }));
-    let results: Array<{ address: string; family: number }>;
     try {
-      results = await lookupFn(hostname);
+      addresses = await lookupFn(hostname);
     } catch {
       throw new ImportSecurityError(
         "blocked_source_host",
         "Source hostname could not be resolved",
       );
     }
-    if (!results.length) {
+    if (!addresses.length) {
       throw new ImportSecurityError(
         "blocked_source_host",
         "Source hostname resolved to no addresses",
       );
     }
-    for (const r of results) addresses.push(r.address);
   }
 
-  for (const addr of addresses) {
+  for (const { address: addr } of addresses) {
+    if (localModelHost) {
+      if (addr === "127.0.0.1" || normalizeIpv6(addr) === "::1") continue;
+      throw new ImportSecurityError(
+        "blocked_source_host",
+        "Local model hostname resolved outside loopback",
+      );
+    }
     const classification = classifyIp(addr);
     if (classification === "always_blocked") {
       throw new ImportSecurityError(
@@ -363,11 +382,195 @@ export async function assertSafeExternalUrl(
     }
   }
 
-  return parsed;
+  return { url, addresses };
 }
 
 export function getEnvAllowedPrivateHosts(): AllowedPrivateHosts {
   return parseAllowedPrivateHosts(
     process.env.CONCORD_IMPORT_ALLOWED_PRIVATE_HOSTS,
   );
+}
+
+interface ExternalFetchOptions extends SafeExternalUrlOptions {
+  fetchImpl?: typeof fetch;
+}
+
+const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
+
+async function resolveBeforeAbort(
+  rawUrl: string,
+  options: SafeExternalUrlOptions,
+  signal: AbortSignal | null | undefined,
+) {
+  signal?.throwIfAborted();
+  const validation = resolveSafeExternalUrl(rawUrl, options);
+  if (!signal) return validation;
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  try {
+    return await Promise.race([validation, aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+export async function fetchPinnedExternalUrl(
+  rawUrl: string,
+  init: Omit<RequestInit, "redirect">,
+  options: ExternalFetchOptions,
+  redirect: "error" | "manual" = "error",
+): Promise<Response> {
+  const { url, addresses } = await resolveBeforeAbort(
+    rawUrl,
+    options,
+    init.signal,
+  );
+  init.signal?.throwIfAborted();
+  // Use the validated DNS answers for the socket while retaining the URL's
+  // hostname for HTTP and TLS. IP literals don't invoke lookup.
+  const dispatcher = new Agent({
+    connect: {
+      lookup(_hostname, lookupOptions, callback) {
+        const matching = addresses.filter(
+          ({ family }) =>
+            !lookupOptions.family || family === lookupOptions.family,
+        );
+        if (!matching[0]) {
+          callback(new Error("No validated addresses for source host"), "", 0);
+        } else if (lookupOptions.all) {
+          callback(null, matching);
+        } else {
+          callback(null, matching[0].address, matching[0].family);
+        }
+      },
+    },
+  });
+  try {
+    const request = { ...init, redirect, dispatcher };
+    return await (options.fetchImpl ?? fetch)(url.href, request);
+  } finally {
+    void dispatcher.close().catch(() => {});
+  }
+}
+
+export async function fetchSafeExternalUrl(
+  rawUrl: string,
+  init: Pick<RequestInit, "headers" | "signal">,
+  options: ExternalFetchOptions = {},
+): Promise<Response> {
+  const maxRedirects = 5;
+  let current = rawUrl;
+  let headers = new Headers(init.headers);
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    init.signal?.throwIfAborted();
+    const response = await fetchPinnedExternalUrl(
+      current,
+      { ...init, headers },
+      options,
+      "manual",
+    );
+
+    if (!REDIRECT_STATUS_CODES.has(response.status)) {
+      return response;
+    }
+
+    const location = response.headers.get("location");
+    await response.body?.cancel().catch(() => {});
+
+    if (!location) {
+      throw new ImportSecurityError(
+        "invalid_source_url",
+        "Redirect response is missing a Location header",
+      );
+    }
+    if (hop === maxRedirects) {
+      throw new ImportSecurityError(
+        "invalid_source_url",
+        "Too many redirects while fetching external URL",
+      );
+    }
+
+    const currentUrl = new URL(current);
+    let nextUrl: URL;
+    try {
+      if (hasUnsafeUrlChar(location)) throw new Error("Invalid Location");
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new ImportSecurityError(
+        "invalid_source_url",
+        "Redirect target is not a valid URL",
+      );
+    }
+
+    if (currentUrl.protocol === "https:" && nextUrl.protocol === "http:") {
+      throw new ImportSecurityError(
+        "invalid_source_url",
+        "HTTPS-to-HTTP redirect downgrade is not permitted",
+      );
+    }
+
+    if (nextUrl.origin !== currentUrl.origin) {
+      const accept = headers.get("accept");
+      headers = new Headers(accept === null ? undefined : { accept });
+    }
+    current = nextUrl.href;
+  }
+
+  throw new ImportSecurityError(
+    "invalid_source_url",
+    "Too many redirects while fetching external URL",
+  );
+}
+
+/**
+ * Reads a Response body as UTF-8 text while enforcing a strict byte ceiling so
+ * oversized external responses cannot exhaust server memory.
+ */
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string> {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new ImportSecurityError(
+        "invalid_source_url",
+        `External response exceeded ${maxBytes} byte limit`,
+      );
+    }
+  }
+
+  if (!response.body) return "";
+
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ImportSecurityError(
+          "invalid_source_url",
+          `External response exceeded ${maxBytes} byte limit`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = Buffer.concat(chunks, totalBytes);
+  return merged.toString("utf8");
 }

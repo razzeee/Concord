@@ -73,7 +73,10 @@ export async function fetchGitHubIssues(
     );
   }
   const maxIssues = options.maxIssues ?? DEFAULT_MAX_ISSUES;
-  const { fetchJson, checkCancelled } = createRateLimitedFetcher(options);
+  const { fetchJson, checkCancelled } = createRateLimitedFetcher(
+    apiBase,
+    options,
+  );
   const headers: Record<string, string> = {
     Authorization: `Bearer ${input.token}`,
     Accept: "application/vnd.github+json",
