@@ -57,6 +57,7 @@ import {
   RequestErrorAlert,
   WorkspaceShell,
 } from "@/lib/page-primitives";
+import { canImportWorkspace } from "@/lib/workspace-permissions";
 
 const PenpotSettingsCard = lazy(() =>
   import("@/penpot").then((m) => ({ default: m.PenpotSettingsCard })),
@@ -338,7 +339,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                 {syncedCount}/{repositoryKinds.length} synced
               </span>
             </span>
-            {(canManage || workspace?.actions.includes("product.use")) && (
+            {!isArchived && canImportWorkspace(workspace) && (
               <Link
                 to="/$workspaceSlug/import"
                 params={{ workspaceSlug }}

@@ -147,7 +147,7 @@ export function CommandPalette({
   function item(label: string, href: string) {
     return (
       <CommandItem
-        key={href}
+        key={`${label}:${href}`}
         value={`${label} ${href}`}
         onSelect={() => {
           setOpen(false);
