@@ -677,10 +677,14 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       status: "archived" as const,
       updatedAt: new Date("2020-01-01T00:00:00Z"),
     }));
-    const [older] = await database.db
+    const inserted = await database.db
       .insert(interactiveThreads)
       .values(fixtures)
-      .returning();
+      .returning({
+        id: interactiveThreads.id,
+        number: interactiveThreads.number,
+      });
+    const older = inserted.find((thread) => thread.id === fixtures[0]!.id)!;
     const driver = createBridgeDriver({
       url: serverUrl,
       workspaceId,
@@ -712,19 +716,19 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       const first = page.parse((await listSessions(1)).result);
       expect(first.sessions).toHaveLength(30);
       expect(first.nextCursor).toEqual(expect.any(String));
-      expect(first.sessions.map((s) => s.sessionId)).not.toContain(older!.id);
+      expect(first.sessions.map((s) => s.sessionId)).not.toContain(older.id);
       const second = page.parse(
         (await listSessions(2, first.nextCursor)).result,
       );
       expect(second.nextCursor).toBeUndefined();
       expect(second.sessions.at(-1)).toMatchObject({
-        sessionId: older!.id,
+        sessionId: older.id,
         title: "Teammate investigation",
         updatedAt: "2020-01-01T00:00:00.000Z",
         _meta: {
           concord: {
             workspaceId,
-            threadNumber: older!.number,
+            threadNumber: older.number,
             createdBy: { id: teammateUserId, name: "ACP Teammate" },
           },
         },

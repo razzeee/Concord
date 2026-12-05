@@ -6691,9 +6691,9 @@ export function registerPlatformExtensionRoutes(
       });
       if (!ctx) return;
       const query = workbenchThreadListQuerySchema.parse(request.query);
-      const position =
+      const [cursorUpdatedAt, cursorThreadId] =
         query.cursor === undefined
-          ? undefined
+          ? []
           : z
               .tuple([z.iso.datetime({ precision: 6 }), z.uuid()])
               .parse(query.cursor.split("~"));
@@ -6740,8 +6740,8 @@ export function registerPlatformExtensionRoutes(
             .where(
               and(
                 eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                position
-                  ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${position[0]}::timestamptz, ${position[1]}::uuid)`
+                cursorUpdatedAt
+                  ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${cursorUpdatedAt}::timestamptz, ${cursorThreadId}::uuid)`
                   : undefined,
                 scheduledFilter ?? undefined,
                 or(
