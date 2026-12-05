@@ -4,6 +4,7 @@ import {
   workbenchThreadListSchema,
   workbenchThreadSchema,
   workbenchThreadSummarySchema,
+  type WorkbenchThreadEntriesPage,
   type WorkbenchThread,
   type WorkbenchThreadCreated as CreateWorkbenchThreadResponse,
   type WorkbenchThreadSummary,
@@ -30,6 +31,7 @@ export interface WorkbenchViewItem {
   text: string;
   author?: WorkbenchActor;
   images?: Array<{ index: number; mimeType: string }>;
+  attachments?: Array<{ name: string }>;
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -65,6 +67,7 @@ export interface WorkbenchPendingQuestion {
 }
 
 export interface InteractiveThreadView {
+  beforeEntryId?: string | null;
   pendingQuestions?: WorkbenchPendingQuestion[];
   busy: boolean;
   compacting?: boolean;
@@ -347,6 +350,12 @@ export class ConcordClient {
       ...detail,
       thread: workbenchThreadSummarySchema.parse(detail.thread),
     };
+  }
+
+  async getEarlierItems(threadId: string, before: string) {
+    return this.requestJson<WorkbenchThreadEntriesPage>(
+      `/workbench/threads/${encodeURIComponent(threadId)}/entries?before=${encodeURIComponent(before)}&limit=200`,
+    );
   }
 
   async updateThread(

@@ -8,7 +8,7 @@ image=${RECOVERY_IMAGE:-postgres:17}
 dir=$(mktemp -d)
 src="concord_recovery_${RANDOM}_$$"
 dst="${src}_restored"
-volumes=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data penpot-db penpot-assets)
+volumes=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data agentsview-12345678-0000-4000-8000-000000000001 penpot-db penpot-assets)
 export GNUPGHOME="$dir/keys"
 mkdir -m 700 "$GNUPGHOME"
 cleanup() {
@@ -148,6 +148,7 @@ echo 'damaged' >> "$dir/bundle/artifact-data.tar.gpg"
 if "${restore[@]}"; then echo "Damaged volume accepted" >&2; exit 1; fi
 mv "$dir/original" "$dir/bundle/artifact-data.tar.gpg"
 "${restore[@]}"
+[[ $("$engine" volume inspect -f '{{index .Labels "com.docker.compose.volume"}}' "${dst}_agentsview-12345678-0000-4000-8000-000000000001") == agentsview-data ]]
 cmp "$dir/source.env" "$dir/restored.env"
 "$engine" run --rm --user 1234:1234 -v "${dst}_artifact-data:/data" "$image" sh -ec \
   'umask 077; mkdir /data/acl-probe; echo runner > /data/acl-probe/result'

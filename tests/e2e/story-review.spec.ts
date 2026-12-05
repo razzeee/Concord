@@ -616,14 +616,15 @@ test("a real saved-story provider request uses the scoped endpoint and exposes n
   }
 });
 
-test("administrator redrive queues one retry and retains its reason after reload", async ({
+test("administrator redrive queues one retry and refuses a stale attempt", async ({
   page,
   browser,
 }) => {
   const workspace = process.env.REDRIVE_WORKSPACE;
+  const database = process.env.STORY_REVIEW_DISPOSABLE_DATABASE;
   test.skip(
-    !workspace,
-    "Requires an indexed workspace, an offline review provider and a separate administrator",
+    !workspace || !database || database !== process.env.DATABASE_URL,
+    "Requires a disposable indexed workspace, an offline review provider and a separate administrator",
   );
   test.setTimeout(140_000);
   await newStory(page, workspace!);
@@ -693,6 +694,35 @@ test("administrator redrive queues one retry and retains its reason after reload
         })
       ).status(),
     ).toBe(409);
+    const { user } = await (await admin.request.get("/api/session")).json();
+    const activity = await (
+      await admin.request.get(`/api/workspaces/${workspace}/activity`)
+    ).json();
+    expect(activity).toContainEqual(
+      expect.objectContaining({
+        action: "analysis_session.retry_requested",
+        targetId: sessionId,
+        actor: expect.objectContaining({ id: user.id }),
+        metadata: expect.objectContaining({ attemptNumber: 2, reason }),
+      }),
+    );
+    const { Pool } = createRequire(
+      `${process.cwd()}/packages/database/package.json`,
+    )("pg");
+    const db = new Pool({ connectionString: database });
+    try {
+      const { rows } = await db.query(
+        "select attempt_number, job_id from analysis_session_attempts where analysis_session_id=$1 order by attempt_number",
+        [sessionId],
+      );
+      expect(rows).toEqual([
+        { attempt_number: 1, job_id: expect.any(String) },
+        { attempt_number: 2, job_id: expect.any(String) },
+      ]);
+      expect(rows[1].job_id).not.toBe(rows[0].job_id);
+    } finally {
+      await db.end();
+    }
     const detail = await (await admin.request.get(endpoint)).json();
     expect(
       detail.events.filter(

@@ -1534,7 +1534,7 @@ export interface InteractiveSessionHandle {
   submit(
     content: string,
     mode?: "steer" | "follow-up",
-    actor?: string | Actor,
+    actor?: string | Actor | { id: string; requestId: string },
     submittedImages?: readonly WorkbenchImageInput[],
     nextModel?: ConfiguredModel,
     submittedFiles?: readonly WorkbenchSubmittedFile[],
@@ -1830,6 +1830,7 @@ function compactionSettingsEqual(
 export async function openInteractivePiSession(
   config: ConfiguredModel & {
     storageDir: string;
+    openForAbort?: boolean;
     closeEnvironment?: () => void;
     onReport?: (report: Report) => void;
     onMcpError?: (error: unknown, toolName: string) => void;
@@ -2154,9 +2155,9 @@ export async function openInteractivePiSession(
       closeEnvironmentOnce();
     }
   });
-  harness.resume();
+  if (!config.openForAbort) harness.resume();
 
-  if (lookupCommandResult) {
+  if (lookupCommandResult && !config.openForAbort) {
     const inspection = await harness.inspect(BACKGROUND_CONTEXT);
     for (const item of inspection.tasks) {
       if (
@@ -2293,7 +2294,7 @@ export async function openInteractivePiSession(
     async submit(
       content: string,
       mode: "steer" | "follow-up" = "follow-up",
-      actor?: string | Actor,
+      actor?: string | Actor | { id: string; requestId: string },
       submittedImages?: readonly WorkbenchImageInput[],
       nextModel?: ConfiguredModel,
       submittedFiles?: readonly WorkbenchSubmittedFile[],
@@ -2341,7 +2342,7 @@ export async function openInteractivePiSession(
       }
       const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
-        typeof actor === "object" && actor !== null
+        typeof actor === "object" && actor !== null && "name" in actor
           ? { id: actor.id, name: actor.name, email: actor.email }
           : undefined;
 
@@ -2436,7 +2437,9 @@ export async function openInteractivePiSession(
           content: submissionContent,
           ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
           ...(actorId
-            ? { requestId: `${actorId}:${crypto.randomUUID()}` }
+            ? {
+                requestId: `${actorId}:${typeof actor === "object" && "requestId" in actor ? actor.requestId : crypto.randomUUID()}`,
+              }
             : {}),
           ...(hasEntryData
             ? { entry: { kind: "concord.user", data: entryData } }

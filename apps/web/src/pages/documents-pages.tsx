@@ -33,6 +33,8 @@ import {
   useWorkspaceMembersDirectory,
 } from "@/components/document-pickers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
+import { isNotIndexedError } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -334,7 +336,7 @@ export function DocumentsPage({
         {activeTab === "published" ? (
           <>
             <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-              <div className="min-w-0 max-w-full overflow-x-auto pb-0.5 xl:pb-0">
+              <div className="min-w-0 max-w-full overflow-x-auto [scrollbar-width:none]">
                 <Tabs
                   value={activeTypeTab}
                   onValueChange={(val) =>
@@ -452,7 +454,17 @@ export function DocumentsPage({
             ) : null}
 
             {artifacts.isError ? (
-              <ErrorAlert message={artifacts.error.message} />
+              isNotIndexedError(artifacts.error) ? (
+                <SourcesRequiredEmpty
+                  title="No documents yet"
+                  description="Documents appear here once the context repository is connected and indexed."
+                />
+              ) : (
+                <ErrorAlert
+                  title="Could not load documents"
+                  message={artifacts.error.message}
+                />
+              )
             ) : null}
 
             {artifacts.data ? (
@@ -664,7 +676,7 @@ export function DocumentsPage({
                     })}
                   </div>
                 ) : (
-                  <Empty className="border py-12">
+                  <Empty variant="outline">
                     <EmptyHeader>
                       <EmptyTitle>No active drafts</EmptyTitle>
                       <EmptyDescription>

@@ -3,7 +3,10 @@ import base from "./playwright.config";
 
 export default defineConfig({
   ...base,
-  testMatch: "command-runtime.acceptance.ts",
+  testMatch: [
+    "command-runtime.acceptance.ts",
+    "workbench-command-approval.spec.ts",
+  ],
   fullyParallel: false,
   workers: 1,
   retries: 0,

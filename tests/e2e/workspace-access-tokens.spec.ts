@@ -61,6 +61,7 @@ test("member can create, inspect, copy snippet, and revoke Workspace Access Toke
   ];
 
   const createdSecret = `concord_pat_${"a1b2c3d4".repeat(6)}`;
+  let impersonating = false;
 
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -68,7 +69,14 @@ test("member can create, inspect, copy snippet, and revoke Workspace Access Toke
     if (!path.startsWith("/api/")) return route.continue();
 
     if (path === "/api/session") {
-      return route.fulfill({ json: { user: member } });
+      return route.fulfill({
+        json: {
+          user: member,
+          impersonation: impersonating
+            ? { impersonator: { name: "Administrator" } }
+            : null,
+        },
+      });
     }
     if (path === "/api/account/theme") {
       return route.fulfill({ json: { themePreference: "system" } });
@@ -182,6 +190,15 @@ test("member can create, inspect, copy snippet, and revoke Workspace Access Toke
   await expect(newRow.getByText("Active", { exact: true })).toBeVisible();
   await expect(newRow.getByText("Never used")).toBeVisible();
 
+  impersonating = true;
+  await page.reload();
+  await expect(section.getByText(/non-impersonated session/)).toBeVisible();
+  await expect(
+    section.getByRole("button", { name: "Create token" }),
+  ).toHaveCount(0);
+  await expect(newRow.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+  impersonating = false;
+  await page.reload();
   await newRow.getByRole("button", { name: "Revoke" }).click();
   const dialog = page.getByRole("alertdialog", {
     name: "Revoke workspace access token?",

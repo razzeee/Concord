@@ -30,6 +30,62 @@ export function createRunnerTransport({ target, token }) {
       res.end(JSON.stringify(value));
     };
     if (req.url === "/_health") return json({ ready: true });
+    if (req.method === "POST" && req.url === "/workbench/v1/chat/completions") {
+      const body = [];
+      let size = 0;
+      for await (const bytes of req) {
+        size += bytes.length;
+        if (size > 1048576) return fail(413);
+        body.push(bytes);
+      }
+      let messages;
+      try {
+        messages = JSON.parse(Buffer.concat(body).toString()).messages;
+      } catch {
+        return fail(400);
+      }
+      if (!Array.isArray(messages)) return fail(400);
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      const chunk = (delta, finish_reason) =>
+        res.write(
+          `data: ${JSON.stringify({
+            id: "chatcmpl-approval",
+            object: "chat.completion.chunk",
+            model: "gpt-4o-mini",
+            choices: [{ index: 0, delta, finish_reason }],
+          })}\n\n`,
+        );
+      if (messages.some((message) => message?.role === "tool")) {
+        chunk(
+          { role: "assistant", content: "Command review completed." },
+          "stop",
+        );
+      } else {
+        chunk(
+          {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_approval",
+                type: "function",
+                function: {
+                  name: "request_command",
+                  arguments: JSON.stringify({
+                    executable: "node",
+                    arguments: ["--version"],
+                    workingDirectory: ".",
+                  }),
+                },
+              },
+            ],
+          },
+          null,
+        );
+        chunk({}, "tool_calls");
+      }
+      return res.end("data: [DONE]\n\n");
+    }
     if (!req.url?.startsWith("/") || req.url.startsWith("//")) return fail(400);
     if (req.url?.startsWith("/_control/")) {
       const supplied = String(req.headers["x-acceptance-token"] ?? "");

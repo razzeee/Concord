@@ -36,6 +36,19 @@ export function requireCommandStoreBinding(
     throw new Error("command_store_binding_invalid");
 }
 
+function findAdmission(db: DatabaseSync, executionId: string) {
+  return db
+    .prepare("SELECT * FROM execution_admissions WHERE execution_id=?")
+    .get(executionId) as
+    | {
+        decision: string;
+        digest: string;
+        body_digest: string | null;
+        descriptor: string | null;
+      }
+    | undefined;
+}
+
 function bind(db: DatabaseSync, identity: ExecutionIdentity) {
   z.string().uuid().parse(identity.executionOperationId);
   z.string().uuid().parse(identity.policyDecisionId);
@@ -53,15 +66,9 @@ function bind(db: DatabaseSync, identity: ExecutionIdentity) {
     identity.executionBodyDigest ?? null,
     identity.descriptorDigest ?? null,
   );
-  const row = db
-    .prepare("SELECT * FROM execution_admissions WHERE execution_id=?")
-    .get(identity.executionOperationId) as {
-    decision: string;
-    digest: string;
-    body_digest: string | null;
-    descriptor: string | null;
-  };
+  const row = findAdmission(db, identity.executionOperationId);
   if (
+    !row ||
     row.decision !== identity.policyDecisionId ||
     row.digest !== identity.commandDigest ||
     (identity.executionBodyDigest &&
@@ -82,16 +89,7 @@ function bind(db: DatabaseSync, identity: ExecutionIdentity) {
 }
 
 function assertAdmitted(db: DatabaseSync, identity: ExecutionIdentity) {
-  const row = db
-    .prepare("SELECT * FROM execution_admissions WHERE execution_id=?")
-    .get(identity.executionOperationId) as
-    | {
-        decision: string;
-        digest: string;
-        body_digest: string | null;
-        descriptor: string | null;
-      }
-    | undefined;
+  const row = findAdmission(db, identity.executionOperationId);
   if (
     !row ||
     row.decision !== identity.policyDecisionId ||

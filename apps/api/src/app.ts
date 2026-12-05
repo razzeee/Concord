@@ -438,8 +438,9 @@ export async function createApp(options: AppOptions) {
       return (
         (!isRead && routeUrl.startsWith("/api/account/")) ||
         (!isRead &&
-          (routeUrl.startsWith("/api/workspaces/:workspaceId/mcp/tokens") ||
-            /^\/api\/workspaces\/[^/]+\/mcp\/tokens(?:\/|$)/.test(routeUrl))) ||
+          /^\/api\/workspaces\/[^/]+\/(?:mcp\/tokens|access-tokens)(?:\/|$)/.test(
+            routeUrl,
+          )) ||
         routeUrl === "/api/auth/oidc/start" ||
         routeUrl === "/api/auth/oidc/callback" ||
         routeUrl.startsWith("/api/admin/")
@@ -540,6 +541,32 @@ export async function createApp(options: AppOptions) {
       reply
         .code(status)
         .send({ error: { code, message, requestId: request.id } });
+    });
+
+    app.get("/api/agentsview/access", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const workspaceId = process.env.AGENTSVIEW_WORKSPACE_ID;
+      if (!workspaceId || !idSchema.safeParse(workspaceId).success)
+        throw new HttpError(
+          403,
+          "agentsview_unavailable",
+          "AgentsView has no configured workspace",
+        );
+      const access = await loadWorkspaceAccess(db, user.id, workspaceId);
+      if (
+        !access ||
+        decideAnalysisRead(access.role, access.capabilities).outcome !== "allow"
+      )
+        throw new HttpError(
+          403,
+          "agentsview_unavailable",
+          "AgentsView is not available for this workspace",
+        );
+      return reply
+        .header("Cache-Control", "no-store")
+        .header("X-AgentsView-Workspace", workspaceId)
+        .send({ workspaceId });
     });
 
     async function requireUser(request: FastifyRequest, reply: FastifyReply) {

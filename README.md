@@ -53,8 +53,12 @@ For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.exam
 | Runner                         | `4102` | Loopback in dev, internal in Compose |
 | PostgreSQL                     | `5432` | `POSTGRES_PORT`                      |
 | Forgejo                        | `3000` | `FORGEJO_PORT`                       |
-| AgentsView                     | `8090` | `AGENTSVIEW_PORT`                    |
 | Penpot with `--profile penpot` | `9090` | `PENPOT_PORT`                        |
+
+AgentsView is optional. Set `AGENTSVIEW_WORKSPACE_ID` to the workspace UUID,
+set `AGENTSVIEW_AUTH_TOKEN` to a random hex secret, and
+start Compose with `--profile agentsview`. The web proxy at `/agentsview/`
+requires membership in that workspace; the index is separate for each workspace.
 
 ## Single sign-on
 

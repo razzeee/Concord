@@ -58,9 +58,8 @@ test("shows actionable empty state linking to Sources when no primary repo is co
   await expect(
     page.getByText("Connect a primary application repository first"),
   ).toBeVisible();
-  const sourcesLink = page.getByRole("link", { name: "Open Sources" });
-  await expect(sourcesLink).toBeVisible();
-  await expect(sourcesLink).toHaveAttribute("href", `/acme/repositories`);
+  await expect(page.getByText(/Ask a workspace admin/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Sources" })).toHaveCount(0);
 });
 
 test("create Schedule with live preview, Run now, Needs attention loop in Workbench, Overview, and ⌘K", async ({
@@ -100,6 +99,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     lastRunAt: runs.length > 0 ? nowIso : null,
     needsAttention,
     attentionKind: needsAttention ? "question" : null,
+    attentionThreadNumber: needsAttention ? 7 : null,
     attentionThreadId: needsAttention ? threadId : null,
     latestRun: runs[0] ?? null,
     createdByUserId: "po-1",
@@ -257,6 +257,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         id: runId,
         scheduleId,
         threadId,
+        threadNumber: 7,
         triggerSource: "manual",
         triggeredByUserId: "po-1",
         triggeredByName: "Product Owner",
@@ -288,6 +289,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         json: [
           {
             id: threadId,
+            number: 7,
             workspaceId,
             agentProfileId: botId,
             activeProvider: "openai-compatible",
@@ -317,6 +319,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         json: {
           thread: {
             id: threadId,
+            number: 7,
             workspaceId,
             agentProfileId: botId,
             activeProvider: "openai-compatible",
@@ -417,7 +420,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await page.getByRole("button", { name: "Run now" }).click();
 
   const answerLink = page.getByRole("link", { name: "Answer in Workbench" });
-  await expect(answerLink).toBeVisible();
+  await expect(answerLink).toHaveAttribute("href", "/acme/workbench/7");
 
   if (!isNarrow) {
     await expect(page.getByLabel("1 schedules need attention")).toBeVisible();

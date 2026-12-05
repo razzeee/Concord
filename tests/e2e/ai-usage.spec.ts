@@ -4,8 +4,19 @@ test("switches between workspace and personal provider usage", async ({
   page,
 }) => {
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
+  let transcriptWorkspace = "792a7b3b-b57a-457e-9ab8-bde213de7130";
+  let upstreamRequests = 0;
+  await page.route("**/agentsview/", (route) => {
+    upstreamRequests++;
+    return route.fulfill({
+      contentType: "text/html",
+      body: "<p>Transcript workspace</p>",
+    });
+  });
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname === "/api/agentsview/access")
+      return route.fulfill({ json: { workspaceId: transcriptWorkspace } });
     if (url.pathname.endsWith("/events"))
       return route.fulfill({ contentType: "text/event-stream", body: "" });
     if (url.pathname.endsWith("/ai-usage") || url.pathname.endsWith("/usage")) {
@@ -50,8 +61,22 @@ test("switches between workspace and personal provider usage", async ({
     };
     return route.fulfill({ json: responses[url.pathname] ?? [] });
   });
-  await page.goto(`/workspace/agents`);
+  await page.goto("/workspace/agents");
   await page.getByRole("tab", { name: "Usage", exact: true }).click();
+  const transcripts = page.getByRole("region", {
+    name: "AgentsView session transcripts",
+  });
+  await expect(
+    transcripts.getByText("Optional · Not configured"),
+  ).toBeVisible();
+  expect(upstreamRequests).toBe(0);
+  transcriptWorkspace = id;
+  await transcripts.getByRole("button", { name: "Details" }).click();
+  await transcripts.getByRole("button", { name: "Check again" }).click();
+  await expect(transcripts.getByRole("link", { name: "Open" })).toHaveAttribute(
+    "href",
+    "/agentsview/",
+  );
   const usage = page.getByRole("region", { name: "AI usage" });
   await expect(usage.getByText("Not reported", { exact: true })).toHaveCount(2);
   const selector = usage.getByLabel("Agent usage scope");
@@ -65,7 +90,10 @@ test("switches between workspace and personal provider usage", async ({
     ),
   ).toBe(true);
   await expect(
-    usage.getByText("Analysis session", { exact: true }).first(),
+    usage
+      .getByRole("listitem")
+      .filter({ hasText: "local/model" })
+      .getByText("Analysis session", { exact: true }),
   ).toBeVisible();
   await expect(
     usage.getByRole("link", { name: "Analysis session" }),

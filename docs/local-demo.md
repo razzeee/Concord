@@ -64,9 +64,9 @@ finding, revising, and publishing stories.
   `po@demo.local` is the product owner.
 - The demo retained revision receipts for a standalone story and a story linked to
   **Retained receipts**, plus the incomplete **Continue defining receipt recovery** draft.
-- In the Story review acceptance workspace, Forgejo merged PR #9 at
+- In the Story review acceptance workspace, Forgejo recorded the merge at
   `e8f92c3b6294484e237f257bef6392474d61435f`. The receipt matched the Git bytes.
-- After the worker rebuild, the receipt, source, index, and Git head for PR #10
+- After the worker rebuild, the receipt, source, index, and Git head for the next merge
   all recorded `ea65ddb7eebc868d25ba64eab6729ddbe7517e6c`.
 
 Manual agent-browser journeys and the opt-in Playwright test passed with real

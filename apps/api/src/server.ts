@@ -1,5 +1,7 @@
 import { initReporting, flushReporting } from "@concord/reporting/node";
 import { createApp } from "./app.js";
+import { prepareAgentsViewArchive } from "./agentsview-archive.js";
+import { idSchema } from "@concord/contracts";
 import { readOidcOptions } from "./oidc.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
@@ -12,6 +14,16 @@ import {
 await initReporting("api");
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
+if (process.env.AGENTSVIEW_WORKSPACE_ID) {
+  if (process.env.AGENTSVIEW_AUTH_CONFIGURED !== "true")
+    throw new Error("Set AGENTSVIEW_AUTH_TOKEN when enabling AgentsView");
+  const workspaceId = idSchema.parse(process.env.AGENTSVIEW_WORKSPACE_ID);
+  await prepareAgentsViewArchive(
+    databaseUrl,
+    process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees",
+    workspaceId,
+  );
+}
 
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:5173";
 const publicApiUrl = process.env.PUBLIC_API_URL ?? webOrigin;

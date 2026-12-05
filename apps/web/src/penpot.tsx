@@ -36,15 +36,19 @@ import {
 } from "@/components/ui/dialog";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ListSkeleton } from "@/lib/page-primitives";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { Trash2Icon, UnlinkIcon } from "lucide-react";
+import { PenToolIcon, Trash2Icon, UnlinkIcon } from "lucide-react";
 
 const statusLabels = {
   current: "Current",
@@ -228,7 +232,11 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
         workspacePenpotUrl={connected?.baseUrl ?? null}
       />
       {connection.isPending ? (
-        <p role="status">Loading Penpot workspace...</p>
+        <Skeleton
+          role="status"
+          aria-label="Loading Penpot workspace"
+          className="h-40 w-full"
+        />
       ) : null}
       {connection.isError ? (
         <Failure
@@ -299,8 +307,11 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
           ) : null}
         </Card>
       ) : !connection.isPending && !connection.isError ? (
-        <Empty>
+        <Empty variant="outline">
           <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <PenToolIcon />
+            </EmptyMedia>
             <EmptyTitle>No Penpot instance connected</EmptyTitle>
             <EmptyDescription>
               Connect a Penpot instance in Sources to open or embed it here and
@@ -308,7 +319,7 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
             </EmptyDescription>
           </EmptyHeader>
           {canManage ? (
-            <div className="flex flex-wrap items-center justify-center gap-2">
+            <EmptyContent orientation="horizontal">
               <Button
                 disabled={connectBuiltIn.isPending}
                 onClick={() =>
@@ -329,66 +340,87 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
               >
                 Configure manually in Sources
               </Link>
-            </div>
+            </EmptyContent>
           ) : null}
         </Empty>
       ) : null}
 
-      <section
-        aria-labelledby="penpot-sources-heading"
-        className="flex min-w-0 flex-col gap-5"
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-3">
-          <div>
-            <h2
-              id="penpot-sources-heading"
-              className="text-base font-semibold tracking-tight"
-            >
-              Imported design sources
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Earlier imports are kept when a sync fails or a file changes.
-            </p>
+      {!connected && sources.data?.sources.length === 0 ? null : (
+        <section
+          aria-labelledby="penpot-sources-heading"
+          className="flex min-w-0 flex-col gap-5"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <div>
+              <h2
+                id="penpot-sources-heading"
+                className="text-base font-semibold tracking-tight"
+              >
+                Imported design sources
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Earlier imports are kept when a sync fails or a file changes.
+              </p>
+            </div>
+            {canManage && connected ? (
+              <Link
+                to="/$workspaceSlug/repositories"
+                params={{ workspaceSlug: workspace.slug }}
+                className="text-sm text-primary underline"
+              >
+                Add files or manage webhooks in Sources
+              </Link>
+            ) : null}
           </div>
-          {canManage && connected ? (
-            <Link
-              to="/$workspaceSlug/repositories"
-              params={{ workspaceSlug: workspace.slug }}
-              className="text-sm text-primary underline"
-            >
-              Add files or manage webhooks in Sources
-            </Link>
+          {sources.isPending ? (
+            <ListSkeleton
+              label="Loading design sources"
+              rows={2}
+              rowClassName="h-20"
+            />
           ) : null}
-        </div>
-        {sources.isPending ? (
-          <p role="status">Loading design sources...</p>
-        ) : null}
-        {sources.isError ? (
-          <Failure
-            title="Could not load design sources"
-            retry={() => void sources.refetch()}
-          />
-        ) : null}
-        {sources.data?.sources.length === 0 ? (
-          <Empty>
-            <EmptyHeader>
-              <EmptyTitle>No design sources</EmptyTitle>
-              <EmptyDescription>
-                Add a Penpot file UUID under Sources to start importing
-                snapshots.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        ) : null}
-        {sources.data?.sources.map((source) => (
-          <Source
-            key={source.id}
-            workspaceId={workspace.id}
-            source={source}
-            canManage={canManage}
-          />
-        ))}
-      </section>
+          {sources.isError ? (
+            <Failure
+              title="Could not load design sources"
+              retry={() => void sources.refetch()}
+            />
+          ) : null}
+          {sources.data?.sources.length === 0 ? (
+            <Empty variant="outline">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <PenToolIcon />
+                </EmptyMedia>
+                <EmptyTitle>No design sources yet</EmptyTitle>
+                <EmptyDescription>
+                  {canManage
+                    ? "Add a Penpot file in Sources to start importing snapshots."
+                    : "Ask a workspace admin to add a Penpot file in Sources."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {canManage ? (
+                <EmptyContent>
+                  <Link
+                    to="/$workspaceSlug/repositories"
+                    params={{ workspaceSlug: workspace.slug }}
+                    className={buttonVariants({ size: "sm" })}
+                  >
+                    Add a Penpot file
+                  </Link>
+                </EmptyContent>
+              ) : null}
+            </Empty>
+          ) : null}
+          {sources.data?.sources.map((source) => (
+            <Source
+              key={source.id}
+              workspaceId={workspace.id}
+              source={source}
+              canManage={canManage}
+            />
+          ))}
+        </section>
+      )}
     </div>
   );
 }

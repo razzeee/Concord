@@ -160,6 +160,135 @@ async function post(
   return response.status() === 204 ? undefined : response.json();
 }
 
+test("a second workspace member reviews a real parked command in Workbench", async ({
+  page,
+  browser,
+  baseURL,
+}, testInfo) => {
+  const requester = process.env.BOOTSTRAP_EMAIL;
+  const reviewerEmail = process.env.MEMBER_EMAIL;
+  const password = process.env.BOOTSTRAP_PASSWORD;
+  if (!requester || !reviewerEmail || !password || requester === reviewerEmail)
+    throw new Error("Run this suite through scripts/acceptance.sh");
+  const headers = { origin: baseURL! };
+  const reviewer = await browser.newContext({
+    baseURL,
+    viewport: page.viewportSize()!,
+  });
+  let detailUrl: string | undefined;
+  try {
+    for (const [client, email, password] of [
+      [page.request, requester, password],
+      [reviewer.request, reviewerEmail, password],
+    ] as const) {
+      expect(
+        (
+          await client.post("/api/auth/login", {
+            headers,
+            data: { email, password },
+          })
+        ).ok(),
+      ).toBe(true);
+    }
+    const membership = await post(page.request, baseURL!, "/api/workspaces", {
+      name: "Command approval qualification",
+      slug: `approval-${testInfo.project.name}-${crypto.randomUUID()}`,
+      capabilities: ["core", "product", "delivery"],
+    });
+    const workspace = `/api/workspaces/${membership.id}`;
+    await post(page.request, baseURL!, `${workspace}/members`, {
+      email: reviewerEmail,
+      role: "engineer",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(`${workspace}/code`)).json())
+            .indexStatus,
+        { timeout: 90000 },
+      )
+      .toBe("current");
+    const profileInput = {
+      scope: "workspace_bot",
+      name: "Command approval qualification",
+      provider: "openai-completions",
+      model: "gpt-4o-mini",
+      baseUrl: "http://command-transport:4103/workbench/v1",
+    };
+    const profiles = await (
+      await page.request.get(`${workspace}/agents`)
+    ).json();
+    let profile = profiles.find(
+      (candidate: Record<string, unknown>) =>
+        candidate.enabled &&
+        Object.entries(profileInput).every(
+          ([key, value]) => candidate[key] === value,
+        ),
+    );
+    if (!profile) {
+      const createdProfile = await page.request.post(`${workspace}/agents`, {
+        headers,
+        data: { ...profileInput, credential: "acceptance-fixture" },
+      });
+      expect(createdProfile.status()).toBe(201);
+      profile = await createdProfile.json();
+    }
+    const created = await page.request.post(`${workspace}/workbench/threads`, {
+      headers,
+      data: {
+        permissionMode: "supervised",
+        agentProfileId: profile.id,
+        title: "Command approval qualification",
+      },
+    });
+    expect(created.status()).toBe(201);
+    const thread = await created.json();
+    detailUrl = `${workspace}/workbench/threads/${thread.id}`;
+    const message = await page.request.post(`${detailUrl}/messages`, {
+      headers,
+      data: {
+        content:
+          "Use request_command once with executable node, the single argument --version, and working directory . to report the Node version.",
+      },
+    });
+    expect(message.status()).toBe(202);
+    const url = `/${membership.slug}/workbench/${thread.number}`;
+    const reviewPage = await reviewer.newPage();
+    await reviewPage.goto(url);
+    const approve = reviewPage.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    await expect(approve).toBeVisible({ timeout: 90000 });
+    const detail = await (await reviewer.request.get(detailUrl)).json();
+    expect(detail.commands).toHaveLength(1);
+    const [command] = detail.commands;
+    expect(command.request.command).toMatchObject({
+      executable: "node",
+      arguments: ["--version"],
+      workingDirectory: ".",
+    });
+    await expect(reviewPage.getByLabel("Command", { exact: true })).toHaveText(
+      "node --version",
+    );
+    const approved = reviewPage.waitForResponse((r) =>
+      r.url().endsWith(`/commands/${command.id}/approve`),
+    );
+    await approve.click();
+    expect((await approved).ok()).toBe(true);
+    await reviewPage.reload();
+    await expect(approve).toHaveCount(0);
+    const receipt = (await (await reviewer.request.get(detailUrl)).json())
+      .commands[0];
+    expect(receipt.digest).toBe(command.digest);
+    expect(receipt.review.outcome).toBe("approved");
+    expect(receipt.review.reviewerUserId).not.toBe(receipt.requestedByUserId);
+  } finally {
+    if (detailUrl) await page.request.post(`${detailUrl}/abort`, { headers });
+    await reviewer.close();
+  }
+});
+
 for (const outcome of ["approve", "deny", "cancel"] as const) {
   const cancel = outcome === "cancel";
   test(

@@ -4,6 +4,7 @@ import { desc, eq } from "drizzle-orm";
 import {
   createDatabase,
   gitForgeConnections,
+  interactiveThreads,
   migrateDatabase,
   repositoryConnections,
   users,
@@ -153,6 +154,38 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
       .from(workspaceSchedules)
       .where(eq(workspaceSchedules.id, schedule!.id));
     expect(updated!.nextRunAt?.toISOString()).toBe("2026-12-05T02:00:00.000Z");
+    const [thread] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: adminUserId,
+        agentProfileId: botProfileId,
+        title: "Interrupted dispatch",
+        branch: "concord/dispatch",
+        baseBranch: "main",
+        baseRevision: "a".repeat(40),
+        worktreePath: "/fixture/worktree",
+        storagePath: "/fixture/storage",
+      })
+      .returning();
+    try {
+      await database.db
+        .update(workspaceScheduleRuns)
+        .set({ threadId: thread!.id })
+        .where(eq(workspaceScheduleRuns.id, dispatchedIds[0]!));
+      await sweepDueSchedules(database.db, {
+        now,
+        dispatchRun: async () => {
+          throw new Error("Connection interrupted");
+        },
+      });
+      const retry = await sweepDueSchedules(database.db, { now, dispatchRun });
+      expect(retry.dispatched).toEqual(dispatchedIds.slice(0, 1));
+    } finally {
+      await database.db
+        .delete(interactiveThreads)
+        .where(eq(interactiveThreads.id, thread!.id));
+    }
 
     await database.db
       .delete(workspaceSchedules)

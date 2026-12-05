@@ -73,6 +73,8 @@ import {
 import {
   cardHeaderBorder,
   cardSectionTitle,
+  ErrorAlert,
+  ListSkeleton,
   surfaceCard,
 } from "@/lib/page-primitives";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
@@ -85,7 +87,16 @@ import {
   CardHeader,
   CardTitle,
 } from "./components/ui/card.js";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "./components/ui/empty.js";
 import { Field, FieldLabel } from "./components/ui/field.js";
+import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { Input } from "./components/ui/input.js";
 import {
   NativeSelect,
@@ -2821,12 +2832,14 @@ export function DeliveryHubView({
     >,
   ) => {
     const prompt = formatFindingFixPrompt(finding);
-    if (pr.workbenchThreadId) {
+    if (pr.workbenchThreadNumber) {
       void navigate({
-        to: "/$workspaceSlug/workbench",
-        params: { workspaceSlug },
+        to: "/$workspaceSlug/workbench/$threadNumber",
+        params: {
+          workspaceSlug,
+          threadNumber: String(pr.workbenchThreadNumber),
+        },
         search: {
-          thread: pr.workbenchThreadId,
           draft: prompt,
         },
       });
@@ -3037,14 +3050,12 @@ export function DeliveryHubView({
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
-              {pr.workbenchThreadId ? (
+              {pr.workbenchThreadNumber ? (
                 <Link
                   to="/$workspaceSlug/workbench/$threadNumber"
                   params={{
                     workspaceSlug,
-                    threadNumber: String(
-                      pr.workbenchThreadNumber ?? pr.workbenchThreadId,
-                    ),
+                    threadNumber: String(pr.workbenchThreadNumber),
                   }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
@@ -3164,7 +3175,7 @@ export function DeliveryHubView({
             <CardDescription className="wrap-break-word">
               {prsQuery.data?.repositoryFullName
                 ? `Repository: ${prsQuery.data.repositoryFullName}`
-                : "Connect an application repository from a git host in Sources to track pull requests."}
+                : "Pull requests from the application repository, grouped by story."}
             </CardDescription>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -3237,17 +3248,45 @@ export function DeliveryHubView({
             </div>
           ) : null}
           {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? (
-            <p role="alert">
-              {deliveryForgeName
-                ? `Could not load pull requests from ${deliveryForgeName}.`
-                : "Could not load pull requests from the git host."}
-            </p>
+            <ErrorAlert
+              title={
+                deliveryForgeName
+                  ? `Could not load pull requests from ${deliveryForgeName}`
+                  : "Could not load pull requests from the git host"
+              }
+              message="Check the repository connection, then retry."
+              onRetry={() => void prsQuery.refetch()}
+            />
           ) : prsQuery.isPending ? (
-            <p role="status">Loading pull requests...</p>
+            <ListSkeleton label="Loading pull requests" rows={2} />
+          ) : !prsQuery.data?.repositoryFullName ? (
+            <SourcesRequiredEmpty
+              title="No repository to track"
+              description="Pull requests appear here once an application repository from a git host is connected."
+            />
           ) : prs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No pull requests yet. Open a story and start coding in a worktree.
-            </p>
+            <Empty variant="outline">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <GitPullRequestIcon />
+                </EmptyMedia>
+                <EmptyTitle>No pull requests yet</EmptyTitle>
+                <EmptyDescription>
+                  Open a story and start coding in a Workbench thread. Pushed
+                  pull requests are grouped here by story.
+                </EmptyDescription>
+              </EmptyHeader>
+              <EmptyContent>
+                <Link
+                  to="/$workspaceSlug/product"
+                  params={{ workspaceSlug }}
+                  search={{}}
+                  className={buttonVariants({ size: "sm" })}
+                >
+                  Go to stories
+                </Link>
+              </EmptyContent>
+            </Empty>
           ) : null}
         </CardContent>
       </Card>

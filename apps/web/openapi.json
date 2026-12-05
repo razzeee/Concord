@@ -29522,6 +29522,98 @@
         }
       }
     },
+    "/api/agentsview/access": {
+      "get": {
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workspaceId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    }
+                  },
+                  "required": [
+                    "workspaceId"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/live": {
       "get": {
         "security": [],
@@ -43029,7 +43121,6 @@
                             ]
                           },
                           "review": {
-                            "default": null,
                             "anyOf": [
                               {
                                 "type": "object",
@@ -43721,7 +43812,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -44351,7 +44441,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -44993,7 +45082,6 @@
                             ]
                           },
                           "review": {
-                            "default": null,
                             "anyOf": [
                               {
                                 "type": "object",
@@ -45732,7 +45820,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -46341,7 +46428,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -47056,7 +47142,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -47845,7 +47930,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -48454,7 +48538,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -49188,7 +49271,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -49797,7 +49879,6 @@
                       ]
                     },
                     "review": {
-                      "default": null,
                       "anyOf": [
                         {
                           "type": "object",
@@ -57478,6 +57559,17 @@
     },
     "/api/workspaces/{workspaceId}/workbench/threads/{threadId}/attachments": {
       "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "schema": {

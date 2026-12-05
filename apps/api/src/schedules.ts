@@ -1,6 +1,6 @@
 import crypto, { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
   gitForgeConnections,
@@ -83,6 +83,36 @@ class ScheduleHttpError extends Error {
 
 const activeRunMonitors = new Map<string, () => void>();
 
+export async function withActiveScheduleRun<T>(
+  db: Db,
+  runId: string | null,
+  open: () => Promise<InteractiveSessionHandle>,
+  deliver: (handle: InteractiveSessionHandle) => Promise<T>,
+) {
+  if (!runId) {
+    const handle = await open();
+    return { handle, result: await deliver(handle) };
+  }
+  const activeRun = and(
+    eq(workspaceScheduleRuns.id, runId),
+    inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
+  );
+  const [present] = await db
+    .select({ id: workspaceScheduleRuns.id })
+    .from(workspaceScheduleRuns)
+    .where(activeRun);
+  if (!present) return null;
+  const handle = await open();
+  return db.transaction(async (tx) => {
+    const [active] = await tx
+      .select({ id: workspaceScheduleRuns.id })
+      .from(workspaceScheduleRuns)
+      .where(activeRun)
+      .for("update");
+    return active ? { handle, result: await deliver(handle) } : null;
+  });
+}
+
 function toTimingConfig(input: {
   triggerKind: "recurring" | "once";
   cronExpression?: string | null;
@@ -156,7 +186,7 @@ function buildScheduleBranchName(scheduleName: string, runId: string): string {
 }
 
 export async function finalizeScheduleRun(
-  db: Db,
+  db: Pick<Db, "transaction" | "select" | "update">,
   runId: string,
   outcome: {
     status: "completed" | "failed" | "cancelled";
@@ -165,12 +195,6 @@ export async function finalizeScheduleRun(
   },
 ): Promise<boolean> {
   const now = outcome.now ?? new Date();
-  const existingMonitor = activeRunMonitors.get(runId);
-  if (existingMonitor) {
-    activeRunMonitors.delete(runId);
-    existingMonitor();
-  }
-
   const updated = await db.transaction(async (tx) => {
     const [run] = await tx
       .select()
@@ -181,6 +205,7 @@ export async function finalizeScheduleRun(
           inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
         ),
       )
+      .for("update")
       .limit(1);
     if (!run) return null;
 
@@ -251,6 +276,9 @@ export async function finalizeScheduleRun(
   });
 
   if (!updated) return false;
+  const stop = activeRunMonitors.get(runId);
+  activeRunMonitors.delete(runId);
+  stop?.();
 
   if (outcome.status === "completed" && updated.threadId) {
     await cleanupNoOpScheduledWorktree(db, updated.id, updated.threadId);
@@ -260,7 +288,7 @@ export async function finalizeScheduleRun(
 }
 
 export async function cleanupNoOpScheduledWorktree(
-  db: Db,
+  db: Pick<Db, "select" | "update">,
   runId: string,
   threadId: string,
 ): Promise<boolean> {
@@ -333,6 +361,10 @@ export async function syncScheduledRunStatusForThread(
     : (await workbench.readThreadLiveStatus(thread.id, thread.storagePath))
         .pendingQuestionCount;
 
+  const activeRun = and(
+    eq(workspaceScheduleRuns.id, run.id),
+    inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
+  );
   if (pendingApprovalCount > 0) {
     if (
       run.status !== "waiting_for_attention" ||
@@ -345,7 +377,7 @@ export async function syncScheduledRunStatusForThread(
           statusReason: "Waiting for command approval",
           updatedAt: new Date(),
         })
-        .where(eq(workspaceScheduleRuns.id, run.id));
+        .where(activeRun);
     }
     return;
   }
@@ -362,7 +394,7 @@ export async function syncScheduledRunStatusForThread(
           statusReason: "Parked on agent question",
           updatedAt: new Date(),
         })
-        .where(eq(workspaceScheduleRuns.id, run.id));
+        .where(activeRun);
     }
     return;
   }
@@ -390,7 +422,87 @@ export async function syncScheduledRunStatusForThread(
         statusReason: null,
         updatedAt: new Date(),
       })
-      .where(eq(workspaceScheduleRuns.id, run.id));
+      .where(activeRun);
+  }
+}
+
+export async function attachRunMonitor(
+  db: Db,
+  countPendingWorkbenchApprovals: ScheduleRouteDependencies["countPendingWorkbenchApprovals"],
+  runId: string,
+  threadId: string,
+  handle: InteractiveSessionHandle,
+  resumed = false,
+) {
+  if (activeRunMonitors.has(runId)) return;
+  let unsubscribe: (() => void) | undefined;
+  const stop = () => unsubscribe?.();
+  let seenBusy = resumed;
+  let syncing = false;
+  let pendingSnapshot: InteractiveThreadView | null = null;
+
+  const processView = async (view: InteractiveThreadView) => {
+    if (view.busy) {
+      seenBusy = true;
+    }
+    const shouldSync =
+      view.pendingQuestions.length > 0 ||
+      Boolean(view.runFailure) ||
+      (seenBusy && !view.busy);
+    if (!shouldSync) return;
+
+    if (syncing) {
+      pendingSnapshot = view;
+      return;
+    }
+    syncing = true;
+    try {
+      await syncScheduledRunStatusForThread(
+        db,
+        threadId,
+        countPendingWorkbenchApprovals,
+        view,
+      );
+    } finally {
+      syncing = false;
+      if (pendingSnapshot) {
+        const next = pendingSnapshot;
+        pendingSnapshot = null;
+        void processView(next);
+      }
+    }
+  };
+
+  try {
+    activeRunMonitors.set(runId, stop);
+    if (resumed) {
+      const [active] = await db
+        .select({ id: workspaceScheduleRuns.id })
+        .from(workspaceScheduleRuns)
+        .where(
+          and(
+            eq(workspaceScheduleRuns.id, runId),
+            inArray(workspaceScheduleRuns.status, ACTIVE_SCHEDULE_RUN_STATUSES),
+          ),
+        )
+        .limit(1);
+      if (!active || activeRunMonitors.get(runId) !== stop) {
+        if (activeRunMonitors.get(runId) === stop)
+          activeRunMonitors.delete(runId);
+        return;
+      }
+    }
+    unsubscribe = await handle.subscribe((view) => {
+      void processView(view);
+    });
+    if (activeRunMonitors.get(runId) !== stop) unsubscribe();
+    void handle.closed.then(() => {
+      if (activeRunMonitors.get(runId) === stop)
+        activeRunMonitors.delete(runId);
+    });
+  } catch (error) {
+    if (activeRunMonitors.get(runId) === stop) activeRunMonitors.delete(runId);
+    throw error;
   }
 }
 
@@ -795,53 +907,6 @@ export function registerScheduleRoutes(
     return toScheduleSummary(row, latestRun, activeWaitingRun);
   }
 
-  async function attachRunMonitor(
-    runId: string,
-    threadId: string,
-    handle: InteractiveSessionHandle,
-  ) {
-    let seenBusy = false;
-    let syncing = false;
-    let pendingSnapshot: InteractiveThreadView | null = null;
-
-    const processView = async (view: InteractiveThreadView) => {
-      if (view.busy) {
-        seenBusy = true;
-      }
-      const shouldSync =
-        view.pendingQuestions.length > 0 ||
-        Boolean(view.runFailure) ||
-        (seenBusy && !view.busy);
-      if (!shouldSync) return;
-
-      if (syncing) {
-        pendingSnapshot = view;
-        return;
-      }
-      syncing = true;
-      try {
-        await syncScheduledRunStatusForThread(
-          db,
-          threadId,
-          deps.countPendingWorkbenchApprovals,
-          view,
-        );
-      } finally {
-        syncing = false;
-        if (pendingSnapshot) {
-          const next = pendingSnapshot;
-          pendingSnapshot = null;
-          void processView(next);
-        }
-      }
-    };
-
-    const unsubscribe = await handle.subscribe((view) => {
-      void processView(view);
-    });
-    activeRunMonitors.set(runId, unsubscribe);
-  }
-
   async function executeScheduledRun(runId: string): Promise<{
     run: ScheduleRunSummary;
     threadId: string | null;
@@ -859,6 +924,14 @@ export function registerScheduleRoutes(
       );
     }
 
+    async function currentRun() {
+      const [row] = await queryRunsWithThread()
+        .where(eq(workspaceScheduleRuns.id, runId))
+        .limit(1);
+      const [summary] = await buildRunSummaries(runRow!.workspaceId, [row!]);
+      return { run: summary!, threadId: row!.run.threadId };
+    }
+    if (runRow.status !== "queued") return currentRun();
     const [schedule] = await db
       .select()
       .from(workspaceSchedules)
@@ -964,72 +1037,155 @@ export function registerScheduleRoutes(
       ).token;
       const cloneUrl = `${primaryRepo.forgejo.baseUrl.replace(/\/+$/, "")}/${primaryRepo.repo.fullName}.git`;
 
-      const { worktreePath, storagePath, baseRevision } =
-        await workbench.createSessionWorktree({
-          workspaceId: schedule.workspaceId,
-          threadId,
-          repoCloneUrl: cloneUrl,
-          baseBranch,
-          branch,
-          username: gitHttpUsername(
-            parseGitForgeType(primaryRepo.forgejo.provider),
-            primaryRepo.forgejo.accountUsername,
-          ),
-          token: forgejoToken,
-        });
+      const thread = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${`schedule-run:${runId}`},0))`,
+        );
+        const [claim] = await tx
+          .select({
+            status: workspaceScheduleRuns.status,
+            threadId: workspaceScheduleRuns.threadId,
+          })
+          .from(workspaceScheduleRuns)
+          .where(eq(workspaceScheduleRuns.id, runId));
+        if (claim?.status !== "queued") return null;
+        if (claim.threadId) {
+          const [existing] = await tx
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, claim.threadId));
+          return existing!;
+        }
+        const worktree = await workbench
+          .createSessionWorktree({
+            workspaceId: schedule.workspaceId,
+            threadId,
+            repoCloneUrl: cloneUrl,
+            baseBranch,
+            branch,
+            username: gitHttpUsername(
+              parseGitForgeType(primaryRepo.forgejo.provider),
+              primaryRepo.forgejo.accountUsername,
+            ),
+            token: forgejoToken,
+          })
+          .catch(async (error) => {
+            await finalizeScheduleRun(tx, runId, {
+              status: "failed",
+              statusReason:
+                error instanceof Error
+                  ? error.message.slice(0, 500)
+                  : "Failed to create scheduled worktree",
+            });
+            return error instanceof Error
+              ? error
+              : new Error("Failed to create scheduled worktree");
+          });
+        if (worktree instanceof Error) return worktree;
+        const { worktreePath, storagePath, baseRevision } = worktree;
 
-      const [thread] = await db
-        .insert(interactiveThreads)
-        .values({
-          id: threadId,
-          workspaceId: schedule.workspaceId,
-          createdByUserId: actorUserId,
-          agentProfileId: profile.id,
-          modelOverride: schedule.modelOverride,
-          scheduleId: schedule.id,
-          scheduleRunId: runId,
-          title,
-          branch,
-          baseBranch,
-          baseRevision,
-          worktreePath,
-          storagePath,
-          status: "active",
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
+        const [queued] = await tx
+          .select({ id: workspaceScheduleRuns.id })
+          .from(workspaceScheduleRuns)
+          .where(
+            and(
+              eq(workspaceScheduleRuns.id, runId),
+              eq(workspaceScheduleRuns.status, "queued"),
+            ),
+          )
+          .for("update");
+        if (!queued) {
+          await workbench.removeSessionWorktree(
+            schedule.workspaceId,
+            worktreePath,
+            branch,
+          );
+          workbench.removeSessionStorage(storagePath);
+          return null;
+        }
+        const [created] = await tx
+          .insert(interactiveThreads)
+          .values({
+            id: threadId,
+            workspaceId: schedule.workspaceId,
+            createdByUserId: actorUserId,
+            agentProfileId: profile.id,
+            modelOverride: schedule.modelOverride,
+            scheduleId: schedule.id,
+            scheduleRunId: runId,
+            title,
+            branch,
+            baseBranch,
+            baseRevision,
+            worktreePath,
+            storagePath,
+            status: "active",
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
 
-      await db
-        .update(workspaceScheduleRuns)
-        .set({
-          threadId: thread!.id,
-          status: "running",
-          statusReason: null,
-          startedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(workspaceScheduleRuns.id, runId));
+        await tx
+          .update(workspaceScheduleRuns)
+          .set({
+            threadId,
+            statusReason: null,
+            startedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(workspaceScheduleRuns.id, runId));
 
-      await db
-        .update(workspaceSchedules)
-        .set({
-          lastRunAt: now,
-          updatedAt: now,
-        })
-        .where(eq(workspaceSchedules.id, schedule.id));
+        await tx
+          .update(workspaceSchedules)
+          .set({
+            lastRunAt: now,
+            updatedAt: now,
+          })
+          .where(eq(workspaceSchedules.id, schedule.id));
+        return created!;
+      });
+      if (thread instanceof Error) throw thread;
+      if (!thread) return currentRun();
 
       const handle = await workbench.getOrOpenInteractiveSession(
-        thread!.id,
+        thread.id,
         () =>
           deps.resolveInteractiveContext(
             schedule.workspaceId,
-            actorUserId,
-            thread!,
+            thread.createdByUserId,
+            thread,
           ),
       );
-      await attachRunMonitor(runId, thread!.id, handle);
-      await handle.submit(schedule.prompt, "follow-up", actorUserId);
+      const submitted = await db.transaction(async (tx) => {
+        const [queued] = await tx
+          .select({ id: workspaceScheduleRuns.id })
+          .from(workspaceScheduleRuns)
+          .where(
+            and(
+              eq(workspaceScheduleRuns.id, runId),
+              eq(workspaceScheduleRuns.status, "queued"),
+            ),
+          )
+          .for("update");
+        if (!queued) return;
+        await attachRunMonitor(
+          db,
+          deps.countPendingWorkbenchApprovals,
+          runId,
+          thread.id,
+          handle,
+        );
+        await handle.submit(schedule.prompt, "follow-up", {
+          id: thread.createdByUserId,
+          requestId: runId,
+        });
+        await tx
+          .update(workspaceScheduleRuns)
+          .set({ status: "running", updatedAt: new Date() })
+          .where(eq(workspaceScheduleRuns.id, runId));
+        return true;
+      });
+      if (!submitted) return currentRun();
 
       const snapshot = await handle.snapshot();
       if (
@@ -1045,16 +1201,10 @@ export function registerScheduleRoutes(
         );
       }
 
-      const [freshRun] = await queryRunsWithThread()
-        .where(eq(workspaceScheduleRuns.id, runId))
-        .limit(1);
-
-      const [summary] = await buildRunSummaries(
-        schedule.workspaceId,
-        freshRun ? [freshRun] : [],
-      );
-      return { run: summary!, threadId: thread!.id };
+      return currentRun();
     } catch (error) {
+      if (error instanceof ScheduleHttpError && error.statusCode === 409)
+        throw error;
       const message =
         error instanceof Error
           ? error.message
@@ -1847,7 +1997,11 @@ export function registerScheduleRoutes(
             "Schedule run not found.",
           );
         }
-        if (!ACTIVE_SCHEDULE_RUN_STATUSES.includes(run.status)) {
+        const cancelled = await finalizeScheduleRun(db, run.id, {
+          status: "cancelled",
+          statusReason: "Cancelled by workspace member",
+        });
+        if (!cancelled) {
           throw new ScheduleHttpError(
             409,
             "run_not_active",
@@ -1855,24 +2009,26 @@ export function registerScheduleRoutes(
           );
         }
 
-        if (run.threadId) {
+        {
           const [thread] = await db
             .select()
             .from(interactiveThreads)
-            .where(eq(interactiveThreads.id, run.threadId))
+            .where(eq(interactiveThreads.scheduleRunId, run.id))
             .limit(1);
           if (thread) {
             try {
               const handle = await workbench.getOrOpenInteractiveSession(
                 thread.id,
-                () =>
-                  deps.resolveInteractiveContext(
+                async () => ({
+                  ...(await deps.resolveInteractiveContext(
                     ctx.workspaceId,
                     ctx.user.id,
                     thread,
-                  ),
+                  )),
+                  openForAbort: true,
+                }),
               );
-              await handle.abort();
+              await handle.abort(ctx.user.id);
             } catch (abortError) {
               request.log.warn(
                 { err: abortError, threadId: thread.id, runId: run.id },
@@ -1881,11 +2037,6 @@ export function registerScheduleRoutes(
             }
           }
         }
-
-        await finalizeScheduleRun(db, run.id, {
-          status: "cancelled",
-          statusReason: "Cancelled by workspace member",
-        });
 
         await db.transaction(async (tx) => {
           await recordAudit(tx, {

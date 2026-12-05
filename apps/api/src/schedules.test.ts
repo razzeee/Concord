@@ -36,7 +36,7 @@ import type {
 import * as workbench from "./interactive-workbench.js";
 import { createApp } from "./app.js";
 import {
-  finalizeScheduleRun,
+  attachRunMonitor,
   syncScheduledRunStatusForThread,
 } from "./schedules.js";
 
@@ -56,12 +56,19 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     ...initial,
   };
   const listeners = new Set<(v: InteractiveThreadView) => void>();
+  let resolveClosed!: (
+    value: Awaited<InteractiveSessionHandle["closed"]>,
+  ) => void;
+  const closed: InteractiveSessionHandle["closed"] = new Promise((resolve) => {
+    resolveClosed = resolve;
+  });
   const handle: InteractiveSessionHandle & {
     emit: (patch: Partial<InteractiveThreadView>) => void;
     aborted: boolean;
+    abortedBy?: string;
     submitted: string[];
   } = {
-    closed: new Promise(() => {}),
+    closed,
     conversation: {} as InteractiveSessionHandle["conversation"],
     aborted: false,
     submitted: [],
@@ -113,8 +120,9 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     async signalCommandResult() {
       return "delivered";
     },
-    async abort() {
+    async abort(actorId) {
       this.aborted = true;
+      this.abortedBy = actorId;
       view = { ...view, busy: false };
       for (const l of listeners) l(view);
     },
@@ -126,7 +134,9 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
       return { provider: "openai-compatible", model: "gpt-test" };
     },
     async setModel() {},
-    async close() {},
+    async close() {
+      resolveClosed({ kind: "closed" });
+    },
   };
   return handle;
 }
@@ -821,7 +831,18 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     expect(designerApproveCommand.statusCode).toBe(403);
 
-    await finalizeScheduleRun(database.db, run.id, { status: "completed" });
+    await fakeSession.close();
+    const recovered = makeFakeSessionHandle();
+    await attachRunMonitor(
+      database.db,
+      async () => new Map(),
+      run.id,
+      threadId,
+      recovered,
+      true,
+    );
+    recovered.emit({ busy: false });
+    await vi.waitFor(() => expect(removeWorktreeSpy).toHaveBeenCalled());
     expect(removeWorktreeSpy).toHaveBeenCalledWith(
       workspaceId,
       expect.any(String),
@@ -846,6 +867,30 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     expect(run2Res.statusCode).toBe(201);
     const run2 = run2Res.json().run;
+    const dispatch = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/internal/schedules/runs/${run2.id}/execute`,
+        headers: { authorization: `Bearer ${internalToken}` },
+        payload: {},
+      });
+    const submitAfterRestart = vi.spyOn(fakeSession, "submit");
+    const createCount = vi.mocked(workbench.createSessionWorktree).mock.calls
+      .length;
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "queued" })
+      .where(eq(workspaceScheduleRuns.id, run2.id));
+    expect((await dispatch()).json().run.status).toBe("running");
+    expect((await dispatch()).json().run.status).toBe("running");
+    expect(submitAfterRestart).toHaveBeenCalledTimes(1);
+    expect(submitAfterRestart).toHaveBeenCalledWith(
+      schedule.prompt,
+      "follow-up",
+      { id: engineerUserId, requestId: run2.id },
+    );
+    expect(workbench.createSessionWorktree).toHaveBeenCalledTimes(createCount);
+    submitAfterRestart.mockRestore();
 
     const cancelRes = await app.inject({
       method: "POST",
@@ -855,6 +900,46 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(cancelRes.statusCode).toBe(200);
     expect(cancelRes.json().run.status).toBe("cancelled");
     expect(fakeSession.aborted).toBe(true);
+    expect(fakeSession.abortedBy).toBe(designerUserId);
+    const respond = vi.spyOn(fakeSession, "respond");
+    const closedQuestion = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/workbench/threads/${run2.threadId}/questions/closed/respond`,
+      headers: { cookie: engineerCookie },
+      payload: { kind: "dismissed" },
+    });
+    expect(closedQuestion.statusCode).toBe(409);
+    expect(respond).not.toHaveBeenCalled();
+
+    const createWorktree = vi.mocked(workbench.createSessionWorktree);
+    const create = createWorktree.getMockImplementation()!;
+    const submit = vi.spyOn(fakeSession, "submit");
+    createWorktree.mockImplementationOnce(async (input) => {
+      const [queued] = await database.db
+        .select()
+        .from(workspaceScheduleRuns)
+        .where(
+          and(
+            eq(workspaceScheduleRuns.scheduleId, schedule.id),
+            eq(workspaceScheduleRuns.status, "queued"),
+          ),
+        );
+      const cancelled = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/runs/${queued!.id}/cancel`,
+        headers: { cookie: designerCookie },
+      });
+      expect(cancelled.json().run.status).toBe("cancelled");
+      return create(input);
+    });
+    const cancelledDuringSetup = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/run-now`,
+      headers: { cookie: engineerCookie },
+    });
+    expect(cancelledDuringSetup.statusCode).toBe(201);
+    expect(cancelledDuringSetup.json().run.status).toBe("cancelled");
+    expect(submit).not.toHaveBeenCalled();
 
     const deleteRes = await app.inject({
       method: "DELETE",

@@ -13,6 +13,7 @@ import {
   ImportIcon,
   RefreshCwIcon,
   XCircleIcon,
+  InfoIcon,
 } from "lucide-react";
 import type {
   Workspace,
@@ -373,10 +374,10 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
 
   return (
     <WorkspaceShell workspace={workspace} active="import">
-      <div className={`${pagePad} space-y-6`}>
-        <div className="space-y-1">
+      <div className={`${pagePad} flex flex-col gap-6`}>
+        <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
-            <ImportIcon className="h-5 w-5 text-muted-foreground" />
+            <ImportIcon className="size-5 text-muted-foreground" />
             <h1 className={pageTitle}>Import existing sources</h1>
           </div>
           <p className="text-sm text-muted-foreground">
@@ -391,7 +392,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <FolderGit2Icon className="h-4 w-4" />
+                  <FolderGit2Icon className="size-4" />
                   Import Code
                 </CardTitle>
                 <CardDescription>
@@ -400,16 +401,18 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                   repository.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-4">
+              <CardContent className="flex flex-col gap-4">
                 {preflightQuery.isLoading ? (
                   <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                    <Spinner className="h-4 w-4" /> Checking managed repository
+                    <Spinner className="size-4" /> Checking managed repository
                     status…
                   </div>
                 ) : preflight && !preflight.ready ? (
-                  <Alert variant="destructive">
-                    <AlertTriangleIcon className="h-4 w-4" />
-                    <AlertTitle>Code import unavailable</AlertTitle>
+                  <Alert>
+                    <InfoIcon />
+                    <AlertTitle>
+                      Code import isn&apos;t available yet
+                    </AlertTitle>
                     <AlertDescription>
                       {preflight.reason === "provisioning_not_ready"
                         ? "Workspace provisioning must complete before importing code."
@@ -418,7 +421,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                   </Alert>
                 ) : preflight?.state === "has_existing_commits" ? (
                   <Alert variant="destructive">
-                    <AlertTriangleIcon className="h-4 w-4" />
+                    <AlertTriangleIcon />
                     <AlertTitle>Existing commits detected</AlertTitle>
                     <AlertDescription>
                       Managed repository{" "}
@@ -435,7 +438,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                   </Alert>
                 ) : preflight?.state === "seed_only" ? (
                   <Alert>
-                    <CheckCircle2Icon className="h-4 w-4" />
+                    <CheckCircle2Icon />
                     <AlertTitle>Ready for seed-only import</AlertTitle>
                     <AlertDescription>
                       Managed repository{" "}
@@ -528,7 +531,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                     }
                   >
                     {codeSubmitting ? (
-                      <Spinner className="mr-2 h-4 w-4" />
+                      <Spinner data-icon="inline-start" />
                     ) : null}
                     {activeCodeRun
                       ? "Code import running…"
@@ -545,7 +548,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <GitBranchIcon className="h-4 w-4" />
+                  <GitBranchIcon className="size-4" />
                   Import Stories
                 </CardTitle>
                 <CardDescription>
@@ -691,7 +694,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                     disabled={storySubmitting || Boolean(activeStoryRun)}
                   >
                     {storySubmitting ? (
-                      <Spinner className="mr-2 h-4 w-4" />
+                      <Spinner data-icon="inline-start" />
                     ) : null}
                     {activeStoryRun
                       ? "Story import running…"
@@ -711,10 +714,10 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
               actions for recent Code and Story imports.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="flex flex-col gap-3">
             {importsQuery.isLoading ? (
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner className="h-4 w-4" /> Loading import history…
+                <Spinner className="size-4" /> Loading import history…
               </div>
             ) : imports.length === 0 ? (
               <p className="text-sm text-muted-foreground">
@@ -767,7 +770,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                             }
                             onClick={() => handleCancel(run.id)}
                           >
-                            <XCircleIcon className="mr-1 h-3.5 w-3.5" />
+                            <XCircleIcon data-icon="inline-start" />
                             {run.cancelRequestedAt ? "Cancelling…" : "Cancel"}
                           </Button>
                         )}
@@ -777,7 +780,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                             variant="outline"
                             onClick={() => handleRetry(run)}
                           >
-                            <RefreshCwIcon className="mr-1 h-3.5 w-3.5" />
+                            <RefreshCwIcon data-icon="inline-start" />
                             Retry
                           </Button>
                         )}
@@ -836,7 +839,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                           className="inline-flex items-center gap-1 text-primary underline"
                         >
                           Review Pull Request #{run.summary.pullRequestNumber}
-                          <ExternalLinkIcon className="h-3 w-3" />
+                          <ExternalLinkIcon className="size-3" />
                         </a>
                       </div>
                     )}
@@ -893,9 +896,9 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                           }
                         >
                           {warningsOpen ? (
-                            <ChevronDownIcon className="h-3.5 w-3.5" />
+                            <ChevronDownIcon className="size-3.5" />
                           ) : (
-                            <ChevronRightIcon className="h-3.5 w-3.5" />
+                            <ChevronRightIcon className="size-3.5" />
                           )}
                           {run.warnings.length} warning
                           {run.warnings.length === 1 ? "" : "s"}

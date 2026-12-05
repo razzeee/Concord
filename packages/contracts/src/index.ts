@@ -1050,7 +1050,7 @@ export const contextDraftSchema = z
     branch: z.string().nullable(),
     publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
     publishedMarkdown: z.string().nullable(),
-    review: contextReviewSchema.nullable().default(null),
+    review: contextReviewSchema.nullable(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
   })

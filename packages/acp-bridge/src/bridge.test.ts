@@ -138,6 +138,15 @@ function createStdioHarness(
 }
 
 describe("parseBridgeConfig", () => {
+  test("rejects remote HTTP endpoints for bearer credentials", () => {
+    expect(
+      parseBridgeConfig([], {
+        CONCORD_URL: "http://concord.example",
+        CONCORD_WORKSPACE_ID: "workspace",
+        CONCORD_TOKEN: "token",
+      }).kind,
+    ).toBe("error");
+  });
   test("reads CONCORD_URL, CONCORD_WORKSPACE_ID, and CONCORD_TOKEN from env and trims trailing slash", () => {
     const result = parseBridgeConfig([], {
       CONCORD_URL: "https://concord.example.com///",
@@ -316,6 +325,7 @@ async function startFakeConcordServer(handlers: {
   basePath?: string;
   threads?: unknown[];
   threadDetails?: Record<string, unknown>;
+  earlierPages?: Record<string, unknown>;
   agents?: unknown[];
   authStatus?: { status: number; code: string; message: string };
   onCreateThread?: (
@@ -400,6 +410,13 @@ async function startFakeConcordServer(handlers: {
         parsedUrl.pathname.startsWith(`${handlers.basePath}/`)
       ) {
         parsedUrl.pathname = parsedUrl.pathname.slice(handlers.basePath.length);
+      }
+      if (parsedUrl.pathname.endsWith("/entries") && handlers.earlierPages) {
+        const page =
+          handlers.earlierPages[parsedUrl.searchParams.get("before") ?? ""];
+        res.writeHead(page ? 200 : 404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(page));
+        return;
       }
 
       const agentsMatch = parsedUrl.pathname.match(
@@ -772,7 +789,9 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       {
         id: "item-1",
         kind: "user",
-        text: "Check the checkout handler",
+        text: "",
+        attachments: [{ name: "checkout.txt" }],
+        images: [{ index: 0, mimeType: "image/png" }],
         author: { id: "u-1", name: "Alice", email: "alice@example.test" },
       },
       {
@@ -806,6 +825,9 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
     ];
 
     const fake = await startFakeConcordServer({
+      earlierPages: {
+        "3": { items: initialItems.slice(0, 2), beforeEntryId: null },
+      },
       threadDetails: {
         [threadId]: {
           thread: {
@@ -825,7 +847,8 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
             streamingText: "",
             activeTools: [],
             pendingQuestions: [],
-            items: initialItems,
+            beforeEntryId: "3",
+            items: initialItems.slice(2),
           },
           diff: { files: [] },
           commands: [],
@@ -868,7 +891,10 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       expect(replayUpdates).toHaveLength(5);
       expect(replayUpdates[0]).toMatchObject({
         sessionUpdate: "user_message_chunk",
-        content: { type: "text", text: "Check the checkout handler" },
+        content: {
+          type: "text",
+          text: "Image 1: image/png\nAttachment: checkout.txt",
+        },
       });
       expect(replayUpdates[1]).toMatchObject({
         sessionUpdate: "agent_thought_chunk",
@@ -1364,9 +1390,6 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           body: { agentProfileId: personalProfileId },
         },
       ]);
-      expect(h.bridge.getSession(configThreadId)?.selectedAgentProfileId).toBe(
-        personalProfileId,
-      );
     } finally {
       await h.close();
     }
@@ -1615,6 +1638,10 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       });
       await h.waitForMessage((m) => m.id === 4);
 
+      const currentStream = h.bridge.getSession(promptThreadId)!.subscription!;
+      for (const stream of fake.sseClients.get(promptThreadId)!) stream.end();
+      await currentStream.done;
+      expect(h.bridge.getSession(promptThreadId)!.subscription).toBeNull();
       h.send({
         jsonrpc: "2.0",
         id: 5,
@@ -1638,7 +1665,6 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           body: {
             content: "Explain src/app.ts",
             mode: "follow-up",
-            agentProfileId: personalProfileId,
           },
         },
       ]);
@@ -1764,7 +1790,6 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         {
           content: "Follow up after Bob",
           mode: "follow-up",
-          agentProfileId: botProfileId,
         },
       ]);
 

@@ -144,7 +144,7 @@ export function buildModelConfigOptions(
 }
 
 export interface PendingPrompt {
-  initialItemCount: number;
+  lastAssistantItemId: string | undefined;
   postCompleted: boolean;
   sawBusy: boolean;
   cancelled: boolean;
@@ -163,7 +163,6 @@ export interface ActiveSession {
   translator: SessionViewTranslator;
   subscription: ThreadStreamSubscription | null;
   lastView: InteractiveThreadView | null;
-  selectedAgentProfileId: string | null;
   pendingPrompts: PendingPrompt[];
   inFlightQuestions: Map<string, InFlightClientRequest>;
   notifiedQuestionTaskIds: Set<string>;
@@ -256,17 +255,11 @@ function parsePromptBlocks(rawPrompt: unknown): {
 
 function hasCompletedTurnInView(
   view: InteractiveThreadView,
-  initialItemCount: number,
+  lastAssistantItemId: string | undefined,
 ): boolean {
   if (view.runFailure) return true;
-  const items = Array.isArray(view.items) ? view.items : [];
-  if (items.length <= initialItemCount) return false;
-  for (let i = initialItemCount; i < items.length; i++) {
-    if (items[i]?.kind === "assistant") {
-      return true;
-    }
-  }
-  return false;
+  const assistant = view.items.findLast((item) => item.kind === "assistant");
+  return assistant !== undefined && assistant.id !== lastAssistantItemId;
 }
 
 export class AcpBridge {
@@ -351,6 +344,7 @@ export class AcpBridge {
     initialView?: InteractiveThreadView,
     initialCommands?: WorkbenchCommandReceipt[],
     canApproveCommands?: boolean,
+    previousTranslator?: SessionViewTranslator,
   ): Promise<ActiveSession> {
     const threadId = thread.id;
     const existing = this.sessions.get(threadId);
@@ -365,7 +359,8 @@ export class AcpBridge {
       workspaceId: this.config.workspaceId,
       threadId,
     };
-    const translator = new SessionViewTranslator(threadRef);
+    const translator =
+      previousTranslator ?? new SessionViewTranslator(threadRef);
 
     const session: ActiveSession = {
       threadId,
@@ -374,7 +369,6 @@ export class AcpBridge {
       translator,
       subscription: null,
       lastView: initialView ?? null,
-      selectedAgentProfileId: existing?.selectedAgentProfileId ?? null,
       pendingPrompts: existing?.pendingPrompts ?? [],
       inFlightQuestions: new Map(),
       notifiedQuestionTaskIds: new Set(),
@@ -430,6 +424,7 @@ export class AcpBridge {
         );
       },
       onError: (error) => {
+        if (this.sessions.get(threadId) !== session) return;
         this.transport.log(
           `SSE connection error for thread ${threadId}: ${error.message}`,
         );
@@ -453,6 +448,22 @@ export class AcpBridge {
     }
 
     session.subscription = subscription;
+    void subscription.done.then(() => {
+      if (
+        session.subscription !== subscription ||
+        this.sessions.get(threadId) !== session
+      )
+        return;
+      session.subscription = null;
+      for (const prompt of session.pendingPrompts.splice(0)) {
+        prompt.reject(
+          new JsonRpcError(
+            JSON_RPC_ERRORS.INTERNAL_ERROR,
+            "Live update stream closed",
+          ),
+        );
+      }
+    });
     return session;
   }
 
@@ -500,7 +511,7 @@ export class AcpBridge {
         prompt.postCompleted &&
         (prompt.sawBusy ||
           prompt.cancelled ||
-          hasCompletedTurnInView(view, prompt.initialItemCount))
+          hasCompletedTurnInView(view, prompt.lastAssistantItemId))
       ) {
         prompt.resolve({
           stopReason: prompt.cancelled ? "cancelled" : "end_turn",
@@ -968,14 +979,12 @@ export class AcpBridge {
     ]);
     const assignedProfileId = detail?.thread.agentProfileId ?? null;
     const configOptions = buildModelConfigOptions(agents, assignedProfileId);
-    const session = await this.attachSessionStream(
+    await this.attachSessionStream(
       created,
       detail?.view ?? undefined,
       detail?.commands,
       detail?.canApproveCommands,
     );
-    session.selectedAgentProfileId =
-      configOptions[0]?.currentValue ?? assignedProfileId;
 
     return {
       sessionId: created.id,
@@ -996,16 +1005,28 @@ export class AcpBridge {
       agents,
       detail.thread.agentProfileId ?? null,
     );
-    const session = await this.attachSessionStream(
+    await this.attachSessionStream(
       detail.thread,
-      detail.view,
+      await this.loadHistory(sessionId, detail.view),
       detail.commands,
       detail.canApproveCommands,
     );
-    session.selectedAgentProfileId =
-      configOptions[0]?.currentValue ?? detail.thread.agentProfileId ?? null;
-
     return configOptions.length > 0 ? { configOptions } : {};
+  }
+
+  private async loadHistory(sessionId: string, view: InteractiveThreadView) {
+    const pages = [view.items];
+    let before = view.beforeEntryId;
+    const visited = new Set<string>();
+    while (before) {
+      if (visited.has(before))
+        throw new Error("Repeated Workbench history cursor");
+      visited.add(before);
+      const page = await this.client.getEarlierItems(sessionId, before);
+      pages.push(page.items);
+      before = page.hasEarlier ? page.beforeEntryId : null;
+    }
+    return { ...view, items: pages.reverse().flat() };
   }
 
   private async handleSessionPrompt(
@@ -1020,16 +1041,21 @@ export class AcpBridge {
       const detail = await this.client.getThread(sessionId);
       session = await this.attachSessionStream(
         detail.thread,
-        detail.view,
+        await this.loadHistory(sessionId, detail.view),
         detail.commands,
         detail.canApproveCommands,
+        session?.translator,
       );
-      if (!session.selectedAgentProfileId && detail.thread.agentProfileId) {
-        session.selectedAgentProfileId = detail.thread.agentProfileId;
-      }
     }
 
-    const initialItemCount = session.lastView?.items.length ?? 0;
+    const lastAssistantItemId = session.lastView?.items.findLast(
+      (item) => item.kind === "assistant",
+    )?.id;
+    if (!session.subscription)
+      throw new JsonRpcError(
+        JSON_RPC_ERRORS.INTERNAL_ERROR,
+        "Live update stream closed",
+      );
     const wasBusyAtStart = session.lastView?.busy === true;
 
     let resolvePrompt!: (result: {
@@ -1044,7 +1070,7 @@ export class AcpBridge {
     });
 
     const pending: PendingPrompt = {
-      initialItemCount,
+      lastAssistantItemId,
       postCompleted: false,
       sawBusy: wasBusyAtStart,
       cancelled: false,
@@ -1054,14 +1080,12 @@ export class AcpBridge {
     session.pendingPrompts.push(pending);
 
     try {
-      await this.client.postMessage(session.threadId, {
+      const posting = this.client.postMessage(session.threadId, {
         ...(content ? { content } : {}),
         ...(images.length > 0 ? { images } : {}),
         mode: "follow-up",
-        ...(session.selectedAgentProfileId
-          ? { agentProfileId: session.selectedAgentProfileId }
-          : {}),
       });
+      await Promise.race([posting, promptPromise]);
     } catch (error) {
       const idx = session.pendingPrompts.indexOf(pending);
       if (idx >= 0) session.pendingPrompts.splice(idx, 1);
@@ -1138,10 +1162,6 @@ export class AcpBridge {
     await this.client.updateThread(sessionId, { agentProfileId: value });
     const agents = await this.client.listAgents();
     const configOptions = buildModelConfigOptions(agents, value);
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.selectedAgentProfileId = value;
-    }
 
     return { configOptions };
   }

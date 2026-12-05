@@ -16,6 +16,7 @@ import {
   TerminalSquareIcon,
 } from "lucide-react";
 import {
+  useGetApiAgentsviewAccess,
   useGetApiWorkspacesWorkspaceIdAiUsage,
   usePostApiWorkspacesWorkspaceIdAgentsviewSync,
 } from "@/api/generated/concord";
@@ -175,7 +176,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
               ) : null}
               {output > 0 ? (
                 <div
-                  className="h-full bg-emerald-500/75 transition-[width] dark:bg-emerald-400/70"
+                  className="h-full bg-chart-2 transition-[width]"
                   style={{ width: `${outputShare}%` }}
                 />
               ) : null}
@@ -204,10 +205,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
           </div>
           <div>
             <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span
-                aria-hidden
-                className="size-2 rounded-full bg-emerald-500/75 dark:bg-emerald-400/70"
-              />
+              <span aria-hidden className="size-2 rounded-full bg-chart-2" />
               <span>Output tokens</span>
               {knownTokens > 0 ? (
                 <span className="font-mono text-[11px] tabular-nums">
@@ -613,15 +611,13 @@ export function AiUsagePanel({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          {run.kind === "workbench" ? (
+                          {run.kind === "workbench" && run.runNumber ? (
                             <Link
                               className="group inline-flex items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline hover:underline-offset-4"
                               to="/$workspaceSlug/workbench/$threadNumber"
                               params={{
                                 workspaceSlug,
-                                threadNumber: String(
-                                  run.runNumber ?? run.runId,
-                                ),
+                                threadNumber: String(run.runNumber),
                               }}
                             >
                               {label}
@@ -755,8 +751,12 @@ export function AgentsViewSection({
     },
   });
 
+  const access = useGetApiAgentsviewAccess({ query: { retry: false } });
+  const authorized =
+    access.data?.workspaceId === workspaceId && !access.isError;
   const availabilityQuery = useQuery({
-    queryKey: ["agentsview", "availability", AGENTSVIEW_URL],
+    enabled: authorized,
+    queryKey: ["agentsview", "availability", workspaceId],
     queryFn: async ({ signal }) => {
       const controller = new AbortController();
       const onAbort = () => controller.abort();
@@ -778,10 +778,9 @@ export function AgentsViewSection({
   });
 
   const availability =
-    availabilityQuery.isPending ||
-    (availabilityQuery.isFetching && !availabilityQuery.data)
+    access.isPending || (authorized && availabilityQuery.isPending)
       ? "checking"
-      : availabilityQuery.data
+      : authorized && availabilityQuery.data
         ? "available"
         : "unavailable";
 
@@ -926,13 +925,15 @@ export function AgentsViewSection({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={availabilityQuery.isFetching}
-                onClick={() => {
-                  void availabilityQuery.refetch().then((result) => {
-                    if (result.data) {
-                      maybeSyncSessions();
-                    }
-                  });
+                disabled={access.isFetching || availabilityQuery.isFetching}
+                onClick={async () => {
+                  const permission = await access.refetch();
+                  if (
+                    permission.isSuccess &&
+                    permission.data.workspaceId === workspaceId &&
+                    (await availabilityQuery.refetch()).data
+                  )
+                    maybeSyncSessions();
                 }}
               >
                 <RefreshCwIcon className="size-3.5" />

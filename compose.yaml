@@ -42,6 +42,8 @@ services:
     environment:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       API_PORT: 4100
+      AGENTSVIEW_WORKSPACE_ID: ${AGENTSVIEW_WORKSPACE_ID:-}
+      AGENTSVIEW_AUTH_CONFIGURED: ${AGENTSVIEW_AUTH_TOKEN:+true}
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_RELEASE: ${SENTRY_RELEASE:-}
       PROVISIONING_FORGEJO_URL: ${PROVISIONING_FORGEJO_URL:-${PROVISIONING_FORGEJO_TOKEN:+http://forgejo:3000}}
@@ -162,12 +164,11 @@ services:
         VITE_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     ports:
       - "${WEB_PORT:-4180}:8080"
-      - "${AGENTSVIEW_PORT:-8090}:8090"
+    environment:
+      AGENTSVIEW_AUTH_TOKEN: ${AGENTSVIEW_AUTH_TOKEN:-}
     depends_on:
       api:
         condition: service_healthy
-      agentsview:
-        condition: service_started
     healthcheck:
       test:
         ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/live"]
@@ -176,6 +177,11 @@ services:
       retries: 20
 
   agentsview:
+    profiles: ["agentsview"]
+    networks:
+      default:
+        aliases:
+          - agentsview-${AGENTSVIEW_WORKSPACE_ID:-disabled}
     image: ghcr.io/kenn-io/agentsview:0.49.1@sha256:43960ee6b477dcc006e60a6cc38e4342d8820926c4ab86601743abdfd6fc0113
     command:
       [
@@ -185,18 +191,29 @@ services:
         "--port",
         "8080",
         "--no-browser",
+        "--require-auth",
+        "--base-path",
+        "/agentsview",
         "--public-url",
-        "http://localhost:${AGENTSVIEW_PORT:-8090}",
+        "${WEB_ORIGIN:-http://localhost:4180}",
       ]
     environment:
       AGENTSVIEW_DATA_DIR: /data
-      AGENTSVIEW_AUTH_TOKEN: ${AGENTSVIEW_AUTH_TOKEN:-concord-agentsview-local}
-      PI_DIR: /agents/worktrees/agentsview-pi
+      AGENTSVIEW_AUTH_TOKEN: ${AGENTSVIEW_AUTH_TOKEN:-}
+      PI_DIR: /transcripts
+    depends_on:
+      api:
+        condition: service_healthy
     expose:
       - "8080"
     volumes:
       - agentsview-data:/data
-      - worktree-data:/agents/worktrees:ro
+      - type: volume
+        source: worktree-data
+        target: /transcripts
+        read_only: true
+        volume:
+          subpath: scoped-agentsview/${AGENTSVIEW_WORKSPACE_ID:-disabled}
 
   penpot-postgres:
     image: postgres:19-alpine
@@ -279,5 +296,6 @@ volumes:
   runner-cache:
   worktree-data:
   agentsview-data:
+    name: ${COMPOSE_PROJECT_NAME:-concord}_agentsview-${AGENTSVIEW_WORKSPACE_ID:-disabled}
   penpot-db:
   penpot-assets:

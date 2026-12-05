@@ -62,6 +62,7 @@ const binary = {
 };
 
 type HttpContract = {
+  consumes?: string[];
   deprecated?: boolean;
   body?: z.ZodType;
   querystring?: z.ZodType;
@@ -133,6 +134,7 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /api/auth/oidc/callback": response(302, z.null()),
   "POST /api/auth/logout": noContent,
   "GET /api/session": read(c.sessionSchema),
+  "GET /api/agentsview/access": read(object({ workspaceId: c.idSchema })),
   "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
   "PATCH /api/account/theme": response(
@@ -859,6 +861,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
     },
   },
   "POST /workbench/threads/:threadId/attachments": {
+    consumes: ["application/octet-stream"],
+    body: z.unknown().meta({ type: "string", format: "binary" }),
     querystring: object({
       name: optionalString,
       mimeType: optionalString,

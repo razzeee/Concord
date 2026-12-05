@@ -2,14 +2,31 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
 
-function Empty({ className, ...props }: React.ComponentProps<"div">) {
+const emptyVariants = cva(
+  "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
+  {
+    variants: {
+      variant: {
+        default: "",
+        outline: "border py-12",
+      },
+    },
+    defaultVariants: {
+      variant: "default",
+    },
+  },
+);
+
+function Empty({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof emptyVariants>) {
   return (
     <div
       data-slot="empty"
-      className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
-        className,
-      )}
+      data-variant={variant}
+      className={cn(emptyVariants({ variant, className }))}
       {...props}
     />
   );
@@ -81,14 +98,31 @@ function EmptyDescription({ className, ...props }: React.ComponentProps<"p">) {
   );
 }
 
-function EmptyContent({ className, ...props }: React.ComponentProps<"div">) {
+const emptyContentVariants = cva(
+  "flex w-full max-w-sm min-w-0 items-center gap-2.5 text-sm text-balance",
+  {
+    variants: {
+      orientation: {
+        vertical: "flex-col",
+        horizontal: "max-w-lg flex-row flex-wrap justify-center",
+      },
+    },
+    defaultVariants: {
+      orientation: "vertical",
+    },
+  },
+);
+
+function EmptyContent({
+  className,
+  orientation = "vertical",
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof emptyContentVariants>) {
   return (
     <div
       data-slot="empty-content"
-      className={cn(
-        "flex w-full max-w-sm min-w-0 flex-col items-center gap-2.5 text-sm text-balance",
-        className,
-      )}
+      data-orientation={orientation}
+      className={cn(emptyContentVariants({ orientation, className }))}
       {...props}
     />
   );

@@ -41,9 +41,18 @@ import type {
   GetApiWorkspacesWorkspaceIdSchedulesScheduleId200RunsItem,
   PostApiWorkspacesWorkspaceIdSchedulesPreview200,
 } from "@/api/generated/models";
+import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -64,6 +73,7 @@ import {
   type ComposerMenuItem,
   type ComposerSkill,
 } from "@/lib/composer-skills";
+import { ErrorAlert, ListSkeleton, pageTitle } from "@/lib/page-primitives";
 import { cn } from "@/lib/utils";
 
 type ScheduleItem = GetApiWorkspacesWorkspaceIdSchedules200SchedulesItem;
@@ -616,65 +626,38 @@ export function SchedulesView({
     });
   };
 
-  if (!listQuery.isLoading && !hasPrimaryRepo) {
-    return (
-      <div className="mx-auto max-w-3xl space-y-6 py-8">
-        <div className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight">Schedules</h1>
-          <p className="text-sm text-muted-foreground">
-            Trigger recurring or one-off Runs in Workbench threads.
-          </p>
-        </div>
+  const header = (
+    <div className="flex flex-col gap-4 border-b pb-5 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        <h1 className={pageTitle}>Schedules</h1>
+        <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
+          Recurring and one-off AI maintenance runs in shared Workbench threads.
+        </p>
+      </div>
+      {canManage && hasPrimaryRepo ? (
+        <Button className="shrink-0 sm:mt-1" onClick={openCreateDrawer}>
+          <PlusIcon data-icon="inline-start" />
+          New schedule
+        </Button>
+      ) : null}
+    </div>
+  );
 
-        <div className="rounded-lg border bg-card p-6">
-          <div className="flex items-start gap-3">
-            <CalendarClockIcon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <h2 className="text-sm font-medium">
-                  Connect a primary application repository first
-                </h2>
-                <p className="text-sm text-muted-foreground">
-                  Schedules run inside isolated Workbench threads against your
-                  workspace&apos;s primary application repository. Connect a Git
-                  forge repository in Sources before creating a Schedule.
-                </p>
-              </div>
-              <Button
-                size="sm"
-                render={
-                  <Link
-                    to="/$workspaceSlug/repositories"
-                    params={{ workspaceSlug }}
-                  />
-                }
-              >
-                Open Sources
-              </Button>
-            </div>
-          </div>
-        </div>
+  if (!listQuery.isLoading && !listQuery.isError && !hasPrimaryRepo) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <SourcesRequiredEmpty
+          title="Connect a primary application repository first"
+          description="Schedules run inside isolated Workbench threads against the primary application repository."
+        />
       </div>
     );
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-4 border-b pb-3">
-        <div className="space-y-0.5">
-          <h1 className="text-lg font-semibold tracking-tight">Schedules</h1>
-          <p className="text-xs text-muted-foreground">
-            Recurring and one-off AI maintenance runs in shared Workbench
-            threads.
-          </p>
-        </div>
-        {canManage && (
-          <Button size="sm" onClick={openCreateDrawer}>
-            <PlusIcon className="mr-1.5 size-3.5" />
-            New schedule
-          </Button>
-        )}
-      </div>
+    <div className="flex flex-col gap-6">
+      {header}
 
       {actionError && (
         <Alert variant="destructive">
@@ -685,24 +668,34 @@ export function SchedulesView({
       )}
 
       {listQuery.isLoading ? (
-        <div className="py-12 text-center text-sm text-muted-foreground">
-          Loading schedules…
-        </div>
+        <ListSkeleton label="Loading schedules" rows={2} />
+      ) : listQuery.isError ? (
+        <ErrorAlert
+          title="Could not load schedules"
+          message={listQuery.error.message}
+          onRetry={() => void listQuery.refetch()}
+        />
       ) : schedules.length === 0 ? (
-        <div className="rounded-lg border bg-card p-8 text-center">
-          <CalendarClockIcon className="mx-auto mb-3 size-6 text-muted-foreground" />
-          <h2 className="text-sm font-medium">No schedules yet</h2>
-          <p className="mx-auto mt-1 max-w-md text-xs text-muted-foreground">
-            Define a recurring or one-off Schedule for nightly test cleanup,
-            canonical context drift checks, or periodic repository audits.
-          </p>
-          {canManage && (
-            <Button size="sm" className="mt-4" onClick={openCreateDrawer}>
-              <PlusIcon className="mr-1.5 size-3.5" />
-              New schedule
-            </Button>
-          )}
-        </div>
+        <Empty variant="outline">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <CalendarClockIcon />
+            </EmptyMedia>
+            <EmptyTitle>No schedules yet</EmptyTitle>
+            <EmptyDescription>
+              Define a recurring or one-off Schedule for nightly test cleanup,
+              canonical context drift checks, or periodic repository audits.
+            </EmptyDescription>
+          </EmptyHeader>
+          {canManage ? (
+            <EmptyContent>
+              <Button size="sm" onClick={openCreateDrawer}>
+                <PlusIcon data-icon="inline-start" />
+                New schedule
+              </Button>
+            </EmptyContent>
+          ) : null}
+        </Empty>
       ) : (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
           <div
@@ -1043,7 +1036,7 @@ export function SchedulesView({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                                {run.threadId &&
+                                {run.threadNumber &&
                                   canManage &&
                                   run.status === "waiting_for_attention" && (
                                     <Button
@@ -1054,7 +1047,7 @@ export function SchedulesView({
                                           params={{
                                             workspaceSlug,
                                             threadNumber: String(
-                                              run.threadNumber ?? run.threadId,
+                                              run.threadNumber,
                                             ),
                                           }}
                                         />
@@ -1068,7 +1061,7 @@ export function SchedulesView({
                                         : "Answer in Workbench"}
                                     </Button>
                                   )}
-                                {run.threadId &&
+                                {run.threadNumber &&
                                   (!canManage ||
                                     run.status !== "waiting_for_attention") && (
                                     <Button
@@ -1080,7 +1073,7 @@ export function SchedulesView({
                                           params={{
                                             workspaceSlug,
                                             threadNumber: String(
-                                              run.threadNumber ?? run.threadId,
+                                              run.threadNumber,
                                             ),
                                           }}
                                         />
@@ -1255,7 +1248,7 @@ function LedgerGroup({
               <div className="flex shrink-0 items-center gap-1">
                 {canManage &&
                 item.needsAttention &&
-                (item.attentionThreadId ?? item.latestRun?.threadId) &&
+                (item.attentionThreadNumber ?? item.latestRun?.threadNumber) &&
                 (item.attentionKind === "question" ||
                   item.attentionKind === "approval") ? (
                   <Button
@@ -1268,10 +1261,7 @@ function LedgerGroup({
                           workspaceSlug,
                           threadNumber: String(
                             item.attentionThreadNumber ??
-                              item.latestRun?.threadNumber ??
-                              item.attentionThreadId ??
-                              item.latestRun?.threadId ??
-                              "",
+                              item.latestRun?.threadNumber,
                           ),
                         }}
                       />

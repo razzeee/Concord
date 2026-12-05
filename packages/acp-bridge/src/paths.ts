@@ -44,6 +44,10 @@ function buildWorktreeMatchers(context: PathSanitizeContext): RegExp[] {
 
   matchers.push(
     new RegExp(
+      `(?:\\/${PATH_SEGMENT_CHARS}+)*\\/${wsEsc}\\/worktrees\\/${threadPattern}(\\/|(?=$|[\\s"'\\x60]))`,
+      "g",
+    ),
+    new RegExp(
       `(?:\\/${PATH_SEGMENT_CHARS}+)+\\/${wsEsc}\\/threads\\/${threadPattern}\\/worktree(\\/)?`,
       "g",
     ),
