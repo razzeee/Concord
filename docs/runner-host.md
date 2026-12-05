@@ -159,7 +159,7 @@ node scripts/command-runtime-setup.mjs bootstrap \
   --root /srv/concord-runner --request /etc/concord/bootstrap-request.json
 ```
 
-Bootstrap persists the journal identity before creating the stopped, mount-free pool marker. Retrying against the same root reconciles the exact marker after a lost response; ambiguous or conflicting state stays unavailable. Record the returned `markerId` and `journalId` in the root-owned pool inventory, then run as the same user:
+Bootstrap saves the journal identity before it creates the stopped pool marker with no mounts. If a response is lost, retry with the same root. Bootstrap accepts a matching marker and leaves the pool unavailable if it cannot establish a match. Record the returned `markerId` and `journalId` in the root-owned pool inventory, then run as the same user:
 
 ```sh
 node scripts/command-runtime-setup.mjs finalize-pool \
@@ -232,7 +232,7 @@ The fixed defaults are a persisted 15-minute deadline and three shared attempts;
 
 One `CommandSourceDeadline` begins at preparation HTTP handling and is passed through verifier calls, locks, both recovery checks, Git work and publication. Verification receives its abort signal, and each lock wait uses only the remaining budget. Expiration leaves unfinished staging for durable cleanup rather than starting a new cleanup budget in the expired pass. Cleanup flushes both surviving parent directories before recording `completed`, including retries where deletion already happened. Capacity admission reclaims stale reservations only while holding each corresponding slot lock; surviving Git subprocesses retain their reservation through inherited locks.
 
-See the [approved addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md), [source plan](superpowers/plans/2026-09-07-command-source-preparation.md) and [runtime plan](superpowers/plans/2026-09-07-isolated-command-runtime.md). Local tests use real temporary Git repositories, HTTP/HTTPS fixtures, PostgreSQL and local artifact directories, plus injected runtime history. They require Git, util-linux `flock` and OpenSSL; native supervisor tests additionally require Cargo and a C linker. Real read-only mounts, UID isolation, quotas, resource enforcement and Podman recovery require isolation acceptance on the administrator-provisioned host.
+See the [approved addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md), [source plan](superpowers/plans/2026-09-07-command-source-preparation.md) and [runtime plan](superpowers/plans/2026-09-07-isolated-command-runtime.md). Local tests use real temporary Git repositories, HTTP/HTTPS fixtures, PostgreSQL and local artifact directories, plus injected runtime history. They require Git, util-linux `flock` and OpenSSL; native supervisor tests also need Cargo and a C linker. Real read-only mounts, UID isolation, quotas, resource enforcement and Podman recovery require isolation acceptance on the administrator-provisioned host.
 
 ## Daemon socket replacement
 

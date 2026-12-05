@@ -846,11 +846,10 @@ const schedulesRoute = createRoute({
 const workbenchThreadRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench/$threadNumber",
-  validateSearch: (search: Record<string, unknown>) => ({
-    ...(typeof search.draft === "string" && search.draft
+  validateSearch: (search: Record<string, unknown>): { draft?: string } =>
+    typeof search.draft === "string" && search.draft
       ? { draft: search.draft }
-      : {}),
-  }),
+      : {},
   beforeLoad: ({ params: { threadNumber } }) => {
     if (!/^[1-9]\d*$/.test(threadNumber)) throw notFound();
   },
