@@ -559,6 +559,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompa
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAttachmentsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
@@ -572,6 +573,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFa
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailureKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAttachmentsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemImagesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemKind';
@@ -1197,6 +1199,8 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreads201PermissionMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsBodyPermissionMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments201';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201';

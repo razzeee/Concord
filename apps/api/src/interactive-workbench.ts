@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
+  cpSync,
   existsSync,
   mkdirSync,
   rmSync,
@@ -11,6 +12,7 @@ import {
 import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
+import { sweepAllStalePendingWorkbenchAttachments } from "./workbench-attachments.js";
 import { promisify } from "node:util";
 import {
   cloneInteractiveStorage,
@@ -178,6 +180,16 @@ export async function forkSessionWorktree(input: {
   }
   if (existsSync(input.parentStoragePath)) {
     await cloneInteractiveStorage(input.parentStoragePath, storagePath);
+    const parentClaimed = join(
+      input.parentStoragePath,
+      "attachments",
+      "claimed",
+    );
+    if (existsSync(parentClaimed)) {
+      const childClaimed = join(storagePath, "attachments", "claimed");
+      mkdirSync(dirname(childClaimed), { recursive: true });
+      cpSync(parentClaimed, childClaimed, { recursive: true });
+    }
   }
   return { worktreePath, storagePath };
 }
@@ -475,6 +487,7 @@ function ensureEvictionTimer(): void {
   if (evictionTimer) return;
   evictionTimer = setInterval(() => {
     void evictIdleInteractiveSessions();
+    void sweepAllStalePendingWorkbenchAttachments(resolveWorktreeRoot());
   }, IDLE_EVICTION_SWEEP_INTERVAL_MS);
   evictionTimer.unref?.();
 }
@@ -506,9 +519,16 @@ function wrapManagedHandle(
       touch();
       return raw.signalCommandResult(taskId, result);
     },
-    submit(content, mode, actor, submittedImages, nextModel) {
+    submit(content, mode, actor, submittedImages, nextModel, submittedFiles) {
       touch();
-      return raw.submit(content, mode, actor, submittedImages, nextModel);
+      return raw.submit(
+        content,
+        mode,
+        actor,
+        submittedImages,
+        nextModel,
+        submittedFiles,
+      );
     },
     getEntryImage(entryId, imageIndex) {
       touch();
@@ -933,7 +953,13 @@ export async function syncThreadToAgentsView(input: {
           item.images && item.images.length > 0
             ? `[${item.images.length} ${item.images.length === 1 ? "image" : "images"} attached]`
             : "";
-        const userText = [item.text, imageNote].filter(Boolean).join("\n");
+        const fileNote =
+          item.attachments && item.attachments.length > 0
+            ? `[${item.attachments.length} ${item.attachments.length === 1 ? "file" : "files"} attached]`
+            : "";
+        const userText = [item.text, imageNote, fileNote]
+          .filter(Boolean)
+          .join("\n");
         lines.push(
           JSON.stringify({
             type: "message",

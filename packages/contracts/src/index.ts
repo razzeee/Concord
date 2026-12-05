@@ -6,6 +6,7 @@ import {
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
+import { workbenchTranscriptAttachmentSchema } from "./workbench-files.js";
 import { workbenchTranscriptImageSchema } from "./workbench-images.js";
 
 export * from "./admin.js";
@@ -2514,6 +2515,7 @@ export const interactiveTranscriptItemSchema = z.object({
   text: z.string(),
   author: actorSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
+  attachments: z.array(workbenchTranscriptAttachmentSchema).optional(),
   toolName: z.string().optional(),
   toolCallId: z.string().optional(),
   isError: z.boolean().optional(),
@@ -2667,6 +2669,7 @@ export type ResetWorkbenchThreadInput = z.infer<
   typeof resetWorkbenchThreadSchema
 >;
 export * from "./prompts.js";
+export * from "./workbench-files.js";
 export * from "./workbench-images.js";
 export * from "./workbench-question.js";
 export * from "./workspace-imports.js";

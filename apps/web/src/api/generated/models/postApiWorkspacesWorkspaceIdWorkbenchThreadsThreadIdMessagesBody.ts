@@ -11,6 +11,11 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody = {
   content?: string;
   /** @maxItems 8 */
   images?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem[];
+  /**
+     * @maxItems 20
+     * @items.pattern ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}-[a-z0-9]{1,12}$
+     */
+  attachmentIds?: string[];
   mode?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode;
   agentProfileId?: string;
   model?: string;

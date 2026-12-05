@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import type { Readable } from "node:stream";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   and,
@@ -58,8 +60,11 @@ import {
   updateAgentProfileSchema,
   updateAgentSkillSchema,
   updateWorkspacePromptSchema,
+  WORKBENCH_MAX_FILE_BYTES,
   WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
+  workbenchAttachmentIdSchema,
   workbenchImagesInputSchema,
+  workbenchMessageAttachmentIdsSchema,
   workbenchNonNegativeIntParamSchema,
   workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
@@ -208,6 +213,16 @@ import {
   compareRequirement,
   requirementVersions,
 } from "./requirement-impact.js";
+import {
+  claimPendingWorkbenchAttachments,
+  deletePendingWorkbenchAttachment,
+  formatContentDispositionAttachment,
+  resolveClaimedWorkbenchAttachment,
+  rollbackClaimedWorkbenchAttachments,
+  safeDownloadContentType,
+  storePendingWorkbenchAttachment,
+  WorkbenchAttachmentError,
+} from "./workbench-attachments.js";
 import { DeliveryError, forgeDelivery } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
@@ -7492,6 +7507,129 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  function parseAttachmentIdParam(raw: string): string {
+    const parsed = workbenchAttachmentIdSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new ExtensionHttpError(
+        400,
+        "invalid_attachment_id",
+        "Invalid attachment ID",
+      );
+    }
+    return parsed.data;
+  }
+
+  function rethrowWorkbenchAttachmentError(err: unknown): never {
+    if (err instanceof WorkbenchAttachmentError) {
+      throw new ExtensionHttpError(err.statusCode, err.code, err.message);
+    }
+    throw err;
+  }
+
+  app.register(async (uploadScope) => {
+    uploadScope.removeAllContentTypeParsers();
+    uploadScope.addContentTypeParser("*", (_req, payload, done) => {
+      done(null, payload);
+    });
+
+    uploadScope.post(
+      "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments",
+      { bodyLimit: WORKBENCH_MAX_FILE_BYTES + 1024 },
+      async (request, reply) => {
+        const access = await requireEngineeringThread(
+          request,
+          reply,
+          "Your workspace role cannot upload files to interactive threads",
+        );
+        if (!access) return;
+        const { thread } = access;
+        const query = (request.query ?? {}) as {
+          name?: string;
+          mimeType?: string;
+        };
+        const fileName =
+          typeof query.name === "string" && query.name.trim()
+            ? query.name
+            : typeof request.headers["x-attachment-filename"] === "string"
+              ? request.headers["x-attachment-filename"]
+              : "attachment";
+        const mimeType =
+          typeof query.mimeType === "string" && query.mimeType.trim()
+            ? query.mimeType
+            : typeof request.headers["content-type"] === "string"
+              ? request.headers["content-type"]
+              : "application/octet-stream";
+
+        try {
+          const uploaded = await storePendingWorkbenchAttachment({
+            storagePath: thread.storagePath,
+            stream: request.body as Readable,
+            fileName,
+            mimeType,
+          });
+          return reply.code(201).send(uploaded);
+        } catch (err) {
+          rethrowWorkbenchAttachmentError(err);
+        }
+      },
+    );
+  });
+
+  app.delete(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot remove uploaded files from interactive threads",
+      );
+      if (!access) return;
+      const { thread } = access;
+      const params = request.params as { attachmentId: string };
+      const attachmentId = parseAttachmentIdParam(params.attachmentId);
+      await deletePendingWorkbenchAttachment(thread.storagePath, attachmentId);
+      return reply.code(204).send();
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const params = request.params as {
+        threadId: string;
+        attachmentId: string;
+      };
+      const attachmentId = parseAttachmentIdParam(params.attachmentId);
+      const thread = await findWorkspaceThread(
+        ctx.workspaceId,
+        params.threadId,
+      );
+      const attachment = await resolveClaimedWorkbenchAttachment(
+        thread.storagePath,
+        attachmentId,
+      );
+      if (!attachment) {
+        throw new ExtensionHttpError(
+          404,
+          "attachment_not_found",
+          "Message attachment not found",
+        );
+      }
+      return reply
+        .header("Content-Type", safeDownloadContentType(attachment.mimeType))
+        .header(
+          "Content-Disposition",
+          formatContentDispositionAttachment(attachment.name),
+        )
+        .header("Content-Security-Policy", "sandbox")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .send(createReadStream(attachment.diskPath));
+    },
+  );
+
   async function maybeSwitchThreadModel(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
@@ -7580,6 +7718,7 @@ export function registerPlatformExtensionRoutes(
       const body = (request.body ?? {}) as {
         content?: string;
         images?: unknown;
+        attachmentIds?: unknown;
         mode?: "steer" | "follow-up";
         agentProfileId?: string;
         model?: string;
@@ -7590,11 +7729,15 @@ export function registerPlatformExtensionRoutes(
         body.images === undefined
           ? []
           : workbenchImagesInputSchema.parse(body.images);
-      if (!content && images.length === 0)
+      const attachmentIds =
+        body.attachmentIds === undefined
+          ? []
+          : workbenchMessageAttachmentIdsSchema.parse(body.attachmentIds);
+      if (!content && images.length === 0 && attachmentIds.length === 0)
         throw new ExtensionHttpError(
           400,
           "invalid_request",
-          "Message content or at least one image is required",
+          "Message content or at least one attachment is required",
         );
       const mode = body.mode === "steer" ? "steer" : "follow-up";
       const requestedProfileId =
@@ -7683,6 +7826,18 @@ export function registerPlatformExtensionRoutes(
         }
       }
 
+      let claimedAttachments: Awaited<
+        ReturnType<typeof claimPendingWorkbenchAttachments>
+      > = [];
+      try {
+        claimedAttachments = await claimPendingWorkbenchAttachments(
+          thread.storagePath,
+          attachmentIds,
+        );
+      } catch (err) {
+        rethrowWorkbenchAttachmentError(err);
+      }
+
       let result: { submissionId: string };
       try {
         result = await handle.submit(
@@ -7691,8 +7846,13 @@ export function registerPlatformExtensionRoutes(
           actorFromUser(ctx.user),
           images,
           pendingNextModel,
+          claimedAttachments,
         );
       } catch (err) {
+        await rollbackClaimedWorkbenchAttachments(
+          thread.storagePath,
+          claimedAttachments,
+        );
         if (err instanceof WorkbenchImageError) {
           throw new ExtensionHttpError(400, "invalid_image", err.message);
         }
