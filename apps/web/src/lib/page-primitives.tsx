@@ -246,7 +246,6 @@ export function WorkspaceShell({
     workbench: "Workbench",
     delivery: "Delivery",
     repositories: "Sources",
-    import: "Import",
     agents: "Agents & skills",
     members: "Members",
     settings: "Settings",

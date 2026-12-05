@@ -244,7 +244,6 @@ import {
   Code2Icon,
   FileTextIcon,
   GitPullRequestIcon,
-  ImportIcon,
   LayoutGridIcon,
   LogOutIcon,
   PanelLeftCloseIcon,
@@ -897,8 +896,19 @@ const agentsRoute = createRoute({
 });
 const importRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/import",
+  path: "/repositories/import",
   component: ImportPage,
+});
+const legacyImportRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/import",
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/$workspaceSlug/repositories/import",
+      params,
+      replace: true,
+    });
+  },
 });
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -915,6 +925,7 @@ const routeTree = rootRoute.addChildren([
       settingsRoute,
       repositoriesRoute,
       importRoute,
+      legacyImportRoute,
       artifactsLayoutRoute.addChildren([artifactsRoute, artifactRoute]),
       codeLayoutRoute.addChildren([codeRoute, codeFileRoute]),
       contextEvidenceRoute,
@@ -2029,7 +2040,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               </div>
               <div className="flex items-center gap-2">
                 <Link
-                  to="/$workspaceSlug/import"
+                  to="/$workspaceSlug/repositories/import"
                   params={{ workspaceSlug }}
                   className={buttonVariants({ size: "sm" })}
                 >
@@ -2728,7 +2739,6 @@ function activeWorkspaceTab(
   if (section === "workbench") return "workbench";
   if (section === "schedules") return "schedules";
   if (section === "repositories") return "repositories";
-  if (section === "import") return "import";
   if (section === "agents") return "agents";
   if (section === "members") return "members";
   if (section === "settings") return "settings";
@@ -2772,7 +2782,6 @@ function WorkspaceLayout() {
       schedules: "Schedules",
       delivery: "Delivery",
       repositories: "Sources",
-      import: "Import",
       agents: "Agents & skills",
       members: "Members",
       settings: "Settings",
@@ -3063,26 +3072,19 @@ function WorkspaceLayout() {
                           ) : (
                             <p className={groupLabel}>Workspace</p>
                           )}
-                          {canManageSources ? (
+                          {canManageSources || canImport ? (
                             <Link
-                              to="/$workspaceSlug/repositories"
+                              to={
+                                canManageSources
+                                  ? "/$workspaceSlug/repositories"
+                                  : "/$workspaceSlug/repositories/import"
+                              }
                               params={{ workspaceSlug }}
                               title="Sources"
                               className={navLink("repositories")}
                             >
                               <PlugIcon className="size-4 shrink-0" />
                               {!collapsed ? "Sources" : null}
-                            </Link>
-                          ) : null}
-                          {canImport ? (
-                            <Link
-                              to="/$workspaceSlug/import"
-                              params={{ workspaceSlug }}
-                              title="Import"
-                              className={navLink("import")}
-                            >
-                              <ImportIcon className="size-4 shrink-0" />
-                              {!collapsed ? "Import" : null}
                             </Link>
                           ) : null}
                           {canManageAgents ? (
@@ -7286,7 +7288,7 @@ function ProductStories({
         {canEdit ? (
           <div className="flex items-center gap-2">
             <Link
-              to="/$workspaceSlug/import"
+              to="/$workspaceSlug/repositories/import"
               params={{ workspaceSlug }}
               className={buttonVariants({ size: "sm", variant: "outline" })}
             >

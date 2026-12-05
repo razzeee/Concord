@@ -356,27 +356,30 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
     }
   }
 
-  if (!canCode && !canStories) {
-    return (
-      <WorkspaceShell workspace={workspace} active="import">
-        <div className={pagePad}>
-          <h1 className={pageTitle}>Import</h1>
-          <Alert className="mt-4">
-            <AlertTitle>Import not available</AlertTitle>
-            <AlertDescription>
-              You need repository management permission to import code or
-              product authoring permission to import stories.
-            </AlertDescription>
-          </Alert>
-        </div>
-      </WorkspaceShell>
-    );
-  }
-
-  return (
-    <WorkspaceShell workspace={workspace} active="import">
+  const content =
+    !canCode && !canStories ? (
+      <div className={pagePad}>
+        <h1 className={pageTitle}>Import</h1>
+        <Alert className="mt-4">
+          <AlertTitle>Import not available</AlertTitle>
+          <AlertDescription>
+            You need repository management permission to import code or product
+            authoring permission to import stories.
+          </AlertDescription>
+        </Alert>
+      </div>
+    ) : (
       <div className={`${pagePad} flex flex-col gap-6`}>
         <div className="flex flex-col gap-1">
+          {workspace.actions.includes("workspace.setup") && (
+            <Link
+              to="/$workspaceSlug/repositories"
+              params={{ workspaceSlug: workspace.slug }}
+              className="mb-1 w-fit text-sm text-muted-foreground hover:underline"
+            >
+              Back to Sources
+            </Link>
+          )}
           <div className="flex items-center gap-2">
             <ImportIcon className="size-5 text-muted-foreground" />
             <h1 className={pageTitle}>Import existing sources</h1>
@@ -962,6 +965,15 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
           </CardContent>
         </Card>
       </div>
+    );
+
+  return (
+    <WorkspaceShell
+      workspace={workspace}
+      active="repositories"
+      title="Import · Sources"
+    >
+      {content}
     </WorkspaceShell>
   );
 }
