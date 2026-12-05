@@ -48,6 +48,7 @@ export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200 = {
   needsAttention: boolean;
   attentionKind: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionKind;
   attentionThreadId: string | null;
+  attentionThreadNumber?: number | null;
   latestRun: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200LatestRun;
   createdByUserId: string | null;
   updatedByUserId: string | null;

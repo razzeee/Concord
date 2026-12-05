@@ -391,7 +391,7 @@ async function createOwnedApp(options: AppOptions) {
         if (route.url.startsWith("/api/webhooks/")) {
           route.config = { ...route.config, rateLimit: { max: 120 } };
         } else if (
-          /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|code-reviews\/run|stories\/implement|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
+          /\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork|retry))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|code-reviews\/run|stories\/implement|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(
             route.url,
           )
         ) {
@@ -3220,7 +3220,7 @@ async function createOwnedApp(options: AppOptions) {
               fullName: null,
               defaultBranch: null,
               credentialEncrypted: null,
-              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'stale'::repository_status when ${repositoryConnections.status} = 'synchronizing' then 'never_synchronized'::repository_status else ${repositoryConnections.status} end`,
+              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'stale'::repository_status else ${repositoryConnections.status} end`,
               ...clearedPendingFields,
             })
             .where(

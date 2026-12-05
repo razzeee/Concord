@@ -3040,7 +3040,12 @@ export function DeliveryHubView({
               {pr.workbenchThreadId ? (
                 <Link
                   to="/$workspaceSlug/workbench/$threadNumber"
-                  params={{ workspaceSlug, threadNumber: pr.workbenchThreadId }}
+                  params={{
+                    workspaceSlug,
+                    threadNumber: String(
+                      pr.workbenchThreadNumber ?? pr.workbenchThreadId,
+                    ),
+                  }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
                   <TerminalSquareIcon className="size-3" />

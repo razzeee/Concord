@@ -1517,7 +1517,7 @@ export function InteractiveWorkbenchPanel({
       mutation: {
         onSuccess: async (res) => {
           await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect({ id: res.id });
+          onSelect({ id: res.id, number: res.number });
         },
         onSettled: () => setStartingStoryId(null),
       },
@@ -2599,7 +2599,9 @@ export function InteractiveWorkbenchPanel({
             initialTitle={newThreadSeed.title}
             initialPrompt={newThreadSeed.prompt}
             initialModel={selectedModel}
-            onCreated={(threadId) => onSelect({ id: threadId })}
+            onCreated={(created) =>
+              onSelect({ id: created.id, number: created.number })
+            }
           />
         ) : null}
       </aside>
@@ -4129,7 +4131,7 @@ export function InteractiveWorkbenchPanel({
                 <DialogDescription>
                   This permanently deletes &ldquo;{thread.title}&rdquo;, its
                   conversation history, and its local Git worktree. Remote
-                  branches and pull requests in Forgejo are not affected.
+                  branches and pull requests on your Git forge are not affected.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter className="mt-2">

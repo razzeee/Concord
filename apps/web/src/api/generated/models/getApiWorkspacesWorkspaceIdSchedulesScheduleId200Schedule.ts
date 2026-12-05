@@ -48,6 +48,7 @@ export type GetApiWorkspacesWorkspaceIdSchedulesScheduleId200Schedule = {
   needsAttention: boolean;
   attentionKind: GetApiWorkspacesWorkspaceIdSchedulesScheduleId200ScheduleAttentionKind;
   attentionThreadId: string | null;
+  attentionThreadNumber?: number | null;
   latestRun: GetApiWorkspacesWorkspaceIdSchedulesScheduleId200ScheduleLatestRun;
   createdByUserId: string | null;
   updatedByUserId: string | null;

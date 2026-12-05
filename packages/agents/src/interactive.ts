@@ -508,6 +508,23 @@ export class WorkbenchImageError extends Error {
   }
 }
 
+async function withModelSwitchError<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    throw new WorkbenchModelSwitchError(
+      error instanceof Error ? error.message : "Could not switch model",
+    );
+  }
+}
+
+export class WorkbenchModelSwitchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkbenchModelSwitchError";
+  }
+}
+
 export interface NormalizedTranscriptItem {
   id: string;
   kind: InteractiveTranscriptItemKind;
@@ -665,9 +682,7 @@ function extractEntryImages(
   }
   if (collected.length === 0) {
     collected.push(
-      ...extractModelImageBlocks(
-        (entry.data as Record<string, unknown> | undefined)?.content,
-      ),
+      ...extractModelImageBlocks(asUnknownRecord(entry.data).content),
     );
   }
   return collected;
@@ -1923,7 +1938,9 @@ export async function openInteractivePiSession(
       nextModel?: ConfiguredModel,
     ) {
       if (nextModel) {
-        await registerConfiguredModel(models, credentials, nextModel);
+        await withModelSwitchError(() =>
+          registerConfiguredModel(models, credentials, nextModel),
+        );
       }
       const targetModelRef = nextModel
         ? { provider: nextModel.provider, model: nextModel.model }
@@ -2023,7 +2040,9 @@ export async function openInteractivePiSession(
       }
 
       if (nextModel) {
-        await configureActiveModel(nextModel.provider, nextModel.model);
+        await withModelSwitchError(() =>
+          configureActiveModel(nextModel.provider, nextModel.model),
+        );
       }
 
       const sub = await conversation.submit(

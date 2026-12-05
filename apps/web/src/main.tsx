@@ -2263,27 +2263,34 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 {canReview &&
                   visiblePendingApprovalSessions
                     .slice(0, 4)
-                    .map(({ session: s, threadId }) => (
-                      <Link
-                        key={s.id}
-                        to="/$workspaceSlug/workbench/$threadNumber"
-                        params={{
-                          workspaceSlug,
-                          threadNumber: threadId,
-                        }}
-                        className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">
-                            {splitInstruction(s.instruction).headline}
-                          </p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            Workbench command awaiting human approval
-                          </p>
-                        </div>
-                        <Badge>Command approval</Badge>
-                      </Link>
-                    ))}
+                    .map(({ session: s, threadId }) => {
+                      const linkedThread = threadsSummary.data?.find(
+                        (t) => t.id === threadId,
+                      );
+                      return (
+                        <Link
+                          key={s.id}
+                          to="/$workspaceSlug/workbench/$threadNumber"
+                          params={{
+                            workspaceSlug,
+                            threadNumber: String(
+                              linkedThread?.number ?? threadId,
+                            ),
+                          }}
+                          className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">
+                              {splitInstruction(s.instruction).headline}
+                            </p>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              Workbench command awaiting human approval
+                            </p>
+                          </div>
+                          <Badge>Command approval</Badge>
+                        </Link>
+                      );
+                    })}
                 {canEditDrafts &&
                   activeDrafts.slice(0, 6).map((d) => (
                     <Link
