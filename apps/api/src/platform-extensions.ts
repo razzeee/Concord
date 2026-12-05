@@ -6695,7 +6695,15 @@ export function registerPlatformExtensionRoutes(
         query.cursor === undefined
           ? []
           : z
-              .tuple([z.iso.datetime({ precision: 6 }), z.uuid()])
+              .tuple([
+                z.iso
+                  .datetime({ precision: 6 })
+                  .refine(
+                    (timestamp) => !timestamp.startsWith("0000-"),
+                    "Cursor year must be positive",
+                  ),
+                z.uuid(),
+              ])
               .parse(query.cursor.split("~"));
       const pageSize = 30;
       const scheduledFilter =

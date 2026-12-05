@@ -757,6 +757,15 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     }
   });
 
+  test("rejects a thread list cursor with a year outside PostgreSQL's date format", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/workbench/threads?cursor=0000-01-01T00:00:00.000000Z~${threadId}`,
+      headers: { authorization: `Bearer ${patSecret}` },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
   test("read tokens can page the thread transcript", async () => {
     const response = await app.inject({
       method: "GET",
