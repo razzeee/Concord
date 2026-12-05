@@ -307,6 +307,8 @@ describe("createWorkspaceContextLookup", () => {
       [artifact],
       relationships,
       productWorkspace,
+      [artifact],
+      [],
     ]);
     const lookup = createWorkspaceContextLookup(db as never, {
       workspaceId: "ws-1",
@@ -329,7 +331,7 @@ describe("createWorkspaceContextLookup", () => {
           action: "get",
           idOrPath: artifact.path,
           offset: 17999,
-          revision: "old",
+          revision: /revision="([a-f0-9]+)"/.exec(first.text)?.[1],
         })
       ).isError,
     ).toBe(true);

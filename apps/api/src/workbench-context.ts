@@ -384,14 +384,6 @@ export function createWorkspaceContextLookup(
           isError: true,
         };
       }
-      const revision = createHash("sha256")
-        .update(JSON.stringify([...scope, artifact.id]))
-        .digest("hex");
-      if (
-        (offset > 0 || input.revision !== undefined) &&
-        input.revision !== revision
-      )
-        return contextChanged();
       const rels = await db
         .select({
           type: indexedContextRelationships.type,
@@ -430,10 +422,17 @@ export function createWorkspaceContextLookup(
       const properties = Object.keys(artifact.properties ?? {}).length
         ? `\n\nProperties:\n${JSON.stringify(artifact.properties, null, 2)}`
         : "";
-      const { body, nextOffset } = readContextPage(
-        artifact.markdown + properties + relSection,
-        offset,
-      );
+      const content = artifact.markdown + properties + relSection;
+      const revision = createHash("sha256")
+        .update(JSON.stringify([...scope, artifact.id]))
+        .update(content)
+        .digest("hex");
+      if (
+        (offset > 0 || input.revision !== undefined) &&
+        input.revision !== revision
+      )
+        return contextChanged();
+      const { body, nextOffset } = readContextPage(content, offset);
       const continuation =
         nextOffset !== null ? `\n${nextContextPage(nextOffset, revision)}` : "";
       return { text: `${header}${continuation}\n\n${body}` };
