@@ -73,6 +73,7 @@ import {
 } from "@/components/conflict-resolution";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
@@ -7596,9 +7597,11 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
 createRoot(document.getElementById("root")!, reactErrorOptions).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <Toaster>
-        <RouterProvider router={router} />
-      </Toaster>
+      <TooltipProvider>
+        <Toaster>
+          <RouterProvider router={router} />
+        </Toaster>
+      </TooltipProvider>
     </QueryClientProvider>
   </StrictMode>,
 );
