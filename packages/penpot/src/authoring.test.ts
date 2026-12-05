@@ -44,10 +44,13 @@ const design: DesignBoard = {
 
 function fixture() {
   const data = new Map<string, string>();
-  const shapes = new Map<string, any>();
+  const shapes = new Map<string, ReturnType<typeof shape>>();
   let failText = false;
   const shape = (type: string) => {
-    const value: any = {
+    const value = {
+      width: 0,
+      height: 0,
+      name: "",
       id: randomUUID(),
       type,
       x: 0,
@@ -55,13 +58,13 @@ function fixture() {
       hidden: false,
       opacity: 1,
       rotation: 0,
-      children: [],
-      fills: [],
+      children: [] as { type: string }[],
+      fills: [] as { fillColor: string; fillOpacity: number }[],
       resize(width: number, height: number) {
         value.width = width;
         value.height = height;
       },
-      appendChild(child: any) {
+      appendChild(child: { type: string }) {
         value.children.push(child);
       },
     };
@@ -106,7 +109,7 @@ describe("Penpot native board authoring program", () => {
     const result = f.run();
     expect(result.shapeIds).toHaveLength(2);
     expect(
-      f.shapes.get(result.boardId).children.map((shape: any) => shape.type),
+      f.shapes.get(result.boardId)!.children.map((shape) => shape.type),
     ).toEqual(["text", "rectangle"]);
     expect(f.run()).toEqual(result);
     expect(f.shapes.size).toBe(3);
@@ -137,21 +140,21 @@ describe("Penpot native board authoring program", () => {
     expect(() => f.run({ ...design, name: "Other" })).toThrow(
       "penpot_operation_conflict",
     );
-    f.shapes.get(result.boardId).name = "Edited manually";
+    f.shapes.get(result.boardId)!.name = "Edited manually";
     expect(() => f.run()).toThrow("penpot_proposal_changed");
   });
   it("treats model text as data rather than executable plugin code", () => {
     const f = fixture();
     const text = '"}); throw new Error("injected"); //';
     const result = f.run({ ...design, name: text });
-    expect(f.shapes.get(result.boardId).name).toBe(text);
+    expect(f.shapes.get(result.boardId)!.name).toBe(text);
   });
   it.each(["opacity", "hidden", "rotation", "fills"])(
     "detects changed %s before reporting a replay",
     (property) => {
       const f = fixture();
       const result = f.run();
-      const board = f.shapes.get(result.boardId);
+      const board = f.shapes.get(result.boardId)!;
       if (property === "opacity") board.opacity = 0;
       if (property === "hidden") board.hidden = true;
       if (property === "rotation") board.rotation = 10;

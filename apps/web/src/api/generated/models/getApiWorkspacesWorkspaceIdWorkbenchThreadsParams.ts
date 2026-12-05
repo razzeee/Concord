@@ -8,4 +8,8 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled } from './get
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams = {
   scheduled?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsScheduled;
+  /** @minLength 1 */
+  storyArtifactId?: string;
+  /** @minLength 1 */
+  storyPath?: string;
 };

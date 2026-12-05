@@ -159,6 +159,9 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     status: "completed",
     origin: { kind: "artifact", artifactId: "story-cube" },
     instruction: "Validate feasibility of cube story",
+    sources: [
+      { kind: "context", availability: "available", revision: "b".repeat(40) },
+    ],
     executionProvenance: { model: "gpt-6.2" },
     updatedAt: now,
   };
@@ -336,11 +339,18 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await expect(
     page.getByText("Shipped", { exact: true }).first(),
   ).toBeVisible();
+  await expect(page.getByText("AI validation", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Open current artifact" }).click();
   await expect(
     page.getByRole("heading", { name: "Current cube story" }),
   ).toBeVisible();
   await expect(page.getByText("Shipped", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("AI validation", { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Original cube story" }),
+  ).toBeVisible();
+  await expect(page.getByText("AI validation", { exact: true })).toHaveCount(0);
 });
 
 test("workbench docks command approvals above the composer and collapses queued and expired commands", async ({

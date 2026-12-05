@@ -63,6 +63,7 @@ test("shows actionable empty state linking to Sources when no primary repo is co
   await expect(
     page.getByText(/Ask a workspace admin to update Sources/),
   ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Sources" })).toHaveCount(0);
 });
 
 test("create Schedule with live preview, Run now, Needs attention loop in Workbench, Overview, and ⌘K", async ({

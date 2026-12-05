@@ -9,11 +9,17 @@ export function matchesStoryPullRequest(
     threadIds?: readonly string[];
   } = {},
 ) {
+  if (options.historical)
+    return Boolean(
+      options.revision &&
+      pr.storyRevision === options.revision &&
+      pr.storyPath === story.path,
+    );
   if (
     options.revision &&
     pr.storyRevision &&
     pr.storyRevision !== options.revision &&
-    (options.historical || !pr.storyMatchesCurrent)
+    !pr.storyMatchesCurrent
   )
     return false;
   if (pr.storyPath) return pr.storyPath === story.path;

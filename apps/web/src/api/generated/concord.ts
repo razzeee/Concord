@@ -34,6 +34,7 @@ import type {
   GetApiAccountTheme200,
   GetApiAdminAuthOidc200,
   GetApiAdminUsers200,
+  GetApiAgentsviewAccess200,
   GetApiAuthOptions200,
   GetApiSession200,
   GetApiWorkspaces200Item,
@@ -9086,6 +9087,100 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getPostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchMutationOptions(options), queryClient);
     }
 
+export const getGetApiAgentsviewAccessUrl = () => {
+
+
+
+
+  return `/api/agentsview/access`
+}
+
+export const getApiAgentsviewAccess = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAgentsviewAccess200> => {
+
+  return concordFetch<GetApiAgentsviewAccess200>(getGetApiAgentsviewAccessUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAgentsviewAccessQueryKey = () => {
+    return [
+    'api','agentsview','access'
+    ] as const;
+    }
+
+
+export const getGetApiAgentsviewAccessQueryOptions = <TData = Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAgentsviewAccessQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAgentsviewAccess>>> = ({ signal }) => getApiAgentsviewAccess({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAgentsviewAccessQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAgentsviewAccess>>>
+export type GetApiAgentsviewAccessQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAgentsviewAccess<TData = Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAgentsviewAccess>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAgentsviewAccess>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAgentsviewAccess<TData = Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAgentsviewAccess>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAgentsviewAccess>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAgentsviewAccess<TData = Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAgentsviewAccess<TData = Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAgentsviewAccess>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAgentsviewAccessQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetHealthLiveUrl = () => {
 
 
@@ -15410,14 +15505,15 @@ export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsU
 
 export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments = async (workspaceId: string,
     threadId: string,
+    postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsBody: Blob,
     params?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments201> => {
 
   return concordFetch<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments201>(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsUrl(workspaceId,threadId,params),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/octet-stream' }, options?.headers),
+    body: postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsBody
   }
 );}
 
@@ -15442,9 +15538,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments>>, PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationVariables> = (props) => {
-          const {workspaceId,threadId,params} = props ?? {};
+          const {workspaceId,threadId,data,params} = props ?? {};
 
-          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments(workspaceId,threadId,params,requestOptions)
+          return  postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments(workspaceId,threadId,data,params,requestOptions)
         }
 
 
@@ -15455,9 +15551,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments>>>
-
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationBody = Blob
     export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationError = ErrorType<ApiError>
-    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationVariables = {workspaceId: string;threadId: string;params?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams}
+    export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationVariables = {workspaceId: string;threadId: string;data: Blob;params?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams}
 
     export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}

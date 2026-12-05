@@ -1,3 +1,9 @@
+import {
+  reviewRunRequestSchema,
+  mergePullRequestRequestSchema,
+  createWorkbenchRequestSchema,
+  pullRequestsQuerySchema,
+} from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -147,7 +153,11 @@ import {
   authenticateWorkspaceAccessToken,
   isWorkspaceAccessTokenBearer,
 } from "./workspace-access-token-auth.js";
-import { syncScheduledRunStatusForThread } from "./schedules.js";
+import {
+  attachRunMonitor,
+  syncScheduledRunStatusForThread,
+  withActiveScheduleRun,
+} from "./schedules.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -215,7 +225,7 @@ import {
   ImportSecurityError,
   parseGitForgeType,
 } from "@concord/git";
-import { decideWorkspaceAction } from "@concord/policy";
+import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
 import {
   createContextTargetResolver,
   editableArtifact,
@@ -2687,14 +2697,7 @@ export function registerPlatformExtensionRoutes(
           "Your workspace role cannot run code reviews",
         );
 
-      const body = (request.body ?? {}) as {
-        analysisSessionId?: string;
-        mode?: "human" | "agent";
-        agentProfileId?: string;
-        model?: string;
-        pullRequestNumber?: number;
-        expectedPullRequestUrl?: string;
-      };
+      const body = reviewRunRequestSchema.parse(request.body ?? {});
       const mode = body.mode === "agent" ? "agent" : "human";
       const sessionId = body.analysisSessionId
         ? idSchema.parse(body.analysisSessionId)
@@ -4640,14 +4643,9 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const query = request.query as {
-        delivery?: string;
-        include?: number | string;
-      };
+      const query = pullRequestsQuerySchema.parse(request.query);
       const detailed = query.delivery === "true";
-      const includedPr = parsePositiveResourceNumber(
-        String(query.include ?? ""),
-      );
+      const includedPr = query.include;
       if (detailed && !ctx.access.capabilities.includes("delivery")) {
         throw new DeliveryError(
           403,
@@ -5347,11 +5345,7 @@ export function registerPlatformExtensionRoutes(
           "Invalid pull request number",
         );
       }
-      const body = (request.body ?? {}) as {
-        strategy?: "merge" | "squash" | "rebase";
-        deleteBranch?: boolean;
-        expectedPullRequestUrl?: string;
-      };
+      const body = mergePullRequestRequestSchema.parse(request.body ?? {});
       const strategy =
         body.strategy === "squash" || body.strategy === "rebase"
           ? body.strategy
@@ -5778,37 +5772,24 @@ export function registerPlatformExtensionRoutes(
               )
               .limit(1);
             if (existingCommand) {
-              const [[existingSession], [wsRow], terminalResult] =
-                await Promise.all([
-                  db
-                    .select({
-                      id: analysisSessions.id,
-                      number: analysisSessions.number,
-                    })
-                    .from(analysisSessions)
-                    .where(
-                      eq(
-                        analysisSessions.id,
-                        existingCommand.analysisSessionId,
-                      ),
-                    )
-                    .limit(1),
-                  db
-                    .select({ slug: workspaces.slug })
-                    .from(workspaces)
-                    .where(eq(workspaces.id, workspaceId))
-                    .limit(1),
-                  loadWorkbenchCommandResult(db, existingCommand.id),
-                ]);
+              const [[wsRow], terminalResult] = await Promise.all([
+                db
+                  .select({ slug: workspaces.slug })
+                  .from(workspaces)
+                  .where(eq(workspaces.id, workspaceId))
+                  .limit(1),
+                loadWorkbenchCommandResult(db, existingCommand.id),
+              ]);
               return {
                 id: existingCommand.id,
                 status: existingCommand.status,
                 sessionId: existingCommand.analysisSessionId,
                 digest: existingCommand.digest,
-                reviewPath:
-                  wsRow?.slug && existingSession?.number
-                    ? `/${wsRow.slug}/sessions/${existingSession.number}`
-                    : `/workspaces/${workspaceId}/sessions/${existingCommand.analysisSessionId}`,
+                reviewPath: formatWorkbenchThreadUrl(
+                  wsRow?.slug ?? null,
+                  workspaceId,
+                  thread.number,
+                ),
                 ...(terminalResult ? { terminalResult } : {}),
               };
             }
@@ -5952,9 +5933,11 @@ export function registerPlatformExtensionRoutes(
                 status: recorded.status,
                 sessionId: sessionInfo.session.id,
                 digest: recorded.digest,
-                reviewPath: workspaceRow?.slug
-                  ? `/${workspaceRow.slug}/sessions/${sessionInfo.session.number}`
-                  : `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+                reviewPath: formatWorkbenchThreadUrl(
+                  workspaceRow?.slug ?? null,
+                  workspaceId,
+                  thread.number,
+                ),
                 ...(terminalResult ? { terminalResult } : {}),
               };
             } catch (error) {
@@ -6279,7 +6262,11 @@ export function registerPlatformExtensionRoutes(
         requiredAction: "workspace.view",
       });
       if (!ctx) return;
-      const query = (request.query ?? {}) as { scheduled?: string };
+      const query = (request.query ?? {}) as {
+        scheduled?: string;
+        storyArtifactId?: string;
+        storyPath?: string;
+      };
       const scheduledFilter =
         query.scheduled === "true"
           ? or(
@@ -6313,12 +6300,26 @@ export function registerPlatformExtensionRoutes(
             eq(interactiveThreads.scheduleId, workspaceSchedules.id),
           )
           .where(
-            scheduledFilter
-              ? and(
-                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                  scheduledFilter,
-                )
-              : eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            and(
+              eq(interactiveThreads.workspaceId, ctx.workspaceId),
+              scheduledFilter ?? undefined,
+              or(
+                query.storyArtifactId
+                  ? eq(
+                      interactiveThreads.storyArtifactId,
+                      query.storyArtifactId,
+                    )
+                  : undefined,
+                query.storyPath
+                  ? and(
+                      query.storyArtifactId
+                        ? isNull(interactiveThreads.storyArtifactId)
+                        : undefined,
+                      eq(interactiveThreads.storyPath, query.storyPath),
+                    )
+                  : undefined,
+              ),
+            ),
           )
           .orderBy(desc(interactiveThreads.updatedAt))
           .limit(30),
@@ -6599,13 +6600,7 @@ export function registerPlatformExtensionRoutes(
 
   async function startWorkbenchThread(
     ctx: WorkspaceActorContext,
-    body: z.infer<typeof workbenchStorySelectionSchema> & {
-      title?: string;
-      prompt?: string;
-      agentProfileId?: string;
-      model?: string;
-      branch?: string;
-      permissionMode?: unknown;
+    body: z.infer<typeof createWorkbenchRequestSchema> & {
       clientRequestId?: string;
       parentThreadId?: string;
       inheritedAgentProfileId?: string;
@@ -6650,30 +6645,20 @@ export function registerPlatformExtensionRoutes(
       if (existing) return existing;
     }
 
-    if (body.storyRevision) {
-      const run = await retainedContextRun(ctx.workspaceId, body.storyRevision);
-      const [story] = run
-        ? await db
-            .select({ id: indexedContextArtifacts.id })
-            .from(indexedContextArtifacts)
-            .where(
-              and(
-                eq(indexedContextArtifacts.runId, run.id),
-                eq(indexedContextArtifacts.path, body.storyPath ?? ""),
-                eq(
-                  indexedContextArtifacts.stableId,
-                  body.storyArtifactId ?? "",
-                ),
-                inArray(indexedContextArtifacts.type, ["story", "feature"]),
-                eq(indexedContextArtifacts.authoritative, true),
-                arrayContained(
-                  indexedContextArtifacts.capabilities,
-                  ctx.access.capabilities,
-                ),
-              ),
+    let story;
+    if (body.storyRevision || body.storyArtifactId || body.storyPath) {
+      const run = body.storyRevision
+        ? await retainedContextRun(ctx.workspaceId, body.storyRevision)
+        : await latestContextRun(ctx.workspaceId);
+      story =
+        run?.revision && (body.storyArtifactId || body.storyPath)
+          ? await resolveWorkbenchStory(
+              run.id,
+              run.revision,
+              ctx.access.capabilities,
+              body,
             )
-            .limit(1)
-        : [];
+          : undefined;
       if (!story) {
         throw new ExtensionHttpError(
           409,
@@ -6796,9 +6781,7 @@ export function registerPlatformExtensionRoutes(
           parentThreadId: body.parentThreadId ?? null,
           clientRequestId,
           title,
-          storyArtifactId: body.storyArtifactId ?? null,
-          storyPath: body.storyPath ?? null,
-          storyRevision: body.storyRevision ?? null,
+          ...story,
           applicationRepositoryUrl: cloneUrl,
           branch,
           baseBranch,
@@ -6867,16 +6850,7 @@ export function registerPlatformExtensionRoutes(
         requiredAction: "engineering.use",
       });
       if (!ctx) return;
-      const body = (request.body ?? {}) as z.infer<
-        typeof workbenchStorySelectionSchema
-      > & {
-        title?: string;
-        prompt?: string;
-        agentProfileId?: string;
-        model?: string;
-        branch?: string;
-        permissionMode?: unknown;
-      };
+      const body = createWorkbenchRequestSchema.parse(request.body ?? {});
       if (body.permissionMode === "full_access") {
         requireFullAccessApprovalPermission(ctx);
       }
@@ -7632,7 +7606,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const params = request.params as { threadId: string };
       const parsedQuery = workbenchThreadEntriesQuerySchema.safeParse(
@@ -8176,11 +8153,23 @@ export function registerPlatformExtensionRoutes(
         thread.agentProfileId,
         "Selected agent profile is unavailable",
       );
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-      );
       const taskId = (request.params as { taskId: string }).taskId;
-      const outcome = await handle.respond(taskId, response);
+      const delivered = await withActiveScheduleRun(
+        db,
+        thread.scheduleRunId,
+        () =>
+          getOrOpenInteractiveSession(thread.id, () =>
+            resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+          ),
+        (handle) => handle.respond(taskId, response),
+      );
+      if (!delivered)
+        throw new ExtensionHttpError(
+          409,
+          "run_not_active",
+          "The scheduled run is no longer active.",
+        );
+      const { handle, result: outcome } = delivered;
       if (outcome === "not_found")
         throw new ExtensionHttpError(
           404,
@@ -8215,6 +8204,15 @@ export function registerPlatformExtensionRoutes(
         });
       });
       if (isScheduledThread) {
+        if (thread.scheduleRunId)
+          await attachRunMonitor(
+            db,
+            countPendingWorkbenchApprovals,
+            thread.scheduleRunId,
+            thread.id,
+            handle,
+            true,
+          );
         const snapshot = await handle.snapshot();
         await syncScheduledRunStatusForThread(
           db,
@@ -8658,8 +8656,6 @@ export function registerPlatformExtensionRoutes(
         );
       }
 
-      const storyArtifactId =
-        session.origin.kind === "artifact" ? session.origin.artifactId : null;
       const threadId = crypto.randomUUID();
       const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
       const headline =
@@ -8679,16 +8675,29 @@ export function registerPlatformExtensionRoutes(
       ).token;
       const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-      const [source] = await db
+      const sources = await db
         .select()
         .from(analysisSessionSources)
         .where(
           and(
             eq(analysisSessionSources.workspaceId, ctx.workspaceId),
             eq(analysisSessionSources.analysisSessionId, session.id),
-            eq(analysisSessionSources.kind, "code"),
           ),
         );
+      const source = sources.find((pin) => pin.kind === "code");
+      const context = sources.find((pin) => pin.kind === "context");
+      const story =
+        session.origin.kind === "artifact" &&
+        context?.availability === "available" &&
+        context.contextIndexRunId &&
+        context.revision
+          ? await resolveWorkbenchStory(
+              context.contextIndexRunId,
+              context.revision,
+              ctx.access.capabilities,
+              { storyArtifactId: session.origin.artifactId },
+            )
+          : undefined;
       if (
         !source?.revision ||
         source.connectionId !== codeRepo.id ||
@@ -8723,8 +8732,7 @@ export function registerPlatformExtensionRoutes(
           createdByUserId: ctx.user.id,
           agentProfileId: profile.id,
           title,
-          storyArtifactId,
-          storyPath: null,
+          ...story,
           applicationRepositoryUrl: cloneUrl,
           branch,
           baseBranch,
@@ -8770,6 +8778,17 @@ export function registerPlatformExtensionRoutes(
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
       requireWritableWorkspace(ctx.access);
+      if (
+        ctx.workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID ||
+        decideAnalysisRead(ctx.access.role, ctx.access.capabilities).outcome !==
+          "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "agentsview_unavailable",
+          "AgentsView is not available for this workspace",
+        );
+      }
       const [wsRow] = await db
         .select({ slug: workspaces.slug })
         .from(workspaces)
@@ -9939,6 +9958,36 @@ export function registerPlatformExtensionRoutes(
     },
   ];
 
+  async function resolveWorkbenchStory(
+    runId: string,
+    revision: string,
+    capabilities: Capability[],
+    keys: { storyPath?: string; storyArtifactId?: string },
+  ) {
+    const [story] = await db
+      .select({
+        storyArtifactId: indexedContextArtifacts.stableId,
+        storyPath: indexedContextArtifacts.path,
+      })
+      .from(indexedContextArtifacts)
+      .where(
+        and(
+          eq(indexedContextArtifacts.runId, runId),
+          keys.storyPath !== undefined
+            ? eq(indexedContextArtifacts.path, keys.storyPath)
+            : undefined,
+          keys.storyArtifactId !== undefined
+            ? eq(indexedContextArtifacts.stableId, keys.storyArtifactId)
+            : undefined,
+          inArray(indexedContextArtifacts.type, ["story", "feature"]),
+          eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(indexedContextArtifacts.capabilities, capabilities),
+        ),
+      )
+      .limit(1);
+    return story && { ...story, storyRevision: revision };
+  }
+
   async function retainedContextRun(workspaceId: string, revision: string) {
     const [pinned] = await db
       .select()
@@ -11089,18 +11138,33 @@ export function registerPlatformExtensionRoutes(
     if (!thread) {
       return { delivered: false, status: "thread_not_found" };
     }
-    const handle = await getOrOpenInteractiveSession(thread.id, () =>
-      resolveInteractiveContext(
-        thread.workspaceId,
-        command.requestedByUserId,
-        thread,
-      ),
+    const delivered = await withActiveScheduleRun(
+      db,
+      thread.scheduleRunId,
+      () =>
+        getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(
+            thread.workspaceId,
+            command.requestedByUserId,
+            thread,
+          ),
+        ),
+      (handle) => handle.signalCommandResult(link.taskId, terminalResult),
     );
-    const signalResult = await handle.signalCommandResult(
-      link.taskId,
-      terminalResult,
-    );
-    if (thread.scheduleRunId) {
+    if (!delivered) return { delivered: false, status: "run_not_active" };
+    const { handle, result: signalResult } = delivered;
+    if (
+      thread.scheduleRunId &&
+      (signalResult === "delivered" || signalResult === "duplicate")
+    ) {
+      await attachRunMonitor(
+        db,
+        countPendingWorkbenchApprovals,
+        thread.scheduleRunId,
+        thread.id,
+        handle,
+        true,
+      );
       await syncScheduledRunStatusForThread(
         db,
         thread.id,

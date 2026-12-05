@@ -22,6 +22,7 @@ import {
   QueryClient,
   QueryClientProvider,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -34,6 +35,7 @@ import {
   redirect,
   RouterProvider,
   useNavigate,
+  useParams,
   useRouterState,
 } from "@tanstack/react-router";
 import {
@@ -174,6 +176,7 @@ import {
 } from "@/components/document-pickers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -198,8 +201,10 @@ import {
 } from "@/components/ui/dialog";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import {
@@ -259,9 +264,10 @@ import {
   UserCheckIcon,
   UsersIcon,
   XIcon,
+  CompassIcon,
 } from "lucide-react";
 import { consumeImpersonationReturnPath } from "@/lib/impersonation";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, isNotIndexedError } from "@/lib/api-client";
 import {
   canImportWorkspace,
   canImportWorkspaceCode,
@@ -279,6 +285,7 @@ import {
   pagePad,
   PageSkeleton,
   pageTitle,
+  ListSkeleton,
   RequestErrorAlert,
   sectionTitle,
   sessionOptions,
@@ -594,9 +601,13 @@ const repositoriesRoute = createRoute({
   },
   component: RepositoriesPage,
 });
-const artifactsRoute = createRoute({
+const artifactsLayoutRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/artifacts/",
+  path: "/artifacts",
+});
+const artifactsRoute = createRoute({
+  getParentRoute: () => artifactsLayoutRoute,
+  path: "/",
   validateSearch: (search: Record<string, unknown>) => ({
     q: normalizedSearchValues(search.q)[0] ?? "",
     type: normalizedEnumValues(search.type, artifactTypes),
@@ -621,9 +632,13 @@ const artifactsRoute = createRoute({
   },
   component: ArtifactsPage,
 });
-const codeRoute = createRoute({
+const codeLayoutRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/code/",
+  path: "/code",
+});
+const codeRoute = createRoute({
+  getParentRoute: () => codeLayoutRoute,
+  path: "/",
   validateSearch: (search: Record<string, unknown>) => ({
     q:
       typeof search.q === "string" && search.q.length <= 200
@@ -642,8 +657,8 @@ const codeRoute = createRoute({
   component: CodePage,
 });
 const codeFileRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/code/$",
+  getParentRoute: () => codeLayoutRoute,
+  path: "$",
   validateSearch: (search: Record<string, unknown>) => {
     const rev =
       typeof search.rev === "string" && /^[0-9a-f]{40,64}$/.test(search.rev)
@@ -663,8 +678,8 @@ const codeFileRoute = createRoute({
   component: CodeFilePage,
 });
 const artifactRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/artifacts/$",
+  getParentRoute: () => artifactsLayoutRoute,
+  path: "$",
   validateSearch: (search: Record<string, unknown>) => {
     const rev =
       typeof search.rev === "string" && search.rev
@@ -1001,10 +1016,8 @@ const routeTree = rootRoute.addChildren([
       settingsRoute,
       repositoriesRoute,
       importRoute,
-      artifactsRoute,
-      artifactRoute,
-      codeRoute,
-      codeFileRoute,
+      artifactsLayoutRoute.addChildren([artifactsRoute, artifactRoute]),
+      codeLayoutRoute.addChildren([codeRoute, codeFileRoute]),
       contextEvidenceRoute,
       designEvidenceRoute,
       newDraftRoute,
@@ -1017,8 +1030,44 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
 ]);
+function RouteNotFound() {
+  const { workspaceSlug } = useParams({ strict: false });
+  return (
+    <div className={`${pagePad} flex min-h-[60vh] items-center`}>
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <CompassIcon />
+          </EmptyMedia>
+          <EmptyTitle>Page not found</EmptyTitle>
+          <EmptyDescription>
+            This link doesn’t match any page. It may have moved, or the address
+            may be mistyped.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          {workspaceSlug ? (
+            <Link
+              to="/$workspaceSlug"
+              params={{ workspaceSlug }}
+              className={buttonVariants({ size: "sm" })}
+            >
+              Go to overview
+            </Link>
+          ) : (
+            <Link to="/" className={buttonVariants({ size: "sm" })}>
+              Go to workspaces
+            </Link>
+          )}
+        </EmptyContent>
+      </Empty>
+    </div>
+  );
+}
+
 const router = createRouter({
   routeTree,
+  defaultNotFoundComponent: RouteNotFound,
   defaultPreload: "intent",
   defaultPreloadStaleTime: 0,
 });
@@ -1118,10 +1167,10 @@ function AppLayout() {
         {data && impersonation ? (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-400 bg-amber-100 px-4 py-1.5 text-xs text-amber-950 sm:px-6 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-50"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/40 bg-warning/15 px-4 py-1.5 text-xs text-foreground sm:px-6"
           >
             <div className="flex min-w-0 items-center gap-2">
-              <UserCheckIcon className="size-3.5 shrink-0" />
+              <UserCheckIcon className="size-3.5 shrink-0 text-warning" />
               <span className="truncate">
                 Impersonating{" "}
                 <strong className="font-semibold">{data.user.name}</strong> (
@@ -1402,16 +1451,25 @@ function WorkspacesPage() {
         </Dialog>
       </section>
       {workspaces.isError ? (
-        <ErrorAlert message={workspaces.error.message} />
+        <ErrorAlert
+          title="Could not load workspaces"
+          message={workspaces.error.message}
+        />
       ) : null}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {workspaces.isPending ? (
+          <>
+            <Skeleton className="h-36 rounded-xl" />
+            <Skeleton className="h-36 rounded-xl" />
+          </>
+        ) : null}
         {activeWorkspaces.map((workspace) => (
           <WorkspaceCard key={workspace.id} workspace={workspace} />
         ))}
         {workspaces.data &&
         activeWorkspaces.length === 0 &&
         archivedWorkspaces.length === 0 ? (
-          <Empty className="col-span-full border py-16">
+          <Empty variant="outline" className="col-span-full">
             <EmptyHeader>
               <EmptyTitle>No workspaces yet</EmptyTitle>
               <EmptyDescription>
@@ -1950,66 +2008,76 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   return (
     <WorkspaceShell workspace={workspace} active="activity">
       <section className={`${pagePad} max-w-6xl`}>
-        <h1 className="sr-only">{workspace?.name ?? "Workspace"}</h1>
-        <div className="flex flex-wrap items-center justify-end gap-2 pb-5">
-          {canProduct && repositoriesSummary.isSuccess && !contextReady ? (
-            <WorkspaceSetupHint workspaceId={workspaceId} missing="context" />
-          ) : canProduct && repositoriesSummary.isError ? (
-            <WorkspaceSetupHint
-              workspaceId={workspaceId}
-              missing="check-failed"
-              onRetry={() => void repositoriesSummary.refetch()}
-            />
-          ) : canProduct ? (
-            <Button
-              size="sm"
-              disabled={
-                !createStory.canCreate || createStory.isPending || !contextReady
-              }
-              onClick={createStory.create}
-            >
-              {createStory.isPending ? (
-                <Spinner data-icon="inline-start" />
-              ) : (
-                <PlusIcon data-icon="inline-start" />
-              )}
-              {createStory.isPending ? "Creating..." : "New story"}
-            </Button>
-          ) : null}
-          {canEngineer && workbenchReadiness.missing ? (
-            <WorkspaceSetupHint
-              workspaceId={workspaceId}
-              missing={workbenchReadiness.missing}
-              onRetry={workbenchReadiness.retry}
-            />
-          ) : null}
-          {canEngineer ? (
-            <Link
-              to="/$workspaceSlug/workbench"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ size: "sm", variant: "outline" })}
-            >
-              <TerminalSquareIcon data-icon="inline-start" />
-              Open workbench
-            </Link>
-          ) : null}
-          {canDeliver && !canEngineer ? (
-            <Link
-              to="/$workspaceSlug/delivery"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ size: "sm", variant: "outline" })}
-            >
-              <GitPullRequestIcon data-icon="inline-start" />
-              Open delivery
-            </Link>
-          ) : null}
+        <div className="flex flex-col gap-4 pb-6 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <h1 className={`${pageTitle} truncate`}>
+              {workspace?.name ?? "Workspace"}
+            </h1>
+            <p className="mt-1.5 text-sm text-muted-foreground">
+              Overview of stories, designs, coding threads, and pull requests.
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {canProduct && repositoriesSummary.isSuccess && !contextReady ? (
+              <WorkspaceSetupHint workspaceId={workspaceId} missing="context" />
+            ) : canProduct && repositoriesSummary.isError ? (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing="check-failed"
+                onRetry={() => void repositoriesSummary.refetch()}
+              />
+            ) : canProduct ? (
+              <Button
+                size="sm"
+                disabled={
+                  !createStory.canCreate ||
+                  createStory.isPending ||
+                  !contextReady
+                }
+                onClick={createStory.create}
+              >
+                {createStory.isPending ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlusIcon data-icon="inline-start" />
+                )}
+                {createStory.isPending ? "Creating..." : "New story"}
+              </Button>
+            ) : null}
+            {canEngineer && workbenchReadiness.missing ? (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing={workbenchReadiness.missing}
+                onRetry={workbenchReadiness.retry}
+              />
+            ) : null}
+            {canEngineer ? (
+              <Link
+                to="/$workspaceSlug/workbench"
+                params={{ workspaceSlug }}
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+              >
+                <TerminalSquareIcon data-icon="inline-start" />
+                Open workbench
+              </Link>
+            ) : null}
+            {canDeliver && !canEngineer ? (
+              <Link
+                to="/$workspaceSlug/delivery"
+                params={{ workspaceSlug }}
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+              >
+                <GitPullRequestIcon data-icon="inline-start" />
+                Open delivery
+              </Link>
+            ) : null}
+          </div>
         </div>
 
-        {/* 4-stage delivery pipeline */}
         {showImportCallout ? (
-          <Card data-testid="import-onboarding-callout">
-            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
-              <div className="space-y-0.5">
+          <Card data-testid="import-onboarding-callout" className="mb-6">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-1">
+              <div className="flex flex-col gap-0.5">
                 <p className="text-sm font-medium text-foreground">
                   Import existing code or stories
                 </p>
@@ -2042,7 +2110,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </CardContent>
           </Card>
         ) : null}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {workspace?.capabilities.includes("product") && (
             <Link
               to="/$workspaceSlug/product"
@@ -2064,7 +2132,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     )}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="text-xs text-muted-foreground">
+                <CardContent className="hidden text-xs text-muted-foreground sm:block">
                   Write requirements and link designs
                 </CardContent>
               </Card>
@@ -2091,7 +2159,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     )}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="text-xs text-muted-foreground">
+                <CardContent className="hidden text-xs text-muted-foreground sm:block">
                   Synced Penpot boards and tokens
                 </CardContent>
               </Card>
@@ -2117,7 +2185,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   )}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
+              <CardContent className="hidden text-xs text-muted-foreground sm:block">
                 Coding sessions in Git worktrees
               </CardContent>
             </Card>
@@ -2143,7 +2211,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     )}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="text-xs text-muted-foreground">
+                <CardContent className="hidden text-xs text-muted-foreground sm:block">
                   Review and merge code with stories
                 </CardContent>
               </Card>
@@ -2806,7 +2874,7 @@ function WorkspaceLayout() {
     });
   };
   const navLink = (name: string) =>
-    `flex items-center rounded-md text-sm no-underline transition-colors ${
+    `flex shrink-0 items-center whitespace-nowrap rounded-md text-sm no-underline transition-colors ${
       collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
     } ${
       active === name
@@ -2814,8 +2882,8 @@ function WorkspaceLayout() {
         : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
     }`;
   const groupLabel = collapsed
-    ? "my-2 border-t border-sidebar-border"
-    : "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
+    ? "hidden sm:block my-2 border-t border-sidebar-border"
+    : "hidden sm:block mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
   const isFullHeightView = active === "workbench";
   if (!workspace && workspacesQuery.isPending) {
     return <PageSkeleton />;
@@ -2837,12 +2905,14 @@ function WorkspaceLayout() {
       value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
     >
       <main
-        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_1fr] bg-sidebar transition-[grid-template-columns] duration-150 sm:grid-rows-1 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
+        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
       >
         <aside
           className={`min-w-0 border-b bg-sidebar py-3 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
         >
-          <div className="sm:sticky sm:top-[4.5rem]">
+          <div
+            className={`sm:sticky ${isFullHeightView ? "sm:top-[4.5rem] lg:top-0" : "sm:top-[4.5rem]"}`}
+          >
             <div className="flex items-center justify-between gap-3 px-2 sm:hidden">
               <span
                 className="truncate text-sm font-semibold"
@@ -3264,12 +3334,14 @@ function SchedulesPage() {
   const canManage = Boolean(workspace?.actions.includes("schedules.manage"));
   return (
     <WorkspaceShell workspace={workspace} active="schedules">
-      <SchedulesView
-        workspaceId={workspaceId}
-        canManage={canManage}
-        initialScheduleId={search.scheduleId}
-        openNewOnMount={Boolean(search.new)}
-      />
+      <section className={`${pagePad} max-w-6xl`}>
+        <SchedulesView
+          workspaceId={workspaceId}
+          canManage={canManage}
+          initialScheduleId={search.scheduleId}
+          openNewOnMount={Boolean(search.new)}
+        />
+      </section>
     </WorkspaceShell>
   );
 }
@@ -3349,6 +3421,43 @@ function ArtifactsPage() {
   return <DocumentsPageView workspaceId={workspaceId} search={search} />;
 }
 
+function EvidenceBackLink({
+  to,
+  label,
+}: {
+  to: "/$workspaceSlug/design" | "/$workspaceSlug/artifacts";
+  label: string;
+}) {
+  const { workspaceSlug } = useWorkspaceRoute();
+  return (
+    <Link
+      to={to}
+      params={{ workspaceSlug }}
+      className="inline-flex w-fit items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+    >
+      <ArrowLeftIcon className="size-3.5" />
+      {label}
+    </Link>
+  );
+}
+
+function EvidenceField({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 font-mono text-xs break-all text-foreground">
+        {children}
+      </dd>
+    </div>
+  );
+}
+
 function DesignEvidencePage() {
   const { workspaceId } = useWorkspaceRoute();
   const search = designEvidenceRoute.useSearch();
@@ -3369,32 +3478,56 @@ function DesignEvidencePage() {
       title="Pinned design evidence"
     >
       <section
-        className={`${pagePad} max-w-5xl space-y-4 break-all`}
+        className={`${pagePad} flex max-w-5xl flex-col gap-6`}
         aria-label="Pinned design evidence"
       >
-        <h1 className="font-semibold">Pinned design evidence</h1>
+        <div className="flex flex-col gap-3">
+          <EvidenceBackLink to="/$workspaceSlug/design" label="Design" />
+          <PageHeading description="The exact Penpot snapshot an agent or review cited.">
+            Pinned design evidence
+          </PageHeading>
+        </div>
         {history.isPending ? (
-          <p>Loading evidence...</p>
+          <Skeleton
+            role="status"
+            aria-label="Loading evidence"
+            className="h-40 w-full rounded-xl"
+          />
         ) : history.isError ? (
-          <RequestErrorAlert error={history.error} />
+          <RequestErrorAlert
+            title="Could not load design evidence"
+            error={history.error}
+          />
         ) : !snapshot ? (
-          <p>The cited snapshot is unavailable.</p>
+          <Alert>
+            <AlertTitle>The cited snapshot is unavailable.</AlertTitle>
+            <AlertDescription>
+              It may have been pruned, or the source was removed.
+            </AlertDescription>
+          </Alert>
         ) : (
-          <>
-            <p>
-              Source {search.source} · revision {snapshot.sourceRevision} ·
-              snapshot {snapshot.id}
-            </p>
-            <p>Object {search.object}</p>
-            {object ? (
-              <p>
-                {object.kind} “{object.name}” · page{" "}
-                {object.pageId ?? "not recorded"}
-              </p>
-            ) : (
-              <p>Object absent from this snapshot.</p>
-            )}
-          </>
+          <Card>
+            <CardHeader className={cardHeaderBorder}>
+              <CardTitle className={cardSectionTitle}>
+                {object ? `${object.kind} “${object.name}”` : "Object"}
+              </CardTitle>
+              <CardDescription>
+                {object
+                  ? `Page ${object.pageId ?? "not recorded"}`
+                  : "Object absent from this snapshot."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <EvidenceField label="Object">{search.object}</EvidenceField>
+                <EvidenceField label="Snapshot">{snapshot.id}</EvidenceField>
+                <EvidenceField label="Source">{search.source}</EvidenceField>
+                <EvidenceField label="Revision">
+                  {snapshot.sourceRevision}
+                </EvidenceField>
+              </dl>
+            </CardContent>
+          </Card>
         )}
       </section>
     </WorkspaceShell>
@@ -3416,30 +3549,71 @@ function ContextEvidencePage() {
       title="Pinned context evidence"
     >
       <section
-        className={`${pagePad} max-w-5xl space-y-4`}
+        className={`${pagePad} flex max-w-5xl flex-col gap-6`}
         aria-label="Pinned context evidence"
       >
-        <h1 className="font-semibold">Pinned context evidence</h1>
-        <code className="break-all">
-          {search.path} @ {search.revision}
-        </code>
+        <div className="flex flex-col gap-3">
+          <EvidenceBackLink
+            to="/$workspaceSlug/artifacts"
+            label="All documents"
+          />
+          <PageHeading
+            description={
+              <code className="font-mono text-xs break-all">
+                {search.path} @ {search.revision}
+              </code>
+            }
+          >
+            Pinned context evidence
+          </PageHeading>
+        </div>
         {detail.isPending ? (
-          <p>Loading evidence...</p>
+          <Skeleton
+            role="status"
+            aria-label="Loading evidence"
+            className="h-64 w-full rounded-xl"
+          />
         ) : detail.isError ? (
-          <RequestErrorAlert error={detail.error} />
+          <RequestErrorAlert
+            title="Could not load context evidence"
+            error={detail.error}
+          />
         ) : detail.data.artifact ? (
           <>
-            <h2>Recorded properties and relationships</h2>
-            <pre className="whitespace-pre-wrap break-words">
-              {JSON.stringify(detail.data.artifact.properties, null, 2)}
-            </pre>
-            <h2>Recorded Markdown</h2>
-            <pre className="whitespace-pre-wrap break-words">
-              {detail.data.artifact.markdown}
-            </pre>
+            <Card>
+              <CardHeader className={cardHeaderBorder}>
+                <CardTitle className={cardSectionTitle}>
+                  <h2>Recorded Markdown</h2>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap">
+                  {detail.data.artifact.markdown}
+                </pre>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader className={cardHeaderBorder}>
+                <CardTitle className={cardSectionTitle}>
+                  <h2>Recorded properties and relationships</h2>
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <pre className="font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
+                  {JSON.stringify(detail.data.artifact.properties, null, 2)}
+                </pre>
+              </CardContent>
+            </Card>
           </>
         ) : (
-          <p>No visible artifact at this path in the cited revision.</p>
+          <Alert>
+            <AlertTitle>
+              No visible artifact at this path in the cited revision.
+            </AlertTitle>
+            <AlertDescription>
+              It may have been moved or deleted in that commit.
+            </AlertDescription>
+          </Alert>
         )}
       </section>
     </WorkspaceShell>
@@ -3492,9 +3666,6 @@ function ArtifactPage() {
   const isStoryOrFeature = Boolean(
     artifact?.id && (artifact.type === "story" || artifact.type === "feature"),
   );
-  const [activeValidationId, setActiveValidationId] = useState<string | null>(
-    null,
-  );
   const storySessionsQuery =
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, {
       query: {
@@ -3514,7 +3685,7 @@ function ArtifactPage() {
   const storyThreadsQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
       workspaceId,
-      undefined,
+      { storyArtifactId: artifact?.id ?? undefined, storyPath: artifact?.path },
       {
         query: {
           enabled: isStoryOrFeature,
@@ -3522,15 +3693,11 @@ function ArtifactPage() {
         },
       },
     );
-  const storyThreads = (storyThreadsQuery.data ?? []).filter(
-    (t) =>
-      (artifact?.id && t.storyArtifactId === artifact.id) ||
-      (artifact?.path && t.storyPath === artifact.path),
-  );
+  const storyThreads = storyThreadsQuery.data ?? [];
   const linkedPr = storyThreads.find(
     (thread) =>
       thread.pullRequestNumber &&
-      (!thread.storyRevision ||
+      ((!detail.data?.historical && !thread.storyRevision) ||
         thread.storyRevision === detail.data?.indexedRevision ||
         (!detail.data?.historical && thread.storyMatchesCurrent)),
   );
@@ -3556,14 +3723,20 @@ function ArtifactPage() {
     (s) =>
       s.origin.kind === "artifact" &&
       artifact?.id &&
-      s.origin.artifactId === artifact.id,
+      s.origin.artifactId === artifact.id &&
+      (!detail.data?.historical ||
+        s.sources?.some(
+          (source) =>
+            source.kind === "context" &&
+            source.availability === "available" &&
+            source.revision === detail.data.indexedRevision,
+        )),
   );
-  const latestValidationId =
-    activeValidationId ?? storyValidationSessions[0]?.id ?? null;
+  const latestValidationId = storyValidationSessions[0]?.id ?? null;
   const activeStoryThread = storyThreads.find(
     (t) =>
       t.status === "active" &&
-      (!t.storyRevision ||
+      ((!detail.data?.historical && !t.storyRevision) ||
         t.storyRevision === detail.data?.indexedRevision ||
         (!detail.data?.historical && t.storyMatchesCurrent)),
   );
@@ -3810,7 +3983,6 @@ function ArtifactPage() {
                     artifactId={artifact.id!}
                     title={artifact.title ?? artifact.path}
                     capabilities={workspace.capabilities}
-                    onStarted={(sessionId) => setActiveValidationId(sessionId)}
                   />
                 ) : null}
                 {showContinueThread && activeStoryThread ? (
@@ -4942,13 +5114,11 @@ function ValidateArtifactButton({
   artifactId,
   title,
   capabilities,
-  onStarted,
 }: {
   workspaceId: string;
   artifactId: string;
   title: string;
   capabilities: Capability[];
-  onStarted: (sessionId: string) => void;
 }) {
   const client = useQueryClient();
   const models = useWorkspaceModels(workspaceId);
@@ -4957,14 +5127,13 @@ function ValidateArtifactButton({
   );
   const validate = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({
     mutation: {
-      onSuccess: async ({ session }) => {
+      onSuccess: async () => {
         await client.invalidateQueries({
           queryKey:
             concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
               workspaceId,
             ),
         });
-        onStarted(session.id);
       },
     },
   });
@@ -7014,15 +7183,16 @@ function ProductStories({
       },
     },
   );
-  const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
-    workspaceId,
-    undefined,
-    {
-      query: {
-        retry: false,
-      },
-    },
-  );
+  const storyList = stories.data?.artifacts ?? [];
+  const storyThreadQueries = useQueries({
+    queries: storyList.map((story) =>
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+        { storyArtifactId: story.id ?? undefined, storyPath: story.path },
+        { query: { retry: false } },
+      ),
+    ),
+  });
   const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
     undefined,
@@ -7135,8 +7305,6 @@ function ProductStories({
     (d) => !["published", "abandoned"].includes(d.status),
   );
   const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
-  const storyList = stories.data?.artifacts ?? [];
-  const threads = threadsQuery.data ?? [];
   const prs = prsQuery.data?.pullRequests ?? [];
   const hasFilters = Boolean(
     filters.q || filters.status || filters.feature || filters.owner,
@@ -7319,7 +7487,7 @@ function ProductStories({
           </form>
 
           {stories.data && stories.data.indexStatus !== "current" ? (
-            <Alert variant="destructive">
+            <Alert>
               <AlertTitle>Story index is {stories.data.indexStatus}</AlertTitle>
               <AlertDescription>
                 Results may be slightly behind the latest commit.
@@ -7328,29 +7496,22 @@ function ProductStories({
           ) : null}
 
           {stories.isPending ? (
-            <p role="status" className="text-sm text-muted-foreground">
-              Loading stories...
-            </p>
+            <ListSkeleton label="Loading stories" rowClassName="h-14" />
+          ) : isNotIndexedError(stories.error) ? (
+            <SourcesRequiredEmpty
+              title="No stories yet"
+              description="Stories are read from the context repository. They appear here once it is connected and indexed."
+            />
           ) : stories.error ? (
-            <div className="flex flex-col gap-3">
-              <ErrorAlert message={stories.error.message} />
-              <Button
-                variant="outline"
-                size="sm"
-                className="w-fit"
-                onClick={() => void stories.refetch()}
-              >
-                Retry
-              </Button>
-            </div>
+            <ErrorAlert
+              title="Could not load stories"
+              message={stories.error.message}
+              onRetry={() => void stories.refetch()}
+            />
           ) : storyList.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {storyList.map((story) => {
-                const storyThreads = threads.filter(
-                  (t) =>
-                    (story.id && t.storyArtifactId === story.id) ||
-                    t.storyPath === story.path,
-                );
+              {storyList.map((story, index) => {
+                const storyThreads = storyThreadQueries[index]?.data ?? [];
                 const activeThread = storyThreads.find(
                   (t) =>
                     t.status === "active" &&
@@ -7563,7 +7724,7 @@ function ProductStories({
               })}
             </div>
           ) : (
-            <Empty className="border py-14">
+            <Empty variant="outline">
               <EmptyHeader>
                 <EmptyTitle>
                   {hasFilters ? "No matching stories" : "No stories yet"}
@@ -7662,7 +7823,7 @@ function ProductStories({
                   ))}
                 </div>
               ) : (
-                <Empty className="border py-12">
+                <Empty variant="outline">
                   <EmptyHeader>
                     <EmptyTitle>No active drafts</EmptyTitle>
                     <EmptyDescription>
@@ -7800,14 +7961,21 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
       title={moduleMeta.title}
     >
       <section className={pagePad}>
-        <h1 className="sr-only">{moduleMeta.title}</h1>
+        <PageHeading description={moduleMeta.description}>
+          {moduleMeta.title}
+        </PageHeading>
         {workspaces.isError ? (
-          <>
-            <ErrorAlert message={workspaces.error.message} />
-            <Button onClick={() => void workspaces.refetch()}>Retry</Button>
-          </>
+          <ErrorAlert
+            title="Could not check workspace access"
+            message={workspaces.error.message}
+            onRetry={() => void workspaces.refetch()}
+          />
         ) : workspaces.isPending ? (
-          <p role="status">Checking workspace access...</p>
+          <Skeleton
+            role="status"
+            aria-label="Checking workspace access"
+            className="h-64 w-full rounded-xl"
+          />
         ) : !capabilityEnabled ? (
           <Alert>
             <AlertTitle>{moduleMeta.title} unavailable</AlertTitle>

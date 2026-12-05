@@ -10,7 +10,7 @@ import {
 } from "@concord/database";
 import { createGitForgeProvider } from "@concord/git";
 import { and, desc, eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -169,6 +169,29 @@ describe.skipIf(!databaseUrl)("user impersonation", () => {
     expect(createdWorkspace.statusCode).toBe(201);
     const workspaceId = createdWorkspace.json().id as string;
     createdWorkspaceIds.push(workspaceId);
+    try {
+      vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", workspaceId);
+      const access = "/api/agentsview/access";
+      expect((await app.inject(access)).statusCode).toBe(401);
+      expect(
+        (
+          await app.inject({
+            url: access,
+            cookies: { [sessionCookieName]: memberToken },
+          })
+        ).headers["x-agentsview-workspace"],
+      ).toBe(workspaceId);
+      expect(
+        (
+          await app.inject({
+            url: access,
+            cookies: { [sessionCookieName]: adminToken },
+          })
+        ).statusCode,
+      ).toBe(403);
+    } finally {
+      vi.unstubAllEnvs();
+    }
 
     const [wsAudit] = await database.db
       .select()
@@ -186,6 +209,15 @@ describe.skipIf(!databaseUrl)("user impersonation", () => {
     expect(wsAudit!.impersonatorId).toBe(admin.id);
 
     const blockedRequests = [
+      {
+        method: "POST" as const,
+        url: `/api/workspaces/${workspaceId}/access-tokens`,
+        payload: { name: "Blocked", scopes: ["workbench:read"] },
+      },
+      {
+        method: "DELETE" as const,
+        url: `/api/workspaces/${workspaceId}/access-tokens/${member.id}`,
+      },
       {
         method: "PATCH" as const,
         url: "/api/account/theme",

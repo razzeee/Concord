@@ -135,7 +135,7 @@ export function uploadWorkbenchFile(input: {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", url, true);
     xhr.withCredentials = true;
-    xhr.setRequestHeader("Content-Type", mimeType);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
 
     const onAbort = () => {
       xhr.abort();

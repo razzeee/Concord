@@ -93,7 +93,38 @@ const binary = {
   description: "Verified command artifact bytes",
 };
 
+export const reviewRunRequestSchema = object({
+  analysisSessionId: optionalString,
+  mode: z.enum(["human", "agent"]).optional(),
+  agentProfileId: optionalString,
+  model: optionalString,
+  pullRequestNumber: number.optional(),
+  expectedPullRequestUrl: optionalString,
+});
+
+export const mergePullRequestRequestSchema = object({
+  strategy: optionalString,
+  deleteBranch: boolean.optional(),
+  expectedPullRequestUrl: optionalString,
+});
+
+export const pullRequestsQuerySchema = object({
+  delivery: z.literal("true").optional(),
+  include: z.coerce.number().int().positive().optional(),
+});
+
+export const createWorkbenchRequestSchema = object({
+  title: optionalString,
+  prompt: optionalString,
+  ...c.workbenchStorySelectionSchema.shape,
+  agentProfileId: optionalString,
+  model: optionalString,
+  branch: optionalString,
+  permissionMode: c.workbenchPermissionModeSchema.optional(),
+});
+
 type HttpContract = {
+  consumes?: string[];
   deprecated?: boolean;
   body?: z.ZodType;
   querystring?: z.ZodType;
@@ -165,6 +196,7 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /api/auth/oidc/callback": response(302, z.null()),
   "POST /api/auth/logout": noContent,
   "GET /api/session": read(c.sessionSchema),
+  "GET /api/agentsview/access": read(object({ workspaceId: c.idSchema })),
   "POST /api/session/impersonation/stop": response(200, c.sessionSchema),
   "GET /api/account/theme": read(c.accountThemeSchema),
   "PATCH /api/account/theme": response(
@@ -652,14 +684,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /code-reviews/run": response(
     201,
     c.codeReviewSchema,
-    object({
-      analysisSessionId: optionalString,
-      mode: z.enum(["human", "agent"]).optional(),
-      agentProfileId: optionalString,
-      model: optionalString,
-      pullRequestNumber: number.optional(),
-      expectedPullRequestUrl: optionalString,
-    }).optional(),
+    reviewRunRequestSchema.optional(),
   ),
   "POST /code-reviews/findings/:findingId/decision": response(
     200,
@@ -748,10 +773,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
   "GET /pull-requests": read(
     c.deliveryPullRequestsSchema,
-    object({
-      delivery: z.literal("true").optional(),
-      include: z.coerce.number().int().positive().optional(),
-    }),
+    pullRequestsQuerySchema,
   ),
   "GET /imports": read(c.workspaceImportListResponseSchema),
   "GET /imports/code/preflight": read(c.codeImportPreflightResponseSchema),
@@ -790,11 +812,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       updatedStoryPath: nullableString,
       storyUpdateRequiresReview: boolean.optional(),
     }),
-    object({
-      strategy: optionalString,
-      deleteBranch: boolean.optional(),
-      expectedPullRequestUrl: optionalString,
-    }).optional(),
+    mergePullRequestRequestSchema.optional(),
   ),
   "GET /activity": read(
     z.array(
@@ -812,7 +830,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /workbench/threads": read(
     z.array(threadDetail),
-    object({ scheduled: z.enum(["true", "false"]).optional() }),
+    object({
+      scheduled: z.enum(["true", "false"]).optional(),
+      storyArtifactId: z.string().min(1).optional(),
+      storyPath: z.string().min(1).optional(),
+    }),
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
   "POST /schedules/preview": response(
@@ -850,15 +872,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /workbench/threads": response(
     201,
     thread,
-    object({
-      title: optionalString,
-      prompt: optionalString,
-      ...c.workbenchStorySelectionSchema.shape,
-      agentProfileId: optionalString,
-      model: optionalString,
-      branch: optionalString,
-      permissionMode: c.workbenchPermissionModeSchema.optional(),
-    }),
+    createWorkbenchRequestSchema,
   ),
   "GET /workbench/threads/:threadId": read(
     object({
@@ -900,6 +914,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
     },
   },
   "POST /workbench/threads/:threadId/attachments": {
+    consumes: ["application/octet-stream"],
+    body: z.unknown().meta({ type: "string", format: "binary" }),
     querystring: object({
       name: optionalString,
       mimeType: optionalString,

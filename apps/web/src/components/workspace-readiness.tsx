@@ -28,21 +28,24 @@ export function useWorkbenchReadiness(
   );
   const activeGitHost =
     application?.activeGitHost ?? Boolean(application?.provider?.fullName);
-  const missing: SetupRequirement | null =
-    repositories.isSuccess && !activeGitHost && !application?.provider?.fullName
-      ? "application"
-      : repositories.isSuccess && (!activeGitHost || !application?.revision)
-        ? "application-sync"
-        : checkModels &&
-            models.isSuccess &&
-            !models.data.some((agent) => agent.models.length > 0)
-          ? "agent"
-          : repositories.isError || (checkModels && models.isError)
-            ? "check-failed"
-            : null;
+  const hasModels = Boolean(
+    models.data?.some((agent) => agent.models.length > 0),
+  );
+  let missing: SetupRequirement | null = null;
+  if (
+    repositories.isSuccess &&
+    !activeGitHost &&
+    !application?.provider?.fullName
+  )
+    missing = "application";
+  else if (repositories.isSuccess && (!activeGitHost || !application?.revision))
+    missing = "application-sync";
+  else if (checkModels && models.isSuccess && !hasModels) missing = "agent";
+  else if (repositories.isError || (checkModels && models.isError))
+    missing = "check-failed";
   return {
     missing,
-    hasModels: Boolean(models.data?.some((agent) => agent.models.length > 0)),
+    hasModels,
     checking:
       enabled && (repositories.isPending || (checkModels && models.isPending)),
     retry: () => {

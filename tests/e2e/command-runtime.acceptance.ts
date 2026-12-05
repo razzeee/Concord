@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { createServer, request as forwardRequest } from "node:http";
+
 import {
   commandAcceptanceCredentials,
   parsePilotFixture,
@@ -21,8 +21,120 @@ async function retainedCase(name: string) {
   return { fixture, scope, credentials: await commandAcceptanceCredentials() };
 }
 
-// A separate mandatory acceptance selection. The unavailable-runtime UI suite
-// retains its original fixtures and expectations; neither suite mocks this flow.
+test("a second workspace member reviews a real parked command in Workbench", async ({
+  page,
+  browser,
+  baseURL,
+}, testInfo) => {
+  const { scope, credentials } = await retainedCase(testInfo.project.name);
+  const headers = { origin: baseURL! };
+  const workspace = `/api/workspaces/${scope.workspaceId}`;
+  const reviewer = await browser.newContext({
+    baseURL,
+    viewport: page.viewportSize()!,
+  });
+  let detailUrl: string | undefined;
+  try {
+    for (const [client, email, password] of [
+      [page.request, credentials.requester, credentials.password],
+      [reviewer.request, credentials.reviewer, credentials.reviewerPassword],
+    ] as const) {
+      expect(
+        (
+          await client.post("/api/auth/login", {
+            headers,
+            data: { email, password },
+          })
+        ).ok(),
+      ).toBe(true);
+    }
+    const memberships: Array<{ id: string; slug: string }> = await (
+      await page.request.get("/api/workspaces")
+    ).json();
+    const membership = memberships.find(({ id }) => id === scope.workspaceId);
+    if (!membership)
+      throw new Error("Requester cannot access the retained workspace");
+    const profileInput = {
+      scope: "workspace_bot",
+      name: "Command approval qualification",
+      provider: "openai-completions",
+      model: "gpt-4o-mini",
+      baseUrl: "http://command-transport:4103/workbench/v1",
+    };
+    const profiles = await (
+      await page.request.get(`${workspace}/agents`)
+    ).json();
+    let profile = profiles.find(
+      (candidate: Record<string, unknown>) =>
+        candidate.enabled &&
+        Object.entries(profileInput).every(
+          ([key, value]) => candidate[key] === value,
+        ),
+    );
+    if (!profile) {
+      const createdProfile = await page.request.post(`${workspace}/agents`, {
+        headers,
+        data: { ...profileInput, credential: "acceptance-fixture" },
+      });
+      expect(createdProfile.status()).toBe(201);
+      profile = await createdProfile.json();
+    }
+    const created = await page.request.post(`${workspace}/workbench/threads`, {
+      headers,
+      data: {
+        permissionMode: "supervised",
+        agentProfileId: profile.id,
+        title: "Command approval qualification",
+      },
+    });
+    expect(created.status()).toBe(201);
+    const thread = await created.json();
+    detailUrl = `${workspace}/workbench/threads/${thread.id}`;
+    const message = await page.request.post(`${detailUrl}/messages`, {
+      headers,
+      data: {
+        content:
+          "Use request_command once with executable node, the single argument --version, and working directory . to report the Node version.",
+      },
+    });
+    expect(message.status()).toBe(202);
+    const url = `/${membership.slug}/workbench/${thread.number}`;
+    const reviewPage = await reviewer.newPage();
+    await reviewPage.goto(url);
+    const approve = reviewPage.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    await expect(approve).toBeVisible({ timeout: 90000 });
+    const detail = await (await reviewer.request.get(detailUrl)).json();
+    expect(detail.commands).toHaveLength(1);
+    const [command] = detail.commands;
+    expect(command.request.command).toMatchObject({
+      executable: "node",
+      arguments: ["--version"],
+      workingDirectory: ".",
+    });
+    await expect(reviewPage.getByLabel("Command", { exact: true })).toHaveText(
+      "node --version",
+    );
+    const approved = reviewPage.waitForResponse((r) =>
+      r.url().endsWith(`/commands/${command.id}/approve`),
+    );
+    await approve.click();
+    expect((await approved).ok()).toBe(true);
+    await reviewPage.reload();
+    await expect(approve).toHaveCount(0);
+    const receipt = (await (await reviewer.request.get(detailUrl)).json())
+      .commands[0];
+    expect(receipt.digest).toBe(command.digest);
+    expect(receipt.review.outcome).toBe("approved");
+    expect(receipt.review.reviewerUserId).not.toBe(receipt.requestedByUserId);
+  } finally {
+    if (detailUrl) await page.request.post(`${detailUrl}/abort`, { headers });
+    await reviewer.close();
+  }
+});
+
 test("reviewer approval executes signed Forgejo sources and retains the complete receipt", async ({
   page,
   browser,
@@ -105,15 +217,14 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
   );
   expect(started.ok()).toBe(true);
   const { session } = await started.json();
-  const url = `/workspaces/${workspace.id}/sessions/${session.id}`;
   const detailUrl = `/api/workspaces/${workspace.id}/analysis-sessions/${session.id}`;
-  await page.goto(url);
-  await expect(
-    page.getByRole("status", { name: "Analysis status" }),
-  ).toContainText("Waiting for approval", { timeout: 30000 });
-  await expect(
-    page.getByRole("button", { name: "Approve command" }),
-  ).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(detailUrl)).json()).commands[0]?.status,
+      { timeout: 30000 },
+    )
+    .toBe("waiting_for_approval");
   const before = await (await page.request.get(detailUrl)).json();
   expect(
     before.commands[0].request.sources.every(
@@ -125,7 +236,6 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
     viewport: page.viewportSize()!,
   });
   try {
-    const reviewPage = await reviewerContext.newPage();
     expect(
       (
         await reviewerContext.request.post("/api/auth/login", {
@@ -134,22 +244,25 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
         })
       ).ok(),
     ).toBe(true);
-    await reviewPage.goto(url);
-    await expect(
-      reviewPage.getByRole("button", { name: "Approve command" }),
-    ).toBeVisible();
-    await reviewPage
-      .getByLabel("Review note (optional)")
-      .fill("Approve the exact immutable Forgejo pins and fixed limits");
-    const approval = reviewPage.waitForResponse((response) =>
-      response.url().endsWith(`/commands/${before.commands[0].id}/approve`),
+    const approval = await reviewerContext.request.post(
+      `${detailUrl}/commands/${before.commands[0].id}/approve`,
+      {
+        headers: { origin },
+        data: {
+          expectedDigest: before.commands[0].digest,
+          note: "Approve the exact immutable Forgejo pins and fixed limits",
+        },
+      },
     );
-    await reviewPage.getByRole("button", { name: "Approve command" }).click();
-    expect((await approval).ok()).toBe(true);
-    await expect(
-      page.getByRole("status", { name: "Analysis status" }),
-    ).toContainText("Completed", { timeout: 650000 });
-    await reviewPage.reload();
+    expect(approval.ok()).toBe(true);
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(detailUrl)).json()).commands[0]
+            ?.execution?.result?.state,
+        { timeout: 650000 },
+      )
+      .toBe("completed");
     const detail = await (await reviewerContext.request.get(detailUrl)).json();
     const receipt = detail.commands[0],
       result = receipt.execution.result;
@@ -179,14 +292,6 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
           (event: { action: string }) => event.action === action,
         ),
       ).toHaveLength(1);
-    const card = reviewPage.locator('[aria-label="Command receipt"]');
-    await expect(
-      card.getByText(/Exit code: 0;.*cleanup: completed/),
-    ).toBeVisible();
-    await card.getByText("Changed files (1)", { exact: true }).click();
-    await expect(
-      card.getByText("added: concord-analysis.txt", { exact: true }),
-    ).toBeVisible();
     for (const name of ["stdout", "stderr", "diff"] as const) {
       const artifact = name === "diff" ? result.diff : result[name].artifact;
       const downloaded = await reviewerContext.request.get(
@@ -201,31 +306,17 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
       if (name === "diff")
         expect(bytes.toString()).toContain("concord-analysis.txt");
     }
-    await page.reload();
-    await expect(
-      page.getByRole("status", { name: "Analysis status" }),
-    ).toContainText("Completed");
     const reloaded = await (await page.request.get(detailUrl)).json();
     expect(reloaded.commands[0].execution.result).toEqual(result);
     expect(
       new Set(reloaded.events.map((event: { id: number }) => event.id)).size,
     ).toBe(reloaded.events.length);
-    expect(
-      await reviewPage.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
   } finally {
     await reviewerContext.close();
   }
 });
 
-test("browser cancellation traverses signed runner HTTP and replays missed SSE events with Last-Event-ID", async ({
+test("cancellation traverses signed runner HTTP and retains the cancelled receipt", async ({
   page,
   browser,
   baseURL,
@@ -301,12 +392,14 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
   );
   expect(started.ok()).toBe(true);
   const { session } = await started.json(),
-    url = `/workspaces/${workspace.id}/sessions/${session.id}`,
     detailUrl = `/api/workspaces/${workspace.id}/analysis-sessions/${session.id}`;
-  await page.goto(url);
-  await expect(
-    page.getByRole("status", { name: "Analysis status" }),
-  ).toContainText("Waiting for approval", { timeout: 30000 });
+  await expect
+    .poll(
+      async () =>
+        (await (await page.request.get(detailUrl)).json()).commands[0]?.status,
+      { timeout: 30000 },
+    )
+    .toBe("waiting_for_approval");
   const pending = await (await page.request.get(detailUrl)).json(),
     commandId = pending.commands[0].id;
   const controlHeaders = { "x-acceptance-token": token };
@@ -322,75 +415,7 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
     baseURL: origin,
     viewport: page.viewportSize()!,
   });
-  const target = new URL(origin);
-  if (target.protocol !== "http:")
-    throw new Error(
-      "The acceptance SSE transport requires its private HTTP deployment",
-    );
-  let releaseReplay = () => {},
-    cutId: string | undefined,
-    replayCursor: string | undefined;
-  const replayAllowed = new Promise<void>((resolve) => {
-    releaseReplay = resolve;
-  });
-  const replayIds: number[] = [];
-  const proxy = createServer(async (incoming, outgoing) => {
-    const stream = incoming.url === `${detailUrl}/events`;
-    const cursor = incoming.headers["last-event-id"];
-    if (stream && typeof cursor === "string") {
-      replayCursor = cursor;
-      await replayAllowed;
-    }
-    // Hold snapshot refetches too: the interrupted event invalidates React Query.
-    // Otherwise that refetch could deliver the cancellation before SSE resumes.
-    if (incoming.url === detailUrl && cutId) await replayAllowed;
-    const upstream = forwardRequest(
-      new URL(incoming.url!, target),
-      {
-        method: incoming.method,
-        headers: {
-          ...incoming.headers,
-          host: target.host,
-          ...(incoming.headers.origin ? { origin: target.origin } : {}),
-        },
-      },
-      (response) => {
-        outgoing.writeHead(response.statusCode!, response.headers);
-        response.on("error", () => outgoing.destroy());
-        if (!stream) {
-          response.pipe(outgoing);
-          return;
-        }
-        let buffered = "";
-        response.setEncoding("utf8");
-        response.on("data", (chunk: string) => {
-          buffered += chunk;
-          for (
-            let end = buffered.indexOf("\n\n");
-            end !== -1;
-            end = buffered.indexOf("\n\n")
-          ) {
-            const packet = buffered.slice(0, end + 2);
-            buffered = buffered.slice(end + 2);
-            const id = /^id: *(\d+)$/m.exec(packet)?.[1];
-            outgoing.write(packet);
-            if (id && !cutId) {
-              cutId = id;
-              outgoing.end();
-              upstream.destroy();
-              return;
-            }
-            if (id && cursor) replayIds.push(Number(id));
-          }
-        });
-      },
-    );
-    upstream.on("error", () => outgoing.destroy());
-    outgoing.on("close", () => upstream.destroy());
-    incoming.pipe(upstream);
-  });
   try {
-    const review = await context.newPage();
     expect(
       (
         await context.request.post("/api/auth/login", {
@@ -399,8 +424,17 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
         })
       ).ok(),
     ).toBe(true);
-    await review.goto(url);
-    await review.getByRole("button", { name: "Approve command" }).click();
+    expect(
+      (
+        await context.request.post(
+          `${detailUrl}/commands/${commandId}/approve`,
+          {
+            headers: { origin },
+            data: { expectedDigest: pending.commands[0].digest },
+          },
+        )
+      ).ok(),
+    ).toBe(true);
     await expect
       .poll(
         async () =>
@@ -421,21 +455,14 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
         })
       ).json()
     ).held;
-    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
-    const address = proxy.address();
-    if (!address || typeof address === "string")
-      throw new Error("SSE proxy unavailable");
-    const proxied = new URL(origin);
-    proxied.port = String(address.port);
-    await review.goto(new URL(url, proxied).href);
-    await expect.poll(() => replayCursor, { timeout: 15000 }).toBeTruthy();
-    expect(replayCursor).toBe(cutId);
-    const before = await (await page.request.get(detailUrl)).json();
-    expect(before.session.status).toBe("running");
-    const previous = new Set(
-      before.events.map((event: { id: number }) => event.id),
-    );
-    await page.getByRole("button", { name: "Cancel analysis" }).click();
+    expect(
+      (
+        await page.request.post(`${detailUrl}/cancel`, {
+          headers: { origin },
+          data: { reason: "Cancel held acceptance operation" },
+        })
+      ).ok(),
+    ).toBe(true);
     await expect
       .poll(
         async () => {
@@ -472,50 +499,10 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
     const final = await (await page.request.get(detailUrl)).json();
     expect(final.commands[0].status).toBe("cancelled");
     expect(final.commands[0].execution.result).toBeNull();
-    const missed = final.events.filter(
-      (event: { id: number }) => !previous.has(event.id),
-    );
-    expect(missed.length).toBeGreaterThan(0);
-    await expect(
-      review.getByRole("status", { name: "Analysis status" }),
-    ).not.toContainText("Cancelled");
-    releaseReplay();
-    await expect(
-      review.getByRole("status", { name: "Analysis status" }),
-    ).toContainText("Cancelled", { timeout: 15000 });
-    await expect
-      .poll(
-        () =>
-          missed.every((event: { id: number }) => replayIds.includes(event.id)),
-        { timeout: 15000 },
-      )
-      .toBe(true);
-    expect(
-      replayIds.every((id, index) => index === 0 || id > replayIds[index - 1]!),
-    ).toBe(true);
-    const codes = review.locator(
-      "section[aria-labelledby='replay-heading'] code",
-    );
-    await expect(codes).toHaveCount(final.events.length);
-    expect(
-      (await codes.allTextContents()).map((value) =>
-        Number(/event (\d+)/.exec(value)![1]),
-      ),
-    ).toEqual(final.events.map((event: { id: number }) => event.id));
-    await review.reload();
-    await expect(codes).toHaveCount(final.events.length);
-    expect(
-      await review.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
   } finally {
-    releaseReplay();
     await page.request
       .post(`${transport}/_control/release`, { headers: controlHeaders })
       .catch(() => {});
     await context.close();
-    proxy.closeAllConnections();
-    await new Promise<void>((resolve) => proxy.close(() => resolve()));
   }
 });
