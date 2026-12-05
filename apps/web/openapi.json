@@ -15663,6 +15663,17 @@
           {
             "schema": {
               "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "description": "Continuation from the previous page's x-concord-next-cursor response header. The final page omits this header."
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "true",
                 "false"

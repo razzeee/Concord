@@ -39,6 +39,7 @@ import {
   agentSkillUseCaseSchema,
   codeReviewFindingSchema,
   workbenchThreadPresenceEventSchema,
+  workbenchThreadNextCursorHeader,
   codeReviewSchema,
   createAgentProfileSchema,
   createAgentSkillSchema,
@@ -6689,10 +6690,18 @@ export function registerPlatformExtensionRoutes(
       });
       if (!ctx) return;
       const query = (request.query ?? {}) as {
+        cursor?: string;
         scheduled?: string;
         storyArtifactId?: string;
         storyPath?: string;
       };
+      const position =
+        query.cursor === undefined
+          ? undefined
+          : z
+              .tuple([z.iso.datetime({ precision: 6 }), z.uuid()])
+              .parse(query.cursor.split("~"));
+      const pageSize = 30;
       const scheduledFilter =
         query.scheduled === "true"
           ? or(
@@ -6705,11 +6714,12 @@ export function registerPlatformExtensionRoutes(
                 isNull(interactiveThreads.scheduleRunId),
               )
             : null;
-      const [rows, pendingApprovalsByThread, workspaceSlug] = await Promise.all(
-        [
+      const [candidates, pendingApprovalsByThread, workspaceSlug] =
+        await Promise.all([
           db
             .select({
               thread: interactiveThreads,
+              cursorTime: sql<string>`to_char(${interactiveThreads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
               creatorName: users.name,
               creatorEmail: users.email,
               profileProvider: workspaceAgentProfiles.provider,
@@ -6734,6 +6744,9 @@ export function registerPlatformExtensionRoutes(
             .where(
               and(
                 eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                position
+                  ? sql`(${interactiveThreads.updatedAt}, ${interactiveThreads.id}) < (${position[0]}::timestamptz, ${position[1]}::uuid)`
+                  : undefined,
                 scheduledFilter ?? undefined,
                 or(
                   query.storyArtifactId
@@ -6753,12 +6766,22 @@ export function registerPlatformExtensionRoutes(
                 ),
               ),
             )
-            .orderBy(desc(interactiveThreads.updatedAt))
-            .limit(30),
+            .orderBy(
+              desc(interactiveThreads.updatedAt),
+              desc(interactiveThreads.id),
+            )
+            .limit(pageSize + 1),
           countPendingWorkbenchApprovals(ctx.workspaceId),
           loadWorkspaceSlug(ctx.workspaceId),
-        ],
-      );
+        ]);
+      const rows = candidates.slice(0, pageSize);
+      const last = rows.at(-1);
+      if (candidates.length > pageSize && last) {
+        reply.header(
+          workbenchThreadNextCursorHeader,
+          `${last.cursorTime}~${last.thread.id}`,
+        );
+      }
       const liveStatusByThread = new Map(
         await Promise.all(
           rows

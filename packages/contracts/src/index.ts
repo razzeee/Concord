@@ -236,6 +236,7 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   },
 );
 export const workbenchThreadListSchema = z.array(workbenchThreadSummarySchema);
+export const workbenchThreadNextCursorHeader = "x-concord-next-cursor";
 export const workbenchMessageRequestIdSchema = idSchema
   .toLowerCase()
   .describe("Reuse this ID when retrying the same message in this thread.");

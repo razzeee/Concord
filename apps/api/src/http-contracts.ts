@@ -808,6 +808,14 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /workbench/threads": read(
     c.workbenchThreadListSchema,
     object({
+      cursor: z
+        .string()
+        .min(1)
+        .max(128)
+        .optional()
+        .describe(
+          `Continuation from the previous page's ${c.workbenchThreadNextCursorHeader} response header. The final page omits this header.`,
+        ),
       scheduled: z.enum(["true", "false"]).optional(),
       storyArtifactId: z.string().min(1).optional(),
       storyPath: z.string().min(1).optional(),

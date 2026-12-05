@@ -294,7 +294,9 @@ export class AcpBridge {
     this.registerRequestHandler("initialize", (params) =>
       this.handleInitialize(params),
     );
-    this.registerRequestHandler("session/list", () => this.handleSessionList());
+    this.registerRequestHandler("session/list", (params) =>
+      this.handleSessionList(params),
+    );
     this.registerRequestHandler("session/new", () => this.handleSessionNew());
     this.registerRequestHandler("session/load", (params) =>
       this.handleSessionLoad(params),
@@ -943,12 +945,23 @@ export class AcpBridge {
     };
   }
 
-  private async handleSessionList(): Promise<{
-    sessions: Record<string, unknown>[];
-  }> {
-    const threads = await this.client.listThreads();
+  private async handleSessionList(params: unknown) {
+    const cursor =
+      params && typeof params === "object" && "cursor" in params
+        ? params.cursor
+        : undefined;
+    if (cursor != null && typeof cursor !== "string") {
+      throw new JsonRpcError(
+        JSON_RPC_ERRORS.INVALID_PARAMS,
+        "session/list cursor must be a string",
+      );
+    }
+    const { threads, nextCursor } = await this.client.listThreadPage(
+      cursor ?? undefined,
+    );
     return {
       sessions: threads.map((thread) => this.toSessionInfo(thread)),
+      ...(nextCursor && { nextCursor }),
     };
   }
 
