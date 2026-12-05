@@ -13,6 +13,7 @@ import type {
   ScheduleStatus,
   ScheduleTriggerKind,
   WorkbenchCapture,
+  WorkspaceAccessTokenScope,
   PenpotObject,
   ThemeConfig,
 } from "@concord/contracts";
@@ -2481,6 +2482,49 @@ export const mcpTokens = pgTable(
   ],
 );
 
+export const workspaceAccessTokens = pgTable(
+  "workspace_access_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    tokenPrefix: text("token_prefix").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    scopes: text("scopes")
+      .array()
+      .$type<WorkspaceAccessTokenScope[]>()
+      .notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedByUserId: uuid("revoked_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("workspace_access_token_workspace_user_idx").on(
+      table.workspaceId,
+      table.userId,
+    ),
+    check(
+      "workspace_access_token_hash_valid",
+      sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      "workspace_access_token_scopes_non_empty",
+      sql`cardinality(${table.scopes}) > 0`,
+    ),
+  ],
+);
+
 export const workspaceAgentSkills = pgTable(
   "workspace_agent_skills",
   {
@@ -2703,6 +2747,45 @@ export const interactiveThreads = pgTable(
     uniqueIndex("interactive_thread_workspace_client_request_uidx")
       .on(table.workspaceId, table.clientRequestId)
       .where(sql`${table.clientRequestId} is not null`),
+  ],
+);
+
+export const workbenchCommandGrants = pgTable(
+  "workbench_command_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+    executable: text("executable").notNull(),
+    commandPrefix: jsonb("command_prefix").$type<string[]>().notNull(),
+    matchKey: text("match_key").notNull(),
+    commandPattern: text("command_pattern").notNull(),
+    grantedByUserId: uuid("granted_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    sourceCommandId: uuid("source_command_id").references(
+      () => commandRequests.id,
+      { onDelete: "set null" },
+    ),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedByUserId: uuid("revoked_by_user_id").references(() => users.id),
+  },
+  (table) => [
+    index("workbench_command_grants_thread_idx").on(
+      table.workspaceId,
+      table.threadId,
+      table.createdAt,
+    ),
+    uniqueIndex("workbench_command_grants_active_match_uidx")
+      .on(table.threadId, table.matchKey)
+      .where(sql`${table.revokedAt} is null`),
   ],
 );
 

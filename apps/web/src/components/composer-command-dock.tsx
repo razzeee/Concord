@@ -6,10 +6,14 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
+  ShieldCheckIcon,
   ShieldIcon,
   TerminalIcon,
 } from "lucide-react";
-import type { WorkbenchPermissionMode } from "@concord/contracts";
+import type {
+  WorkbenchCommandGrant,
+  WorkbenchPermissionMode,
+} from "@concord/contracts";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { CommandReceiptCard } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";
@@ -252,21 +256,28 @@ function formatStatusLabel(status: CommandReceipt["status"]): string {
 
 export function ComposerCommandDock({
   commands,
+  commandGrants = [],
   userId,
   canManageReviews,
   canUseEngineering,
+  canAlwaysAllow = false,
+  canRevokeGrants = false,
   permissionMode,
   stale = false,
   cancelled = false,
   attached = true,
   onReview,
+  onRevokeGrant,
   onApproveAndAllowThread,
   onAccessRequest,
 }: {
   commands: readonly CommandReceipt[];
+  commandGrants?: readonly WorkbenchCommandGrant[];
   userId: string;
   canManageReviews: boolean;
   canUseEngineering: boolean;
+  canAlwaysAllow?: boolean;
+  canRevokeGrants?: boolean;
   permissionMode?: WorkbenchPermissionMode;
   stale?: boolean;
   cancelled?: boolean;
@@ -275,7 +286,9 @@ export function ComposerCommandDock({
     cmd: CommandReceipt,
     action: "approve" | "deny",
     note: string,
+    options?: { alwaysAllow?: boolean },
   ) => Promise<unknown>;
+  onRevokeGrant?: (grantId: string) => Promise<unknown>;
   onApproveAndAllowThread?: () => Promise<unknown>;
   onAccessRequest?: (
     cmd: CommandReceipt,
@@ -286,9 +299,10 @@ export function ComposerCommandDock({
   const [pendingIndex, setPendingIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [busyCommandId, setBusyCommandId] = useState<string | null>(null);
+  const [revokingGrantId, setRevokingGrantId] = useState<string | null>(null);
   const [inspectCommandId, setInspectCommandId] = useState<string | null>(null);
 
-  if (commands.length === 0) return null;
+  if (commands.length === 0 && commandGrants.length === 0) return null;
 
   const { pendingApprovals, backgroundCommands } = partitionThreadCommands(
     commands,
@@ -311,18 +325,36 @@ export function ComposerCommandDock({
     cmd: CommandReceipt,
     action: "approve" | "deny",
     note = "",
+    options?: { alwaysAllow?: boolean },
   ) {
     setBusyCommandId(cmd.id);
     try {
-      return await onReview(cmd, action, note);
+      return await onReview(cmd, action, note, options);
     } finally {
       setBusyCommandId(null);
+    }
+  }
+
+  async function runRevokeGrant(grantId: string) {
+    if (!onRevokeGrant) return;
+    setRevokingGrantId(grantId);
+    try {
+      await onRevokeGrant(grantId);
+    } finally {
+      setRevokingGrantId(null);
     }
   }
 
   const activeCanReview = activeApproval
     ? canReviewCommand(activeApproval, permissions)
     : false;
+  const activeCanAlwaysAllow = Boolean(
+    activeApproval &&
+    activeCanReview &&
+    canAlwaysAllow &&
+    !activeApproval.requestedDestination &&
+    !activeApproval.requestedSecretName,
+  );
   const activeCanAllowThread = Boolean(
     activeApproval &&
     activeCanReview &&
@@ -350,6 +382,7 @@ export function ComposerCommandDock({
     ? formatExpiryCountdown(activeApproval.decision.expiresAt, now)
     : null;
 
+  const hasGrantsStrip = commandGrants.length > 0;
   const hasTopStrip = backgroundCommands.length > 0;
   const hasApproval = activeApproval !== null;
 
@@ -359,12 +392,81 @@ export function ComposerCommandDock({
         data-slot="composer-command-dock"
         className={cn("flex min-w-0 flex-col", attached && "mx-3")}
       >
+        {hasGrantsStrip ? (
+          <div
+            data-slot="composer-command-grants"
+            className={cn(
+              "min-w-0 border border-border bg-card/85 px-3 py-1.5 text-xs",
+              "rounded-t-xl",
+              hasTopStrip || hasApproval || attached
+                ? "border-b-0"
+                : "rounded-b-xl shadow-xs",
+            )}
+          >
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <ShieldCheckIcon
+                  className="size-3.5 text-success"
+                  aria-hidden="true"
+                />
+                Always allow
+              </span>
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                {commandGrants.map((grant) => {
+                  const isRevoking = revokingGrantId === grant.id;
+                  return (
+                    <div
+                      key={grant.id}
+                      className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border border-border/80 bg-muted/40 px-2 py-0.5 text-[11px]"
+                    >
+                      <code className="truncate font-mono text-foreground">
+                        {grant.commandPattern}
+                      </code>
+                      <span className="truncate text-muted-foreground">
+                        · {grant.grantedBy.name}
+                      </span>
+                      {canRevokeGrants && onRevokeGrant ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          disabled={isRevoking}
+                          aria-label={`Revoke always allow for ${grant.commandPattern}`}
+                          className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
+                          onClick={() =>
+                            void runRevokeGrant(grant.id).catch((err) =>
+                              toast.add({
+                                type: "error",
+                                title: "Could not revoke grant",
+                                description:
+                                  err instanceof Error
+                                    ? err.message
+                                    : "Revocation failed",
+                              }),
+                            )
+                          }
+                        >
+                          {isRevoking ? (
+                            <Spinner className="size-3" />
+                          ) : (
+                            "Revoke"
+                          )}
+                        </Button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {hasTopStrip ? (
           <div
             data-slot="composer-commands-strip"
             className={cn(
               "min-w-0 border border-border bg-card/85 text-xs",
-              "rounded-t-xl",
+              !hasGrantsStrip && "rounded-t-xl",
               hasApproval || attached ? "border-b-0" : "rounded-b-xl shadow-xs",
             )}
           >
@@ -473,7 +575,7 @@ export function ComposerCommandDock({
             data-variant="warning"
             className={cn(
               "@container min-w-0 border border-warning/35 bg-[color-mix(in_srgb,var(--warning)_7%,var(--card))] px-3 py-2.5 text-xs",
-              !hasTopStrip && "rounded-t-xl",
+              !hasGrantsStrip && !hasTopStrip && "rounded-t-xl",
               attached ? "border-b-0" : "rounded-b-xl shadow-xs",
             )}
           >
@@ -598,6 +700,31 @@ export function ComposerCommandDock({
                     >
                       Deny
                     </Button>
+                    {activeCanAlwaysAllow ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={activeIsBusy}
+                        title="Approve and always allow matching commands on this thread"
+                        onClick={() =>
+                          void runDecision(activeApproval, "approve", "", {
+                            alwaysAllow: true,
+                          }).catch((err) =>
+                            toast.add({
+                              type: "error",
+                              title: "Approval failed",
+                              description:
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not approve command",
+                            }),
+                          )
+                        }
+                      >
+                        Always allow
+                      </Button>
+                    ) : null}
                     {activeCanAllowThread ? (
                       <Button
                         type="button"

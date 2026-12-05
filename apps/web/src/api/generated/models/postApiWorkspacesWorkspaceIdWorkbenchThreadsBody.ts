@@ -8,7 +8,7 @@ import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsBodyPermissionMode } f
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsBody = {
   title?: string;
-  prompt: string;
+  prompt?: string;
   storyArtifactId?: string;
   storyPath?: string;
   agentProfileId?: string;

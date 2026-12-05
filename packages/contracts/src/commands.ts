@@ -247,8 +247,28 @@ export const commandReviewRequestSchema = z
     expectedDestination: commandDestinationSchema.optional(),
     expectedDigest: snapshotChecksum.optional(),
     note: z.string().max(1000).optional(),
+    alwaysAllow: z.boolean().optional(),
   })
   .strict();
+
+export const workbenchCommandGrantSchema = z
+  .object({
+    id: z.string().uuid(),
+    threadId: z.string().uuid(),
+    executable: z.string(),
+    commandPrefix: z.array(z.string()),
+    commandPattern: z.string(),
+    grantedBy: z
+      .object({
+        id: z.string().uuid(),
+        name: z.string(),
+        email: z.string(),
+      })
+      .strict(),
+    createdAt: z.string(),
+  })
+  .strict();
+export type WorkbenchCommandGrant = z.infer<typeof workbenchCommandGrantSchema>;
 
 export const commandReviewExpiryJobSchema = z
   .object({

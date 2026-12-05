@@ -29,8 +29,10 @@ import {
   approvePendingWorkbenchCommands,
   cancelPendingCommands,
   expireCommandReview,
+  listThreadCommandGrants,
   recordCommandRequest,
   reviewCommand,
+  revokeThreadCommandGrant,
 } from "./index.js";
 import {
   applicationIndexRuns,
@@ -697,6 +699,229 @@ integration("durable command approval", () => {
       .where(eq(commandRequests.id, scoped.id));
     expect(sandboxedAfter?.status).toBe("execution_queued");
     expect(scopedAfter?.status).toBe("waiting_for_approval");
+  });
+
+  test("alwaysAllow grants auto-approve matching approval_required commands on the same thread, never override deny, and restore prompts on revoke", async () => {
+    const threadA = await setupWorkbenchThreadFixture({
+      revision: "d".repeat(40),
+      jobId: "always-allow-a",
+      permissionMode: "supervised",
+      title: "Thread A",
+      branch: "test-always-allow-a",
+    });
+    const [threadBRow] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: requesterId,
+        agentProfileId: threadA.thread.agentProfileId,
+        title: "Thread B",
+        branch: "test-always-allow-b",
+        baseRevision: "d".repeat(40),
+        worktreePath: "unused",
+        storagePath: "unused",
+        permissionMode: "supervised",
+      })
+      .returning();
+    const threadB = {
+      ...threadA,
+      thread: threadBRow!,
+      capture: {
+        ...threadA.capture,
+        threadId: threadBRow!.id,
+      },
+    };
+
+    const recordThreadCommand = async (
+      fixture: typeof threadA,
+      tag: string,
+      command: {
+        executable: string;
+        arguments: string[];
+        workingDirectory: string;
+      },
+    ) => {
+      const created = await fixture.createSession(`Command ${tag}`);
+      const base = request();
+      const input = commandRequestSchema.parse({
+        ...base,
+        analysisSessionId: created.sessionId,
+        attemptId: created.attemptId,
+        commandRequestId: crypto.randomUUID(),
+        command,
+        sources: [base.sources[0]!, fixture.pin],
+      });
+      const recorded = await recordCommandRequest(
+        database.db,
+        input,
+        `workbench:${fixture.thread.id}:${tag}`,
+        fixture.capture,
+      );
+      return { recorded, sessionId: created.sessionId };
+    };
+
+    const first = await recordThreadCommand(threadA, "pnpm-test-1", {
+      executable: "pnpm",
+      arguments: ["test"],
+      workingDirectory: ".",
+    });
+    expect(first.recorded.status).toBe("waiting_for_approval");
+
+    await expect(
+      reviewCommand(database.db, {
+        workspaceId,
+        analysisSessionId: first.sessionId,
+        commandId: first.recorded.id,
+        reviewerUserId: reviewerId,
+        outcome: "denied",
+        expectedDigest: first.recorded.digest,
+        alwaysAllow: true,
+        requestId: "deny-always-invalid",
+      }),
+    ).rejects.toMatchObject({ code: "command_review_invalid" });
+
+    await reviewCommand(database.db, {
+      workspaceId,
+      analysisSessionId: first.sessionId,
+      commandId: first.recorded.id,
+      reviewerUserId: reviewerId,
+      outcome: "approved",
+      expectedDigest: first.recorded.digest,
+      alwaysAllow: true,
+      requestId: "approve-always-pnpm-test",
+    });
+
+    const grantsAfterCreate = await listThreadCommandGrants(
+      database.db,
+      workspaceId,
+      threadA.thread.id,
+    );
+    expect(grantsAfterCreate).toHaveLength(1);
+    expect(grantsAfterCreate[0]).toMatchObject({
+      threadId: threadA.thread.id,
+      executable: "pnpm",
+      commandPrefix: ["test"],
+      commandPattern: "pnpm test",
+      grantedBy: {
+        id: reviewerId,
+        name: "Reviewer",
+        email: "reviewer@example.com",
+      },
+    });
+    const grantId = grantsAfterCreate[0]!.id;
+
+    const createAudits = await database.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.action, "command_grant.created"),
+          eq(auditEvents.targetId, grantId),
+        ),
+      );
+    expect(createAudits).toHaveLength(1);
+    expect(createAudits[0]).toMatchObject({
+      actorId: reviewerId,
+      outcome: "succeeded",
+    });
+
+    const second = await recordThreadCommand(threadA, "pnpm-test-2", {
+      executable: "pnpm",
+      arguments: ["test", "--run"],
+      workingDirectory: ".",
+    });
+    expect(second.recorded.status).toBe("execution_queued");
+    const [secondReceipt] = await readCommandReceipts(
+      database.db,
+      workspaceId,
+      second.sessionId,
+    );
+    expect(secondReceipt?.review).toMatchObject({
+      outcome: "approved",
+      reviewerUserId: reviewerId,
+    });
+
+    const nonMatching = await recordThreadCommand(threadA, "pnpm-build", {
+      executable: "pnpm",
+      arguments: ["build"],
+      workingDirectory: ".",
+    });
+    expect(nonMatching.recorded.status).toBe("waiting_for_approval");
+
+    const otherThread = await recordThreadCommand(threadB, "pnpm-test-b", {
+      executable: "pnpm",
+      arguments: ["test"],
+      workingDirectory: ".",
+    });
+    expect(otherThread.recorded.status).toBe("waiting_for_approval");
+
+    const gitDiffSafe = await recordThreadCommand(threadA, "git-diff-1", {
+      executable: "git",
+      arguments: ["diff", "--stat"],
+      workingDirectory: ".",
+    });
+    expect(gitDiffSafe.recorded.status).toBe("waiting_for_approval");
+    await reviewCommand(database.db, {
+      workspaceId,
+      analysisSessionId: gitDiffSafe.sessionId,
+      commandId: gitDiffSafe.recorded.id,
+      reviewerUserId: reviewerId,
+      outcome: "approved",
+      expectedDigest: gitDiffSafe.recorded.digest,
+      alwaysAllow: true,
+      requestId: "approve-always-git-diff",
+    });
+
+    const gitDiffDenied = await recordThreadCommand(
+      threadA,
+      "git-diff-denied",
+      {
+        executable: "git",
+        arguments: ["diff", "--", "../../etc/passwd"],
+        workingDirectory: ".",
+      },
+    );
+    expect(gitDiffDenied.recorded.status).toBe("policy_denied");
+
+    const revoked = await revokeThreadCommandGrant(database.db, {
+      workspaceId,
+      threadId: threadA.thread.id,
+      grantId,
+      revokedByUserId: requesterId,
+      requestId: "revoke-pnpm-test",
+    });
+    expect(revoked).toEqual({ id: grantId });
+
+    const remainingGrants = await listThreadCommandGrants(
+      database.db,
+      workspaceId,
+      threadA.thread.id,
+    );
+    expect(remainingGrants.map((g) => g.commandPattern)).toEqual(["git diff"]);
+
+    const revokeAudits = await database.db
+      .select()
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.action, "command_grant.revoked"),
+          eq(auditEvents.targetId, grantId),
+        ),
+      );
+    expect(revokeAudits).toHaveLength(1);
+    expect(revokeAudits[0]).toMatchObject({
+      actorId: requesterId,
+      outcome: "succeeded",
+    });
+
+    const afterRevoke = await recordThreadCommand(threadA, "pnpm-test-3", {
+      executable: "pnpm",
+      arguments: ["test"],
+      workingDirectory: ".",
+    });
+    expect(afterRevoke.recorded.status).toBe("waiting_for_approval");
   });
 
   test("concurrent approval and denial consume one decision and create only the winning outbox effect", async () => {

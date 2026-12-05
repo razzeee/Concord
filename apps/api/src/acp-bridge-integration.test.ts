@@ -1,0 +1,1271 @@
+import { execFile, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { createAcpBridge } from "@concord/acp-bridge";
+import {
+  bootstrapAdministrator,
+  createSession,
+  sessionCookieName,
+} from "@concord/auth";
+import { recordCommandRequest } from "@concord/commands";
+import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import {
+  analysisSessionAttempts,
+  analysisSessions,
+  analysisSessionSources,
+  applicationIndexRuns,
+  createDatabase,
+  gitForgeConnections,
+  interactiveThreads,
+  migrateDatabase,
+  repositoryConnections,
+  users,
+  workspaceAgentProfiles,
+  workspaceMemberships,
+  workspaces,
+} from "@concord/database";
+import { encryptRepositoryCredential } from "@concord/git";
+import { createApp } from "./app.js";
+
+const execFileAsync = promisify(execFile);
+const url = process.env.TEST_DATABASE_URL;
+const cliPath = fileURLToPath(
+  new URL("../../../packages/acp-bridge/dist/cli.js", import.meta.url),
+);
+
+function createBridgeDriver(config: {
+  url: string;
+  workspaceId: string;
+  token: string;
+}) {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const stderr = new PassThrough();
+
+  let buffer = "";
+  const received: Record<string, unknown>[] = [];
+  const waiters: Array<() => void> = [];
+
+  output.setEncoding("utf8");
+  output.on("data", (chunk: string) => {
+    buffer += chunk;
+    let idx = buffer.indexOf("\n");
+    while (idx >= 0) {
+      const line = buffer.slice(0, idx).trim();
+      buffer = buffer.slice(idx + 1);
+      if (line.length > 0) {
+        received.push(JSON.parse(line) as Record<string, unknown>);
+        while (waiters.length > 0) waiters.shift()!();
+      }
+      idx = buffer.indexOf("\n");
+    }
+  });
+
+  const bridge = createAcpBridge({ config, input, output, stderr });
+
+  const send = (msg: unknown) => {
+    input.write(`${JSON.stringify(msg)}\n`);
+  };
+
+  const waitForMessage = async (
+    predicate: (msg: Record<string, unknown>) => boolean,
+    timeoutMs = 5_000,
+  ): Promise<Record<string, unknown>> => {
+    const deadline = Date.now() + timeoutMs;
+    while (true) {
+      const found = received.find(predicate);
+      if (found) return found;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw new Error(
+          `Timed out waiting for ACP message. Received: ${JSON.stringify(received)}`,
+        );
+      }
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(
+            new Error(
+              `Timed out waiting for ACP message. Received: ${JSON.stringify(received)}`,
+            ),
+          );
+        }, remaining);
+        waiters.push(() => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+    }
+  };
+
+  return {
+    bridge,
+    received,
+    send,
+    waitForMessage,
+    close: async () => {
+      input.end();
+      await bridge.close();
+    },
+  };
+}
+
+describe.skipIf(!url)("concord-acp live API integration", () => {
+  const encryptionKey = Buffer.alloc(32, 9).toString("base64");
+  const database = createDatabase(url ?? "postgres://unused@localhost/unused");
+  let app: Awaited<ReturnType<typeof createApp>>;
+  let serverUrl = "";
+  let workspaceId = "";
+  let ownerUserId = "";
+  let repoConnectionId = "";
+  let baseRevision = "";
+  let threadId = "";
+  let botProfileId = "";
+  let ownerPersonalProfileId = "";
+  let teammatePersonalProfileId = "";
+  let patSecret = "";
+  let writePatSecret = "";
+  let approvePatSecret = "";
+  let tempDir = "";
+  let prevWorktreeRoot: string | undefined;
+  let fakeLlmServer: Server | null = null;
+  let llmMode: "fast" | "hold" | "question" = "fast";
+  let llmRequests: Array<{ model?: string; release: () => void }> = [];
+
+  beforeAll(async () => {
+    await migrateDatabase(url!);
+
+    tempDir = await mkdtemp(join(tmpdir(), "concord-acp-e2e-"));
+    prevWorktreeRoot = process.env.CONCORD_WORKTREE_ROOT;
+    process.env.CONCORD_WORKTREE_ROOT = join(tempDir, "worktrees-root");
+
+    const forgeRoot = join(tempDir, "forge");
+    const seedRepo = join(tempDir, "seed");
+    const bareOrigin = join(forgeRoot, "acme", "app.git");
+    await mkdir(join(forgeRoot, "acme"), { recursive: true });
+    await execFileAsync("git", ["init", "-b", "main", seedRepo]);
+    await execFileAsync("git", ["-C", seedRepo, "config", "user.name", "Test"]);
+    await execFileAsync("git", [
+      "-C",
+      seedRepo,
+      "config",
+      "user.email",
+      "test@example.test",
+    ]);
+    await writeFile(join(seedRepo, "README.md"), "# ACP E2E App\n", "utf8");
+    await execFileAsync("git", ["-C", seedRepo, "add", "README.md"]);
+    await execFileAsync("git", ["-C", seedRepo, "commit", "-m", "initial"]);
+    await execFileAsync("git", ["clone", "--bare", seedRepo, bareOrigin]);
+    const { stdout: headSha } = await execFileAsync("git", [
+      "-C",
+      seedRepo,
+      "rev-parse",
+      "HEAD",
+    ]);
+    baseRevision = headSha.trim();
+
+    fakeLlmServer = createServer((req, res: ServerResponse) => {
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        let model = "gpt-4o-mini";
+        let messages: Array<{ role?: string; content?: unknown }> = [];
+        try {
+          const parsed = JSON.parse(body) as {
+            model?: string;
+            messages?: Array<{ role?: string; content?: unknown }>;
+          };
+          if (parsed.model) model = parsed.model;
+          if (Array.isArray(parsed.messages)) messages = parsed.messages;
+        } catch {}
+
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+
+        const sendChunksAndEnd = (text: string) => {
+          if (res.writableEnded || res.destroyed) return;
+          const chunk1 = {
+            id: `chatcmpl-${randomUUID().slice(0, 8)}`,
+            object: "chat.completion.chunk",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: text },
+                finish_reason: null,
+              },
+            ],
+          };
+          const chunk2 = {
+            id: `chatcmpl-${randomUUID().slice(0, 8)}`,
+            object: "chat.completion.chunk",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+          };
+          res.write(`data: ${JSON.stringify(chunk1)}\n\n`);
+          res.write(`data: ${JSON.stringify(chunk2)}\n\n`);
+          res.write("data: [DONE]\n\n");
+          res.end();
+        };
+
+        if (llmMode === "question") {
+          const toolMessage = messages.find((m) => m.role === "tool");
+          if (!toolMessage) {
+            const callId = `call_q_${randomUUID().slice(0, 8)}`;
+            const toolChunk = {
+              id: `chatcmpl-${randomUUID().slice(0, 8)}`,
+              object: "chat.completion.chunk",
+              created: Math.floor(Date.now() / 1000),
+              model,
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    role: "assistant",
+                    content: null,
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: callId,
+                        type: "function",
+                        function: {
+                          name: "question",
+                          arguments: JSON.stringify({
+                            questions: [
+                              {
+                                id: "framework",
+                                header: "Test runner",
+                                question: "Which test runner should we use?",
+                                options: [
+                                  { label: "Vitest", value: "vitest" },
+                                  { label: "Node test", value: "node" },
+                                ],
+                              },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                },
+              ],
+            };
+            const doneChunk = {
+              id: `chatcmpl-${randomUUID().slice(0, 8)}`,
+              object: "chat.completion.chunk",
+              created: Math.floor(Date.now() / 1000),
+              model,
+              choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+            };
+            res.write(`data: ${JSON.stringify(toolChunk)}\n\n`);
+            res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
+            res.write("data: [DONE]\n\n");
+            res.end();
+            return;
+          }
+          const rawTool =
+            typeof toolMessage.content === "string"
+              ? toolMessage.content
+              : JSON.stringify(toolMessage.content ?? "");
+          sendChunksAndEnd(`Question resolved: ${rawTool}`);
+          return;
+        }
+
+        if (llmMode === "hold") {
+          const partial = {
+            id: `chatcmpl-${randomUUID().slice(0, 8)}`,
+            object: "chat.completion.chunk",
+            created: Math.floor(Date.now() / 1000),
+            model,
+            choices: [
+              {
+                index: 0,
+                delta: { role: "assistant", content: "Working... " },
+                finish_reason: null,
+              },
+            ],
+          };
+          res.write(`data: ${JSON.stringify(partial)}\n\n`);
+          llmRequests.push({
+            model,
+            release: () => sendChunksAndEnd(`done (${model})`),
+          });
+          req.on("close", () => {
+            if (!res.writableEnded) res.end();
+          });
+          return;
+        }
+
+        llmRequests.push({ model, release: () => {} });
+        sendChunksAndEnd(`Reply from ${model}.`);
+      });
+    });
+    await new Promise<void>((resolve) => {
+      fakeLlmServer!.listen(0, "127.0.0.1", () => resolve());
+    });
+    const llmAddr = fakeLlmServer.address();
+    if (!llmAddr || typeof llmAddr === "string") {
+      throw new Error("Failed to bind fake LLM server");
+    }
+    const fakeLlmUrl = `http://127.0.0.1:${llmAddr.port}/v1`;
+
+    const ownerEmail = `acp-e2e-${randomUUID()}@example.test`;
+    const teammateEmail = `acp-e2e-mate-${randomUUID()}@example.test`;
+    await bootstrapAdministrator(
+      database.db,
+      ownerEmail,
+      "correct-horse-battery-staple",
+    );
+    const [owner] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, ownerEmail));
+    ownerUserId = owner!.id;
+    const [teammate] = await database.db
+      .insert(users)
+      .values({
+        name: "ACP Teammate",
+        email: teammateEmail,
+        passwordHash: owner!.passwordHash,
+        isAdministrator: false,
+      })
+      .returning();
+
+    const [ws] = await database.db
+      .insert(workspaces)
+      .values({
+        name: "ACP Bridge E2E Workspace",
+        slug: `acp-e2e-${randomUUID().slice(0, 8)}`,
+        capabilities: ["core"],
+      })
+      .returning();
+    workspaceId = ws!.id;
+
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId, userId: owner!.id, role: "admin" },
+      { workspaceId, userId: teammate!.id, role: "engineer" },
+    ]);
+
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        provider: "forgejo",
+        baseUrl: `file://${forgeRoot}`,
+        accountId: 1,
+        accountUsername: "concord-bot",
+        apiTokenEncrypted: encryptRepositoryCredential(
+          { token: "unused-local-token" },
+          encryptionKey,
+        ),
+        webhookSecretEncrypted: encryptRepositoryCredential(
+          { token: "unused-webhook-secret" },
+          encryptionKey,
+        ),
+      })
+      .returning();
+
+    const [repo] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        gitForgeConnectionId: forge!.id,
+        externalRepositoryId: 1,
+        fullName: "acme/app",
+        defaultBranch: "main",
+        ref: "main",
+        currentRevision: baseRevision,
+        url: `file://${bareOrigin}`,
+      })
+      .returning();
+    repoConnectionId = repo!.id;
+
+    const encryptedKey = encryptRepositoryCredential(
+      { token: "sk-test-fake" },
+      encryptionKey,
+    );
+    const [profile, ownerPersonal, teammatePersonal] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values([
+        {
+          workspaceId,
+          scope: "workspace_bot",
+          name: "ACP E2E Bot",
+          provider: "openai-completions",
+          model: "gpt-4o-mini",
+          baseUrl: fakeLlmUrl,
+          encryptedCredential: encryptedKey,
+          enabled: true,
+          createdByUserId: owner!.id,
+        },
+        {
+          workspaceId,
+          scope: "user_agent",
+          ownerUserId: owner!.id,
+          name: "Owner Personal Agent",
+          provider: "openai-completions",
+          model: "gpt-4.1-mini",
+          baseUrl: fakeLlmUrl,
+          encryptedCredential: encryptedKey,
+          enabled: true,
+          createdByUserId: owner!.id,
+        },
+        {
+          workspaceId,
+          scope: "user_agent",
+          ownerUserId: teammate!.id,
+          name: "Teammate Private Agent",
+          provider: "openai-completions",
+          model: "gpt-4o-mini",
+          baseUrl: fakeLlmUrl,
+          encryptedCredential: encryptedKey,
+          enabled: true,
+          createdByUserId: teammate!.id,
+        },
+      ])
+      .returning();
+    botProfileId = profile!.id;
+    ownerPersonalProfileId = ownerPersonal!.id;
+    teammatePersonalProfileId = teammatePersonal!.id;
+
+    const worktreePath = join(tempDir, "worktree");
+    const storagePath = join(tempDir, "storage");
+    await mkdir(worktreePath, { recursive: true });
+    await mkdir(storagePath, { recursive: true });
+
+    const [thread] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: owner!.id,
+        agentProfileId: botProfileId,
+        title: "Live ACP Bridge Thread",
+        branch: "workbench/acp-live",
+        baseBranch: "main",
+        baseRevision,
+        worktreePath,
+        storagePath,
+        status: "active",
+      })
+      .returning();
+    threadId = thread!.id;
+
+    app = await createApp({
+      databaseUrl: url!,
+      webOrigin: "http://web.test",
+      publicApiUrl: "https://api.test",
+      cookieSecure: false,
+      repositoryEncryptionKey: encryptionKey,
+      gitForgeProviderFactory: () => {
+        throw new Error("unused");
+      },
+      logger: false,
+    });
+
+    const session = await createSession(database.db, owner!.id);
+    const ownerCookie = `${sessionCookieName}=${session.token}`;
+    const tokenRes = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/access-tokens`,
+      headers: { cookie: ownerCookie },
+      payload: {
+        name: "ACP Bridge E2E Read Token",
+        scopes: ["workbench:read"],
+      },
+    });
+    expect(tokenRes.statusCode).toBe(201);
+    patSecret = tokenRes.json().secret;
+
+    const writeTokenRes = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/access-tokens`,
+      headers: { cookie: ownerCookie },
+      payload: {
+        name: "ACP Bridge E2E Write Token",
+        scopes: ["workbench:read", "workbench:write"],
+      },
+    });
+    expect(writeTokenRes.statusCode).toBe(201);
+    writePatSecret = writeTokenRes.json().secret;
+
+    const approveTokenRes = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/access-tokens`,
+      headers: { cookie: ownerCookie },
+      payload: {
+        name: "ACP Bridge E2E Approve Token",
+        scopes: ["workbench:read", "workbench:write", "workbench:approve"],
+      },
+    });
+    expect(approveTokenRes.statusCode).toBe(201);
+    approvePatSecret = approveTokenRes.json().secret;
+
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    serverUrl = address;
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    if (fakeLlmServer) {
+      await new Promise<void>((resolve) =>
+        fakeLlmServer!.close(() => resolve()),
+      );
+    }
+    if (prevWorktreeRoot === undefined) {
+      delete process.env.CONCORD_WORKTREE_ROOT;
+    } else {
+      process.env.CONCORD_WORKTREE_ROOT = prevWorktreeRoot;
+    }
+    await database.pool.end();
+    if (tempDir) {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("initialize, session/list, and session/load work end-to-end over stdio against live Concord API", async () => {
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: patSecret,
+    });
+
+    try {
+      driver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: 1 },
+      });
+      const initRes = await driver.waitForMessage((m) => m.id === 1);
+      expect(initRes).toMatchObject({
+        jsonrpc: "2.0",
+        id: 1,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            loadSession: true,
+            sessionCapabilities: { list: {} },
+          },
+        },
+      });
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/list",
+        params: { cwd: "/Users/dev/ignored-local-dir" },
+      });
+      const listRes = await driver.waitForMessage((m) => m.id === 2);
+      expect(listRes).toMatchObject({
+        jsonrpc: "2.0",
+        id: 2,
+        result: {
+          sessions: expect.arrayContaining([
+            expect.objectContaining({
+              sessionId: threadId,
+              cwd: "/",
+              title: "Live ACP Bridge Thread",
+            }),
+          ]),
+        },
+      });
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "session/load",
+        params: {
+          sessionId: threadId,
+          cwd: "/Users/dev/ignored-local-dir",
+          mcpServers: [],
+        },
+      });
+      const loadRes = await driver.waitForMessage((m) => m.id === 3);
+      expect(loadRes).toMatchObject({
+        jsonrpc: "2.0",
+        id: 3,
+        result: {
+          configOptions: [
+            {
+              id: "model",
+              category: "model",
+              type: "select",
+              currentValue: botProfileId,
+            },
+          ],
+        },
+      });
+      const options = (
+        (
+          loadRes.result as {
+            configOptions: Array<{ options: Array<{ value: string }> }>;
+          }
+        ).configOptions[0]?.options ?? []
+      ).map((o) => o.value);
+      expect(options).toContain(botProfileId);
+      expect(options).toContain(ownerPersonalProfileId);
+      expect(options).not.toContain(teammatePersonalProfileId);
+      expect(driver.bridge.getSession(threadId)?.subscription).not.toBeNull();
+    } finally {
+      await driver.close();
+    }
+  });
+
+  test("session/new, session/set_config_option, session/prompt (idle & busy follow-up), session/cancel, and read-only rejection work end-to-end against live Concord API", async () => {
+    const readDriver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: patSecret,
+    });
+    try {
+      readDriver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/new",
+        params: { cwd: "/tmp", mcpServers: [] },
+      });
+      expect(await readDriver.waitForMessage((m) => m.id === 1)).toMatchObject({
+        jsonrpc: "2.0",
+        id: 1,
+        error: {
+          code: -32000,
+          data: { status: 403, code: "insufficient_scope" },
+        },
+      });
+
+      readDriver.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/set_config_option",
+        params: {
+          sessionId: threadId,
+          configId: "model",
+          value: ownerPersonalProfileId,
+        },
+      });
+      expect(await readDriver.waitForMessage((m) => m.id === 2)).toMatchObject({
+        jsonrpc: "2.0",
+        id: 2,
+        error: {
+          code: -32000,
+          data: { status: 403, code: "insufficient_scope" },
+        },
+      });
+
+      readDriver.send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "session/prompt",
+        params: {
+          sessionId: threadId,
+          prompt: [{ type: "text", text: "Blocked read-only prompt" }],
+        },
+      });
+      expect(await readDriver.waitForMessage((m) => m.id === 3)).toMatchObject({
+        jsonrpc: "2.0",
+        id: 3,
+        error: {
+          code: -32000,
+          data: { status: 403, code: "insufficient_scope" },
+        },
+      });
+
+      readDriver.send({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "session/cancel",
+        params: { sessionId: threadId },
+      });
+      expect(await readDriver.waitForMessage((m) => m.id === 4)).toMatchObject({
+        jsonrpc: "2.0",
+        id: 4,
+        error: {
+          code: -32000,
+          data: { status: 403, code: "insufficient_scope" },
+        },
+      });
+    } finally {
+      await readDriver.close();
+    }
+
+    llmMode = "fast";
+    llmRequests = [];
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: writePatSecret,
+    });
+    try {
+      driver.send({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "session/new",
+        params: { cwd: "/Users/dev/ignored", mcpServers: [] },
+      });
+      const newRes = await driver.waitForMessage((m) => m.id === 10, 10_000);
+      const newSessionId = (newRes.result as { sessionId: string }).sessionId;
+      expect(newSessionId).toBeTruthy();
+      expect(newRes).toMatchObject({
+        jsonrpc: "2.0",
+        id: 10,
+        result: {
+          sessionId: newSessionId,
+          configOptions: [
+            {
+              id: "model",
+              category: "model",
+              type: "select",
+              currentValue: botProfileId,
+            },
+          ],
+        },
+      });
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 11,
+        method: "session/set_config_option",
+        params: {
+          sessionId: newSessionId,
+          configId: "model",
+          value: ownerPersonalProfileId,
+        },
+      });
+      const setRes = await driver.waitForMessage((m) => m.id === 11);
+      expect(setRes).toMatchObject({
+        jsonrpc: "2.0",
+        id: 11,
+        result: {
+          configOptions: [
+            {
+              id: "model",
+              currentValue: ownerPersonalProfileId,
+            },
+          ],
+        },
+      });
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 12,
+        method: "session/prompt",
+        params: {
+          sessionId: newSessionId,
+          prompt: [{ type: "text", text: "Hello live Concord ACP" }],
+        },
+      });
+      const promptRes = await driver.waitForMessage((m) => m.id === 12, 10_000);
+      expect(promptRes).toEqual({
+        jsonrpc: "2.0",
+        id: 12,
+        result: { stopReason: "end_turn" },
+      });
+
+      const assistantChunks = driver.received
+        .filter(
+          (m) =>
+            m.method === "session/update" &&
+            (m.params as { update: { sessionUpdate?: string } }).update
+              .sessionUpdate === "agent_message_chunk",
+        )
+        .map(
+          (m) =>
+            (m.params as { update: { content?: { text?: string } } }).update
+              .content?.text ?? "",
+        )
+        .join("");
+      expect(assistantChunks).toContain("Reply from gpt-4.1-mini.");
+
+      const [dbThread] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, newSessionId));
+      expect(dbThread?.title).toBe("Hello live Concord ACP");
+
+      llmMode = "hold";
+      llmRequests = [];
+      driver.send({
+        jsonrpc: "2.0",
+        id: 13,
+        method: "session/prompt",
+        params: {
+          sessionId: newSessionId,
+          prompt: [{ type: "text", text: "First held turn" }],
+        },
+      });
+      for (let i = 0; i < 40 && llmRequests.length < 1; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(llmRequests.length).toBe(1);
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 14,
+        method: "session/prompt",
+        params: {
+          sessionId: newSessionId,
+          prompt: [{ type: "text", text: "Queued follow-up turn" }],
+        },
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      llmMode = "fast";
+      llmRequests[0]!.release();
+
+      const followUpRes = await driver.waitForMessage(
+        (m) => m.id === 14,
+        10_000,
+      );
+      expect(followUpRes).toEqual({
+        jsonrpc: "2.0",
+        id: 14,
+        result: { stopReason: "end_turn" },
+      });
+
+      llmMode = "hold";
+      llmRequests = [];
+      driver.send({
+        jsonrpc: "2.0",
+        id: 15,
+        method: "session/prompt",
+        params: {
+          sessionId: newSessionId,
+          prompt: [{ type: "text", text: "Turn to cancel" }],
+        },
+      });
+      for (let i = 0; i < 40 && llmRequests.length < 1; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(llmRequests.length).toBe(1);
+
+      driver.send({
+        jsonrpc: "2.0",
+        method: "session/cancel",
+        params: { sessionId: newSessionId },
+      });
+      const cancelRes = await driver.waitForMessage((m) => m.id === 15, 10_000);
+      expect(cancelRes).toEqual({
+        jsonrpc: "2.0",
+        id: 15,
+        result: { stopReason: "cancelled" },
+      });
+    } finally {
+      llmMode = "fast";
+      for (const req of llmRequests) req.release();
+      await driver.close();
+    }
+  });
+
+  test("verifies end-to-end command approval (allow_always) and no-approve fallback through concord-acp against live Concord API", async () => {
+    const sha256 = (value: string) =>
+      createHash("sha256").update(value).digest("hex");
+
+    const [indexRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: repoConnectionId,
+        revision: baseRevision,
+        sourceUrl: "https://example.test/app",
+        sourceRef: "main",
+        jobId: `acp-index-${randomUUID().slice(0, 8)}`,
+      })
+      .returning();
+
+    const submitWorkbenchCommand = async (
+      tag: string,
+      executable: string,
+      args: string[],
+    ) => {
+      const sessionId = randomUUID();
+      const attemptId = randomUUID();
+      await database.db.insert(analysisSessions).values({
+        id: sessionId,
+        workspaceId,
+        operationId: randomUUID(),
+        instruction: `Run ${executable} ${args.join(" ")}`,
+        origin: { kind: "task", taskId: `workbench:${threadId}` },
+        requestedByUserId: ownerUserId,
+        capabilities: ["core"],
+        status: "running",
+        attemptCount: 1,
+        executionProvenance: {
+          agent: "pi-durable",
+          adapter: "test",
+          provider: "fixture",
+          model: "fixture",
+        },
+      });
+      await database.db.insert(analysisSessionAttempts).values({
+        id: attemptId,
+        workspaceId,
+        analysisSessionId: sessionId,
+        attemptNumber: 1,
+        operationId: randomUUID(),
+        status: "running",
+      });
+      await database.db.insert(analysisSessionSources).values([
+        {
+          workspaceId,
+          analysisSessionId: sessionId,
+          kind: "context",
+          availability: "unavailable",
+          unavailableReason: "not_connected",
+        },
+        {
+          workspaceId,
+          analysisSessionId: sessionId,
+          kind: "code",
+          availability: "available",
+          connectionId: repoConnectionId,
+          sourceGeneration: 1,
+          applicationIndexRunId: indexRun!.id,
+          revision: baseRevision,
+        },
+      ]);
+
+      const reviewDiff = "-a\n+b\n";
+      const capture = {
+        threadId,
+        baseBytes: 1,
+        worktreeBytes: 1,
+        baseChecksum: sha256("a"),
+        worktreeChecksum: sha256("b"),
+        reviewDiffChecksum: sha256(reviewDiff),
+        reviewDiff,
+      };
+      const request = commandRequestSchema.parse({
+        version: "command-request-v1",
+        workspaceId,
+        analysisSessionId: sessionId,
+        attemptId,
+        commandRequestId: randomUUID(),
+        generation: 1,
+        command: {
+          executable,
+          arguments: args,
+          workingDirectory: ".",
+        },
+        sources: [
+          {
+            kind: "context",
+            availability: "unavailable",
+            connectionId: null,
+            sourceGeneration: null,
+            snapshotId: null,
+            revision: null,
+          },
+          {
+            kind: "code",
+            availability: "available",
+            connectionId: repoConnectionId,
+            sourceGeneration: 1,
+            snapshotId: indexRun!.id,
+            revision: baseRevision,
+          },
+        ],
+        network: "none",
+        secrets: [],
+        limits: commandLimits,
+        resultContractVersion: "command-result-v1",
+      });
+
+      return recordCommandRequest(
+        database.db,
+        request,
+        `workbench:${threadId}:${tag}`,
+        capture,
+      );
+    };
+
+    const firstCmd = await submitWorkbenchCommand("acp-cmd-1", "pnpm", [
+      "test",
+    ]);
+    expect(firstCmd.status).toBe("waiting_for_approval");
+
+    const noApproveDriver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: writePatSecret,
+    });
+    try {
+      noApproveDriver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/load",
+        params: { sessionId: threadId, cwd: "/tmp", mcpServers: [] },
+      });
+      await noApproveDriver.waitForMessage((m) => m.id === 1);
+
+      const notice = await noApproveDriver.waitForMessage(
+        (m) =>
+          m.method === "session/update" &&
+          (
+            m.params as { update: { content?: { text?: string } } }
+          ).update.content?.text?.includes("pnpm test") === true,
+      );
+      expect(
+        (notice.params as { update: { content: { text: string } } }).update
+          .content.text,
+      ).toContain(
+        `${serverUrl}/workspaces/${workspaceId}/workbench/${threadId}`,
+      );
+      expect(
+        noApproveDriver.received.some(
+          (m) => m.method === "session/request_permission",
+        ),
+      ).toBe(false);
+    } finally {
+      await noApproveDriver.close();
+    }
+
+    const approveDriver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: approvePatSecret,
+    });
+    try {
+      approveDriver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/load",
+        params: { sessionId: threadId, cwd: "/tmp", mcpServers: [] },
+      });
+      await approveDriver.waitForMessage((m) => m.id === 1);
+
+      const permReq = await approveDriver.waitForMessage(
+        (m) =>
+          m.method === "session/request_permission" &&
+          (m.params as { toolCall?: { toolCallId?: string } }).toolCall
+            ?.toolCallId === `command:${firstCmd.id}`,
+      );
+      approveDriver.send({
+        jsonrpc: "2.0",
+        id: permReq.id,
+        result: { outcome: { outcome: "selected", optionId: "allow_always" } },
+      });
+
+      let grants: Array<{ commandPattern: string }> = [];
+      for (let i = 0; i < 40; i++) {
+        const res = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`,
+          headers: { authorization: `Bearer ${approvePatSecret}` },
+        });
+        const json = res.json() as {
+          commandGrants: Array<{ commandPattern: string }>;
+          canApproveCommands: boolean;
+        };
+        expect(json.canApproveCommands).toBe(true);
+        if (json.commandGrants.length > 0) {
+          grants = json.commandGrants;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      expect(grants).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ commandPattern: "pnpm test" }),
+        ]),
+      );
+
+      const secondCmd = await submitWorkbenchCommand("acp-cmd-2", "pnpm", [
+        "test",
+      ]);
+      expect(secondCmd.status).not.toBe("waiting_for_approval");
+    } finally {
+      await approveDriver.close();
+    }
+  });
+
+  test("verifies end-to-end parked question resolution via elicitation/create through concord-acp against live Concord API", async () => {
+    llmMode = "question";
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: writePatSecret,
+    });
+    try {
+      driver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: 1,
+          clientCapabilities: { elicitation: { form: {} } },
+        },
+      });
+      await driver.waitForMessage((m) => m.id === 1);
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "session/new",
+        params: { cwd: "/tmp", mcpServers: [] },
+      });
+      const newRes = await driver.waitForMessage((m) => m.id === 2, 10_000);
+      const qSessionId = (newRes.result as { sessionId: string }).sessionId;
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "session/prompt",
+        params: {
+          sessionId: qSessionId,
+          prompt: [{ type: "text", text: "Ask me which test runner to use" }],
+        },
+      });
+
+      const elicitReq = await driver.waitForMessage(
+        (m) => m.method === "elicitation/create",
+        10_000,
+      );
+      expect(elicitReq).toMatchObject({
+        jsonrpc: "2.0",
+        method: "elicitation/create",
+        params: {
+          sessionId: qSessionId,
+          mode: "form",
+          message: expect.stringContaining("Which test runner should we use?"),
+        },
+      });
+
+      driver.send({
+        jsonrpc: "2.0",
+        id: elicitReq.id,
+        result: {
+          action: "accept",
+          content: { framework: "vitest" },
+        },
+      });
+
+      const promptRes = await driver.waitForMessage((m) => m.id === 3, 10_000);
+      expect(promptRes).toEqual({
+        jsonrpc: "2.0",
+        id: 3,
+        result: { stopReason: "end_turn" },
+      });
+
+      const assistantText = driver.received
+        .filter(
+          (m) =>
+            m.method === "session/update" &&
+            (m.params as { update: { sessionUpdate?: string } }).update
+              .sessionUpdate === "agent_message_chunk",
+        )
+        .map(
+          (m) =>
+            (m.params as { update: { content?: { text?: string } } }).update
+              .content?.text ?? "",
+        )
+        .join("");
+      expect(assistantText).toContain("Question resolved:");
+      expect(assistantText).toContain("vitest");
+    } finally {
+      llmMode = "fast";
+      await driver.close();
+    }
+  });
+
+  test("rejects invalid bearer token with ACP auth error -32000", async () => {
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: "concord_pat_invalid_secret_value",
+    });
+
+    try {
+      driver.send({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "session/list",
+        params: {},
+      });
+      const errRes = await driver.waitForMessage((m) => m.id === 1);
+      expect(errRes).toMatchObject({
+        jsonrpc: "2.0",
+        id: 1,
+        error: {
+          code: -32000,
+          data: { status: 401 },
+        },
+      });
+    } finally {
+      await driver.close();
+    }
+  });
+
+  test.skipIf(!existsSync(cliPath))(
+    "spawned concord-acp CLI binary connects over real OS stdio to live Concord API",
+    async () => {
+      const child = spawn(process.execPath, [cliPath], {
+        env: {
+          PATH: process.env.PATH,
+          CONCORD_URL: serverUrl,
+          CONCORD_WORKSPACE_ID: workspaceId,
+          CONCORD_TOKEN: patSecret,
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8");
+      child.stderr.setEncoding("utf8");
+      child.stdout.on("data", (chunk: string) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+
+      child.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } })}\n`,
+      );
+      child.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/list", params: {} })}\n`,
+      );
+      child.stdin.end();
+
+      const exitCode = await new Promise<number | null>((resolve) => {
+        child.on("exit", resolve);
+      });
+
+      expect(exitCode).toBe(0);
+      expect(stderr).toBe("");
+      const messages = stdout
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      expect(messages).toHaveLength(2);
+      expect(messages[1]).toMatchObject({
+        jsonrpc: "2.0",
+        id: 2,
+        result: {
+          sessions: expect.arrayContaining([
+            expect.objectContaining({
+              sessionId: threadId,
+              title: "Live ACP Bridge Thread",
+            }),
+          ]),
+        },
+      });
+    },
+  );
+});

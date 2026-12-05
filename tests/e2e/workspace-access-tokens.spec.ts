@@ -1,0 +1,315 @@
+import { expect, test } from "@playwright/test";
+
+const workspaceId = "10000000-0000-4000-8000-000000000042";
+
+test("member can create, inspect, copy snippet, and revoke Workspace Access Tokens in Workspace Settings", async ({
+  page,
+}) => {
+  const member = {
+    id: "20000000-0000-4000-8000-000000000001",
+    name: "Ada Engineer",
+    email: "ada@example.test",
+    isAdministrator: false,
+    themePreference: "system",
+  };
+  const now = Date.now();
+  const tokens: Array<{
+    id: string;
+    workspaceId: string;
+    userId: string;
+    userName: string;
+    userEmail: string;
+    name: string;
+    tokenPrefix: string;
+    scopes: string[];
+    expiresAt: string | null;
+    lastUsedAt: string | null;
+    revokedAt: string | null;
+    revokedByUserId: string | null;
+    createdAt: string;
+  }> = [
+    {
+      id: "30000000-0000-4000-8000-000000000001",
+      workspaceId,
+      userId: member.id,
+      userName: member.name,
+      userEmail: member.email,
+      name: "Expired Laptop",
+      tokenPrefix: "concord_pat_111111",
+      scopes: ["workbench:read"],
+      expiresAt: new Date(now - 24 * 60 * 60 * 1000).toISOString(),
+      lastUsedAt: new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      revokedAt: null,
+      revokedByUserId: null,
+      createdAt: new Date(now - 10 * 24 * 60 * 60 * 1000).toISOString(),
+    },
+    {
+      id: "30000000-0000-4000-8000-000000000002",
+      workspaceId,
+      userId: member.id,
+      userName: member.name,
+      userEmail: member.email,
+      name: "Old Revoked Token",
+      tokenPrefix: "concord_pat_222222",
+      scopes: ["workbench:read", "workbench:write"],
+      expiresAt: null,
+      lastUsedAt: null,
+      revokedAt: new Date(now - 3 * 60 * 60 * 1000).toISOString(),
+      revokedByUserId: member.id,
+      createdAt: new Date(now - 5 * 24 * 60 * 60 * 1000).toISOString(),
+    },
+  ];
+
+  const createdSecret = `concord_pat_${"a1b2c3d4".repeat(6)}`;
+
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+
+    if (path === "/api/session") {
+      return route.fulfill({ json: { user: member } });
+    }
+    if (path === "/api/account/theme") {
+      return route.fulfill({ json: { themePreference: "system" } });
+    }
+    if (path === "/api/workspaces") {
+      return route.fulfill({
+        json: [
+          {
+            id: workspaceId,
+            name: "Bridge Workspace",
+            slug: "bridge-workspace",
+            capabilities: ["core"],
+            role: "engineer",
+            actions: ["workspace.view", "engineering.use", "reviews.manage"],
+            contextPublicationMode: "direct",
+            workbenchPermissionMode: "supervised",
+            archivedAt: null,
+            createdAt: new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
+          },
+        ],
+      });
+    }
+    if (path === `/api/workspaces/${workspaceId}/repositories`) {
+      return route.fulfill({ json: [] });
+    }
+    if (path === `/api/workspaces/${workspaceId}/git-forge`) {
+      return route.fulfill({
+        status: 404,
+        json: {
+          error: { code: "not_found", message: "None", requestId: "r1" },
+        },
+      });
+    }
+    if (
+      path === `/api/workspaces/${workspaceId}/access-tokens` &&
+      request.method() === "GET"
+    ) {
+      return route.fulfill({ json: tokens });
+    }
+    if (
+      path === `/api/workspaces/${workspaceId}/access-tokens` &&
+      request.method() === "POST"
+    ) {
+      const body = request.postDataJSON() as {
+        name: string;
+        scopes: string[];
+        expiresAt?: string | null;
+      };
+      const next = {
+        id: "30000000-0000-4000-8000-000000000003",
+        workspaceId,
+        userId: member.id,
+        userName: member.name,
+        userEmail: member.email,
+        name: body.name,
+        tokenPrefix: createdSecret.slice(0, 18),
+        scopes: body.scopes,
+        expiresAt: body.expiresAt ?? null,
+        lastUsedAt: null,
+        revokedAt: null,
+        revokedByUserId: null,
+        createdAt: new Date().toISOString(),
+      };
+      tokens.unshift(next);
+      return route.fulfill({
+        status: 201,
+        json: { token: next, secret: createdSecret },
+      });
+    }
+    if (
+      path.startsWith(`/api/workspaces/${workspaceId}/access-tokens/`) &&
+      request.method() === "DELETE"
+    ) {
+      const id = path.split("/").pop()!;
+      const target = tokens.find((t) => t.id === id);
+      if (target) {
+        target.revokedAt = new Date().toISOString();
+        target.revokedByUserId = member.id;
+      }
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto("/bridge-workspace/settings");
+
+  const section = page.getByRole("region", {
+    name: "Workspace access tokens",
+  });
+  await expect(section).toBeVisible();
+
+  await expect(section.getByText("Expired Laptop")).toBeVisible();
+  await expect(section.getByText("Expired", { exact: true })).toBeVisible();
+  await expect(section.getByText("Old Revoked Token")).toBeVisible();
+  await expect(section.getByText("Revoked", { exact: true })).toBeVisible();
+
+  await section.getByLabel("Token label").fill("T3 Code Desktop");
+  await section.getByRole("checkbox", { name: "workbench:write" }).click();
+  await section.getByLabel("Expiration").selectOption("30d");
+  await section.getByRole("button", { name: "Create token" }).click();
+
+  await expect(section.getByText(createdSecret, { exact: true })).toBeVisible();
+  const snippet = section.locator("pre");
+  await expect(snippet).toBeVisible();
+  await expect(snippet).toContainText("concord-acp");
+  await expect(snippet).toContainText(workspaceId);
+  await expect(snippet).toContainText(createdSecret);
+
+  const newRow = section.locator("li", { hasText: "T3 Code Desktop" });
+  await expect(newRow).toBeVisible();
+  await expect(newRow.getByText("Active", { exact: true })).toBeVisible();
+  await expect(newRow.getByText("Never used")).toBeVisible();
+
+  await newRow.getByRole("button", { name: "Revoke" }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Revoke workspace access token?",
+  });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "Revoke token" }).click();
+
+  await expect(newRow.getByText("Revoked", { exact: true })).toBeVisible();
+  await expect(newRow.getByRole("button", { name: "Revoke" })).toHaveCount(0);
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth > window.innerWidth + 1,
+  );
+  expect(overflow).toBe(false);
+});
+
+test("workspace admin with members.manage can view and revoke another member's token", async ({
+  page,
+}) => {
+  const admin = {
+    id: "20000000-0000-4000-8000-000000000010",
+    name: "Grace Admin",
+    email: "grace@example.test",
+    isAdministrator: true,
+    themePreference: "system",
+  };
+  const now = Date.now();
+  const tokens = [
+    {
+      id: "30000000-0000-4000-8000-000000000099",
+      workspaceId,
+      userId: "20000000-0000-4000-8000-000000000099",
+      userName: "Teammate Bob",
+      userEmail: "bob@example.test",
+      name: "Bob Zed Client",
+      tokenPrefix: "concord_pat_999999",
+      scopes: ["workbench:read", "workbench:approve"],
+      expiresAt: null,
+      lastUsedAt: new Date(now - 10 * 60 * 1000).toISOString(),
+      revokedAt: null as string | null,
+      revokedByUserId: null as string | null,
+      createdAt: new Date(now - 60 * 60 * 1000).toISOString(),
+    },
+  ];
+
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+
+    if (path === "/api/session") {
+      return route.fulfill({ json: { user: admin } });
+    }
+    if (path === "/api/account/theme") {
+      return route.fulfill({ json: { themePreference: "system" } });
+    }
+    if (path === "/api/workspaces") {
+      return route.fulfill({
+        json: [
+          {
+            id: workspaceId,
+            name: "Admin Workspace",
+            slug: "admin-workspace",
+            capabilities: ["core"],
+            role: "admin",
+            actions: [
+              "workspace.view",
+              "workspace.setup",
+              "members.manage",
+              "engineering.use",
+              "reviews.manage",
+            ],
+            contextPublicationMode: "direct",
+            workbenchPermissionMode: "supervised",
+            archivedAt: null,
+            createdAt: new Date(now - 30 * 24 * 60 * 60 * 1000).toISOString(),
+          },
+        ],
+      });
+    }
+    if (path === `/api/workspaces/${workspaceId}/repositories`) {
+      return route.fulfill({ json: [] });
+    }
+    if (path === `/api/workspaces/${workspaceId}/git-forge`) {
+      return route.fulfill({
+        status: 404,
+        json: {
+          error: { code: "not_found", message: "None", requestId: "r1" },
+        },
+      });
+    }
+    if (path === `/api/workspaces/${workspaceId}/command-access-policy`) {
+      return route.fulfill({ json: { destinations: [], secretNames: [] } });
+    }
+    if (
+      path === `/api/workspaces/${workspaceId}/access-tokens` &&
+      request.method() === "GET"
+    ) {
+      return route.fulfill({ json: tokens });
+    }
+    if (
+      path ===
+        `/api/workspaces/${workspaceId}/access-tokens/${tokens[0]!.id}` &&
+      request.method() === "DELETE"
+    ) {
+      tokens[0]!.revokedAt = new Date().toISOString();
+      tokens[0]!.revokedByUserId = admin.id;
+      return route.fulfill({ status: 204 });
+    }
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto("/admin-workspace/settings");
+
+  const section = page.getByRole("region", {
+    name: "Workspace access tokens",
+  });
+  await expect(section).toBeVisible();
+
+  const row = section.locator("li", { hasText: "Bob Zed Client" });
+  await expect(row).toBeVisible();
+  await expect(row.getByText("Teammate Bob")).toBeVisible();
+  await expect(row.getByText("bob@example.test")).toBeVisible();
+
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Revoke token" })
+    .click();
+  await expect(row.getByText("Revoked", { exact: true })).toBeVisible();
+});

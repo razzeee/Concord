@@ -13,7 +13,7 @@ import { publicContracts, workspaceContracts } from "./http-contracts.js";
 
 const structuredError = errorSchema.meta({ id: "ApiError" });
 
-function security(path: string): Record<string, string[]>[] {
+function security(path: string, method?: string): Record<string, string[]>[] {
   if (path.startsWith("/health/") || path.startsWith("/api/auth/")) return [];
   if (path.startsWith("/api/webhooks/git-forge/"))
     return [{ forgejoSignature: [] }, { gitlabToken: [] }];
@@ -21,6 +21,23 @@ function security(path: string): Record<string, string[]>[] {
   if (path.startsWith("/api/webhooks/penpot/")) return [];
   if (path.startsWith("/api/internal/")) return [{ runnerBearer: [] }];
   if (path.endsWith("/mcp")) return [{ session: [] }, { mcpBearer: [] }];
+  if (
+    (method === "GET" &&
+      (path.includes("/workbench/threads") || path.endsWith("/agents"))) ||
+    (method === "PATCH" && path.endsWith("/workbench/threads/:threadId")) ||
+    (method === "POST" &&
+      ((path.includes("/workbench/threads") &&
+        (path.endsWith("/workbench/threads") ||
+          path.endsWith("/messages") ||
+          path.endsWith("/abort") ||
+          path.endsWith("/respond"))) ||
+        (path.includes("/commands/:commandId/") &&
+          (path.endsWith("/approve") || path.endsWith("/deny"))))) ||
+    (method === "DELETE" &&
+      path.includes("/workbench/threads/:threadId/command-grants/"))
+  ) {
+    return [{ session: [] }, { workspaceAccessToken: [] }];
+  }
   return [{ session: [] }];
 }
 
@@ -40,6 +57,7 @@ export async function registerApiDocumentation(app: FastifyInstance) {
           gitlabToken: { type: "apiKey", in: "header", name: "X-Gitlab-Token" },
           runnerBearer: { type: "http", scheme: "bearer" },
           mcpBearer: { type: "http", scheme: "bearer" },
+          workspaceAccessToken: { type: "http", scheme: "bearer" },
         },
       },
     },
@@ -73,7 +91,7 @@ export async function registerApiDocumentation(app: FastifyInstance) {
     );
     route.schema = {
       ...contract,
-      security: security(path),
+      security: security(path, method),
       ...(path.includes(":") && { params: z.object(params) }),
       response: {
         ...(contract.body ||
@@ -82,7 +100,9 @@ export async function registerApiDocumentation(app: FastifyInstance) {
         path.includes(":")
           ? { 400: structuredError }
           : {}),
-        ...(security(path).some((requirement) => "session" in requirement) ||
+        ...(security(path, method).some(
+          (requirement) => "session" in requirement,
+        ) ||
         path === "/api/auth/login" ||
         path.includes("/webhooks/")
           ? { 401: structuredError }

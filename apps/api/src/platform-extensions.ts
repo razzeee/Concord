@@ -37,6 +37,8 @@ import {
   createCodeReviewSchema,
   createdMcpTokenSchema,
   createMcpTokenSchema,
+  createdWorkspaceAccessTokenSchema,
+  createWorkspaceAccessTokenSchema,
   decideCodeReviewFindingSchema,
   discoverAgentModelsSchema,
   discoveredAgentModelsSchema,
@@ -62,10 +64,13 @@ import {
   workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
+  workspaceAccessTokenSchema,
   workspacePromptKeySchema,
   type AgentSkillUseCase,
   type Capability,
   type WorkbenchPermissionMode,
+  type WorkspaceAccessTokenScope,
+  type WorkspaceAction,
 } from "@concord/contracts";
 import {
   analysisSessionAttempts,
@@ -101,6 +106,7 @@ import {
   repositoryConnections,
   storyDesignLinks,
   users,
+  workspaceAccessTokens,
   workspaceAgentProfiles,
   workspaceAgentSkills,
   workspaceSchedules,
@@ -123,6 +129,10 @@ import {
   saveWorkspacePrompt,
 } from "./workspace-prompts.js";
 import { readAiUsage } from "./ai-usage.js";
+import {
+  authenticateWorkspaceAccessToken,
+  isWorkspaceAccessTokenBearer,
+} from "./workspace-access-token-auth.js";
 import { syncScheduledRunStatusForThread } from "./schedules.js";
 import {
   captureWorktreeArchive,
@@ -144,7 +154,9 @@ import {
 import {
   approvePendingWorkbenchCommands,
   cancelPendingCommands,
+  listThreadCommandGrants,
   recordCommandRequest,
+  revokeThreadCommandGrant,
 } from "@concord/commands";
 import { requestCommandCancellation } from "@concord/commands/execution";
 import {
@@ -405,6 +417,27 @@ function publicMcpToken(row: typeof mcpTokens.$inferSelect) {
     tokenPrefix: row.tokenPrefix,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  });
+}
+
+function publicWorkspaceAccessToken(
+  row: typeof workspaceAccessTokens.$inferSelect,
+  owner: { name: string; email: string },
+) {
+  return workspaceAccessTokenSchema.parse({
+    id: row.id,
+    workspaceId: row.workspaceId,
+    userId: row.userId,
+    userName: owner.name,
+    userEmail: owner.email,
+    name: row.name,
+    tokenPrefix: row.tokenPrefix,
+    scopes: row.scopes,
+    expiresAt: row.expiresAt?.toISOString() ?? null,
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+    revokedByUserId: row.revokedByUserId ?? null,
     createdAt: row.createdAt.toISOString(),
   });
 }
@@ -739,6 +772,8 @@ async function autoCloseResolvedCodeReviewFindings(
   return toClose.length;
 }
 
+const DEFAULT_IDLE_WORKBENCH_THREAD_TITLE = "New thread";
+
 export function registerPlatformExtensionRoutes(
   app: FastifyInstance,
   db: Database,
@@ -747,14 +782,66 @@ export function registerPlatformExtensionRoutes(
   async function requireWorkspaceMember(
     request: FastifyRequest,
     reply: FastifyReply,
-    allowBearerMcp = false,
+    authOptions:
+      | boolean
+      | {
+          allowBearerMcp?: boolean;
+          patScope?: WorkspaceAccessTokenScope;
+          requiredAction?: WorkspaceAction;
+        } = false,
   ) {
     const workspaceId = idSchema.parse(
       (request.params as { workspaceId: string }).workspaceId,
     );
+    const allowBearerMcp =
+      typeof authOptions === "boolean"
+        ? authOptions
+        : Boolean(authOptions.allowBearerMcp);
+    const patScope =
+      typeof authOptions === "object" ? authOptions.patScope : undefined;
+    const requiredAction: WorkspaceAction =
+      typeof authOptions === "object" && authOptions.requiredAction
+        ? authOptions.requiredAction
+        : "workspace.view";
+
+    const authHeader = request.headers.authorization;
+    if (isWorkspaceAccessTokenBearer(authHeader)) {
+      if (!patScope) {
+        await reply.code(401).send({
+          error: {
+            code: "unauthorized",
+            message: "Sign in to continue",
+            requestId: request.id,
+          },
+        });
+        return null;
+      }
+      const patResult = await authenticateWorkspaceAccessToken(db, {
+        workspaceId,
+        authorizationHeader: authHeader,
+        requiredScope: patScope,
+        requiredAction,
+      });
+      if (!patResult.ok) {
+        await reply.code(patResult.status).send({
+          error: {
+            code: patResult.code,
+            message: patResult.message,
+            requestId: request.id,
+          },
+        });
+        return null;
+      }
+      return {
+        user: patResult.user,
+        workspaceId: patResult.workspaceId,
+        access: patResult.access,
+        patScopes: patResult.token.scopes,
+      };
+    }
+
     let user = await getSessionUser(db, request.cookies[sessionCookieName]);
     if (!user && allowBearerMcp) {
-      const authHeader = request.headers.authorization;
       if (
         typeof authHeader === "string" &&
         authHeader.startsWith("Bearer concord_mcp_")
@@ -1994,7 +2081,10 @@ export function registerPlatformExtensionRoutes(
   });
 
   app.get("/api/workspaces/:workspaceId/agents", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
+    const ctx = await requireWorkspaceMember(request, reply, {
+      patScope: "workbench:read",
+      requiredAction: "workspace.view",
+    });
     if (!ctx) return;
     const rows = await db
       .select()
@@ -5652,6 +5742,7 @@ export function registerPlatformExtensionRoutes(
                 `workbench:${thread.id}:${taskId}`,
                 capture,
               );
+              notifyThreadUpdated(thread.id);
               if (thread.scheduleRunId) {
                 await syncScheduledRunStatusForThread(
                   db,
@@ -5985,7 +6076,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const query = (request.query ?? {}) as { scheduled?: string };
       const scheduledFilter =
@@ -6154,7 +6248,33 @@ export function registerPlatformExtensionRoutes(
     user: { id: string; email: string; name: string };
     workspaceId: string;
     access: NonNullable<Awaited<ReturnType<typeof loadWorkspaceAccess>>>;
+    patScopes?: WorkspaceAccessTokenScope[];
   };
+
+  function requireFullAccessApprovalPermission(ctx: WorkspaceActorContext) {
+    if (!ctx.patScopes) return;
+    if (!ctx.patScopes.includes("workbench:approve")) {
+      throw new ExtensionHttpError(
+        403,
+        "workspace_access_token_scope_denied",
+        "Workspace access token requires the workbench:approve scope to enable full access",
+      );
+    }
+    if (
+      decideWorkspaceAction(
+        ctx.access.role,
+        ctx.access.capabilities,
+        "reviews.manage",
+        ctx.access.archived,
+      ).outcome !== "allow"
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot enable full access mode",
+      );
+    }
+  }
 
   function workbenchThreadUrl(
     workspaceId: string,
@@ -6277,12 +6397,6 @@ export function registerPlatformExtensionRoutes(
       typeof body.prompt === "string" && body.prompt.trim()
         ? body.prompt.trim()
         : null;
-    if (!prompt)
-      throw new ExtensionHttpError(
-        400,
-        "invalid_request",
-        "Initial prompt is required",
-      );
     const permissionMode = await resolveThreadPermissionMode(
       ctx.workspaceId,
       body.permissionMode,
@@ -6365,8 +6479,9 @@ export function registerPlatformExtensionRoutes(
     const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
     const title = (
       body.title?.trim() ||
-      prompt.split(/\r?\n/)[0] ||
-      "Interactive implementation"
+      (prompt
+        ? prompt.split(/\r?\n/)[0] || "Interactive implementation"
+        : DEFAULT_IDLE_WORKBENCH_THREAD_TITLE)
     ).slice(0, 120);
     const slug =
       title
@@ -6445,7 +6560,9 @@ export function registerPlatformExtensionRoutes(
     const handle = await getOrOpenInteractiveSession(created!.id, () =>
       resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
     );
-    await handle.submit(prompt, "follow-up", actorFromUser(ctx.user));
+    if (prompt) {
+      await handle.submit(prompt, "follow-up", actorFromUser(ctx.user));
+    }
     await db.transaction(async (tx) => {
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
@@ -6473,7 +6590,10 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:write",
+        requiredAction: "engineering.use",
+      });
       if (!ctx) return;
       const body = (request.body ?? {}) as {
         title?: string;
@@ -6485,6 +6605,9 @@ export function registerPlatformExtensionRoutes(
         branch?: string;
         permissionMode?: unknown;
       };
+      if (body.permissionMode === "full_access") {
+        requireFullAccessApprovalPermission(ctx);
+      }
       const created = await startWorkbenchThread(ctx, body, request.id);
       return reply.code(201).send({
         id: created.id,
@@ -6503,7 +6626,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const rawThreadParam = (request.params as { threadId: string }).threadId;
       const threadNumber = parsePositiveResourceNumber(rawThreadParam);
@@ -6547,6 +6673,7 @@ export function registerPlatformExtensionRoutes(
         [creatorRow],
         linkedCommandSessions,
         pendingApprovalsByThread,
+        commandGrants,
       ] = await Promise.all([
         handle.snapshot(),
         readWorktreeDiff(
@@ -6582,6 +6709,7 @@ export function registerPlatformExtensionRoutes(
           .orderBy(desc(analysisSessions.createdAt))
           .limit(10),
         countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
+        listThreadCommandGrants(db, ctx.workspaceId, thread.id),
       ]);
       const commands: CommandReceipt[] = [];
       for (const s of linkedCommandSessions) {
@@ -6600,6 +6728,18 @@ export function registerPlatformExtensionRoutes(
       });
 
       const activeModel = handle.getModel();
+      const userCanApproveCommands =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "reviews.manage",
+          ctx.access.archived,
+        ).outcome === "allow";
+      const canApproveCommands =
+        userCanApproveCommands &&
+        (!("patScopes" in ctx) ||
+          !ctx.patScopes ||
+          ctx.patScopes.includes("workbench:approve"));
       return {
         thread: {
           id: thread.id,
@@ -6641,7 +6781,83 @@ export function registerPlatformExtensionRoutes(
         diff,
         commands,
         viewers: getThreadViewers(thread.id),
+        commandGrants,
+        canApproveCommands,
       };
+    },
+  );
+
+  app.delete(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/command-grants/:grantId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:approve",
+        requiredAction: "reviews.manage",
+      });
+      if (!ctx) return;
+      if (!("patScopes" in ctx) || !ctx.patScopes) {
+        requireWritableWorkspace(ctx.access);
+        const canRevoke =
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "reviews.manage",
+            ctx.access.archived,
+          ).outcome === "allow" ||
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome === "allow";
+        if (!canRevoke) {
+          throw new ExtensionHttpError(
+            403,
+            "forbidden",
+            "Your workspace role cannot revoke command grants",
+          );
+        }
+      }
+      const params = request.params as { threadId: string; grantId: string };
+      const threadNumber = parsePositiveResourceNumber(params.threadId);
+      const parsedThreadId =
+        threadNumber !== null ? null : idSchema.parse(params.threadId);
+      const grantId = idSchema.parse(params.grantId);
+      const [thread] = await db
+        .select({ id: interactiveThreads.id })
+        .from(interactiveThreads)
+        .where(
+          and(
+            threadNumber !== null
+              ? eq(interactiveThreads.number, threadNumber)
+              : eq(interactiveThreads.id, parsedThreadId!),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread) {
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
+      }
+      const revoked = await revokeThreadCommandGrant(db, {
+        workspaceId: ctx.workspaceId,
+        threadId: thread.id,
+        grantId,
+        revokedByUserId: ctx.user.id,
+        requestId: request.id,
+      });
+      if (!revoked) {
+        throw new ExtensionHttpError(
+          404,
+          "command_grant_not_found",
+          "Command grant not found",
+        );
+      }
+      notifyThreadUpdated(thread.id);
+      return reply.code(204).send();
     },
   );
 
@@ -6652,6 +6868,7 @@ export function registerPlatformExtensionRoutes(
         request,
         reply,
         "Your workspace role cannot update interactive threads",
+        "workbench:write",
       );
       if (!access) return;
       const { ctx, thread } = access;
@@ -6662,6 +6879,10 @@ export function registerPlatformExtensionRoutes(
           "invalid_request",
           parsed.error.issues[0]?.message ?? "Invalid thread update",
         );
+      }
+
+      if (parsed.data.permissionMode === "full_access") {
+        requireFullAccessApprovalPermission(ctx);
       }
 
       if (parsed.data.status !== undefined && thread.status === "merged") {
@@ -6684,6 +6905,54 @@ export function registerPlatformExtensionRoutes(
         );
       }
 
+      let modelUpdate: {
+        agentProfileId: string;
+        modelOverride: null;
+      } | null = null;
+      if (parsed.data.agentProfileId !== undefined) {
+        const { profile, apiKey } = await resolveAuthorizedAgentProfile(
+          ctx.workspaceId,
+          ctx.user.id,
+          parsed.data.agentProfileId,
+          "Selected agent profile is unavailable",
+        );
+        const handle = await getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+        );
+        const active = handle.getModel();
+        if (
+          profile.id !== thread.agentProfileId ||
+          thread.modelOverride !== null ||
+          profile.provider !== active.provider ||
+          profile.model !== active.model
+        ) {
+          const snap = await handle.snapshot();
+          if (snap.busy || snap.compacting) {
+            throw new ExtensionHttpError(
+              409,
+              "model_switch_busy",
+              "Wait for the current run to finish or stop it before switching models",
+            );
+          }
+          await handle.setModel({
+            recordUsage: recordProfileUsage(
+              db,
+              profile,
+              "workbench",
+              thread.id,
+            ),
+            provider: profile.provider,
+            model: profile.model,
+            baseUrl: profile.baseUrl,
+            apiKey,
+          });
+          modelUpdate = {
+            agentProfileId: profile.id,
+            modelOverride: null,
+          };
+        }
+      }
+
       if (parsed.data.status === "archived") {
         await closeInteractiveSession(thread.id);
       }
@@ -6700,6 +6969,7 @@ export function registerPlatformExtensionRoutes(
           ...(parsed.data.permissionMode !== undefined
             ? { permissionMode: parsed.data.permissionMode }
             : {}),
+          ...modelUpdate,
           updatedAt: new Date(),
         })
         .where(
@@ -6748,6 +7018,7 @@ export function registerPlatformExtensionRoutes(
 
       return {
         id: updated!.id,
+        number: updated!.number,
         title: updated!.title,
         branch: updated!.branch,
         baseBranch: updated!.baseBranch,
@@ -6794,7 +7065,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/skills",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const threadId = idSchema.parse(
         (request.params as { threadId: string }).threadId,
@@ -6830,7 +7104,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/stream",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const threadId = idSchema.parse(
         (request.params as { threadId: string }).threadId,
@@ -7051,8 +7328,13 @@ export function registerPlatformExtensionRoutes(
     request: FastifyRequest,
     reply: FastifyReply,
     forbiddenMessage: string,
+    patScope?: WorkspaceAccessTokenScope,
   ) {
-    const ctx = await requireWorkspaceMember(request, reply);
+    const ctx = await requireWorkspaceMember(
+      request,
+      reply,
+      patScope ? { patScope, requiredAction: "engineering.use" } : false,
+    );
     if (!ctx) return;
     requireWritableWorkspace(ctx.access);
     if (
@@ -7110,7 +7392,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries/:entryId/images/:imageIndex",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const params = request.params as {
         threadId: string;
@@ -7233,6 +7518,7 @@ export function registerPlatformExtensionRoutes(
         request,
         reply,
         "Your workspace role cannot message interactive threads",
+        "workbench:write",
       );
       if (!access) return;
       const { ctx, thread } = access;
@@ -7266,6 +7552,14 @@ export function registerPlatformExtensionRoutes(
           ? body.model.trim().slice(0, 160)
           : null;
 
+      const targetProfileId = requestedProfileId ?? thread.agentProfileId;
+      const authorizedProfile = await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        targetProfileId,
+        "Selected agent profile is unavailable",
+      );
+
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
       );
@@ -7278,21 +7572,24 @@ export function registerPlatformExtensionRoutes(
         modelOverride: string | null;
       } | null = null;
 
+      let cachedSnapshot: Awaited<ReturnType<typeof handle.snapshot>> | null =
+        null;
+      const getSnapshot = async () => {
+        if (!cachedSnapshot) {
+          cachedSnapshot = await handle.snapshot();
+        }
+        return cachedSnapshot;
+      };
+
       if (requestedProfileId || requestedModel) {
-        const targetProfileId = requestedProfileId ?? thread.agentProfileId;
-        const { profile, apiKey } = await resolveAuthorizedAgentProfile(
-          ctx.workspaceId,
-          ctx.user.id,
-          targetProfileId,
-          "Selected agent profile is unavailable",
-        );
+        const { profile, apiKey } = authorizedProfile;
         const nextModel = requestedModel ?? profile.model;
         if (
           profile.provider !== activeProvider ||
           nextModel !== activeModel ||
           targetProfileId !== thread.agentProfileId
         ) {
-          const snap = await handle.snapshot();
+          const snap = await getSnapshot();
           if (snap.busy || snap.compacting) {
             throw new ExtensionHttpError(
               409,
@@ -7321,6 +7618,17 @@ export function registerPlatformExtensionRoutes(
         }
       }
 
+      let autoTitle: string | null = null;
+      if (
+        thread.title === DEFAULT_IDLE_WORKBENCH_THREAD_TITLE &&
+        content.length > 0
+      ) {
+        const snap = await getSnapshot();
+        if (!snap.items.some((item) => item.kind === "user")) {
+          autoTitle = content.split(/\r?\n/)[0]?.trim().slice(0, 120) || null;
+        }
+      }
+
       let result: { submissionId: string };
       try {
         result = await handle.submit(
@@ -7336,13 +7644,33 @@ export function registerPlatformExtensionRoutes(
         }
         throw err;
       }
-      await db
-        .update(interactiveThreads)
-        .set({
-          ...pendingModelUpdate,
-          updatedAt: new Date(),
-        })
-        .where(eq(interactiveThreads.id, thread.id));
+      await db.transaction(async (tx) => {
+        await tx
+          .update(interactiveThreads)
+          .set({
+            ...pendingModelUpdate,
+            ...(autoTitle ? { title: autoTitle } : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(interactiveThreads.id, thread.id));
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "workbench.thread_message_sent",
+          targetType: "interactive_thread",
+          targetId: thread.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            submissionId: result.submissionId,
+            mode,
+            ...(autoTitle ? { title: autoTitle } : {}),
+          },
+        });
+      });
+      if (autoTitle || pendingModelUpdate) {
+        notifyThreadUpdated(thread.id);
+      }
       return reply.code(202).send({
         submissionId: result.submissionId,
         mode,
@@ -7355,7 +7683,10 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:write",
+        requiredAction: "engineering.use",
+      });
       if (!ctx) return;
       const threadId = idSchema.parse(
         (request.params as { threadId: string }).threadId,
@@ -7410,13 +7741,17 @@ export function registerPlatformExtensionRoutes(
           "Thread is no longer active",
         );
       const response = questionResponseSchema.parse(request.body);
+      await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        thread.agentProfileId,
+        "Selected agent profile is unavailable",
+      );
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
       );
-      const outcome = await handle.respond(
-        (request.params as { taskId: string }).taskId,
-        response,
-      );
+      const taskId = (request.params as { taskId: string }).taskId;
+      const outcome = await handle.respond(taskId, response);
       if (outcome === "not_found")
         throw new ExtensionHttpError(
           404,
@@ -7435,6 +7770,21 @@ export function registerPlatformExtensionRoutes(
           "question_closed",
           "Question no longer awaits a response",
         );
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "workbench.question_responded",
+          targetType: "interactive_thread",
+          targetId: thread.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            taskId,
+            kind: response.kind,
+          },
+        });
+      });
       if (isScheduledThread) {
         const snapshot = await handle.snapshot();
         await syncScheduledRunStatusForThread(
@@ -7451,8 +7801,26 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/abort",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:write",
+        requiredAction: "engineering.use",
+      });
       if (!ctx) return;
+      requireWritableWorkspace(ctx.access);
+      if (
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+          ctx.access.archived,
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot abort interactive threads",
+        );
+      }
       const threadId = idSchema.parse(
         (request.params as { threadId: string }).threadId,
       );
@@ -7473,10 +7841,27 @@ export function registerPlatformExtensionRoutes(
           "Interactive thread not found",
         );
 
+      await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        thread.agentProfileId,
+        "Selected agent profile is unavailable",
+      );
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
       );
       await handle.abort(ctx.user.id);
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "workbench.thread_aborted",
+          targetType: "interactive_thread",
+          targetId: thread.id,
+          requestId: request.id,
+          outcome: "succeeded",
+        });
+      });
       return { aborted: true };
     },
   );
@@ -8614,6 +8999,173 @@ export function registerPlatformExtensionRoutes(
           outcome: "succeeded",
         });
       });
+      return reply.code(204).send();
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/access-tokens",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const canManageMembers =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "members.manage",
+          false,
+        ).outcome === "allow";
+      const rows = await db
+        .select({
+          token: workspaceAccessTokens,
+          ownerName: users.name,
+          ownerEmail: users.email,
+        })
+        .from(workspaceAccessTokens)
+        .innerJoin(users, eq(workspaceAccessTokens.userId, users.id))
+        .where(
+          canManageMembers
+            ? eq(workspaceAccessTokens.workspaceId, ctx.workspaceId)
+            : and(
+                eq(workspaceAccessTokens.workspaceId, ctx.workspaceId),
+                eq(workspaceAccessTokens.userId, ctx.user.id),
+              ),
+        )
+        .orderBy(desc(workspaceAccessTokens.createdAt));
+      return rows.map((row) =>
+        publicWorkspaceAccessToken(row.token, {
+          name: row.ownerName,
+          email: row.ownerEmail,
+        }),
+      );
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/access-tokens",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      requireWritableWorkspace(ctx.access);
+      const input = createWorkspaceAccessTokenSchema.parse(request.body);
+      const expiresAt = input.expiresAt ? new Date(input.expiresAt) : null;
+      if (expiresAt && expiresAt.getTime() <= Date.now()) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Token expiry date must be in the future",
+        );
+      }
+      const secret = `concord_pat_${randomBytes(24).toString("hex")}`;
+      const tokenPrefix = secret.slice(0, 18);
+      const tokenHash = createHash("sha256").update(secret).digest("hex");
+      const created = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(workspaceAccessTokens)
+          .values({
+            workspaceId: ctx.workspaceId,
+            userId: ctx.user.id,
+            name: input.name,
+            tokenPrefix,
+            tokenHash,
+            scopes: input.scopes,
+            expiresAt,
+          })
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "workspace_access_token.created",
+          targetType: "workspace_access_token",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            name: row!.name,
+            tokenPrefix,
+            scopes: row!.scopes,
+            expiresAt: row!.expiresAt?.toISOString() ?? null,
+          },
+        });
+        return row!;
+      });
+      return reply.code(201).send(
+        createdWorkspaceAccessTokenSchema.parse({
+          token: publicWorkspaceAccessToken(created, {
+            name: ctx.user.name,
+            email: ctx.user.email,
+          }),
+          secret,
+        }),
+      );
+    },
+  );
+
+  app.delete(
+    "/api/workspaces/:workspaceId/access-tokens/:tokenId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      requireWritableWorkspace(ctx.access);
+      const tokenId = idSchema.parse(
+        (request.params as { tokenId: string }).tokenId,
+      );
+      const canManageMembers =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "members.manage",
+          ctx.access.archived,
+        ).outcome === "allow";
+      const [existing] = await db
+        .select()
+        .from(workspaceAccessTokens)
+        .where(
+          canManageMembers
+            ? and(
+                eq(workspaceAccessTokens.id, tokenId),
+                eq(workspaceAccessTokens.workspaceId, ctx.workspaceId),
+              )
+            : and(
+                eq(workspaceAccessTokens.id, tokenId),
+                eq(workspaceAccessTokens.workspaceId, ctx.workspaceId),
+                eq(workspaceAccessTokens.userId, ctx.user.id),
+              ),
+        )
+        .limit(1);
+      if (!existing) {
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Workspace access token was not found",
+        );
+      }
+      if (!existing.revokedAt) {
+        await db.transaction(async (tx) => {
+          await tx
+            .update(workspaceAccessTokens)
+            .set({
+              revokedAt: new Date(),
+              revokedByUserId: ctx.user.id,
+            })
+            .where(eq(workspaceAccessTokens.id, existing.id));
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "workspace_access_token.revoked",
+            targetType: "workspace_access_token",
+            targetId: existing.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              name: existing.name,
+              tokenPrefix: existing.tokenPrefix,
+              ownerUserId: existing.userId,
+              revokedByAdmin: existing.userId !== ctx.user.id,
+            },
+          });
+        });
+      }
       return reply.code(204).send();
     },
   );
@@ -10016,5 +10568,6 @@ export function registerPlatformExtensionRoutes(
     resolveInteractiveContext,
     countPendingWorkbenchApprovals,
     notifyWorkbenchCommandTerminal,
+    notifyThreadUpdated,
   };
 }

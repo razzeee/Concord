@@ -1,0 +1,1155 @@
+import type { Readable, Writable } from "node:stream";
+import {
+  ConcordApiError,
+  ConcordClient,
+  type InteractiveThreadView,
+  type ThreadStreamSubscription,
+  type WorkbenchAgentProfile,
+  type WorkbenchCommandReceipt,
+  type WorkbenchPendingQuestion,
+  type WorkbenchQuestionResponse,
+  type WorkbenchThreadSummary,
+} from "./concord-client.js";
+import { BRIDGE_NAME, BRIDGE_VERSION, type BridgeConfig } from "./config.js";
+import {
+  buildCommandPermissionParams,
+  buildCommandReviewBody,
+  buildElicitationParams,
+  buildSingleChoicePermissionParams,
+  formatCommandFallbackNotice,
+  formatQuestionFallbackNotice,
+  isSingleChoiceQuestion,
+  parseElicitationResult,
+  parsePermissionOutcome,
+  parseSingleChoicePermissionResult,
+} from "./interactions.js";
+import {
+  JSON_RPC_ERRORS,
+  JsonRpcError,
+  JsonRpcTransport,
+  type NotificationHandler,
+  type RequestHandler,
+} from "./jsonrpc.js";
+import type { PathSanitizeContext } from "./paths.js";
+import { SessionViewTranslator } from "./translator.js";
+
+const ALREADY_RESOLVED_COMMAND_CODES = new Set([
+  "command_already_reviewed",
+  "command_cancelled",
+  "command_stale",
+  "command_state_changed",
+  "command_review_expired",
+]);
+
+export interface AcpClientCapabilities {
+  fs?: {
+    readTextFile?: boolean;
+    writeTextFile?: boolean;
+  };
+  terminal?: boolean;
+  elicitation?: {
+    form?: boolean | Record<string, unknown>;
+    url?: boolean | Record<string, unknown>;
+  };
+  [key: string]: unknown;
+}
+
+export interface AcpBridgeOptions {
+  config: BridgeConfig;
+  input: Readable;
+  output: Writable;
+  stderr?: Writable;
+  client?: ConcordClient;
+}
+
+export function mapConcordErrorToJsonRpc(error: unknown): JsonRpcError {
+  if (error instanceof JsonRpcError) return error;
+  if (error instanceof ConcordApiError) {
+    if (error.status === 401 || error.status === 403) {
+      return new JsonRpcError(JSON_RPC_ERRORS.AUTH_REQUIRED, error.message, {
+        status: error.status,
+        code: error.code,
+      });
+    }
+    if (error.status === 400) {
+      return new JsonRpcError(JSON_RPC_ERRORS.INVALID_PARAMS, error.message, {
+        status: error.status,
+        code: error.code,
+      });
+    }
+    if (error.status === 404) {
+      return new JsonRpcError(
+        JSON_RPC_ERRORS.RESOURCE_NOT_FOUND,
+        error.message,
+        {
+          status: error.status,
+          code: error.code,
+        },
+      );
+    }
+    return new JsonRpcError(JSON_RPC_ERRORS.INTERNAL_ERROR, error.message, {
+      status: error.status,
+      code: error.code,
+    });
+  }
+  return new JsonRpcError(
+    JSON_RPC_ERRORS.INTERNAL_ERROR,
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
+export interface AcpConfigOptionValue {
+  value: string;
+  name: string;
+  description?: string;
+}
+
+export interface AcpConfigOption {
+  id: string;
+  name: string;
+  description?: string;
+  category?: string;
+  type: "select";
+  currentValue: string;
+  options: AcpConfigOptionValue[];
+}
+
+export const MODEL_CONFIG_OPTION_ID = "model";
+
+export function buildModelConfigOptions(
+  profiles: WorkbenchAgentProfile[],
+  currentProfileId?: string | null,
+): AcpConfigOption[] {
+  const enabled = profiles.filter((p) => p.enabled);
+  if (enabled.length === 0) return [];
+  const resolvedCurrent =
+    (currentProfileId && enabled.some((p) => p.id === currentProfileId)
+      ? currentProfileId
+      : enabled[0]!.id) ?? "";
+  return [
+    {
+      id: MODEL_CONFIG_OPTION_ID,
+      name: "Model",
+      description: "Authorized Concord agent profile and model",
+      category: "model",
+      type: "select",
+      currentValue: resolvedCurrent,
+      options: enabled.map((profile) => ({
+        value: profile.id,
+        name: `${profile.name} (${profile.model})`,
+        description: `${profile.provider} · ${profile.scope === "user_agent" ? "Personal agent" : "Workspace bot"}`,
+      })),
+    },
+  ];
+}
+
+export interface PendingPrompt {
+  initialItemCount: number;
+  postCompleted: boolean;
+  sawBusy: boolean;
+  cancelled: boolean;
+  resolve: (result: { stopReason: "end_turn" | "cancelled" }) => void;
+  reject: (error: Error) => void;
+}
+
+export interface InFlightClientRequest {
+  requestId: string;
+}
+
+export interface ActiveSession {
+  threadId: string;
+  threadRef: PathSanitizeContext;
+  translator: SessionViewTranslator;
+  subscription: ThreadStreamSubscription | null;
+  lastView: InteractiveThreadView | null;
+  selectedAgentProfileId: string | null;
+  pendingPrompts: PendingPrompt[];
+  inFlightQuestions: Map<string, InFlightClientRequest>;
+  notifiedQuestionTaskIds: Set<string>;
+  inFlightCommands: Map<string, InFlightClientRequest>;
+  notifiedCommandIds: Set<string>;
+  canApproveCommands: boolean | null;
+  refreshCommandsInFlight: Promise<void> | null;
+  refreshCommandsQueued: boolean;
+}
+
+function requireSessionId(
+  params: unknown,
+  method: string,
+): { record: Record<string, unknown>; sessionId: string } {
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    throw new JsonRpcError(
+      JSON_RPC_ERRORS.INVALID_PARAMS,
+      `${method} requires an object with sessionId`,
+    );
+  }
+  const record = params as Record<string, unknown>;
+  const sessionId =
+    typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+  if (!sessionId) {
+    throw new JsonRpcError(
+      JSON_RPC_ERRORS.INVALID_PARAMS,
+      `${method} requires a non-empty sessionId`,
+    );
+  }
+  return { record, sessionId };
+}
+
+function parsePromptBlocks(rawPrompt: unknown): {
+  content: string;
+  images: Array<{ mimeType: string; data: string }>;
+} {
+  if (!Array.isArray(rawPrompt)) {
+    throw new JsonRpcError(
+      JSON_RPC_ERRORS.INVALID_PARAMS,
+      "session/prompt requires a prompt content block array",
+    );
+  }
+  const textParts: string[] = [];
+  const images: Array<{ mimeType: string; data: string }> = [];
+
+  for (const block of rawPrompt) {
+    if (typeof block !== "object" || block === null || Array.isArray(block)) {
+      continue;
+    }
+    const rec = block as Record<string, unknown>;
+    if (rec.type === "text" && typeof rec.text === "string") {
+      textParts.push(rec.text);
+    } else if (
+      rec.type === "resource" &&
+      typeof rec.resource === "object" &&
+      rec.resource !== null
+    ) {
+      const resource = rec.resource as Record<string, unknown>;
+      if (typeof resource.text === "string" && resource.text.trim()) {
+        textParts.push(resource.text);
+      } else if (typeof resource.uri === "string" && resource.uri.trim()) {
+        textParts.push(resource.uri);
+      }
+    } else if (rec.type === "resource_link") {
+      if (typeof rec.uri === "string" && rec.uri.trim()) {
+        textParts.push(rec.uri);
+      } else if (typeof rec.name === "string" && rec.name.trim()) {
+        textParts.push(rec.name);
+      }
+    } else if (
+      rec.type === "image" &&
+      typeof rec.data === "string" &&
+      rec.data.length > 0 &&
+      typeof rec.mimeType === "string" &&
+      rec.mimeType.length > 0
+    ) {
+      images.push({ mimeType: rec.mimeType, data: rec.data });
+    }
+  }
+
+  const content = textParts.join("\n").trim();
+  if (!content && images.length === 0) {
+    throw new JsonRpcError(
+      JSON_RPC_ERRORS.INVALID_PARAMS,
+      "session/prompt requires non-empty prompt content",
+    );
+  }
+  return { content, images };
+}
+
+function hasCompletedTurnInView(
+  view: InteractiveThreadView,
+  initialItemCount: number,
+): boolean {
+  if (view.runFailure) return true;
+  const items = Array.isArray(view.items) ? view.items : [];
+  if (items.length <= initialItemCount) return false;
+  for (let i = initialItemCount; i < items.length; i++) {
+    if (items[i]?.kind === "assistant") {
+      return true;
+    }
+  }
+  return false;
+}
+
+export class AcpBridge {
+  readonly config: BridgeConfig;
+  readonly client: ConcordClient;
+  readonly transport: JsonRpcTransport;
+  private readonly requestHandlers = new Map<string, RequestHandler>();
+  private readonly notificationHandlers = new Map<
+    string,
+    NotificationHandler
+  >();
+  private readonly sessions = new Map<string, ActiveSession>();
+  private clientCapabilities: AcpClientCapabilities = {};
+  private closed = false;
+
+  constructor(options: AcpBridgeOptions) {
+    this.config = options.config;
+    this.client = options.client ?? new ConcordClient(options.config);
+    this.transport = new JsonRpcTransport({
+      input: options.input,
+      output: options.output,
+      stderr: options.stderr,
+      onRequest: (method, params, id) =>
+        this.dispatchRequest(method, params, id),
+      onNotification: (method, params) =>
+        this.dispatchNotification(method, params),
+      onClose: () => {
+        void this.close();
+      },
+    });
+
+    this.registerRequestHandler("initialize", (params) =>
+      this.handleInitialize(params),
+    );
+    this.registerRequestHandler("session/list", () => this.handleSessionList());
+    this.registerRequestHandler("session/new", () => this.handleSessionNew());
+    this.registerRequestHandler("session/load", (params) =>
+      this.handleSessionLoad(params),
+    );
+    this.registerRequestHandler("session/prompt", (params) =>
+      this.handleSessionPrompt(params),
+    );
+    this.registerRequestHandler("session/cancel", (params) =>
+      this.handleSessionCancel(params),
+    );
+    this.registerNotificationHandler("session/cancel", async (params) => {
+      await this.handleSessionCancel(params);
+    });
+    this.registerRequestHandler("session/set_config_option", (params) =>
+      this.handleSessionSetConfigOption(params),
+    );
+  }
+
+  getClientCapabilities(): AcpClientCapabilities {
+    return this.clientCapabilities;
+  }
+
+  getSession(sessionId: string): ActiveSession | undefined {
+    return this.sessions.get(sessionId);
+  }
+
+  registerRequestHandler(method: string, handler: RequestHandler): void {
+    this.requestHandlers.set(method, handler);
+  }
+
+  registerNotificationHandler(
+    method: string,
+    handler: NotificationHandler,
+  ): void {
+    this.notificationHandlers.set(method, handler);
+  }
+
+  emitSessionUpdate(sessionId: string, update: Record<string, unknown>): void {
+    this.transport.sendNotification("session/update", {
+      sessionId,
+      update,
+    });
+  }
+
+  async attachSessionStream(
+    threadId: string,
+    initialView?: InteractiveThreadView,
+    initialCommands?: WorkbenchCommandReceipt[],
+    canApproveCommands?: boolean,
+  ): Promise<ActiveSession> {
+    const existing = this.sessions.get(threadId);
+    if (existing) {
+      this.cancelSessionInFlightRequests(existing);
+      if (existing.subscription) {
+        existing.subscription.close();
+      }
+    }
+
+    const threadRef: PathSanitizeContext = {
+      workspaceId: this.config.workspaceId,
+      threadId,
+    };
+    const translator = new SessionViewTranslator(threadRef);
+
+    const session: ActiveSession = {
+      threadId,
+      threadRef,
+      translator,
+      subscription: null,
+      lastView: initialView ?? null,
+      selectedAgentProfileId: existing?.selectedAgentProfileId ?? null,
+      pendingPrompts: existing?.pendingPrompts ?? [],
+      inFlightQuestions: new Map(),
+      notifiedQuestionTaskIds: new Set(),
+      inFlightCommands: new Map(),
+      notifiedCommandIds: new Set(),
+      canApproveCommands:
+        canApproveCommands !== undefined
+          ? canApproveCommands
+          : (existing?.canApproveCommands ?? null),
+      refreshCommandsInFlight: null,
+      refreshCommandsQueued: false,
+    };
+    this.sessions.set(threadId, session);
+
+    if (initialView) {
+      const replayUpdates = translator.translateSnapshot(initialView);
+      for (const update of replayUpdates) {
+        this.emitSessionUpdate(threadId, update);
+      }
+      if ((initialView.pendingQuestions?.length ?? 0) > 0) {
+        queueMicrotask(() => {
+          if (this.closed || this.sessions.get(threadId) !== session) return;
+          this.reconcilePendingQuestions(session, initialView);
+        });
+      }
+    }
+
+    if (initialCommands && initialCommands.length > 0) {
+      queueMicrotask(() => {
+        if (this.closed || this.sessions.get(threadId) !== session) return;
+        this.reconcilePendingCommands(session, initialCommands);
+      });
+    }
+
+    const subscription = await this.client.subscribeThreadStream(threadId, {
+      onUpdate: (view) => {
+        if (this.closed || this.sessions.get(threadId) !== session) return;
+        session.lastView = view;
+        const updates = session.translator.translateSnapshot(view);
+        for (const update of updates) {
+          this.emitSessionUpdate(threadId, update);
+        }
+        this.reconcilePendingQuestions(session, view);
+        this.settlePendingPrompts(session, view);
+      },
+      onThreadUpdated: () => {
+        if (this.closed || this.sessions.get(threadId) !== session) return;
+        this.scheduleCommandRefresh(session);
+      },
+      onStreamError: (payload) => {
+        this.transport.log(
+          `SSE stream error for thread ${threadId}: ${payload.message} (recoverable=${payload.recoverable})`,
+        );
+      },
+      onError: (error) => {
+        this.transport.log(
+          `SSE connection error for thread ${threadId}: ${error.message}`,
+        );
+        if (session.pendingPrompts.length > 0) {
+          const pending = session.pendingPrompts.splice(0);
+          for (const prompt of pending) {
+            prompt.reject(
+              new JsonRpcError(
+                JSON_RPC_ERRORS.INTERNAL_ERROR,
+                `Live update stream interrupted: ${error.message}`,
+              ),
+            );
+          }
+        }
+      },
+    });
+
+    if (this.closed || this.sessions.get(threadId) !== session) {
+      subscription.close();
+      return session;
+    }
+
+    session.subscription = subscription;
+    return session;
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    for (const session of this.sessions.values()) {
+      for (const prompt of session.pendingPrompts.splice(0)) {
+        prompt.reject(
+          new JsonRpcError(
+            JSON_RPC_ERRORS.INTERNAL_ERROR,
+            "ACP bridge closed before prompt completed",
+          ),
+        );
+      }
+      session.inFlightQuestions.clear();
+      session.inFlightCommands.clear();
+      session.subscription?.close();
+      session.subscription = null;
+    }
+    this.sessions.clear();
+    this.transport.close();
+  }
+
+  private settlePendingPrompts(
+    session: ActiveSession,
+    view: InteractiveThreadView,
+  ): void {
+    if (session.pendingPrompts.length === 0) return;
+
+    if (view.busy || (view.pendingQuestions?.length ?? 0) > 0) {
+      for (const prompt of session.pendingPrompts) {
+        prompt.sawBusy = true;
+      }
+      return;
+    }
+
+    if ((view.queuedInputs ?? 0) > 0) {
+      return;
+    }
+
+    const remaining: PendingPrompt[] = [];
+    for (const prompt of session.pendingPrompts) {
+      if (
+        prompt.postCompleted &&
+        (prompt.sawBusy ||
+          prompt.cancelled ||
+          hasCompletedTurnInView(view, prompt.initialItemCount))
+      ) {
+        prompt.resolve({
+          stopReason: prompt.cancelled ? "cancelled" : "end_turn",
+        });
+      } else {
+        remaining.push(prompt);
+      }
+    }
+    session.pendingPrompts = remaining;
+  }
+
+  private async dispatchRequest(
+    method: string,
+    params: unknown,
+    id: string | number,
+  ): Promise<unknown> {
+    const handler = this.requestHandlers.get(method);
+    if (!handler) {
+      throw new JsonRpcError(
+        JSON_RPC_ERRORS.METHOD_NOT_FOUND,
+        `Method not found: ${method}`,
+      );
+    }
+    try {
+      return await handler(params, id);
+    } catch (error) {
+      throw mapConcordErrorToJsonRpc(error);
+    }
+  }
+
+  private async dispatchNotification(
+    method: string,
+    params: unknown,
+  ): Promise<void> {
+    const handler = this.notificationHandlers.get(method);
+    if (handler) {
+      await handler(params);
+    }
+  }
+
+  private handleInitialize(params: unknown): Record<string, unknown> {
+    if (
+      typeof params === "object" &&
+      params !== null &&
+      !Array.isArray(params)
+    ) {
+      const record = params as Record<string, unknown>;
+      if (
+        typeof record.clientCapabilities === "object" &&
+        record.clientCapabilities !== null &&
+        !Array.isArray(record.clientCapabilities)
+      ) {
+        this.clientCapabilities =
+          record.clientCapabilities as AcpClientCapabilities;
+      }
+    }
+
+    return {
+      protocolVersion: 1,
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: {
+          list: {},
+        },
+      },
+      agentInfo: {
+        name: BRIDGE_NAME,
+        title: "Concord Workbench",
+        version: BRIDGE_VERSION,
+      },
+      authMethods: [],
+    };
+  }
+
+  private threadWebUrl(threadId: string): string {
+    return `${this.config.url}/workspaces/${encodeURIComponent(this.config.workspaceId)}/workbench/${encodeURIComponent(threadId)}`;
+  }
+
+  private emitNotice(sessionId: string, text: string): void {
+    this.emitSessionUpdate(sessionId, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text },
+      _meta: {
+        concord: {
+          notice: true,
+        },
+      },
+    });
+  }
+
+  private supportsElicitationForm(): boolean {
+    return Boolean(this.clientCapabilities.elicitation?.form);
+  }
+
+  private cancelSessionInFlightRequests(session: ActiveSession): void {
+    for (const [taskId, entry] of session.inFlightQuestions) {
+      session.inFlightQuestions.delete(taskId);
+      this.transport.cancelOutgoingRequest(entry.requestId);
+    }
+    for (const [commandId, entry] of session.inFlightCommands) {
+      session.inFlightCommands.delete(commandId);
+      this.transport.cancelOutgoingRequest(entry.requestId);
+    }
+  }
+
+  private reconcilePendingQuestions(
+    session: ActiveSession,
+    view: InteractiveThreadView,
+  ): void {
+    const pendingList = Array.isArray(view.pendingQuestions)
+      ? view.pendingQuestions
+      : [];
+    const activeTaskIds = new Set(pendingList.map((q) => q.taskId));
+
+    for (const [taskId, entry] of session.inFlightQuestions) {
+      if (!activeTaskIds.has(taskId)) {
+        session.inFlightQuestions.delete(taskId);
+        this.transport.cancelOutgoingRequest(entry.requestId);
+      }
+    }
+    for (const taskId of session.notifiedQuestionTaskIds) {
+      if (!activeTaskIds.has(taskId)) {
+        session.notifiedQuestionTaskIds.delete(taskId);
+      }
+    }
+
+    for (const pending of pendingList) {
+      if (
+        session.inFlightQuestions.has(pending.taskId) ||
+        session.notifiedQuestionTaskIds.has(pending.taskId)
+      ) {
+        continue;
+      }
+      if (this.supportsElicitationForm()) {
+        this.promptQuestion(
+          session,
+          pending,
+          "elicitation/create",
+          buildElicitationParams(session.threadId, pending),
+          (result) => parseElicitationResult(pending, result),
+        );
+      } else if (isSingleChoiceQuestion(pending)) {
+        this.promptQuestion(
+          session,
+          pending,
+          "session/request_permission",
+          buildSingleChoicePermissionParams(session.threadId, pending),
+          (result) => parseSingleChoicePermissionResult(pending, result),
+        );
+      } else {
+        session.notifiedQuestionTaskIds.add(pending.taskId);
+        this.emitNotice(
+          session.threadId,
+          formatQuestionFallbackNotice(
+            pending,
+            this.threadWebUrl(session.threadId),
+          ),
+        );
+      }
+    }
+  }
+
+  private promptQuestion(
+    session: ActiveSession,
+    pending: WorkbenchPendingQuestion,
+    method: string,
+    params: Record<string, unknown>,
+    parseResult: (result: unknown) => WorkbenchQuestionResponse,
+  ): void {
+    const { id: requestId, promise } = this.transport.sendRequest(
+      method,
+      params,
+    );
+    session.inFlightQuestions.set(pending.taskId, { requestId });
+
+    void promise.then(
+      async (result) => {
+        const current = session.inFlightQuestions.get(pending.taskId);
+        if (!current || current.requestId !== requestId) return;
+        session.inFlightQuestions.delete(pending.taskId);
+        const response = parseResult(result);
+        await this.submitQuestionResponse(session, pending.taskId, response);
+      },
+      (error) => {
+        const current = session.inFlightQuestions.get(pending.taskId);
+        if (!current || current.requestId !== requestId) return;
+        session.inFlightQuestions.delete(pending.taskId);
+        this.transport.log(
+          `${method} failed for question ${pending.taskId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      },
+    );
+  }
+
+  private async submitQuestionResponse(
+    session: ActiveSession,
+    taskId: string,
+    response: WorkbenchQuestionResponse,
+  ): Promise<void> {
+    try {
+      await this.client.respondToQuestion(session.threadId, taskId, response);
+    } catch (error) {
+      if (error instanceof ConcordApiError) {
+        if (error.status === 404 || error.status === 409) {
+          this.transport.log(
+            `Question ${taskId} already resolved (${error.code})`,
+          );
+          return;
+        }
+        if (error.status === 403) {
+          session.notifiedQuestionTaskIds.add(taskId);
+          this.emitNotice(
+            session.threadId,
+            `Unable to submit question response (${error.message}). Answer in Concord: ${this.threadWebUrl(session.threadId)}`,
+          );
+          return;
+        }
+      }
+      this.transport.log(
+        `Failed to submit question response for ${taskId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  private scheduleCommandRefresh(session: ActiveSession): void {
+    if (session.refreshCommandsInFlight) {
+      session.refreshCommandsQueued = true;
+      return;
+    }
+    const run = async () => {
+      try {
+        const detail = await this.client.getThread(session.threadId);
+        if (this.closed || this.sessions.get(session.threadId) !== session) {
+          return;
+        }
+        if (typeof detail.canApproveCommands === "boolean") {
+          session.canApproveCommands = detail.canApproveCommands;
+        }
+        this.reconcilePendingCommands(session, detail.commands ?? []);
+      } catch (error) {
+        this.transport.log(
+          `Failed to refresh commands for thread ${session.threadId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } finally {
+        session.refreshCommandsInFlight = null;
+        if (
+          session.refreshCommandsQueued &&
+          !this.closed &&
+          this.sessions.get(session.threadId) === session
+        ) {
+          session.refreshCommandsQueued = false;
+          this.scheduleCommandRefresh(session);
+        }
+      }
+    };
+    session.refreshCommandsInFlight = run();
+  }
+
+  private reconcilePendingCommands(
+    session: ActiveSession,
+    commands: WorkbenchCommandReceipt[],
+  ): void {
+    const byId = new Map(commands.map((c) => [c.id, c]));
+    const pendingIds = new Set(
+      commands
+        .filter((c) => c.status === "waiting_for_approval")
+        .map((c) => c.id),
+    );
+
+    for (const [commandId, entry] of session.inFlightCommands) {
+      if (!pendingIds.has(commandId)) {
+        session.inFlightCommands.delete(commandId);
+        this.transport.cancelOutgoingRequest(entry.requestId);
+        const updated = byId.get(commandId);
+        const status =
+          updated?.status === "queued" || updated?.status === "running"
+            ? "in_progress"
+            : updated?.status === "completed" ||
+                updated?.review?.outcome === "approved"
+              ? "completed"
+              : "failed";
+        this.emitSessionUpdate(session.threadId, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: `command:${commandId}`,
+          status,
+        });
+      }
+    }
+    for (const commandId of session.notifiedCommandIds) {
+      if (!pendingIds.has(commandId)) {
+        session.notifiedCommandIds.delete(commandId);
+      }
+    }
+
+    for (const command of commands) {
+      if (command.status !== "waiting_for_approval") continue;
+      if (
+        session.inFlightCommands.has(command.id) ||
+        session.notifiedCommandIds.has(command.id)
+      ) {
+        continue;
+      }
+      if (session.canApproveCommands === false) {
+        session.notifiedCommandIds.add(command.id);
+        this.emitNotice(
+          session.threadId,
+          formatCommandFallbackNotice(
+            command,
+            session.threadRef,
+            this.threadWebUrl(session.threadId),
+            "token lacks workbench:approve or workspace approval permissions",
+          ),
+        );
+        continue;
+      }
+      this.promptCommandApproval(session, command);
+    }
+  }
+
+  private promptCommandApproval(
+    session: ActiveSession,
+    command: WorkbenchCommandReceipt,
+  ): void {
+    const { id: requestId, promise } = this.transport.sendRequest(
+      "session/request_permission",
+      buildCommandPermissionParams(
+        session.threadId,
+        command,
+        session.threadRef,
+      ),
+    );
+    session.inFlightCommands.set(command.id, { requestId });
+
+    void promise.then(
+      async (result) => {
+        const current = session.inFlightCommands.get(command.id);
+        if (!current || current.requestId !== requestId) return;
+        session.inFlightCommands.delete(command.id);
+
+        const outcome = parsePermissionOutcome(result);
+        if (outcome.outcome !== "selected") return;
+
+        const analysisSessionId = command.request.analysisSessionId;
+        try {
+          if (outcome.optionId === "allow_once") {
+            await this.client.approveCommand(
+              analysisSessionId,
+              command.id,
+              buildCommandReviewBody(command, false),
+            );
+          } else if (outcome.optionId === "allow_always") {
+            await this.client.approveCommand(
+              analysisSessionId,
+              command.id,
+              buildCommandReviewBody(command, true),
+            );
+          } else if (outcome.optionId === "reject_once") {
+            await this.client.denyCommand(
+              analysisSessionId,
+              command.id,
+              buildCommandReviewBody(command, false),
+            );
+          }
+        } catch (error) {
+          if (error instanceof ConcordApiError) {
+            if (
+              error.status === 404 ||
+              (error.status === 409 &&
+                ALREADY_RESOLVED_COMMAND_CODES.has(error.code))
+            ) {
+              this.transport.log(
+                `Command ${command.id} already resolved (${error.code})`,
+              );
+              return;
+            }
+            if (error.status === 409) {
+              session.notifiedCommandIds.add(command.id);
+              this.transport.log(
+                `Command ${command.id} review rejected (${error.code}): ${error.message}`,
+              );
+              this.emitNotice(
+                session.threadId,
+                formatCommandFallbackNotice(
+                  command,
+                  session.threadRef,
+                  this.threadWebUrl(session.threadId),
+                  `${error.code}: ${error.message}`,
+                ),
+              );
+              return;
+            }
+            if (error.status === 403) {
+              session.canApproveCommands = false;
+              session.notifiedCommandIds.add(command.id);
+              this.emitNotice(
+                session.threadId,
+                formatCommandFallbackNotice(
+                  command,
+                  session.threadRef,
+                  this.threadWebUrl(session.threadId),
+                  error.message,
+                ),
+              );
+              return;
+            }
+          }
+          this.transport.log(
+            `Failed to submit command review for ${command.id}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      },
+      (error) => {
+        const current = session.inFlightCommands.get(command.id);
+        if (!current || current.requestId !== requestId) return;
+        session.inFlightCommands.delete(command.id);
+        this.transport.log(
+          `session/request_permission failed for command ${command.id}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      },
+    );
+  }
+
+  private toSessionInfo(
+    thread: WorkbenchThreadSummary,
+  ): Record<string, unknown> {
+    return {
+      sessionId: thread.id,
+      cwd: "/",
+      title: thread.title,
+      updatedAt: thread.updatedAt,
+      _meta: {
+        concord: {
+          workspaceId: thread.workspaceId,
+          threadNumber: thread.number,
+          status: thread.status,
+          branch: thread.branch ?? null,
+          baseBranch: thread.baseBranch ?? null,
+          busy: thread.busy ?? false,
+          scheduleId: thread.scheduleId ?? null,
+          scheduleName: thread.scheduleName ?? null,
+          scheduleRunId: thread.scheduleRunId ?? null,
+          createdBy: thread.createdBy ?? null,
+          url: this.threadWebUrl(thread.id),
+        },
+      },
+    };
+  }
+
+  private async handleSessionList(): Promise<{
+    sessions: Record<string, unknown>[];
+  }> {
+    const threads = await this.client.listThreads();
+    return {
+      sessions: threads.map((thread) => this.toSessionInfo(thread)),
+    };
+  }
+
+  private async handleSessionNew(): Promise<Record<string, unknown>> {
+    const created = await this.client.createThread({});
+    const [agents, detail] = await Promise.all([
+      this.client.listAgents(),
+      created.agentProfileId
+        ? Promise.resolve(null)
+        : this.client.getThread(created.id).catch((error) => {
+            if (error instanceof ConcordApiError && error.status === 404) {
+              return null;
+            }
+            throw error;
+          }),
+    ]);
+    const assignedProfileId =
+      created.agentProfileId ?? detail?.thread.agentProfileId ?? null;
+    const configOptions = buildModelConfigOptions(agents, assignedProfileId);
+    const session = await this.attachSessionStream(
+      created.id,
+      detail?.view ?? undefined,
+      detail?.commands,
+      detail?.canApproveCommands,
+    );
+    session.selectedAgentProfileId =
+      configOptions[0]?.currentValue ?? assignedProfileId;
+
+    return {
+      sessionId: created.id,
+      configOptions,
+    };
+  }
+
+  private async handleSessionLoad(
+    params: unknown,
+  ): Promise<Record<string, unknown>> {
+    const { sessionId } = requireSessionId(params, "session/load");
+
+    const [detail, agents] = await Promise.all([
+      this.client.getThread(sessionId),
+      this.client.listAgents(),
+    ]);
+    const configOptions = buildModelConfigOptions(
+      agents,
+      detail.thread.agentProfileId ?? null,
+    );
+    const session = await this.attachSessionStream(
+      detail.thread.id,
+      detail.view,
+      detail.commands,
+      detail.canApproveCommands,
+    );
+    session.selectedAgentProfileId =
+      configOptions[0]?.currentValue ?? detail.thread.agentProfileId ?? null;
+
+    return configOptions.length > 0 ? { configOptions } : {};
+  }
+
+  private async handleSessionPrompt(
+    params: unknown,
+  ): Promise<{ stopReason: "end_turn" | "cancelled" }> {
+    const { record, sessionId } = requireSessionId(params, "session/prompt");
+
+    const { content, images } = parsePromptBlocks(record.prompt);
+
+    let session = this.sessions.get(sessionId);
+    if (!session || !session.subscription) {
+      const detail = await this.client.getThread(sessionId);
+      session = await this.attachSessionStream(
+        detail.thread.id,
+        detail.view,
+        detail.commands,
+        detail.canApproveCommands,
+      );
+      if (!session.selectedAgentProfileId && detail.thread.agentProfileId) {
+        session.selectedAgentProfileId = detail.thread.agentProfileId;
+      }
+    }
+
+    const initialItemCount = session.lastView?.items.length ?? 0;
+    const wasBusyAtStart = session.lastView?.busy === true;
+
+    let resolvePrompt!: (result: {
+      stopReason: "end_turn" | "cancelled";
+    }) => void;
+    let rejectPrompt!: (error: Error) => void;
+    const promptPromise = new Promise<{
+      stopReason: "end_turn" | "cancelled";
+    }>((resolve, reject) => {
+      resolvePrompt = resolve;
+      rejectPrompt = reject;
+    });
+
+    const pending: PendingPrompt = {
+      initialItemCount,
+      postCompleted: false,
+      sawBusy: wasBusyAtStart,
+      cancelled: false,
+      resolve: resolvePrompt,
+      reject: rejectPrompt,
+    };
+    session.pendingPrompts.push(pending);
+
+    try {
+      await this.client.postMessage(session.threadId, {
+        ...(content ? { content } : {}),
+        ...(images.length > 0 ? { images } : {}),
+        mode: "follow-up",
+        ...(session.selectedAgentProfileId
+          ? { agentProfileId: session.selectedAgentProfileId }
+          : {}),
+      });
+    } catch (error) {
+      const idx = session.pendingPrompts.indexOf(pending);
+      if (idx >= 0) session.pendingPrompts.splice(idx, 1);
+      throw error;
+    }
+
+    pending.postCompleted = true;
+    if (session.lastView) {
+      this.settlePendingPrompts(session, session.lastView);
+    }
+
+    return promptPromise;
+  }
+
+  private async handleSessionCancel(
+    params: unknown,
+  ): Promise<Record<string, unknown>> {
+    const { sessionId } = requireSessionId(params, "session/cancel");
+
+    const session = this.sessions.get(sessionId);
+    const affectedPrompts = session ? [...session.pendingPrompts] : [];
+    for (const prompt of affectedPrompts) {
+      prompt.cancelled = true;
+    }
+
+    try {
+      await this.client.abortThread(sessionId);
+    } catch (error) {
+      for (const prompt of affectedPrompts) {
+        prompt.cancelled = false;
+      }
+      throw error;
+    }
+
+    if (
+      session &&
+      session.pendingPrompts.length > 0 &&
+      !session.lastView?.busy
+    ) {
+      const pending = session.pendingPrompts.splice(0);
+      for (const prompt of pending) {
+        prompt.resolve({ stopReason: "cancelled" });
+      }
+    }
+
+    return {};
+  }
+
+  private async handleSessionSetConfigOption(
+    params: unknown,
+  ): Promise<Record<string, unknown>> {
+    const { record, sessionId } = requireSessionId(
+      params,
+      "session/set_config_option",
+    );
+    const configId =
+      typeof record.configId === "string" ? record.configId.trim() : "";
+    const value = typeof record.value === "string" ? record.value.trim() : "";
+
+    if (!configId || !value) {
+      throw new JsonRpcError(
+        JSON_RPC_ERRORS.INVALID_PARAMS,
+        "session/set_config_option requires non-empty configId and value",
+      );
+    }
+
+    if (configId !== MODEL_CONFIG_OPTION_ID) {
+      throw new JsonRpcError(
+        JSON_RPC_ERRORS.INVALID_PARAMS,
+        `Unsupported config option: ${configId}`,
+      );
+    }
+
+    await this.client.updateThread(sessionId, { agentProfileId: value });
+    const agents = await this.client.listAgents();
+    const configOptions = buildModelConfigOptions(agents, value);
+    const session = this.sessions.get(sessionId);
+    if (session) {
+      session.selectedAgentProfileId = value;
+    }
+
+    return { configOptions };
+  }
+}
+
+export function createAcpBridge(options: AcpBridgeOptions): AcpBridge {
+  return new AcpBridge(options);
+}
