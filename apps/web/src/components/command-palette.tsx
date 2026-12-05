@@ -80,7 +80,7 @@ export function CommandPalette({
     onError: (msg) =>
       toast.add({ title: "Could not update theme", description: msg }),
   });
-  const { workspaceSlug } = useParams({ strict: false });
+  const { workspaceSlug, threadNumber } = useParams({ strict: false });
   const navigate = useNavigate();
   const workspaces = concord.useGetApiWorkspaces({
     query: {
@@ -93,6 +93,7 @@ export function CommandPalette({
   const canListStories = !!workspace?.capabilities.includes("product");
   const canCreateStory =
     canListStories && !!workspace?.actions.includes("product.use");
+  const canUseEngineering = !!workspace?.actions.includes("engineering.use");
   const canEditDrafts = Boolean(
     workspace?.actions.some(
       (action) =>
@@ -129,6 +130,15 @@ export function CommandPalette({
       },
     },
   );
+  const activeWorkbenchThread =
+    threadNumber && threads.data
+      ? threads.data.find(
+          (thread) =>
+            (String(thread.number) === String(threadNumber) ||
+              thread.id === threadNumber) &&
+            thread.status === "active",
+        )
+      : undefined;
   const publishedStories = (artifacts.data?.artifacts ?? []).filter(
     (item) => item.type === "story",
   );
@@ -190,6 +200,19 @@ export function CommandPalette({
           <CommandList>
             <CommandEmpty>No matches.</CommandEmpty>
             <CommandGroup heading="Actions">
+              {canUseEngineering && activeWorkbenchThread ? (
+                <CommandItem
+                  value="Reset context clear workbench thread handoff"
+                  onSelect={() => {
+                    setOpen(false);
+                    window.dispatchEvent(
+                      new CustomEvent("concord:workbench-reset-context"),
+                    );
+                  }}
+                >
+                  Reset context
+                </CommandItem>
+              ) : null}
               {item("Switch workspace", "/")}
               <CommandItem
                 onSelect={() => {

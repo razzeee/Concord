@@ -1,7 +1,10 @@
 import { initReporting, flushReporting } from "@concord/reporting/node";
 import { startWorker } from "./service.js";
 import { createCommandRunnerClient } from "./commands.js";
-import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+import {
+  createDeterministicCommandAnalysisAdapter,
+  piDurableAdapterName,
+} from "@concord/agents";
 import { createPenpotProvider } from "@concord/penpot";
 import { createPenpotDocumentStorage } from "./penpot-storage.js";
 import {
@@ -34,7 +37,7 @@ if (Boolean(provisioningUrl) !== Boolean(provisioningToken))
 const disabledDeterministicAdapter = {
   executionProvenance: {
     agent: "pi-durable",
-    adapter: "pi-durable-1.6.1",
+    adapter: piDurableAdapterName,
     provider: "unconfigured",
     model: "unconfigured",
   },

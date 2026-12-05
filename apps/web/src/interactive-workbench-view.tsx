@@ -2,10 +2,14 @@ import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { workbenchThreadPresenceEventSchema } from "@concord/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { isUuid, useWorkspaceSlug } from "@/lib/workspace-route";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
+import {
+  WorkbenchActiveToolsTrace,
+  WorkbenchRetryBackoffBanner,
+} from "@/components/workbench-live-activity";
 import {
   ReviewFindingsBar,
   type ReviewFindingFilter,
@@ -43,6 +47,7 @@ import {
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SearchIcon,
   Settings2Icon,
   ShieldIcon,
@@ -60,6 +65,7 @@ import {
   AvatarGroupCount,
   AvatarImage,
 } from "@/components/ui/avatar";
+import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -172,6 +178,12 @@ import {
   toWorkbenchImageInputs,
   type StagedWorkbenchImage,
 } from "@/lib/workbench-images";
+import {
+  mergeTranscriptWindow,
+  prependEarlierTranscriptPage,
+  retainLiveTranscriptItems,
+  type TranscriptPaginationState,
+} from "@/lib/workbench-transcript";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import {
   getWorkbenchThreadUnreadState,
@@ -759,6 +771,8 @@ export function InteractiveWorkbenchPanel({
     threadId: string;
     viewers: WorkbenchThreadViewer[];
   } | null>(null);
+  const [earlierTranscript, setEarlierTranscript] =
+    useState<TranscriptPaginationState<NormalizedTranscriptItem> | null>(null);
   const [streamState, setStreamState] = useState<
     "connecting" | "connected" | "reconnecting" | "error"
   >("connecting");
@@ -782,6 +796,8 @@ export function InteractiveWorkbenchPanel({
   const [renameDialogOpen, setRenameDialogOpen] = useState(false);
   const [renameValue, setRenameValue] = useState("");
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [resetDialogOpen, setResetDialogOpen] = useState(false);
+  const [resetHandoff, setResetHandoff] = useState("");
 
   const openNewThreadDialog = (
     seed: { title: string; prompt: string } = { title: "", prompt: "" },
@@ -968,6 +984,9 @@ export function InteractiveWorkbenchPanel({
           view: parsed,
           receivedAt: Date.now(),
         });
+        setEarlierTranscript((prev) =>
+          retainLiveTranscriptItems(prev, activeId, parsed.items),
+        );
         if (!parsed.busy && !parsed.compacting) {
           void client.invalidateQueries({ queryKey: detailKey });
         }
@@ -1078,7 +1097,73 @@ export function InteractiveWorkbenchPanel({
         .length,
     [threadCommands, approvalNow],
   );
-  const groupedTurns = groupTranscriptItems(view?.items ?? []);
+  const mergedTranscript = useMemo(
+    () => mergeTranscriptWindow(earlierTranscript, activeId, view),
+    [earlierTranscript, activeId, view],
+  );
+  const groupedTurns = useMemo(
+    () => groupTranscriptItems(mergedTranscript.items),
+    [mergedTranscript.items],
+  );
+  const currentViewItemsRef = useRef<{
+    threadId: string | null;
+    items: readonly NormalizedTranscriptItem[];
+  }>({ threadId: activeId, items: view?.items ?? [] });
+  currentViewItemsRef.current = {
+    threadId: activeId,
+    items: view?.items ?? [],
+  };
+
+  const loadEarlierMutation = useMutation({
+    mutationFn: (vars: { threadId: string; before: string }) =>
+      client.fetchQuery(
+        concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesQueryOptions(
+          workspaceId,
+          vars.threadId,
+          { before: vars.before, limit: 50 },
+        ),
+      ),
+    onSuccess: (page, vars) => {
+      setEarlierTranscript((prev) =>
+        prependEarlierTranscriptPage(
+          prev,
+          vars.threadId,
+          page,
+          currentViewItemsRef.current.threadId === vars.threadId
+            ? currentViewItemsRef.current.items
+            : undefined,
+        ),
+      );
+    },
+  });
+
+  const loadingEarlier = Boolean(
+    activeId &&
+    loadEarlierMutation.isPending &&
+    loadEarlierMutation.variables?.threadId === activeId,
+  );
+  const activeLoadEarlierError =
+    activeId &&
+    loadEarlierMutation.isError &&
+    loadEarlierMutation.variables?.threadId === activeId
+      ? loadEarlierMutation.error instanceof Error
+        ? loadEarlierMutation.error.message
+        : "Failed to load earlier messages."
+      : null;
+
+  function handleLoadEarlier() {
+    const targetThreadId = activeId;
+    const cursor = mergedTranscript.beforeEntryId;
+    if (
+      !targetThreadId ||
+      !cursor ||
+      (loadEarlierMutation.isPending &&
+        loadEarlierMutation.variables?.threadId === targetThreadId)
+    ) {
+      return;
+    }
+    loadEarlierMutation.mutate({ threadId: targetThreadId, before: cursor });
+  }
 
   const seenKey = currentUserId ? `${currentUserId}:${workspaceId}` : "";
   const [seenStore, setSeenStore] = useState<{
@@ -1735,6 +1820,41 @@ export function InteractiveWorkbenchPanel({
         },
       },
     });
+
+  const resetThread =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReset({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not reset context",
+            description: error.message,
+          }),
+        onSuccess: async () => {
+          setResetDialogOpen(false);
+          setResetHandoff("");
+          toast.add({ title: "Context reset" });
+          await Promise.all([
+            client.invalidateQueries({ queryKey: detailKey }),
+            client.invalidateQueries({ queryKey: threadsKey }),
+          ]);
+        },
+      },
+    });
+
+  useEffect(() => {
+    if (!canEdit || !thread || thread.status !== "active") return;
+    function onResetCommand() {
+      setResetHandoff("");
+      setResetDialogOpen(true);
+    }
+    window.addEventListener("concord:workbench-reset-context", onResetCommand);
+    return () =>
+      window.removeEventListener(
+        "concord:workbench-reset-context",
+        onResetCommand,
+      );
+  }, [canEdit, thread]);
 
   const retryThread =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry({
@@ -2727,6 +2847,18 @@ export function InteractiveWorkbenchPanel({
                         <PencilIcon className="size-3.5" />
                         Rename thread
                       </DropdownMenuItem>
+                      {thread.status === "active" ? (
+                        <DropdownMenuItem
+                          disabled={resetThread.isPending}
+                          onClick={() => {
+                            setResetHandoff("");
+                            setResetDialogOpen(true);
+                          }}
+                        >
+                          <RotateCcwIcon className="size-3.5" />
+                          Reset context
+                        </DropdownMenuItem>
+                      ) : null}
                       {thread.status === "archived" ? (
                         <DropdownMenuItem
                           disabled={updateThread.isPending}
@@ -2969,6 +3101,30 @@ export function InteractiveWorkbenchPanel({
                     <MessageScroller>
                       <MessageScrollerViewport className="px-4 py-5">
                         <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
+                          {mergedTranscript.hasEarlier ? (
+                            <div className="flex flex-col items-center gap-2 pb-1">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={loadingEarlier}
+                                onClick={handleLoadEarlier}
+                                className="w-full sm:w-auto"
+                              >
+                                {loadingEarlier
+                                  ? "Loading earlier…"
+                                  : "Load earlier"}
+                              </Button>
+                              {activeLoadEarlierError ? (
+                                <p
+                                  role="alert"
+                                  className="text-center text-xs text-destructive"
+                                >
+                                  {activeLoadEarlierError}
+                                </p>
+                              ) : null}
+                            </div>
+                          ) : null}
                           {groupedTurns.map((turn) => {
                             if (turn.kind === "user") {
                               const mentionParsed = parseMentionContextBlocks(
@@ -3337,16 +3493,28 @@ export function InteractiveWorkbenchPanel({
                             }
 
                             if (turn.item.kind === "system") {
+                              const [heading, ...rest] =
+                                turn.item.text.split("\n");
+                              const detail = rest.join("\n").trim();
+                              const isResetWithHandoff =
+                                heading === "Context reset" &&
+                                detail.length > 0;
                               return (
                                 <MessageScrollerItem
                                   key={turn.item.id}
                                   messageId={turn.item.id}
                                 >
                                   <Marker variant="separator">
-                                    <MarkerContent>
-                                      {turn.item.text.split("\n")[0]}
-                                    </MarkerContent>
+                                    <MarkerContent>{heading}</MarkerContent>
                                   </Marker>
+                                  {isResetWithHandoff ? (
+                                    <div className="mx-auto mt-1.5 max-w-2xl rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs whitespace-pre-wrap text-muted-foreground">
+                                      <span className="font-medium text-foreground">
+                                        Handoff:{" "}
+                                      </span>
+                                      {detail}
+                                    </div>
+                                  ) : null}
                                 </MessageScrollerItem>
                               );
                             }
@@ -3365,55 +3533,19 @@ export function InteractiveWorkbenchPanel({
                             );
                           })}
 
-                          {view?.activeTools.length ? (
+                          {view?.activeTools.length ||
+                          view?.nestedTools?.length ? (
                             <MessageScrollerItem messageId="active-tools">
-                              <Trace className="gap-1.5 pl-1">
-                                {view.activeTools.map((tool) =>
-                                  tool.output ? (
-                                    <TraceCollapsible key={tool.id} defaultOpen>
-                                      <TraceCollapsibleTrigger>
-                                        <TraceLine
-                                          status="running"
-                                          className="text-xs"
-                                        >
-                                          <TraceIcon>
-                                            <TerminalIcon />
-                                          </TraceIcon>
-                                          <TraceTitle>
-                                            Running {tool.name}
-                                          </TraceTitle>
-                                          <TraceDescription>
-                                            {tool.status}
-                                          </TraceDescription>
-                                        </TraceLine>
-                                      </TraceCollapsibleTrigger>
-                                      <TraceCollapsibleContent>
-                                        <CodeBlock size="sm">
-                                          <CodeBlockContent wrap>
-                                            {tool.output}
-                                          </CodeBlockContent>
-                                        </CodeBlock>
-                                      </TraceCollapsibleContent>
-                                    </TraceCollapsible>
-                                  ) : (
-                                    <TraceLine
-                                      key={tool.id}
-                                      status="running"
-                                      className="text-xs"
-                                    >
-                                      <TraceIcon>
-                                        <WrenchIcon />
-                                      </TraceIcon>
-                                      <TraceTitle>
-                                        Running {tool.name}
-                                      </TraceTitle>
-                                      <TraceDescription>
-                                        {tool.status}
-                                      </TraceDescription>
-                                    </TraceLine>
-                                  ),
-                                )}
-                              </Trace>
+                              <WorkbenchActiveToolsTrace
+                                activeTools={view.activeTools}
+                                nestedTools={view.nestedTools}
+                              />
+                            </MessageScrollerItem>
+                          ) : null}
+
+                          {view?.retry ? (
+                            <MessageScrollerItem messageId="generation-retry">
+                              <WorkbenchRetryBackoffBanner retry={view.retry} />
                             </MessageScrollerItem>
                           ) : null}
 
@@ -3425,7 +3557,9 @@ export function InteractiveWorkbenchPanel({
                                 </AssistantMarkdown>
                               </div>
                             </MessageScrollerItem>
-                          ) : view?.busy && view.activeTools.length === 0 ? (
+                          ) : view?.busy &&
+                            view.activeTools.length === 0 &&
+                            !view.retry ? (
                             <MessageScrollerItem messageId="thinking-marker">
                               <Marker className="pl-1">
                                 <MarkerIcon>
@@ -3904,6 +4038,60 @@ export function InteractiveWorkbenchPanel({
                       <Spinner data-icon="inline-start" />
                     ) : null}
                     Save
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Reset context</DialogTitle>
+                <DialogDescription>
+                  Start a fresh model context window in this thread. Earlier
+                  messages stay visible in the transcript, and you can include
+                  an optional handoff note for the agent.
+                </DialogDescription>
+              </DialogHeader>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const trimmed = resetHandoff.trim();
+                  resetThread.mutate({
+                    workspaceId,
+                    threadId: thread.id,
+                    data: trimmed ? { handoff: trimmed } : {},
+                  });
+                }}
+              >
+                <Field>
+                  <FieldLabel htmlFor="workbench-reset-handoff-input">
+                    Handoff note (optional)
+                  </FieldLabel>
+                  <Textarea
+                    id="workbench-reset-handoff-input"
+                    value={resetHandoff}
+                    onChange={(e) => setResetHandoff(e.target.value)}
+                    placeholder="Carry key context or next steps into the fresh context window…"
+                    maxLength={4000}
+                    rows={4}
+                    autoFocus
+                  />
+                </Field>
+                <DialogFooter className="mt-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setResetDialogOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={resetThread.isPending}>
+                    {resetThread.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : null}
+                    Reset context
                   </Button>
                 </DialogFooter>
               </form>

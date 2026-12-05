@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import {
   analysisSessions,
+  auditEvents,
   contextIndexRuns,
   indexedContextArtifacts,
   penpotConnections,
@@ -2207,6 +2208,43 @@ describe.skipIf(!url)(
         getModel: () => ({ provider: "openai", model: "gpt-4o" }),
         abort: vi.fn(async () => {}),
         compact: vi.fn(async () => ({ taskId: "task-1" })),
+        entries: vi.fn(
+          async (options?: { before?: string; limit?: number }) => {
+            if (options?.before === "50") {
+              return {
+                items: [
+                  {
+                    id: "49",
+                    kind: "user" as const,
+                    text: "Earlier message 49",
+                  },
+                  {
+                    id: "50",
+                    kind: "assistant" as const,
+                    text: "Earlier message 50",
+                  },
+                ],
+                beforeEntryId: "48",
+                hasEarlier: true,
+              };
+            }
+            if (options?.before === "48") {
+              return {
+                items: [
+                  {
+                    id: "1",
+                    kind: "user" as const,
+                    text: "Oldest message 1",
+                  },
+                ],
+                beforeEntryId: null,
+                hasEarlier: false,
+              };
+            }
+            return { items: [], beforeEntryId: null, hasEarlier: false };
+          },
+        ),
+        reset: vi.fn(async () => {}),
         snapshot: vi.fn(async () => ({
           busy,
           compacting: false,
@@ -2216,7 +2254,15 @@ describe.skipIf(!url)(
           queuedInputs: 0,
           runFailure: null,
           compactionFailure: null,
-          items: [],
+          beforeEntryId: "50",
+          hasEarlier: true,
+          items: [
+            {
+              id: "51",
+              kind: "user" as const,
+              text: "Recent message 51",
+            },
+          ],
         })),
         subscribe: vi.fn(async (onUpdate, options) => {
           onUpdate({
@@ -2228,6 +2274,8 @@ describe.skipIf(!url)(
             queuedInputs: 0,
             runFailure: null,
             compactionFailure: null,
+            beforeEntryId: "50",
+            hasEarlier: true,
             items: [],
           });
           options?.onError?.(new Error("watch hiccup"));
@@ -2237,7 +2285,9 @@ describe.skipIf(!url)(
           });
           return async () => {};
         }),
+        closed: new Promise<never>(() => {}),
         close: vi.fn(async () => {}),
+        signalCommandResult: vi.fn(async () => "delivered" as const),
       };
       const openSpy = vi
         .spyOn(workbench, "getOrOpenInteractiveSession")
@@ -2324,6 +2374,210 @@ describe.skipIf(!url)(
         expect(streamRes.body).toContain("event: stream_error");
         expect(streamRes.body).toContain("watch hiccup");
         expect(streamRes.body).toContain("storage lost");
+
+        const unauthEntries = await app.inject({
+          method: "GET",
+          url: `${baseUrl}/entries?before=50&limit=20`,
+        });
+        expect(unauthEntries.statusCode).toBe(401);
+
+        const badCursor = await app.inject({
+          method: "GET",
+          url: `${baseUrl}/entries?before=not-a-number`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(badCursor.statusCode).toBe(400);
+
+        const badLimit = await app.inject({
+          method: "GET",
+          url: `${baseUrl}/entries?before=50&limit=500`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(badLimit.statusCode).toBe(400);
+
+        const page1 = await app.inject({
+          method: "GET",
+          url: `${baseUrl}/entries?before=50&limit=20`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(page1.statusCode, page1.body).toBe(200);
+        expect(page1.json()).toEqual({
+          items: [
+            { id: "49", kind: "user", text: "Earlier message 49" },
+            { id: "50", kind: "assistant", text: "Earlier message 50" },
+          ],
+          beforeEntryId: "48",
+          hasEarlier: true,
+        });
+        expect(fakeHandle.entries).toHaveBeenCalledWith({
+          before: "50",
+          limit: 20,
+        });
+
+        const page2 = await app.inject({
+          method: "GET",
+          url: `${baseUrl}/entries?before=48&limit=20`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(page2.statusCode, page2.body).toBe(200);
+        expect(page2.json()).toEqual({
+          items: [{ id: "1", kind: "user", text: "Oldest message 1" }],
+          beforeEntryId: null,
+          hasEarlier: false,
+        });
+      } finally {
+        openSpy.mockRestore();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("resets workbench thread context with optional handoff, enforces engineering.use RBAC, and records an audit event", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [engineer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, engineerEmail));
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId: otherWorkspaceId,
+          scope: "workspace_bot",
+          name: "Reset Bot",
+          provider: "openai",
+          model: "gpt-4o",
+          createdByUserId: owner!.id,
+        })
+        .returning();
+      await database.db
+        .insert(workspaceMemberships)
+        .values({
+          workspaceId: otherWorkspaceId,
+          userId: engineer!.id,
+          role: "viewer",
+        })
+        .onConflictDoNothing();
+      const dir = await mkdtemp(join(tmpdir(), "workbench-reset-"));
+      const resetMock = vi.fn(async () => {});
+      const fakeHandle = {
+        conversation: {} as never,
+        respond: vi.fn(async () => "delivered" as const),
+        submit: vi.fn(async () => ({ submissionId: "sub-0" })),
+        getEntryImage: vi.fn(async () => null),
+        continue: vi.fn(async () => ({ submissionId: "sub-1" })),
+        compactAndContinue: vi.fn(async () => ({
+          taskId: "task-9",
+          done: Promise.resolve({ submissionId: "sub-2" }),
+        })),
+        setModel: vi.fn(async () => {}),
+        getModel: () => ({ provider: "openai", model: "gpt-4o" }),
+        abort: vi.fn(async () => {}),
+        compact: vi.fn(async () => ({ taskId: "task-1" })),
+        entries: vi.fn(async () => ({
+          items: [],
+          beforeEntryId: null,
+          hasEarlier: false,
+        })),
+        reset: resetMock,
+        snapshot: vi.fn(async () => ({
+          busy: false,
+          compacting: false,
+          streamingText: "",
+          activeTools: [],
+          pendingQuestions: [],
+          queuedInputs: 0,
+          runFailure: null,
+          compactionFailure: null,
+          beforeEntryId: null,
+          hasEarlier: false,
+          items: [],
+        })),
+        subscribe: vi.fn(async () => async () => {}),
+        closed: new Promise<never>(() => {}),
+        close: vi.fn(async () => {}),
+        signalCommandResult: vi.fn(async () => "delivered" as const),
+      };
+      const openSpy = vi
+        .spyOn(workbench, "getOrOpenInteractiveSession")
+        .mockResolvedValue(fakeHandle);
+      try {
+        const [thread] = await database.db
+          .insert(interactiveThreads)
+          .values({
+            workspaceId: otherWorkspaceId,
+            agentProfileId: profile!.id,
+            createdByUserId: owner!.id,
+            title: "Resettable thread",
+            branch: "concord/impl-reset",
+            worktreePath: join(dir, "wt"),
+            storagePath: join(dir, "storage"),
+          })
+          .returning();
+        const resetUrl = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}/reset`;
+
+        const forbidden = await app.inject({
+          method: "POST",
+          url: resetUrl,
+          headers: { cookie: engineerCookie },
+          payload: { handoff: "Should be denied" },
+        });
+        expect(forbidden.statusCode).toBe(403);
+        expect(resetMock).not.toHaveBeenCalled();
+
+        const withHandoff = await app.inject({
+          method: "POST",
+          url: resetUrl,
+          headers: { cookie: ownerCookie },
+          payload: { handoff: "  Focus on invoice rounding tests  " },
+        });
+        expect(withHandoff.statusCode, withHandoff.body).toBe(200);
+        expect(withHandoff.json()).toEqual({ reset: true });
+        expect(resetMock).toHaveBeenCalledWith(
+          "Focus on invoice rounding tests",
+        );
+
+        const withoutHandoff = await app.inject({
+          method: "POST",
+          url: resetUrl,
+          headers: { cookie: ownerCookie },
+          payload: {},
+        });
+        expect(withoutHandoff.statusCode, withoutHandoff.body).toBe(200);
+        expect(withoutHandoff.json()).toEqual({ reset: true });
+        expect(resetMock).toHaveBeenLastCalledWith(undefined);
+
+        const audits = await database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.workspaceId, otherWorkspaceId),
+              eq(auditEvents.targetId, thread!.id),
+              eq(auditEvents.action, "workbench.thread_reset"),
+            ),
+          );
+        expect(audits).toHaveLength(2);
+        expect(audits.map((a) => a.metadata)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ hasHandoff: true }),
+            expect.objectContaining({ hasHandoff: false }),
+          ]),
+        );
+
+        await database.db
+          .update(interactiveThreads)
+          .set({ status: "archived" })
+          .where(eq(interactiveThreads.id, thread!.id));
+
+        const archived = await app.inject({
+          method: "POST",
+          url: resetUrl,
+          headers: { cookie: ownerCookie },
+          payload: {},
+        });
+        expect(archived.statusCode).toBe(409);
       } finally {
         openSpy.mockRestore();
         await rm(dir, { recursive: true, force: true });

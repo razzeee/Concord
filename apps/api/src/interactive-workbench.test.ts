@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
   mkdtemp,
+  readdir,
   readFile,
   rm,
   symlink,
@@ -12,10 +14,16 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
   captureWorktreeArchive,
+  closeInteractiveSession,
   createSessionWorktree,
   forkSessionWorktree,
+  getActiveInteractiveSessionCount,
+  getOrOpenInteractiveSession,
+  readThreadLiveStatus,
   readWorktreeDiff,
   removeExpiredWorktrees,
+  removeSessionStorage,
+  syncThreadToAgentsView,
 } from "./interactive-workbench.js";
 
 test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
@@ -158,5 +166,172 @@ test("opens the pinned application commit, preserves existing threads and includ
   } finally {
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("forkSessionWorktree flushes an active SQLite parent handle into a clean fork and removeSessionStorage cleans up WAL/SHM sidecars", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-fork-sqlite-"));
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", join(root, "workspaces"));
+  const workspaceId = crypto.randomUUID();
+  const parentThreadId = crypto.randomUUID();
+  const forkThreadId = crypto.randomUUID();
+  const repo = join(root, "upstream");
+
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    await writeFile(join(repo, "README.md"), "hello\n");
+    execFileSync("git", ["add", "README.md"], { cwd: repo });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        "init",
+      ],
+      { cwd: repo },
+    );
+
+    const parent = await createSessionWorktree({
+      workspaceId,
+      threadId: parentThreadId,
+      repoCloneUrl: repo,
+      baseBranch: "main",
+      branch: "parent-branch",
+      username: "fixture",
+      token: "unused",
+    });
+
+    const parentSession = await getOrOpenInteractiveSession(
+      parentThreadId,
+      async () => ({
+        storageDir: parent.storagePath,
+        worktreeDir: parent.worktreePath,
+        provider: "openai",
+        model: "gpt-4o",
+      }),
+    );
+    await parentSession.setModel({ provider: "openai", model: "gpt-4o-mini" });
+    expect(getActiveInteractiveSessionCount()).toBe(1);
+
+    const forked = await forkSessionWorktree({
+      workspaceId,
+      parentThreadId,
+      parentWorktreePath: parent.worktreePath,
+      parentStoragePath: parent.storagePath,
+      newThreadId: forkThreadId,
+      newBranch: "fork-branch",
+    });
+
+    expect(getActiveInteractiveSessionCount()).toBe(0);
+    expect(await readdir(forked.storagePath)).toEqual(["session.sqlite"]);
+
+    const forkSession = await getOrOpenInteractiveSession(
+      forkThreadId,
+      async () => ({
+        storageDir: forked.storagePath,
+        worktreeDir: forked.worktreePath,
+        provider: "openai",
+        model: "gpt-4o-mini",
+      }),
+    );
+    expect((await forkSession.snapshot()).busy).toBe(false);
+    await closeInteractiveSession(forkThreadId);
+
+    expect(
+      await readThreadLiveStatus(forkThreadId, forked.storagePath),
+    ).toEqual({
+      busy: false,
+      pendingQuestionCount: 0,
+    });
+    expect(getActiveInteractiveSessionCount()).toBe(0);
+
+    await writeFile(join(forked.storagePath, "session.sqlite-wal"), "wal");
+    await writeFile(join(forked.storagePath, "session.sqlite-shm"), "shm");
+    removeSessionStorage(forked.storagePath);
+    expect(existsSync(forked.storagePath)).toBe(false);
+  } finally {
+    await closeInteractiveSession(parentThreadId);
+    await closeInteractiveSession(forkThreadId);
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("syncThreadToAgentsView pages full conversation history beyond the watch window", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-agentsview-export-"));
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  const workspaceId = crypto.randomUUID();
+  const threadId = crypto.randomUUID();
+  try {
+    const makeItem = (n: number) => ({
+      id: String(n),
+      kind: (n % 2 === 1 ? "user" : "assistant") as "user" | "assistant",
+      text: `Entry ${n}`,
+      timestamp: `2026-01-01T00:00:${String(n).padStart(2, "0")}.000Z`,
+    });
+
+    const entries = vi.fn(async (options?: { before?: string }) => {
+      if (options?.before === "10") {
+        return {
+          items: [6, 7, 8, 9, 10].map(makeItem),
+          beforeEntryId: "5",
+          hasEarlier: true,
+        };
+      }
+      if (options?.before === "5") {
+        return {
+          items: [1, 2, 3, 4, 5].map(makeItem),
+          beforeEntryId: null,
+          hasEarlier: false,
+        };
+      }
+      return { items: [], beforeEntryId: null, hasEarlier: false };
+    });
+
+    await syncThreadToAgentsView({
+      workspaceId,
+      threadId,
+      title: "Long thread",
+      worktreePath: join(root, "wt"),
+      provider: "openai",
+      model: "gpt-4o",
+      handle: { entries },
+      view: {
+        busy: false,
+        compacting: false,
+        streamingText: "",
+        activeTools: [],
+        pendingQuestions: [],
+        queuedInputs: 0,
+        runFailure: null,
+        compactionFailure: null,
+        beforeEntryId: "10",
+        hasEarlier: true,
+        items: [11, 12, 13, 14, 15].map(makeItem),
+      },
+    });
+
+    expect(entries).toHaveBeenCalledTimes(2);
+    const exportedPath = join(
+      root,
+      "agentsview-pi",
+      workspaceId,
+      `${threadId}.jsonl`,
+    );
+    const lines = (await readFile(exportedPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+    const messageEntries = lines.filter((line) => line.type === "message");
+    expect(messageEntries.map((line) => line.id)).toEqual(
+      Array.from({ length: 15 }, (_, idx) => String(idx + 1)),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
   }
 });

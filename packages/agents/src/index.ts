@@ -13,6 +13,8 @@ import type {
   CommandPreparationFailureReason,
 } from "@concord/contracts";
 
+export { piDurableAdapterName, piDurableVersion } from "./pi-durable.js";
+
 export type RelationshipProvenance = AnalysisSessionRelationshipProvenance;
 export type FindingRelationship = AnalysisSessionFindingRelationship;
 

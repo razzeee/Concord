@@ -5,7 +5,7 @@ import type { AgentAnalysisAdapter, AgentSessionInput } from "./index.js";
 import {
   type PiDurableDriver,
   PiDurableDriverError,
-  piDurableVersion,
+  piDurableAdapterName,
   type PiDurableTurnRequest,
 } from "./pi-durable.js";
 
@@ -38,7 +38,7 @@ export function createPiDurableAnalysisAdapter(options: {
 }): AgentAnalysisAdapter {
   const executionProvenance = {
     agent: "pi-durable",
-    adapter: `pi-durable-${piDurableVersion}`,
+    adapter: piDurableAdapterName,
     provider: options.providerID,
     model: options.modelID,
   };

@@ -3,6 +3,7 @@ import {
   createWorkspaceContextLookup,
   formatWorkspaceContextSummary,
   isGlossaryArtifact,
+  loadThreadSystemContext,
 } from "./workbench-context.js";
 
 function createSelectStub(responses: unknown[]) {
@@ -283,5 +284,100 @@ describe("createWorkspaceContextLookup", () => {
     const notFound = await lookup({ action: "get", idOrPath: "MISSING" });
     expect(notFound.isError).toBe(true);
     expect(notFound.text).toContain('artifact "MISSING" was not found');
+  });
+});
+
+describe("loadThreadSystemContext", () => {
+  test("produces deterministic output across turns and orders linked-story lookups explicitly", async () => {
+    const orderByCalls: unknown[][] = [];
+    const buildDb = () => {
+      const responses: unknown[] = [
+        [{ capabilities: ["core", "product", "design"] }],
+        [
+          {
+            path: "context/product/stories/checkout.md",
+            title: "Checkout Flow",
+            markdown: "## Goal\nAllow checkout.",
+          },
+        ],
+        [
+          {
+            path: "context/product/features/checkout.md",
+            stableId: "FEAT-1",
+            type: "feature",
+            title: "Checkout",
+            status: "active",
+          },
+        ],
+        [],
+        [{ count: 1 }],
+      ];
+      let index = 0;
+      const nextResult = () => responses[index++] ?? [];
+      const makeChain = () => {
+        const chain = {
+          from: () => chain,
+          where: () => {
+            const result = Promise.resolve(nextResult());
+            return Object.assign(result, {
+              orderBy: (...cols: unknown[]) => {
+                orderByCalls.push(cols);
+                return { limit: () => result };
+              },
+              limit: () => result,
+            });
+          },
+        };
+        return chain;
+      };
+      return { select: vi.fn(() => makeChain()) };
+    };
+
+    const loadDesignContext = vi.fn().mockResolvedValue({
+      objects: [],
+      confirmedObjects: [],
+      briefs: [{ boards: [{ name: "Checkout Board" }] }],
+      gaps: [],
+      promptBlock: "Penpot Design Brief: Checkout Board",
+      linkedCount: 1,
+    });
+    const thread = {
+      id: "thread-1",
+      branch: "feat/checkout",
+      baseBranch: "main",
+      storyArtifactId: "STORY-1",
+      storyPath: "context/product/stories/checkout.md",
+    };
+
+    const first = await loadThreadSystemContext(buildDb() as never, {
+      workspaceId: "ws-1",
+      thread,
+      latestContextRun: async () => ({
+        id: "run-1",
+        revision: "abcdef1234567890abcdef1234567890abcdef12",
+      }),
+      loadDesignContext: loadDesignContext as never,
+    });
+    const orderCallsAfterFirst = orderByCalls.length;
+    const second = await loadThreadSystemContext(buildDb() as never, {
+      workspaceId: "ws-1",
+      thread,
+      latestContextRun: async () => ({
+        id: "run-1",
+        revision: "abcdef1234567890abcdef1234567890abcdef12",
+      }),
+      loadDesignContext: loadDesignContext as never,
+    });
+
+    expect(first).toBe(second);
+    expect(first).toContain("Current Workbench thread ID: thread-1");
+    expect(first).toContain(
+      "Target Product Story (context/product/stories/checkout.md):",
+    );
+    expect(first).toContain(
+      "Workspace Canonical Context Index (revision abcdef123456",
+    );
+    expect(first).toContain("Penpot Design Brief: Checkout Board");
+    expect(orderCallsAfterFirst).toBe(3);
   });
 });

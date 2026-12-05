@@ -66,30 +66,15 @@ const view = z.looseObject({
   streamingText: string,
   queuedInputs: number,
   pendingQuestions: z.array(c.pendingQuestionSchema),
-  activeTools: z.array(
-    object({
-      id: string,
-      name: string,
-      status: string,
-      output: optionalString,
-    }),
-  ),
+  activeTools: z.array(c.interactiveActiveToolSchema),
+  nestedTools: z.array(c.interactiveNestedToolSchema).optional(),
+  retry: c.interactiveGenerationRetrySchema.nullish(),
   runFailure: c.interactiveRunFailureSchema.nullish(),
   compactionFailure: c.interactiveCompactionFailureSchema.nullish(),
   contextUsage: c.interactiveContextUsageSchema.nullish(),
-  items: z.array(
-    object({
-      id: string,
-      kind: c.interactiveTranscriptItemKindSchema,
-      text: string,
-      author: actor.optional(),
-      images: z.array(c.workbenchTranscriptImageSchema).optional(),
-      toolName: optionalString,
-      toolCallId: optionalString,
-      isError: boolean.optional(),
-      timestamp: optionalString,
-    }),
-  ),
+  beforeEntryId: nullableString,
+  hasEarlier: boolean,
+  items: z.array(c.interactiveTranscriptItemSchema),
 });
 const diff = z.looseObject({
   changedFiles: z.array(object({ status: string, path: string })),
@@ -291,6 +276,24 @@ export const publicContracts: Record<string, HttpContract> = {
       }),
       403: object({ executed: z.literal(false) }),
       500: object({ executed: z.literal(false), error: string }),
+    },
+  },
+  "POST /api/internal/workbench/commands/:commandId/notify": {
+    response: {
+      200: object({
+        notified: z.literal(true),
+        delivered: z.boolean(),
+        status: string,
+      }),
+      403: object({
+        notified: z.literal(false),
+        delivered: z.literal(false),
+      }),
+      500: object({
+        notified: z.literal(false),
+        delivered: z.literal(false),
+        error: string,
+      }),
     },
   },
 };
@@ -870,6 +873,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({ responded: boolean }),
     c.questionResponseSchema,
   ),
+  "GET /workbench/threads/:threadId/entries": read(
+    c.workbenchThreadEntriesPageSchema,
+    c.workbenchThreadEntriesQuerySchema,
+  ),
   "GET /workbench/threads/:threadId/entries/:entryId/images/:imageIndex": {
     response: {
       200: {
@@ -899,6 +906,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     202,
     object({ compacted: boolean, taskId: string }),
     object({ instructions: optionalString }).optional(),
+  ),
+  "POST /workbench/threads/:threadId/reset": response(
+    200,
+    object({ reset: boolean }),
+    c.resetWorkbenchThreadSchema.optional(),
   ),
   "POST /workbench/threads/:threadId/retry": response(
     202,

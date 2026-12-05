@@ -1,0 +1,142 @@
+import { expect, test } from "@playwright/test";
+
+test("renders grouped nested tools and generation retry backoff cleanly on desktop and narrow viewports", async ({
+  page,
+}) => {
+  const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
+  const thread = {
+    id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
+    title: "Investigate nested tools",
+    status: "active",
+    branch: "live-activity",
+    baseBranch: "main",
+    updatedAt: new Date().toISOString(),
+  };
+  const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+  const retryAt = Date.now() + 25_000;
+
+  const liveView = {
+    busy: true,
+    items: [
+      {
+        id: "u1",
+        kind: "user",
+        text: "Run codemode inspection across packages",
+        timestamp: thread.updatedAt,
+      },
+    ],
+    activeTools: [
+      {
+        id: "call_codemode_1",
+        name: "codemode",
+        status: "running",
+      },
+    ],
+    nestedTools: [
+      {
+        id: "call_codemode_1/0",
+        parentCallId: "call_codemode_1",
+        name: "read",
+        status: "done",
+        summary: { isError: false, durationMs: 38 },
+      },
+      {
+        id: "call_codemode_1/1",
+        parentCallId: "call_codemode_1",
+        name: "grep",
+        status: "running",
+        output: "src/interactive.ts:825: activeTools.push",
+      },
+      {
+        id: "call_codemode_1/2",
+        parentCallId: "call_codemode_1",
+        name: "bash",
+        status: "done",
+        summary: {
+          isError: true,
+          durationMs: 1200,
+          error: "command exited with status 1",
+        },
+      },
+    ],
+    retry: {
+      at: retryAt,
+      error: "429 Too Many Requests: transient provider rate limit",
+    },
+    streamingText: "",
+    queuedInputs: 0,
+    pendingQuestions: [],
+  };
+
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    const fixtures: Record<string, unknown> = {
+      "/api/account/theme": { themePreference: "system" },
+      "/api/session": {
+        user: {
+          id: "engineer",
+          name: "Engineer",
+          email: "eng@example.com",
+          themePreference: "system",
+        },
+      },
+      "/api/workspaces": [
+        {
+          id: workspaceId,
+          slug: "billing",
+          name: "Billing",
+          role: "engineer",
+          actions: ["engineering.use"],
+          capabilities: ["core"],
+        },
+      ],
+      [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+      [`/api/workspaces/${workspaceId}/agents/models`]: [],
+      [`/api/workspaces/${workspaceId}/code-reviews`]: [],
+      [root]: [thread],
+      [`${root}/${thread.id}`]: {
+        thread,
+        diff: { changedFiles: [], diff: "" },
+        commands: [],
+        view: liveView,
+      },
+    };
+    return route.fulfill({ json: fixtures[path] ?? { sessions: [] } });
+  });
+
+  await page.goto(`/billing/workbench?thread=${thread.id}`);
+
+  const parentTool = page.getByTestId("active-tool-call_codemode_1");
+  await expect(parentTool).toBeVisible();
+  await expect(parentTool).toContainText("Running codemode");
+  await expect(parentTool).toContainText("3 nested");
+
+  const nestedGroup = page.getByTestId("nested-tools-for-call_codemode_1");
+  await expect(nestedGroup).toBeVisible();
+  await expect(
+    nestedGroup.getByTestId("nested-tool-call_codemode_1/0"),
+  ).toContainText("done · 38ms");
+  await expect(
+    nestedGroup.getByTestId("nested-tool-call_codemode_1/1"),
+  ).toContainText("src/interactive.ts:825: activeTools.push");
+  await expect(
+    nestedGroup.getByTestId("nested-tool-call_codemode_1/2"),
+  ).toContainText("failed · 1.2s");
+  await expect(
+    nestedGroup.getByTestId("nested-tool-call_codemode_1/2"),
+  ).toContainText("command exited with status 1");
+
+  const retryBanner = page.getByTestId("workbench-retry-banner");
+  await expect(retryBanner).toBeVisible();
+  await expect(retryBanner).toContainText("Waiting to retry model request");
+  await expect(retryBanner).toContainText(/Retrying in \d+s/);
+  await expect(retryBanner).toContainText(
+    "429 Too Many Requests: transient provider rate limit",
+  );
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(1);
+});

@@ -3,7 +3,6 @@ import { createPiDurableAnalysisAdapter } from "./pi-durable-analysis.js";
 import type { AgentSessionInput } from "./index.js";
 import {
   PiDurableDriverError,
-  piDurableVersion,
   type PiDurableTurn,
   type PiDurableTurnRequest,
 } from "./pi-durable.js";
@@ -97,7 +96,7 @@ test("real-adapter report mapping retains exact evidence and never claims full c
       },
       executionProvenance: {
         agent: "pi-durable",
-        adapter: `pi-durable-${piDurableVersion}`,
+        adapter: "pi-durable-1.8.0",
         provider: "managed",
         model: "vision",
       },

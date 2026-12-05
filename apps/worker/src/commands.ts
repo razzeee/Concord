@@ -178,11 +178,54 @@ export function createCommandRunnerClient(
   };
 }
 
+export type WorkbenchCommandNotifier = (commandId: string) => Promise<void>;
+
+export async function notifyWorkbenchCommandBestEffort(
+  notifyWorkbenchCommand: WorkbenchCommandNotifier | undefined,
+  commandId: string,
+  contextLabel: string,
+): Promise<void> {
+  if (!notifyWorkbenchCommand) return;
+  await notifyWorkbenchCommand(commandId).catch((error) => {
+    console.warn(
+      `Failed to notify API for ${contextLabel} Workbench command ${commandId}:`,
+      error instanceof Error ? error.message : String(error),
+    );
+  });
+}
+
+export function createHttpWorkbenchCommandNotifier(
+  apiBaseUrl: string,
+  internalToken: string,
+): WorkbenchCommandNotifier {
+  const base = apiBaseUrl.replace(/\/+$/, "");
+  return async (commandId: string) => {
+    const response = await fetch(
+      `${base}/api/internal/workbench/commands/${commandId}/notify`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${internalToken}`,
+          "Content-Type": "application/json",
+        },
+        body: "{}",
+      },
+    );
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(
+        `API Workbench command notify failed (${response.status}): ${text.slice(0, 200)}`,
+      );
+    }
+  };
+}
+
 export async function processCommandExecution(
   db: Database,
   input: unknown,
   runner: CommandRunnerClient,
   encryptionKey?: string,
+  notifyWorkbenchCommand?: WorkbenchCommandNotifier,
 ) {
   const job = commandJobSchema.parse(input);
   const [execution] = await db
@@ -220,7 +263,18 @@ export async function processCommandExecution(
   if (body.version === "workbench-execution-v1") {
     if (!runner.executeWorkbench)
       throw new Error("command_runtime_unavailable");
-    await finishCommandExecution(db, job, await runner.executeWorkbench(body));
+    const finished = await finishCommandExecution(
+      db,
+      job,
+      await runner.executeWorkbench(body),
+    );
+    if (finished) {
+      await notifyWorkbenchCommandBestEffort(
+        notifyWorkbenchCommand,
+        job.commandId,
+        "finished",
+      );
+    }
     return;
   }
   const target = await readCommandSourceTarget(db, job);
@@ -484,11 +538,19 @@ export async function processCommandCancellation(
   db: Database,
   input: unknown,
   runner: CommandRunnerClient,
+  notifyWorkbenchCommand?: WorkbenchCommandNotifier,
 ) {
   const job = commandJobSchema.parse(input);
   const [execution] = await db
-    .select()
+    .select({
+      execution: commandExecutions,
+      workbench: sql<boolean>`${commandRequests.workbenchCapture} is not null`,
+    })
     .from(commandExecutions)
+    .innerJoin(
+      commandRequests,
+      eq(commandRequests.id, commandExecutions.commandId),
+    )
     .where(
       and(
         eq(commandExecutions.operationId, job.operationId),
@@ -501,23 +563,32 @@ export async function processCommandCancellation(
     );
   if (
     !execution ||
-    execution.state !== "running" ||
-    !execution.cancellationOperationId
+    execution.execution.state !== "running" ||
+    !execution.execution.cancellationOperationId
   )
     return;
   const [session] = await db
     .select()
     .from(analysisSessions)
-    .where(eq(analysisSessions.id, execution.analysisSessionId));
+    .where(eq(analysisSessions.id, execution.execution.analysisSessionId));
   if (!session?.cancellationRequestedAt) return;
   const result = await runner.cancel(
     commandCancellationRequestSchema.parse({
       version: "command-cancellation-v1",
-      requestOperationId: execution.cancellationOperationId,
-      executionOperationId: execution.operationId,
-      policyDecisionId: execution.policyDecisionId,
-      commandDigest: execution.commandDigest,
+      requestOperationId: execution.execution.cancellationOperationId,
+      executionOperationId: execution.execution.operationId,
+      policyDecisionId: execution.execution.policyDecisionId,
+      commandDigest: execution.execution.commandDigest,
     }),
   );
-  if (!result.started) await finishUnstartedCommandCancellation(db, job);
+  if (!result.started) {
+    await finishUnstartedCommandCancellation(db, job);
+    if (execution.workbench) {
+      await notifyWorkbenchCommandBestEffort(
+        notifyWorkbenchCommand,
+        job.commandId,
+        "cancelled",
+      );
+    }
+  }
 }

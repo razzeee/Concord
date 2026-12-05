@@ -8,7 +8,9 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveTo
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewNestedToolsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewNestedToolsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRetry } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRetry';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View = {
@@ -18,9 +20,14 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View = {
   queuedInputs: number;
   pendingQuestions: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem[];
   activeTools: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem[];
+  nestedTools?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewNestedToolsItem[];
+  retry?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRetry;
   runFailure?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure;
   compactionFailure?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure;
   contextUsage?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage;
+  /** @nullable */
+  beforeEntryId: string | null;
+  hasEarlier: boolean;
   items: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem[];
   [key: string]: unknown;
 };

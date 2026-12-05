@@ -149,7 +149,7 @@ describe.skipIf(!url)("Pi Durable live worker runtime resolution", () => {
       attemptCount: 1,
       executionProvenance: {
         agent: "pi-durable",
-        adapter: "pi-durable-1.6.1",
+        adapter: "pi-durable-1.8.0",
         provider: "openai",
         model: "test-model",
       },
