@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import type { BundledLanguage, ThemedToken } from "shiki";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   CodeBlock,
@@ -31,12 +31,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -46,15 +40,17 @@ import {
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { ApiError } from "@/lib/api-client";
+import { isNotIndexedError } from "@/lib/api-client";
 import {
   ErrorAlert,
+  PageHeading,
   pagePad,
   RequestErrorAlert,
   SourceNotice,
   useWorkspace,
   WorkspaceShell,
 } from "@/lib/page-primitives";
+import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 
 function formatByteCount(bytes: number) {
@@ -237,10 +233,7 @@ export function CodePage({
     },
   );
   const hasFilters = Boolean(search.q);
-  const notIndexed =
-    code.isError &&
-    code.error instanceof ApiError &&
-    code.error.code === "application_not_indexed";
+  const notIndexed = isNotIndexedError(code.error);
   const isHealthy =
     code.data?.indexStatus === "current" &&
     code.data?.sourceStatus === "current";
@@ -248,7 +241,9 @@ export function CodePage({
   return (
     <WorkspaceShell workspace={workspace} active="code">
       <section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
-        <h1 className="sr-only">Code</h1>
+        <PageHeading description="Browse and search the indexed application repository.">
+          Code
+        </PageHeading>
         {code.data ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="font-medium text-foreground">
@@ -325,22 +320,10 @@ export function CodePage({
         </form>
 
         {notIndexed ? (
-          <Empty className="border py-14">
-            <EmptyHeader>
-              <EmptyTitle>No application repository indexed yet</EmptyTitle>
-              <EmptyDescription>
-                Connect a primary application repository in Sources (or wait a
-                moment if indexing just started) to browse files here.
-              </EmptyDescription>
-            </EmptyHeader>
-            <Link
-              to="/$workspaceSlug/repositories"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ size: "sm" })}
-            >
-              Open Sources
-            </Link>
-          </Empty>
+          <SourcesRequiredEmpty
+            title="No application code yet"
+            description="Files appear here once the primary application repository is connected and indexed."
+          />
         ) : code.isError ? (
           <RequestErrorAlert error={code.error} />
         ) : null}

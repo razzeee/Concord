@@ -58,6 +58,7 @@ import {
   WifiOffIcon,
   WrenchIcon,
   XIcon,
+  SquareTerminalIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
@@ -114,8 +115,10 @@ import {
 } from "@/components/ui/code-block";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import {
@@ -2569,35 +2572,9 @@ export function InteractiveWorkbenchPanel({
             workingCount === 0 &&
             settledCount === 0 &&
             archivedCount === 0 ? (
-              <Empty className="px-3 py-8">
-                <EmptyHeader>
-                  <EmptyTitle>No threads yet</EmptyTitle>
-                  <EmptyDescription>
-                    Start a coding thread in a Git worktree or write a story
-                    first.
-                  </EmptyDescription>
-                </EmptyHeader>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {canEdit ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => openNewThreadDialog()}
-                    >
-                      <MessageSquarePlusIcon data-icon="inline-start" />
-                      New thread
-                    </Button>
-                  ) : null}
-                  <Link
-                    to="/$workspaceSlug/product"
-                    params={{ workspaceSlug }}
-                    search={{}}
-                    className={buttonVariants({ size: "sm", variant: "ghost" })}
-                  >
-                    Go to Stories
-                  </Link>
-                </div>
-              </Empty>
+              <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+                No threads yet.
+              </p>
             ) : null}
           </div>
         </div>
@@ -3844,15 +3821,20 @@ export function InteractiveWorkbenchPanel({
         ) : (
           <Empty className="flex-1 py-20">
             <EmptyHeader>
-              <EmptyTitle>Workbench</EmptyTitle>
+              <EmptyMedia variant="icon">
+                <SquareTerminalIcon />
+              </EmptyMedia>
+              <EmptyTitle>
+                {threads.length === 0 ? "No threads yet" : "Select a thread"}
+              </EmptyTitle>
               <EmptyDescription>
                 Start a thread in an isolated git worktree to watch the agent
                 read, edit, and run commands live. Steer mid-run, review the
                 diff, push a PR, and merge code with the story.
               </EmptyDescription>
             </EmptyHeader>
-            {canEdit ? (
-              <div className="flex flex-wrap items-center justify-center gap-2">
+            <EmptyContent orientation="horizontal">
+              {canEdit ? (
                 <Button
                   type="button"
                   size="sm"
@@ -3861,8 +3843,16 @@ export function InteractiveWorkbenchPanel({
                   <MessageSquarePlusIcon data-icon="inline-start" />
                   New thread
                 </Button>
-              </div>
-            ) : null}
+              ) : null}
+              <Link
+                to="/$workspaceSlug/product"
+                params={{ workspaceSlug }}
+                search={{}}
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+              >
+                Start from a story
+              </Link>
+            </EmptyContent>
           </Empty>
         )}
       </div>
