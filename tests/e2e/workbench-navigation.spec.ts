@@ -65,7 +65,6 @@ for (const theme of ["light", "dark"] as const)
             activeTools: [],
             pendingQuestions: [],
             queuedInputs: 0,
-            pendingQuestions: [],
             streamingText:
               "| Item | Count |\n| --- | --- |\n| Cart | 2 |\n\n```ts\nconst tax = 42;",
           },
@@ -127,12 +126,11 @@ for (const theme of ["light", "dark"] as const)
 
 test("workbench rail keeps active sessions open at the top and collapses settled sessions", async ({
   page,
-}, testInfo) => {
+}) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const now = new Date().toISOString();
   const storyRevision = "a".repeat(40);
   const activeThread = {
-    number: 1,
     id: "11111111-1111-4111-8111-111111111111",
     number: 1,
     title: "Implement: Show rubix cube",
@@ -144,7 +142,6 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     updatedAt: now,
   };
   const mergedThread = {
-    number: 2,
     id: "22222222-2222-4222-8222-222222222222",
     number: 2,
     title: "Implement: Show rubix cube",
@@ -376,7 +373,6 @@ test("workbench docks command approvals above the composer and collapses queued 
   const pastExpiry = new Date(now - 15 * 60_000).toISOString();
   const createdAt = new Date(now - 60_000).toISOString();
   const thread = {
-    number: 1,
     id: "11111111-1111-4111-8111-111111111111",
     number: 1,
     title: "Implement: Move cube color selection into settings menu",
@@ -543,7 +539,6 @@ test("workbench docks command approvals above the composer and collapses queued 
             activeTools: [],
             pendingQuestions: [],
             queuedInputs: 0,
-            pendingQuestions: [],
           },
           diff: { changedFiles: [], diff: "" },
           commands,

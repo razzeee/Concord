@@ -6268,53 +6268,55 @@ export function registerPlatformExtensionRoutes(
                 isNull(interactiveThreads.scheduleRunId),
               )
             : null;
-      const [rows, pendingApprovalsByThread, workspaceSlug] = await Promise.all([
-        db
-          .select({
-            thread: interactiveThreads,
-            creatorName: users.name,
-            creatorEmail: users.email,
-            profileProvider: workspaceAgentProfiles.provider,
-            profileModel: workspaceAgentProfiles.model,
-            scheduleName: workspaceSchedules.name,
-          })
-          .from(interactiveThreads)
-          .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
-          .leftJoin(
-            workspaceAgentProfiles,
-            eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
-          )
-          .leftJoin(
-            workspaceSchedules,
-            eq(interactiveThreads.scheduleId, workspaceSchedules.id),
-          )
-          .where(
-            and(
-              eq(interactiveThreads.workspaceId, ctx.workspaceId),
-              scheduledFilter ?? undefined,
-              or(
-                query.storyArtifactId
-                  ? eq(
-                      interactiveThreads.storyArtifactId,
-                      query.storyArtifactId,
-                    )
-                  : undefined,
-                query.storyPath
-                  ? and(
-                      query.storyArtifactId
-                        ? isNull(interactiveThreads.storyArtifactId)
-                        : undefined,
-                      eq(interactiveThreads.storyPath, query.storyPath),
-                    )
-                  : undefined,
+      const [rows, pendingApprovalsByThread, workspaceSlug] = await Promise.all(
+        [
+          db
+            .select({
+              thread: interactiveThreads,
+              creatorName: users.name,
+              creatorEmail: users.email,
+              profileProvider: workspaceAgentProfiles.provider,
+              profileModel: workspaceAgentProfiles.model,
+              scheduleName: workspaceSchedules.name,
+            })
+            .from(interactiveThreads)
+            .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+            .leftJoin(
+              workspaceAgentProfiles,
+              eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
+            )
+            .leftJoin(
+              workspaceSchedules,
+              eq(interactiveThreads.scheduleId, workspaceSchedules.id),
+            )
+            .where(
+              and(
+                eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                scheduledFilter ?? undefined,
+                or(
+                  query.storyArtifactId
+                    ? eq(
+                        interactiveThreads.storyArtifactId,
+                        query.storyArtifactId,
+                      )
+                    : undefined,
+                  query.storyPath
+                    ? and(
+                        query.storyArtifactId
+                          ? isNull(interactiveThreads.storyArtifactId)
+                          : undefined,
+                        eq(interactiveThreads.storyPath, query.storyPath),
+                      )
+                    : undefined,
+                ),
               ),
-            ),
-          )
-          .orderBy(desc(interactiveThreads.updatedAt))
-          .limit(30),
-        countPendingWorkbenchApprovals(ctx.workspaceId),
-        loadWorkspaceSlug(ctx.workspaceId),
-      ]);
+            )
+            .orderBy(desc(interactiveThreads.updatedAt))
+            .limit(30),
+          countPendingWorkbenchApprovals(ctx.workspaceId),
+          loadWorkspaceSlug(ctx.workspaceId),
+        ],
+      );
       const liveStatusByThread = new Map(
         await Promise.all(
           rows

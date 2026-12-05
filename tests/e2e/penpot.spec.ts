@@ -445,6 +445,7 @@ test("callback generation is explicit, rotates, clears on save and never follows
     `${secret}3`,
   );
   await page.getByLabel("Access token").fill("unsaved-token");
+  await workspaceNavigation(page);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Other workspace/ }).click();
   await (
@@ -586,6 +587,7 @@ test("late source and callback responses cannot populate a different workspace",
   await expect(
     page.getByRole("button", { name: "Generating..." }),
   ).toBeDisabled();
+  await workspaceNavigation(page);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Other workspace/ }).click();
   await (
@@ -603,6 +605,7 @@ test("late source and callback responses cannot populate a different workspace",
   await expect(
     page.getByLabel("Design source Checkout", { exact: true }),
   ).toHaveCount(0);
+  await workspaceNavigation(page);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Design workspace/ }).click();
   await (

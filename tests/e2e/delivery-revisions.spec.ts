@@ -18,7 +18,6 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
         "/api/workspaces": [
           {
             id: workspaceId,
-            slug: "delivery-test",
             name: "Delivery test",
             slug: "delivery-test",
             role: "engineer",

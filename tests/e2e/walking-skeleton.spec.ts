@@ -572,7 +572,11 @@ test("owner publishes a context draft through Forgejo review", async ({
   await expect(
     page.getByText("finished repository setup", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
-  await (await workspaceNavigation(page)).getByRole("link", { name: "Settings", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
   await expect(
     page.getByText("Direct publication", { exact: true }),
   ).toBeVisible();
@@ -581,7 +585,11 @@ test("owner publishes a context draft through Forgejo review", async ({
       .getByLabel("How drafts are published")
       .locator('option[value="forge_review"]'),
   ).toBeDisabled();
-  await page.getByRole("link", { name: "Sources", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources", exact: true })
+    .click();
   const contextSource = page
     .locator(".repository-card")
     .filter({ hasText: "Context repository" });
