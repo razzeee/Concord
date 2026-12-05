@@ -2,6 +2,7 @@ import {
   reviewRunRequestSchema,
   mergePullRequestRequestSchema,
   createWorkbenchRequestSchema,
+  workbenchThreadListQuerySchema,
   pullRequestsQuerySchema,
 } from "./http-contracts.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -6689,12 +6690,7 @@ export function registerPlatformExtensionRoutes(
         requiredAction: "workspace.view",
       });
       if (!ctx) return;
-      const query = (request.query ?? {}) as {
-        cursor?: string;
-        scheduled?: string;
-        storyArtifactId?: string;
-        storyPath?: string;
-      };
+      const query = workbenchThreadListQuerySchema.parse(request.query);
       const position =
         query.cursor === undefined
           ? undefined

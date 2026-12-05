@@ -282,6 +282,12 @@ export async function consumeSseStream(
   }
 }
 
+interface ConcordRequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
 export class ConcordClient {
   readonly config: BridgeConfig;
 
@@ -302,11 +308,7 @@ export class ConcordClient {
 
   private async request(
     suffix: string,
-    init: {
-      method?: string;
-      body?: unknown;
-      signal?: AbortSignal;
-    } = {},
+    init: ConcordRequestOptions = {},
   ): Promise<Response> {
     const headers = this.authHeaders({
       Accept: "application/json",
@@ -328,7 +330,7 @@ export class ConcordClient {
 
   async requestJson<T>(
     suffix: string,
-    init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+    init: ConcordRequestOptions = {},
   ): Promise<T> {
     const response = await this.request(suffix, init);
     if (response.status === 204) {

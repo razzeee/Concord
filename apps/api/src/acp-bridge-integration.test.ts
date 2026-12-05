@@ -686,6 +686,15 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       workspaceId,
       token: secret,
     });
+    const listSessions = (id: number, cursor?: string) => {
+      driver.send({
+        jsonrpc: "2.0",
+        id,
+        method: "session/list",
+        params: { cursor },
+      });
+      return driver.waitForMessage((m) => m.id === id);
+    };
     try {
       await database.db
         .update(interactiveThreads)
@@ -696,30 +705,16 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
             fixtures.slice(1).map((f) => f.id),
           ),
         );
-      driver.send({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "session/list",
-        params: {},
-      });
       const page = z.object({
         sessions: z.array(z.object({ sessionId: z.string() }).passthrough()),
         nextCursor: z.string().optional(),
       });
-      const first = page.parse(
-        (await driver.waitForMessage((m) => m.id === 1)).result,
-      );
+      const first = page.parse((await listSessions(1)).result);
       expect(first.sessions).toHaveLength(30);
       expect(first.nextCursor).toEqual(expect.any(String));
       expect(first.sessions.map((s) => s.sessionId)).not.toContain(older!.id);
-      driver.send({
-        jsonrpc: "2.0",
-        id: 2,
-        method: "session/list",
-        params: { cursor: first.nextCursor },
-      });
       const second = page.parse(
-        (await driver.waitForMessage((m) => m.id === 2)).result,
+        (await listSessions(2, first.nextCursor)).result,
       );
       expect(second.nextCursor).toBeUndefined();
       expect(second.sessions.at(-1)).toMatchObject({
@@ -744,13 +739,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         headers: { cookie: ownerCookie },
       });
       expect(revoked.statusCode).toBe(204);
-      driver.send({
-        jsonrpc: "2.0",
-        id: 3,
-        method: "session/list",
-        params: { cursor: first.nextCursor },
-      });
-      const denied = await driver.waitForMessage((m) => m.id === 3);
+      const denied = await listSessions(3, first.nextCursor);
       expect(denied.error).toMatchObject({ data: { status: 401 } });
       expect(denied).not.toHaveProperty("result");
     } finally {

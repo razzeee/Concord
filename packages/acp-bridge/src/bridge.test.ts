@@ -623,6 +623,26 @@ describe("ACP session/list", () => {
     }
   });
 
+  test("returns an empty session list without a continuation for an empty workspace", async () => {
+    const fake = await startFakeConcordServer({ threads: [] });
+    servers.push(fake);
+    const h = createStdioHarness({
+      url: fake.url,
+      workspaceId: workspaceOneId,
+      token: "concord_pat_list_token",
+    });
+    try {
+      h.send({ jsonrpc: "2.0", id: 1, method: "session/list", params: {} });
+      expect(await h.waitForMessage((m) => m.id === 1)).toEqual({
+        jsonrpc: "2.0",
+        id: 1,
+        result: { sessions: [] },
+      });
+    } finally {
+      await h.close();
+    }
+  });
+
   test("lists collaborative threads and scheduled Runs with bearer auth and ignores client cwd", async () => {
     const fake = await startFakeConcordServer({
       basePath: "/concord",
