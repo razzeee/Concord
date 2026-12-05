@@ -72,7 +72,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
   const actions = [
     header.getByRole("button", { name: "Model: gpt-6.2-sol-us" }),
     header.getByRole("link", { name: "Open workbench" }),
-    header.getByRole("link", { name: "Open pull requests" }),
+    header.getByRole("link", { name: "Open in Forgejo" }),
   ];
   for (const action of actions) await expect(action).toBeVisible();
   const headerBox = (await header.boundingBox())!;

@@ -143,7 +143,20 @@ test("opens the pinned application commit, preserves existing threads and includ
     );
     expect(diff.diff).toContain("+proposal");
     expect(diff.diff).not.toContain("private fixture");
-    const captured = await captureWorktreeArchive(thread.worktreePath, "main");
+    await rm(join(thread.worktreePath, "attachment"));
+    git(thread.worktreePath, "commit", "-qm", "Implement reviewed story");
+    expect(git(thread.worktreePath, "status", "--porcelain")).toBe("");
+    const captured = await captureWorktreeArchive(
+      thread.worktreePath,
+      "main",
+      pinnedRevision,
+    );
+    expect(
+      execFileSync("tar", ["-xzO", "story"], {
+        input: captured.base,
+        encoding: "utf8",
+      }),
+    ).toBe("reviewed\n");
     expect(captured.base.length).toBeGreaterThan(0);
     expect(captured.worktree.length).toBeGreaterThan(0);
     expect(captured.reviewDiff).toContain("+proposal");

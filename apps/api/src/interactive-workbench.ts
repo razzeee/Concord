@@ -367,19 +367,14 @@ export async function removeExpiredWorktrees(
 export async function captureWorktreeArchive(
   worktreePath: string,
   baseBranch: string,
+  baseRevision: string,
 ): Promise<{
   base: Buffer;
   worktree: Buffer;
   reviewDiff: string;
 }> {
-  let baseRef = `origin/${baseBranch}`;
-  try {
-    await runGit(["rev-parse", "--verify", baseRef], { cwd: worktreePath });
-  } catch {
-    baseRef = "HEAD";
-  }
   const [baseRes, worktreeRes, diffRes] = await Promise.all([
-    execFileAsync("git", ["archive", "--format=tar.gz", baseRef], {
+    execFileAsync("git", ["archive", "--format=tar.gz", baseRevision], {
       cwd: worktreePath,
       encoding: "buffer",
       maxBuffer: 32 * 1024 * 1024,
@@ -394,7 +389,7 @@ export async function captureWorktreeArchive(
         timeout: 60_000,
       },
     ),
-    readWorktreeDiff(worktreePath, baseBranch),
+    readWorktreeDiff(worktreePath, baseBranch, baseRevision),
   ]);
   return {
     base: Buffer.from(baseRes.stdout),

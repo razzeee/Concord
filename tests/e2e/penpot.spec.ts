@@ -379,7 +379,11 @@ test("owner adds a UUID and retries failed manual synchronization while keeping 
   await page.getByLabel("File UUID").fill(fileId);
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await expect.poll(() => added).toBe(true);
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Design", exact: true })
+    .click();
   const card = page.getByLabel("Design source Checkout", { exact: true });
   await expect(card.getByText("Failed", { exact: true })).toBeVisible();
   await page
@@ -649,7 +653,7 @@ test("connection, source and snapshot reads announce loading and recover through
   );
   await page.goto(`/design-workspace/design`);
   await expect(
-    page.getByText("Loading Penpot workspace...", { exact: true }),
+    page.getByRole("status", { name: "Loading Penpot workspace" }),
   ).toBeVisible();
   release();
   await expect(

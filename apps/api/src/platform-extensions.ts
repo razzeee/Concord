@@ -5744,8 +5744,9 @@ export function registerPlatformExtensionRoutes(
     );
 
     const commandArtifacts = options.commandArtifacts;
+    const baseRevision = thread.baseRevision;
     const requestCommand =
-      commandArtifacts && thread.baseRevision
+      commandArtifacts && baseRevision
         ? async (
             cmd: {
               executable: string;
@@ -5794,6 +5795,7 @@ export function registerPlatformExtensionRoutes(
             const { base, worktree, reviewDiff } = await captureWorktreeArchive(
               thread.worktreePath,
               thread.baseBranch,
+              baseRevision,
             );
             const sessionInfo = await db.transaction(async (tx) => {
               const contextPin = await options.pinnedAnalysisSource(
