@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  analysisSessionEvidenceDetailSchema,
-  analysisSessionEvidenceQuerySchema,
   analysisSessionEventSchema,
   analysisSessionFindingSchema,
   draftAiReviewFindingsSchema,
@@ -51,75 +49,6 @@ describe("analysis session contracts", () => {
         }).success,
       ).toBe(false);
     }
-  });
-  it("defines strict pinned evidence queries and context/code detail responses", () => {
-    const snapshotId = "11111111-1111-4111-8111-111111111111";
-    const connectionId = "22222222-2222-4222-8222-222222222222";
-    const revision = "a".repeat(40);
-    const query = {
-      source: "context",
-      reference: "context/product/features/checkout.md",
-    };
-    expect(analysisSessionEvidenceQuerySchema.parse(query)).toEqual(query);
-    expect(
-      analysisSessionEvidenceQuerySchema.safeParse({
-        ...query,
-        runId: snapshotId,
-      }).success,
-    ).toBe(false);
-
-    const contextDetail = {
-      source: "context",
-      revision,
-      reference: query.reference,
-      content: "# Checkout\n",
-      metadata: {
-        snapshotId,
-        connectionId,
-        sourceGeneration: 2,
-        path: query.reference,
-        artifactId: "feature-checkout",
-        type: "feature",
-        title: "Checkout",
-        status: "active",
-        authoritative: true,
-      },
-    };
-    expect(analysisSessionEvidenceDetailSchema.parse(contextDetail)).toEqual(
-      contextDetail,
-    );
-
-    const codeDetail = {
-      source: "code",
-      revision,
-      reference: "src/checkout.ts:2:1-4:2",
-      content: "export function checkout() {}\n",
-      metadata: {
-        snapshotId,
-        connectionId,
-        sourceGeneration: 2,
-        path: "src/checkout.ts",
-        language: "typescript",
-        byteCount: 31,
-        checksum: "b".repeat(64),
-        location: { startLine: 2, startColumn: 1, endLine: 4, endColumn: 2 },
-      },
-    };
-    expect(analysisSessionEvidenceDetailSchema.parse(codeDetail)).toEqual(
-      codeDetail,
-    );
-    expect(
-      analysisSessionEvidenceDetailSchema.safeParse({
-        ...codeDetail,
-        metadata: { ...codeDetail.metadata, artifactId: "checkout" },
-      }).success,
-    ).toBe(false);
-    expect(
-      analysisSessionEvidenceDetailSchema.safeParse({
-        ...contextDetail,
-        metadata: { ...contextDetail.metadata, checksum: "b".repeat(64) },
-      }).success,
-    ).toBe(false);
   });
 
   it("defines strict revision-pinned lifecycle, finding, replay, cancellation, and retry messages", () => {

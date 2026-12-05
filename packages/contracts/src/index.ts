@@ -1100,37 +1100,6 @@ export const analysisSessionLifecycleSchema = z.enum([
   "cancelled",
   "waiting_for_approval",
 ]);
-export const sessionDiagnosticsSchema = z.object({
-  attempts: z.array(
-    z.object({
-      attemptNumber: z.number().int().positive(),
-      operationId: idSchema,
-      jobId: z.string().nullable(),
-      status: analysisSessionLifecycleSchema,
-      errorCode: z.string().nullable(),
-      errorMessage: z.string().nullable(),
-      checkpoint: z
-        .object({
-          version: z.number().int().nonnegative(),
-          phase: z.string(),
-          requestHash: z.string(),
-        })
-        .nullable(),
-    }),
-  ),
-  audit: z.array(
-    z.object({
-      action: z.string(),
-      outcome: z.string(),
-      actorId: idSchema.nullable(),
-      at: z.string().datetime(),
-      requestId: z.string(),
-      reason: z.string().nullable(),
-      attemptNumber: z.number().int().positive().nullable(),
-    }),
-  ),
-});
-export type SessionDiagnostics = z.infer<typeof sessionDiagnosticsSchema>;
 export const analysisSessionSourceKindSchema = z.enum(["context", "code"]);
 export const analysisSessionUncertaintySchema = z.enum([
   "low",
@@ -1214,88 +1183,6 @@ export const analysisSessionEvidenceReferenceSchema = z
     reference: z.string().trim().min(1).max(4_096),
   })
   .strict();
-export const analysisSessionEvidenceQuerySchema =
-  analysisSessionEvidenceReferenceSchema
-    .pick({
-      source: true,
-      reference: true,
-    })
-    .strict();
-const analysisSessionEvidenceLocationSchema = z
-  .object({
-    startLine: z.number().int().positive(),
-    startColumn: z.number().int().positive(),
-    endLine: z.number().int().positive(),
-    endColumn: z.number().int().positive(),
-  })
-  .strict()
-  .superRefine((location, context) => {
-    if (
-      location.endLine < location.startLine ||
-      (location.endLine === location.startLine &&
-        location.endColumn < location.startColumn)
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["endLine"],
-        message: "Evidence location end must not precede its start",
-      });
-    }
-  });
-const analysisSessionEvidenceDetailShape = {
-  revision: runnerCheckoutSchema.shape.revision,
-  reference: analysisSessionEvidenceReferenceSchema.shape.reference,
-  content: z.string().max(1024 * 1024),
-};
-const analysisSessionEvidenceProvenanceShape = {
-  snapshotId: idSchema,
-  connectionId: idSchema,
-  sourceGeneration: z.number().int().positive(),
-};
-const analysisSessionContextEvidenceDetailSchema = z
-  .object({
-    source: z.literal("context"),
-    ...analysisSessionEvidenceDetailShape,
-    metadata: z
-      .object({
-        ...analysisSessionEvidenceProvenanceShape,
-        path: repositorySnapshotFileSchema.shape.path,
-        artifactId: z.string().nullable(),
-        type: artifactTypeSchema.nullable(),
-        title: z.string().nullable(),
-        status: artifactStatusSchema.nullable(),
-        authoritative: z.boolean(),
-      })
-      .strict(),
-  })
-  .strict();
-const analysisSessionCodeEvidenceDetailSchema = z
-  .object({
-    source: z.literal("code"),
-    ...analysisSessionEvidenceDetailShape,
-    metadata: z
-      .object({
-        ...analysisSessionEvidenceProvenanceShape,
-        path: applicationRepositoryPathSchema,
-        language: z.string().trim().min(1).max(100).nullable(),
-        byteCount: z
-          .number()
-          .int()
-          .nonnegative()
-          .max(1024 * 1024),
-        checksum: z.string().regex(/^[0-9a-f]{64}$/),
-        location: analysisSessionEvidenceLocationSchema.nullable(),
-      })
-      .strict(),
-  })
-  .strict();
-export const analysisSessionEvidenceDetailSchema = z.discriminatedUnion(
-  "source",
-  [
-    analysisSessionContextEvidenceDetailSchema,
-    analysisSessionCodeEvidenceDetailSchema,
-  ],
-);
 const unavailableAnalysisSessionSourceSchema = z
   .object({
     source: analysisSessionSourceKindSchema,
@@ -1463,10 +1350,6 @@ export const analysisSessionResponseSchema = z
   .strict();
 export const analysisSessionJobSchema = z
   .object({
-    restartedFrom: z
-      .object({ sessionId: idSchema, operationId: idSchema })
-      .strict()
-      .optional(),
     workspaceId: idSchema,
     analysisSessionId: idSchema,
     attemptId: idSchema,
@@ -1733,12 +1616,6 @@ export type AnalysisSessionPinnedSource = z.infer<
 >;
 export type AnalysisSessionEvidenceReference = z.infer<
   typeof analysisSessionEvidenceReferenceSchema
->;
-export type AnalysisSessionEvidenceQuery = z.infer<
-  typeof analysisSessionEvidenceQuerySchema
->;
-export type AnalysisSessionEvidenceDetail = z.infer<
-  typeof analysisSessionEvidenceDetailSchema
 >;
 export type AnalysisSessionEvidenceCoverage = z.infer<
   typeof analysisSessionEvidenceCoverageSchema

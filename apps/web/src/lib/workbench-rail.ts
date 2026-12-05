@@ -12,15 +12,6 @@ export type WorkbenchSearchableThread = {
   storyPath?: string | null;
 };
 
-export type WorkbenchSearchableAnalysis = {
-  id: string;
-  instruction: string;
-  origin: {
-    kind: string;
-    artifactId?: string;
-  };
-};
-
 export type WorkbenchTrackableThread = {
   id: string;
   updatedAt: string;
@@ -86,23 +77,6 @@ export function matchesWorkbenchThreadSearch(
     return true;
   }
   return matchesStoryQuery(findLinkedStory(thread, stories), query);
-}
-
-export function matchesWorkbenchAnalysisSearch(
-  session: WorkbenchSearchableAnalysis,
-  rawQuery: string,
-  stories: readonly WorkbenchStorySummary[],
-): boolean {
-  const query = rawQuery.trim().toLowerCase();
-  if (!query) return true;
-  if (session.instruction.toLowerCase().includes(query)) return true;
-  if (session.origin.kind === "artifact" && session.origin.artifactId) {
-    const linkedStory = stories.find(
-      (story) => story.id === session.origin.artifactId,
-    );
-    return matchesStoryQuery(linkedStory, query);
-  }
-  return false;
 }
 
 function parseIsoMs(iso: string): number {

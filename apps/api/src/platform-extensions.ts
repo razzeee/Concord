@@ -8422,17 +8422,6 @@ export function registerPlatformExtensionRoutes(
       },
     },
     {
-      name: "list_sessions",
-      description:
-        "List recent analysis sessions, statuses, and execution provenance for this workspace.",
-      replay: "safe",
-      inputSchema: {
-        type: "object",
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-    {
       name: "list_code_reviews",
       description:
         "List automated code reviews, merge advice, and findings for this workspace.",
@@ -8442,23 +8431,6 @@ export function registerPlatformExtensionRoutes(
         properties: {
           sessionId: { type: "string" },
         },
-        additionalProperties: false,
-      },
-    },
-    {
-      name: "start_analysis_session",
-      description:
-        "Queue a new analysis session against pinned workspace context and code revisions using an optional workspace bot or personal agent profile.",
-      replay: "unsafe",
-      inputSchema: {
-        type: "object",
-        properties: {
-          originKind: { type: "string", enum: ["task", "artifact"] },
-          reference: { type: "string" },
-          instruction: { type: "string" },
-          agentProfileId: { type: "string" },
-        },
-        required: ["originKind", "reference", "instruction"],
         additionalProperties: false,
       },
     },
@@ -8999,25 +8971,6 @@ export function registerPlatformExtensionRoutes(
         });
       }
 
-      if (toolName === "list_sessions") {
-        const sessions = await db
-          .select()
-          .from(analysisSessions)
-          .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
-          .orderBy(desc(analysisSessions.createdAt))
-          .limit(30);
-        return respond({
-          sessions: sessions.map((s) => ({
-            id: s.id,
-            status: s.status,
-            origin: s.origin,
-            instruction: s.instruction,
-            executionProvenance: s.executionProvenance,
-            createdAt: s.createdAt.toISOString(),
-          })),
-        });
-      }
-
       if (toolName === "list_code_reviews") {
         const sessionId =
           typeof args.sessionId === "string"
@@ -9053,162 +9006,6 @@ export function registerPlatformExtensionRoutes(
               .filter((f) => f.reviewId === r.id)
               .map(publicCodeReviewFinding),
           })),
-        });
-      }
-
-      if (toolName === "start_analysis_session") {
-        if (
-          decideWorkspaceAction(
-            ctx.access.role,
-            ctx.access.capabilities,
-            "engineering.use",
-            ctx.access.archived,
-          ).outcome !== "allow"
-        ) {
-          return fail(-32001, "engineering.use permission required");
-        }
-        const originKind = args.originKind === "artifact" ? "artifact" : "task";
-        const reference =
-          typeof args.reference === "string" ? args.reference.trim() : "";
-        const instruction =
-          typeof args.instruction === "string" ? args.instruction.trim() : "";
-        if (!reference || !instruction)
-          return fail(-32602, "reference and instruction are required");
-        const profileId =
-          typeof args.agentProfileId === "string"
-            ? idSchema.parse(args.agentProfileId)
-            : undefined;
-        const created = await db.transaction(async (tx) => {
-          let executionProvenance = {
-            agent: "concord-analysis-agent",
-            adapter: "deterministic-fake-v1",
-            provider: "concord",
-            model: "deterministic-fake",
-          };
-          let resolvedProfileId: string | undefined;
-          if (profileId) {
-            const [profile] = await tx
-              .select()
-              .from(workspaceAgentProfiles)
-              .where(
-                and(
-                  eq(workspaceAgentProfiles.id, profileId),
-                  eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-                ),
-              )
-              .limit(1);
-            if (
-              !profile ||
-              !profile.enabled ||
-              (profile.scope === "user_agent" &&
-                profile.ownerUserId !== ctx.user.id)
-            ) {
-              throw new ExtensionHttpError(
-                404,
-                "agent_profile_not_found",
-                "Selected agent profile is unavailable",
-              );
-            }
-            resolvedProfileId = profile.id;
-            executionProvenance = {
-              agent: "pi-durable",
-              adapter: "pi-durable-1.6.1",
-              provider: profile.provider,
-              model: profile.model,
-            };
-          }
-          const operationId = crypto.randomUUID();
-          const origin =
-            originKind === "task"
-              ? { kind: "task" as const, taskId: reference }
-              : { kind: "artifact" as const, artifactId: reference };
-          const [session] = await tx
-            .insert(analysisSessions)
-            .values({
-              workspaceId: ctx.workspaceId,
-              requestedByUserId: ctx.user.id,
-              operationId,
-              origin,
-              instruction,
-              capabilities: ctx.access.capabilities,
-              attemptCount: 1,
-              executionProvenance,
-            })
-            .returning();
-          const repos = await tx
-            .select()
-            .from(repositoryConnections)
-            .where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
-          for (const kind of ["context", "code"] as const) {
-            const repoKind =
-              kind === "code" ? "primary_application" : "context";
-            const repo = repos.find(
-              (r) => r.kind === repoKind && r.currentRevision,
-            );
-            await tx.insert(analysisSessionSources).values(
-              repo
-                ? {
-                    workspaceId: ctx.workspaceId,
-                    analysisSessionId: session!.id,
-                    kind,
-                    availability: "available",
-                    connectionId: repo.id,
-                    sourceGeneration: repo.sourceGeneration,
-                    revision: repo.currentRevision,
-                  }
-                : {
-                    workspaceId: ctx.workspaceId,
-                    analysisSessionId: session!.id,
-                    kind,
-                    availability: "unavailable",
-                    unavailableReason: `No synchronized ${kind} repository`,
-                  },
-            );
-          }
-          const [attempt] = await tx
-            .insert(analysisSessionAttempts)
-            .values({
-              workspaceId: ctx.workspaceId,
-              analysisSessionId: session!.id,
-              attemptNumber: 1,
-              operationId,
-            })
-            .returning();
-          await tx.insert(analysisSessionEvents).values({
-            workspaceId: ctx.workspaceId,
-            analysisSessionId: session!.id,
-            attemptId: attempt!.id,
-            sequence: 1,
-            type: "lifecycle",
-            idempotencyKey: `${operationId}:queued`,
-            payload: {
-              type: "lifecycle",
-              status: "queued",
-              message: "Analysis queued via MCP",
-            },
-          });
-          await tx.insert(jobOutbox).values({
-            id: operationId,
-            queue: "analysis-session",
-            payload: {
-              workspaceId: ctx.workspaceId,
-              analysisSessionId: session!.id,
-              attemptId: attempt!.id,
-              attemptNumber: 1,
-              operationId,
-              requestedByUserId: ctx.user.id,
-              action: "engineering.use",
-              ...(resolvedProfileId
-                ? { agentProfileId: resolvedProfileId }
-                : {}),
-            },
-          });
-          return session!;
-        });
-        return respond({
-          sessionId: created.id,
-          status: created.status,
-          executionProvenance: created.executionProvenance,
         });
       }
 

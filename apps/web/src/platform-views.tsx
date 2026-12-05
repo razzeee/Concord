@@ -465,7 +465,6 @@ export function AgentWorkbenchView({
   search: WorkbenchRouteSearch;
   onSelect: (
     selection: {
-      kind: "thread" | "analysis";
       id: string;
       number?: number;
     } | null,

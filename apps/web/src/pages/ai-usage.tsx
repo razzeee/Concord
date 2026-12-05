@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import {
   useGetApiWorkspacesWorkspaceIdAiUsage,
-  useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage,
   usePostApiWorkspacesWorkspaceIdAgentsviewSync,
 } from "@/api/generated/concord";
 import { RelativeTime } from "@/components/relative-time";
@@ -351,39 +350,16 @@ function UsageSkeleton() {
 export function AiUsagePanel({
   workspaceId,
   canViewWorkspace,
-  canReadSessions = false,
-  runId,
-  active = false,
 }: {
   workspaceId: string;
   canViewWorkspace?: boolean;
-  canReadSessions?: boolean;
-  runId?: string;
-  active?: boolean;
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [personal, setPersonal] = useState(false);
   const [kindFilter, setKindFilter] = useState<AiUsageKind | "all">("all");
-  const canViewBotUsage = Boolean(runId) || canViewWorkspace;
+  const canViewBotUsage = Boolean(canViewWorkspace);
   const scope = canViewBotUsage && !personal ? "workspace_bot" : "user_agent";
-  const refetchInterval = active ? 5_000 : false;
-  const workspaceUsage = useGetApiWorkspacesWorkspaceIdAiUsage(
-    workspaceId,
-    { scope },
-    {
-      query: { enabled: !runId, refetchInterval },
-    },
-  );
-  const sessionUsage =
-    useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage(
-      workspaceId,
-      runId ?? "",
-      { scope },
-      {
-        query: { enabled: Boolean(runId), refetchInterval },
-      },
-    );
-  const usage = runId ? sessionUsage : workspaceUsage;
+  const usage = useGetApiWorkspacesWorkspaceIdAiUsage(workspaceId, { scope });
   const runs = usage.data?.runs ?? [];
 
   const availableKinds = useMemo(() => {
@@ -461,7 +437,7 @@ export function AiUsagePanel({
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-base font-semibold tracking-tight text-foreground">
-            {runId ? "Session usage" : "AI usage"}
+            AI usage
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Provider-reported usage for{" "}
@@ -506,22 +482,20 @@ export function AiUsagePanel({
                 {scope === "user_agent"
                   ? "one of your personal agents"
                   : "a workspace bot"}{" "}
-                completes an analysis session, workbench thread, or code review.
+                completes a workbench thread, story validation, or code review.
               </p>
             </div>
           </div>
-          {!runId ? (
-            <Link
-              to="/$workspaceSlug/workbench"
-              params={{ workspaceSlug }}
-              className={cn(
-                buttonVariants({ size: "sm", variant: "outline" }),
-                "shrink-0 self-start sm:self-center",
-              )}
-            >
-              Open workbench
-            </Link>
-          ) : null}
+          <Link
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
+            className={cn(
+              buttonVariants({ size: "sm", variant: "outline" }),
+              "shrink-0 self-start sm:self-center",
+            )}
+          >
+            Open workbench
+          </Link>
         </div>
       ) : null}
 
@@ -529,8 +503,7 @@ export function AiUsagePanel({
         <UsageSummaryStrip totals={usage.data.totals} />
       ) : null}
 
-      {!runId &&
-      runs.length > 0 &&
+      {runs.length > 0 &&
       (modelBreakdown.length > 0 || workflowBreakdown.length > 0) ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {modelBreakdown.length > 0 ? (
@@ -561,7 +534,7 @@ export function AiUsagePanel({
         </div>
       ) : null}
 
-      {!runId && runs.length > 0 ? (
+      {runs.length > 0 ? (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -640,19 +613,7 @@ export function AiUsagePanel({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          {run.kind === "analysis" && canReadSessions ? (
-                            <Link
-                              className="group inline-flex items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline hover:underline-offset-4"
-                              to="/$workspaceSlug/sessions/$sessionNumber"
-                              params={{
-                                workspaceSlug,
-                                sessionNumber: run.runId,
-                              }}
-                            >
-                              {label}
-                              <ArrowUpRightIcon className="size-3 text-muted-foreground transition-colors group-hover:text-primary" />
-                            </Link>
-                          ) : run.kind === "workbench" ? (
+                          {run.kind === "workbench" ? (
                             <Link
                               className="group inline-flex items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline hover:underline-offset-4"
                               to="/$workspaceSlug/workbench/$threadNumber"

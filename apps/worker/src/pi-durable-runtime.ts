@@ -112,20 +112,6 @@ export async function resolvePiDurableAdapter(
     operationId: job.operationId,
   });
   const checkpoint = await journal.read();
-  let recorded = checkpoint;
-  if (!recorded && job.restartedFrom) {
-    recorded = await createPiDurableJournal(db, {
-      workspaceId: job.workspaceId,
-      ...job.restartedFrom,
-    }).read();
-    if (
-      recorded?.phase !== "failed" ||
-      recorded.errorCode !== "pi_durable_dispatch_unconfirmed" ||
-      recorded.request.providerID !== profile.provider ||
-      recorded.request.modelID !== effectiveModel
-    )
-      return null;
-  }
 
   const driver = createPiDurableDriver({
     models,
@@ -177,9 +163,9 @@ export async function resolvePiDurableAdapter(
     modelID: effectiveModel,
     bind: async () => ({
       driver,
-      retainedInput: recorded && {
-        instruction: recorded.request.instruction,
-        inputHash: recorded.request.inputHash,
+      retainedInput: checkpoint && {
+        instruction: checkpoint.request.instruction,
+        inputHash: checkpoint.request.inputHash,
       },
       retainForReconciliation: async () => {},
       request: {

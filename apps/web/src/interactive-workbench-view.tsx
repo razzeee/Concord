@@ -27,7 +27,6 @@ import {
   BookOpenIcon,
   BotIcon,
   BrainIcon,
-  CheckIcon,
   ChevronRightIcon,
   Code2Icon,
   FileDiffIcon,
@@ -145,8 +144,6 @@ import {
   WorkspaceModelPicker,
   type SelectedModel,
 } from "@/components/ai-elements";
-import { WorkbenchAnalysisView } from "@/components/workbench-analysis-view";
-import { NewAnalysisDialog } from "@/components/new-analysis-dialog";
 import { NewThreadDialog } from "@/components/new-thread-dialog";
 import { QuestionComposer } from "@/components/question-composer";
 import {
@@ -163,7 +160,7 @@ import {
   WorkbenchImageLightbox,
   type LightboxImageItem,
 } from "@/components/workbench-image-lightbox";
-import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { FormattedMessage } from "@/formatted-message";
 import { parseMentionContextBlocks } from "@/components/composer-mentions";
 import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
 import {
@@ -179,7 +176,6 @@ import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import {
   getWorkbenchThreadUnreadState,
   markWorkbenchThreadSeen,
-  matchesWorkbenchAnalysisSearch,
   matchesWorkbenchThreadSearch,
   readWorkbenchSeenState,
   writeWorkbenchSeenState,
@@ -714,7 +710,6 @@ function groupTranscriptItems(
 
 export type WorkbenchRouteSearch = {
   thread?: string;
-  session?: string;
   draft?: string;
   newThread?: "1";
   title?: string;
@@ -731,7 +726,7 @@ export function InteractiveWorkbenchPanel({
   workspaceId: string;
   search: WorkbenchRouteSearch;
   onSelect: (
-    selection: { kind: "thread" | "analysis"; id: string } | null,
+    selection: { id: string; number?: number } | null,
     opts?: { replace?: boolean },
   ) => void;
   onClearDraft: () => void;
@@ -740,11 +735,7 @@ export function InteractiveWorkbenchPanel({
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const explicitSelection = search.thread
-    ? { kind: "thread" as const, id: search.thread }
-    : search.session
-      ? { kind: "analysis" as const, id: search.session }
-      : null;
+  const explicitSelection = search.thread ? { id: search.thread } : null;
   const [composer, setComposer] = useState("");
   const [stagedImageDraft, setStagedImageDraft] = useState<{
     threadId: string | null;
@@ -783,7 +774,6 @@ export function InteractiveWorkbenchPanel({
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
-  const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
   const [newThreadDialogOpen, setNewThreadDialogOpen] = useState(false);
   const [newThreadSeed, setNewThreadSeed] = useState<{
     title: string;
@@ -829,46 +819,25 @@ export function InteractiveWorkbenchPanel({
 
   const account = concord.useGetApiSession(sessionOptions);
   const { data: workspace } = useWorkspace(workspaceId);
-  const sessionsKey =
-    concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId);
-  const sessionsQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
-    workspaceId,
-    {
-      query: {
-        refetchInterval: 10_000,
-      },
-    },
-  );
 
   const threads = threadsQuery.data ?? [];
-  const analysisSessions = sessionsQuery.data?.sessions ?? [];
-  const isWorkbenchCommandSession = (s: (typeof analysisSessions)[number]) =>
-    s.origin.kind === "task" && s.origin.taskId.startsWith("workbench:");
-  const railSessions = analysisSessions.filter(
-    (s) => !isWorkbenchCommandSession(s),
-  );
   const firstActiveThread = threads.find((t) => t.status === "active");
   const firstMergedThread = threads.find((t) => t.status === "merged");
   const effectiveSelection =
     explicitSelection ??
     (firstActiveThread
-      ? { kind: "thread" as const, id: firstActiveThread.id }
-      : railSessions[0]
-        ? { kind: "analysis" as const, id: railSessions[0].id }
-        : firstMergedThread
-          ? { kind: "thread" as const, id: firstMergedThread.id }
-          : threads[0]
-            ? { kind: "thread" as const, id: threads[0].id }
-            : null);
-  const rawActiveId =
-    effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
+      ? { id: firstActiveThread.id, number: firstActiveThread.number }
+      : firstMergedThread
+        ? { id: firstMergedThread.id, number: firstMergedThread.number }
+        : threads[0]
+          ? { id: threads[0].id, number: threads[0].number }
+          : null);
+  const rawActiveId = effectiveSelection?.id ?? null;
   const matchedThread = rawActiveId
     ? threads.find(
         (t) => t.id === rawActiveId || String(t.number) === rawActiveId,
       )
     : undefined;
-  const activeAnalysisId =
-    effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
   const detailTargetId = matchedThread?.id ?? rawActiveId ?? "";
   const detailKey =
@@ -910,25 +879,18 @@ export function InteractiveWorkbenchPanel({
     );
   const threadSkills = threadSkillsQuery.data ?? [];
 
-  const analysisDetailKey =
-    concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
-      workspaceId,
-      activeAnalysisId ?? "",
-    );
-
-  const refreshAnalysis = () =>
+  const refreshThreadDetail = () =>
     Promise.all([
-      client.invalidateQueries({ queryKey: analysisDetailKey }),
       client.invalidateQueries({ queryKey: detailKey }),
-      client.invalidateQueries({ queryKey: sessionsKey }),
+      client.invalidateQueries({ queryKey: threadsKey }),
     ]);
   const approveCommand =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
-      { mutation: { onSettled: () => void refreshAnalysis() } },
+      { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
   const denyCommand =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny(
-      { mutation: { onSettled: () => void refreshAnalysis() } },
+      { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
 
   const currentUserId = account.data?.user.id ?? "";
@@ -976,31 +938,7 @@ export function InteractiveWorkbenchPanel({
         { ...scope, expectedDigest: cmd.digest },
       );
     }
-    await refreshAnalysis();
-  }
-
-  const continueAnalysis =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
-      mutation: {
-        onSuccess: async (res) => {
-          setComposer("");
-          await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect({ kind: "thread", id: res.id });
-        },
-      },
-    });
-  function submitContinueAnalysis({
-    sessionId,
-    prompt,
-  }: {
-    sessionId: string;
-    prompt?: string;
-  }) {
-    continueAnalysis.mutate({
-      workspaceId,
-      sessionId,
-      data: prompt ? { prompt } : {},
-    });
+    await refreshThreadDetail();
   }
 
   const { refetch: refetchThread } = detailQuery;
@@ -1042,7 +980,6 @@ export function InteractiveWorkbenchPanel({
       void Promise.all([
         client.invalidateQueries({ queryKey: detailKey }),
         client.invalidateQueries({ queryKey: threadsKey }),
-        client.invalidateQueries({ queryKey: sessionsKey }),
       ]);
     };
     const handlePresence = (event: MessageEvent<string>) => {
@@ -1487,7 +1424,7 @@ export function InteractiveWorkbenchPanel({
       mutation: {
         onSuccess: async (res) => {
           await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect({ kind: "thread", id: res.id });
+          onSelect({ id: res.id });
         },
         onSettled: () => setStartingStoryId(null),
       },
@@ -1529,9 +1466,6 @@ export function InteractiveWorkbenchPanel({
           await Promise.all([
             client.invalidateQueries({ queryKey: threadsKey }),
             client.invalidateQueries({ queryKey: detailKey }),
-            ...(variables.data.permissionMode !== undefined
-              ? [client.invalidateQueries({ queryKey: sessionsKey })]
-              : []),
           ]);
           if (variables.data.title !== undefined) {
             setRenameDialogOpen(false);
@@ -1588,19 +1522,10 @@ export function InteractiveWorkbenchPanel({
     t.status === "active";
   const isArchivedThread = (t: (typeof threads)[number]) =>
     t.status === "archived";
-  const isWorkingSession = (s: (typeof analysisSessions)[number]) =>
-    s.status === "queued" ||
-    s.status === "running" ||
-    s.status === "waiting_for_approval";
   const formatBranchLabel = (branch: string) =>
     branch.replace(/^concord\/(?:impl-)?/, "");
-  const formatAnalysisLabel = (s: (typeof analysisSessions)[number]) =>
-    splitInstruction(s.instruction).headline;
 
-  const bucketByStory = (
-    bucketThreads: typeof threads,
-    bucketSessions: typeof analysisSessions,
-  ) => {
+  const bucketByStory = (bucketThreads: typeof threads) => {
     const groups = stories
       .map((story) => {
         const storyThreads = bucketThreads.filter(
@@ -1608,25 +1533,15 @@ export function InteractiveWorkbenchPanel({
             (story.id && t.storyArtifactId === story.id) ||
             t.storyPath === story.path,
         );
-        const storySessions = bucketSessions.filter(
-          (s) =>
-            s.origin.kind === "artifact" &&
-            story.id &&
-            s.origin.artifactId === story.id,
-        );
-        return { story, threads: storyThreads, sessions: storySessions };
+        return { story, threads: storyThreads };
       })
-      .filter((g) => g.threads.length > 0 || g.sessions.length > 0);
+      .filter((g) => g.threads.length > 0);
     const groupedThreadIds = new Set(
       groups.flatMap((g) => g.threads.map((t) => t.id)),
-    );
-    const groupedSessionIds = new Set(
-      groups.flatMap((g) => g.sessions.map((s) => s.id)),
     );
     return {
       groups,
       otherThreads: bucketThreads.filter((t) => !groupedThreadIds.has(t.id)),
-      otherSessions: bucketSessions.filter((s) => !groupedSessionIds.has(s.id)),
     };
   };
 
@@ -1639,27 +1554,16 @@ export function InteractiveWorkbenchPanel({
         matchesWorkbenchThreadSearch(t, railSearch, stories),
       )
     : scheduledThreads;
-  const filteredRailSessions = scheduledOnly
-    ? []
-    : hasRailSearch
-      ? railSessions.filter((s) =>
-          matchesWorkbenchAnalysisSearch(s, railSearch, stories),
-        )
-      : railSessions;
   const workingThreads = filteredThreads.filter(isWorkingThread);
-  const workingSessions = filteredRailSessions.filter(isWorkingSession);
   const archivedThreads = filteredThreads.filter(isArchivedThread);
   const settledThreads = filteredThreads.filter(
     (t) => !isWorkingThread(t) && !isArchivedThread(t),
   );
-  const settledSessions = filteredRailSessions.filter(
-    (s) => !isWorkingSession(s),
-  );
-  const workingBucket = bucketByStory(workingThreads, workingSessions);
-  const settledBucket = bucketByStory(settledThreads, settledSessions);
-  const archivedBucket = bucketByStory(archivedThreads, []);
-  const workingCount = workingThreads.length + workingSessions.length;
-  const settledCount = settledThreads.length + settledSessions.length;
+  const workingBucket = bucketByStory(workingThreads);
+  const settledBucket = bucketByStory(settledThreads);
+  const archivedBucket = bucketByStory(archivedThreads);
+  const workingCount = workingThreads.length;
+  const settledCount = settledThreads.length;
   const archivedCount = archivedThreads.length;
   const settledSectionOpen = hasRailSearch ? true : settledOpen;
   const archivedSectionOpen = hasRailSearch
@@ -2015,7 +1919,7 @@ export function InteractiveWorkbenchPanel({
             pendingQuestionCount: t.pendingQuestionCount,
             pendingApprovalCount: t.pendingApprovalCount,
           });
-          onSelect({ kind: "thread", id: t.id });
+          onSelect({ id: t.id, number: t.number });
           setMobileRailOpen(false);
         }}
         title={`${t.title} (${t.branch})${statusHints.length ? ` · ${statusHints.join(", ")}` : ""}`}
@@ -2108,103 +2012,48 @@ export function InteractiveWorkbenchPanel({
     );
   };
 
-  const renderAnalysisRow = (s: (typeof analysisSessions)[number]) => {
-    const selected = activeAnalysisId === s.id;
-    const isCmd = isWorkbenchCommandSession(s);
-    const label = formatAnalysisLabel(s);
-    return (
-      <button
-        key={s.id}
-        type="button"
-        onClick={() => {
-          onSelect({ kind: "analysis", id: s.id });
-          setMobileRailOpen(false);
-        }}
-        title={splitInstruction(s.instruction).headline}
-        className={cn(
-          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
-          selected
-            ? "bg-accent font-medium text-accent-foreground"
-            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-        )}
-      >
-        {s.status === "running" || s.status === "queued" ? (
-          <Spinner className="size-3 shrink-0 text-primary" />
-        ) : s.status === "waiting_for_approval" ? (
-          <span className="size-1.5 shrink-0 rounded-full bg-warning" />
-        ) : s.status === "failed" ? (
-          <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
-        ) : isCmd ? (
-          <TerminalIcon className="size-3 shrink-0 text-muted-foreground/75" />
-        ) : (
-          <CheckIcon className="size-3 shrink-0 text-muted-foreground/75" />
-        )}
-        <span
-          className={cn(
-            "min-w-0 flex-1 truncate",
-            isCmd && "font-mono text-[11.5px]",
-          )}
-        >
-          {label}
-        </span>
-        {s.status === "failed" ? (
-          <span className="shrink-0 text-[10px] text-destructive">Failed</span>
-        ) : s.status === "waiting_for_approval" ? (
-          <span className="shrink-0 text-[10px] text-warning">Approval</span>
-        ) : s.status === "queued" ? (
-          <span className="shrink-0 text-[10px] text-muted-foreground">
-            Queued
-          </span>
-        ) : null}
-      </button>
-    );
-  };
-
   const renderBucket = (bucket: ReturnType<typeof bucketByStory>) => (
     <div className="flex flex-col gap-1.5 pt-1">
-      {bucket.groups.map(
-        ({ story, threads: sThreads, sessions: sSessions }) => (
-          <div key={story.path} className="flex flex-col gap-0.5">
-            <div className="group/story flex items-center justify-between gap-1 px-2 pt-1 pb-0.5">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <BookOpenIcon className="size-3 shrink-0 text-muted-foreground/80" />
-                <span
-                  className="truncate text-[11px] font-medium text-muted-foreground"
-                  title={story.title ?? story.path}
-                >
-                  {story.title ?? story.path}
-                </span>
-              </div>
-              {canEdit && story.id ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                  disabled={startForStory.isPending}
-                  onClick={() =>
-                    submitStartForStory({
-                      id: story.id!,
-                      path: story.path,
-                      title: story.title ?? story.path,
-                    })
-                  }
-                >
-                  {startingStoryId === story.id ? (
-                    <Spinner data-icon="inline-start" />
-                  ) : (
-                    <PlayIcon className="size-2.5" />
-                  )}
-                  Code
-                </Button>
-              ) : null}
+      {bucket.groups.map(({ story, threads: sThreads }) => (
+        <div key={story.path} className="flex flex-col gap-0.5">
+          <div className="group/story flex items-center justify-between gap-1 px-2 pt-1 pb-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <BookOpenIcon className="size-3 shrink-0 text-muted-foreground/80" />
+              <span
+                className="truncate text-[11px] font-medium text-muted-foreground"
+                title={story.title ?? story.path}
+              >
+                {story.title ?? story.path}
+              </span>
             </div>
-            {sThreads.map((t) => renderThreadRow(t, false))}
-            {sSessions.map(renderAnalysisRow)}
+            {canEdit && story.id ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                disabled={startForStory.isPending}
+                onClick={() =>
+                  submitStartForStory({
+                    id: story.id!,
+                    path: story.path,
+                    title: story.title ?? story.path,
+                  })
+                }
+              >
+                {startingStoryId === story.id ? (
+                  <Spinner data-icon="inline-start" />
+                ) : (
+                  <PlayIcon className="size-2.5" />
+                )}
+                Code
+              </Button>
+            ) : null}
           </div>
-        ),
-      )}
+          {sThreads.map((t) => renderThreadRow(t, false))}
+        </div>
+      ))}
 
-      {bucket.otherThreads.length > 0 || bucket.otherSessions.length > 0 ? (
+      {bucket.otherThreads.length > 0 ? (
         <div className="flex flex-col gap-0.5">
           {bucket.groups.length > 0 ? (
             <span className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground/80">
@@ -2212,7 +2061,6 @@ export function InteractiveWorkbenchPanel({
             </span>
           ) : null}
           {bucket.otherThreads.map((t) => renderThreadRow(t, true))}
-          {bucket.otherSessions.map(renderAnalysisRow)}
         </div>
       ) : null}
     </div>
@@ -2341,19 +2189,6 @@ export function InteractiveWorkbenchPanel({
                   <PlusIcon className="size-3.5" />
                 </Button>
               )
-            ) : null}
-            {canEdit ? (
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                className="text-muted-foreground hover:text-foreground"
-                aria-label="New analysis"
-                title="New analysis"
-                onClick={() => setAnalysisDialogOpen(true)}
-              >
-                <PlayIcon className="size-3.5" />
-              </Button>
             ) : null}
             <Link
               to="/$workspaceSlug/agents"
@@ -2600,8 +2435,8 @@ export function InteractiveWorkbenchPanel({
                 <EmptyHeader>
                   <EmptyTitle>No threads yet</EmptyTitle>
                   <EmptyDescription>
-                    Start a coding thread in a Git worktree, run a standalone
-                    analysis, or write a story first.
+                    Start a coding thread in a Git worktree or write a story
+                    first.
                   </EmptyDescription>
                 </EmptyHeader>
                 <div className="flex flex-wrap items-center justify-center gap-2">
@@ -2613,17 +2448,6 @@ export function InteractiveWorkbenchPanel({
                     >
                       <MessageSquarePlusIcon data-icon="inline-start" />
                       New thread
-                    </Button>
-                  ) : null}
-                  {canEdit ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setAnalysisDialogOpen(true)}
-                    >
-                      <PlayIcon data-icon="inline-start" />
-                      New analysis
                     </Button>
                   ) : null}
                   <Link
@@ -2640,27 +2464,15 @@ export function InteractiveWorkbenchPanel({
           </div>
         </div>
         {canEdit ? (
-          <>
-            <NewThreadDialog
-              workspaceId={workspaceId}
-              open={newThreadDialogOpen}
-              onOpenChange={setNewThreadDialogOpen}
-              initialTitle={newThreadSeed.title}
-              initialPrompt={newThreadSeed.prompt}
-              initialModel={selectedModel}
-              onCreated={(threadId) =>
-                onSelect({ kind: "thread", id: threadId })
-              }
-            />
-            <NewAnalysisDialog
-              workspaceId={workspaceId}
-              open={analysisDialogOpen}
-              onOpenChange={setAnalysisDialogOpen}
-              onCreated={(sessionId) =>
-                onSelect({ kind: "analysis", id: sessionId })
-              }
-            />
-          </>
+          <NewThreadDialog
+            workspaceId={workspaceId}
+            open={newThreadDialogOpen}
+            onOpenChange={setNewThreadDialogOpen}
+            initialTitle={newThreadSeed.title}
+            initialPrompt={newThreadSeed.prompt}
+            initialModel={selectedModel}
+            onCreated={(threadId) => onSelect({ id: threadId })}
+          />
         ) : null}
       </aside>
 
@@ -3759,7 +3571,6 @@ export function InteractiveWorkbenchPanel({
                     <div className="flex flex-col">
                       <ComposerCommandDock
                         key={thread.id}
-                        workspaceId={workspaceId}
                         commands={threadCommands}
                         userId={currentUserId}
                         canManageReviews={canManageReviews}
@@ -3833,32 +3644,7 @@ export function InteractiveWorkbenchPanel({
             onRetry={() => void detailQuery.refetch()}
             centered
           />
-        ) : activeAnalysisId ? (
-          <WorkbenchAnalysisView
-            key={activeAnalysisId}
-            workspaceId={workspaceId}
-            sessionId={activeAnalysisId}
-            canEdit={canEdit}
-            currentUserId={currentUserId}
-            isAdmin={Boolean(account.data?.user.isAdministrator)}
-            hasAccount={Boolean(account.data)}
-            canManageReviews={canManageReviews}
-            canUseEngineering={canUseEngineering}
-            composer={composer}
-            onComposerChange={setComposer}
-            onRefresh={refreshAnalysis}
-            onSelectSession={(sessionId) =>
-              onSelect({ kind: "analysis", id: sessionId })
-            }
-            onContinue={submitContinueAnalysis}
-            continuePending={continueAnalysis.isPending}
-            continueError={
-              continueAnalysis.isError ? continueAnalysis.error : null
-            }
-            onReviewCommand={reviewCommandReceipt}
-            onAccessRequest={requestCommandAccess}
-          />
-        ) : threadsQuery.isPending || sessionsQuery.isPending ? (
+        ) : threadsQuery.isPending ? (
           <TranscriptSkeleton label="Loading workbench" withHeader />
         ) : (
           <Empty className="flex-1 py-20">
@@ -3879,15 +3665,6 @@ export function InteractiveWorkbenchPanel({
                 >
                   <MessageSquarePlusIcon data-icon="inline-start" />
                   New thread
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setAnalysisDialogOpen(true)}
-                >
-                  <PlayIcon data-icon="inline-start" />
-                  New analysis
                 </Button>
               </div>
             ) : null}

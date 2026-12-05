@@ -9,7 +9,7 @@ Concord V1 is a self-hosted product-context, design, code, and AI-delivery platf
 - **Penpot design integration**: Workspace Penpot synchronization (polling + webhook), snapshot retention under `CONCORD_ARTIFACT_DIR`, story-to-board linking, per-user Penpot counterpart provisioning with automatic workspace team invitations, and requirement/design impact reviews.
 - **Application code & Workbench**: Application file and symbol indexing, syntax-highlighted code browser, interactive Pi Durable coding threads in isolated Git worktrees, streaming Markdown (`streamdown`), live per-message model switching from provider-discovered model catalogs, resizable `@pierre/diffs` diff viewer, and `⌘K` command palette.
 - **Delivery & observability**: Story-grouped Forgejo pull requests with attached AI code reviews and finding decisions, tandem PR merge + story status updates, OpenAPI documentation, MCP server (`@concord/api`), and AgentsView transcript synchronization.
-- **Operations & recovery**: Failed job/session diagnostics and operator controls, documented backup & restore procedures ([docs/reference-recovery.md](./reference-recovery.md)), and Fastify security headers + rate limiting.
+- **Operations & recovery**: Documented backup and restore procedures ([docs/reference-recovery.md](./reference-recovery.md)), plus Fastify security headers and rate limiting.
 
 ## Operational boundaries & known limits
 

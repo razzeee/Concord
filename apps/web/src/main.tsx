@@ -337,21 +337,8 @@ const NewDocumentDraftPageView = lazy(() =>
     default: m.NewDocumentDraftPage,
   })),
 );
-const SessionsPageView = lazy(() =>
-  import("@/pages/analysis-pages").then((m) => ({ default: m.SessionsPage })),
-);
-const AnalysisSessionPageView = lazy(() =>
-  import("@/pages/analysis-pages").then((m) => ({
-    default: m.AnalysisSessionPage,
-  })),
-);
-const AnalysisEvidencePageView = lazy(() =>
-  import("@/pages/analysis-pages").then((m) => ({
-    default: m.AnalysisEvidencePage,
-  })),
-);
 const AnalysisFindingCard = lazy(() =>
-  import("@/pages/analysis-pages").then((m) => ({
+  import("@/components/analysis-finding-card").then((m) => ({
     default: m.AnalysisFindingCard,
   })),
 );
@@ -740,84 +727,6 @@ const draftRoute = createRoute({
   },
   component: DraftRoutePage,
 });
-const sessionsRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/sessions",
-  loader: ({ context: { workspaceId } }) => {
-    if (!workspaceId) return;
-    void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryOptions(
-        workspaceId,
-      ),
-    );
-  },
-  component: SessionsPage,
-});
-const analysisSessionRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/sessions/$sessionNumber",
-  beforeLoad: async ({
-    params: { workspaceSlug, sessionNumber },
-    context: { workspaceId },
-  }) => {
-    if (!workspaceId || !isUuid(sessionNumber)) return;
-    let number: number;
-    try {
-      const detail = await queryClient.ensureQueryData(
-        concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryOptions(
-          workspaceId,
-          sessionNumber,
-        ),
-      );
-      number = detail.session.number;
-    } catch {
-      return;
-    }
-    throw redirect({
-      to: "/$workspaceSlug/sessions/$sessionNumber",
-      params: { workspaceSlug, sessionNumber: String(number) },
-      replace: true,
-    });
-  },
-  component: AnalysisSessionPage,
-});
-const analysisEvidenceRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/sessions/$sessionNumber/evidence",
-  validateSearch: (search: Record<string, unknown>) => ({
-    source:
-      search.source === "context" || search.source === "code"
-        ? search.source
-        : "context",
-    reference: typeof search.reference === "string" ? search.reference : "",
-  }),
-  beforeLoad: async ({
-    params: { workspaceSlug, sessionNumber },
-    search,
-    context: { workspaceId },
-  }) => {
-    if (!workspaceId || !isUuid(sessionNumber)) return;
-    let number: number;
-    try {
-      const detail = await queryClient.ensureQueryData(
-        concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryOptions(
-          workspaceId,
-          sessionNumber,
-        ),
-      );
-      number = detail.session.number;
-    } catch {
-      return;
-    }
-    throw redirect({
-      to: "/$workspaceSlug/sessions/$sessionNumber/evidence",
-      params: { workspaceSlug, sessionNumber: String(number) },
-      search,
-      replace: true,
-    });
-  },
-  component: AnalysisEvidencePage,
-});
 function workbenchThreadIdFromSession(session: {
   origin: { kind: string; taskId?: string };
 }): string | null {
@@ -954,9 +863,6 @@ const workbenchRoute = createRoute({
     ...(typeof search.thread === "string" && search.thread
       ? { thread: search.thread }
       : {}),
-    ...(typeof search.session === "string" && search.session
-      ? { session: search.session }
-      : {}),
     ...(typeof search.draft === "string" && search.draft
       ? { draft: search.draft }
       : {}),
@@ -1091,9 +997,6 @@ const routeTree = rootRoute.addChildren([
       designEvidenceRoute,
       newDraftRoute,
       draftRoute,
-      sessionsRoute,
-      analysisSessionRoute,
-      analysisEvidenceRoute,
       workbenchRoute,
       workbenchThreadRoute,
       schedulesRoute,
@@ -1891,10 +1794,14 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const unblockedActiveThreads = activeThreads.filter(
     (t) => !blockedThreadIds.has(t.id),
   );
-  const visiblePendingApprovalSessions = pendingApprovalSessions.filter((s) => {
-    const threadId = workbenchThreadIdFromSession(s);
-    return !threadId || !blockedThreadIds.has(threadId);
-  });
+  const visiblePendingApprovalSessions = pendingApprovalSessions.flatMap(
+    (s) => {
+      const threadId = workbenchThreadIdFromSession(s);
+      return threadId && !blockedThreadIds.has(threadId)
+        ? [{ session: s, threadId }]
+        : [];
+    },
+  );
   const openPrs = (prsSummary.data?.pullRequests ?? []).filter(
     (pr) => pr.state === "open",
   );
@@ -1987,7 +1894,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       id: "agents",
       label: "Configure an AI agent",
       description:
-        "Enable at least one workspace bot or personal agent to run analysis sessions, reviews, and workbench threads.",
+        "Enable at least one workspace bot or personal agent to run workbench threads and reviews.",
       done: hasEnabledAgent,
       actionLabel: "Configure agents",
       to: "/$workspaceSlug/agents" as const,
@@ -2354,15 +2261,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   </Link>
                 ) : null}
                 {canReview &&
-                  visiblePendingApprovalSessions.slice(0, 4).map((s) => {
-                    const workbenchThreadId = workbenchThreadIdFromSession(s);
-                    return workbenchThreadId ? (
+                  visiblePendingApprovalSessions
+                    .slice(0, 4)
+                    .map(({ session: s, threadId }) => (
                       <Link
                         key={s.id}
                         to="/$workspaceSlug/workbench/$threadNumber"
                         params={{
                           workspaceSlug,
-                          threadNumber: workbenchThreadId,
+                          threadNumber: threadId,
                         }}
                         className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                       >
@@ -2376,26 +2283,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                         </div>
                         <Badge>Command approval</Badge>
                       </Link>
-                    ) : (
-                      <Link
-                        key={s.id}
-                        to="/$workspaceSlug/workbench"
-                        params={{ workspaceSlug }}
-                        search={{ session: s.id }}
-                        className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">
-                            {splitInstruction(s.instruction).headline}
-                          </p>
-                          <p className="mt-0.5 text-xs text-muted-foreground">
-                            Command awaiting human approval
-                          </p>
-                        </div>
-                        <Badge>Review</Badge>
-                      </Link>
-                    );
-                  })}
+                    ))}
                 {canEditDrafts &&
                   activeDrafts.slice(0, 6).map((d) => (
                     <Link
@@ -2796,7 +2684,7 @@ function activeWorkspaceTab(
     return segments[2] === "new" ? "artifacts" : "product";
   if (section === "design-evidence") return "design";
   if (section === "code") return "code";
-  if (section === "workbench" || section === "sessions") return "workbench";
+  if (section === "workbench") return "workbench";
   if (section === "schedules") return "schedules";
   if (section === "repositories") return "repositories";
   if (section === "import") return "import";
@@ -3191,17 +3079,14 @@ const analysisStatusVariant = (status: AnalysisSession["status"]) =>
 const analysisStatusLabel = (status: AnalysisSession["status"]) =>
   status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
 
-function WorkbenchPage() {
-  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
-  const search = workbenchRoute.useSearch();
+function useWorkbenchThreadSelect(workspaceSlug: string) {
   const navigate = useNavigate();
-  const { data: workspace } = useWorkspace(workspaceId);
-  const handleSelect = useCallback(
+  return useCallback(
     (
-      next: { kind: "thread" | "analysis"; id: string; number?: number } | null,
+      next: { id: string; number?: number } | null,
       opts?: { replace?: boolean },
     ) => {
-      if (next?.kind === "thread") {
+      if (next) {
         void navigate({
           to: "/$workspaceSlug/workbench/$threadNumber",
           params: {
@@ -3215,20 +3100,28 @@ function WorkbenchPage() {
       void navigate({
         to: "/$workspaceSlug/workbench",
         params: { workspaceSlug },
-        search: next?.kind === "analysis" ? { session: next.id } : {},
+        search: {},
         replace: opts?.replace,
       });
     },
     [navigate, workspaceSlug],
   );
+}
+
+function WorkbenchPage() {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const search = workbenchRoute.useSearch();
+  const navigate = useNavigate();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
   const handleClearDraft = useCallback(() => {
     void navigate({
       to: "/$workspaceSlug/workbench",
       params: { workspaceSlug },
-      search: search.session ? { session: search.session } : {},
+      search: {},
       replace: true,
     });
-  }, [navigate, workspaceSlug, search.session]);
+  }, [navigate, workspaceSlug]);
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
@@ -3247,31 +3140,7 @@ function WorkbenchThreadPage() {
   const { threadNumber } = workbenchThreadRoute.useParams();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
-  const handleSelect = useCallback(
-    (
-      next: { kind: "thread" | "analysis"; id: string; number?: number } | null,
-      opts?: { replace?: boolean },
-    ) => {
-      if (next?.kind === "thread") {
-        void navigate({
-          to: "/$workspaceSlug/workbench/$threadNumber",
-          params: {
-            workspaceSlug,
-            threadNumber: String(next.number ?? next.id),
-          },
-          replace: opts?.replace,
-        });
-        return;
-      }
-      void navigate({
-        to: "/$workspaceSlug/workbench",
-        params: { workspaceSlug },
-        search: next?.kind === "analysis" ? { session: next.id } : {},
-        replace: opts?.replace,
-      });
-    },
-    [navigate, workspaceSlug],
-  );
+  const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
   const handleClearDraft = useCallback(() => {
     void navigate({
       to: "/$workspaceSlug/workbench/$threadNumber",
@@ -3331,38 +3200,6 @@ function WorkspaceAgentsPage() {
         }}
       />
     </WorkspaceShell>
-  );
-}
-
-function SessionsPage() {
-  const { workspaceId } = useWorkspaceRoute();
-  return <SessionsPageView workspaceId={workspaceId} />;
-}
-
-function AnalysisSessionPage() {
-  const { workspaceId } = useWorkspaceRoute();
-  const { sessionNumber } = analysisSessionRoute.useParams();
-  return (
-    <AnalysisSessionPageView
-      workspaceId={workspaceId}
-      sessionId={sessionNumber}
-    />
-  );
-}
-
-function AnalysisEvidencePage() {
-  const { workspaceId } = useWorkspaceRoute();
-  const { sessionNumber } = analysisEvidenceRoute.useParams();
-  const search = analysisEvidenceRoute.useSearch();
-  return (
-    <AnalysisEvidencePageView
-      workspaceId={workspaceId}
-      sessionId={sessionNumber}
-      search={{
-        source: search.source === "code" ? "code" : "context",
-        reference: search.reference,
-      }}
-    />
   );
 }
 
@@ -4763,7 +4600,15 @@ function InlineStoryValidationCard({
   canEngineer: boolean;
   priorCount: number;
 }) {
+  const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const account = concord.useGetApiSession(sessionOptions);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const detailKey =
+    concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
+      workspaceId,
+      sessionId,
+    );
   const detail =
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
       workspaceId,
@@ -4780,15 +4625,40 @@ function InlineStoryValidationCard({
         },
       },
     );
+  const refreshValidation = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: detailKey }),
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
+            workspaceId,
+          ),
+      }),
+    ]);
+  const validationMutationOptions = {
+    onMutate: () => setActionError(null),
+    onSuccess: () => void refreshValidation(),
+    onError: (error: { message: string }) => setActionError(error.message),
+  };
+  const cancel =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+      mutation: validationMutationOptions,
+    });
+  const retry =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
+      mutation: validationMutationOptions,
+    });
   const continueInWorktree =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
       mutation: {
+        onMutate: () => setActionError(null),
         onSuccess: (res) => {
           void router.navigate({
             to: "/$workspaceSlug/workbench/$threadNumber",
             params: { workspaceSlug, threadNumber: String(res.number) },
           });
         },
+        onError: (error) => setActionError(error.message),
       },
     });
 
@@ -4797,6 +4667,11 @@ function InlineStoryValidationCard({
   const isActive = Boolean(
     session &&
     ["queued", "running", "waiting_for_approval"].includes(session.status),
+  );
+  const canControlValidation = Boolean(
+    canEngineer &&
+    session &&
+    account.data?.user.id === session.requestedByUserId,
   );
 
   if (detail.isPending || !session) return null;
@@ -4823,6 +4698,30 @@ function InlineStoryValidationCard({
           ) : null}
         </div>
         <CardAction className="flex flex-wrap items-center gap-2">
+          {canControlValidation && isActive && !session.cancellation ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={cancel.isPending}
+              onClick={() =>
+                cancel.mutate({ workspaceId, sessionId, data: {} })
+              }
+            >
+              {cancel.isPending ? "Cancelling..." : "Cancel"}
+            </Button>
+          ) : null}
+          {canControlValidation &&
+          session.status === "failed" &&
+          session.error?.retryable ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={retry.isPending}
+              onClick={() => retry.mutate({ workspaceId, sessionId, data: {} })}
+            >
+              {retry.isPending ? "Retrying..." : "Retry"}
+            </Button>
+          ) : null}
           {canEngineer && session.status === "completed" ? (
             <Button
               size="sm"
@@ -4840,17 +4739,15 @@ function InlineStoryValidationCard({
               Continue in worktree
             </Button>
           ) : null}
-          <Link
-            to="/$workspaceSlug/workbench"
-            params={{ workspaceSlug }}
-            search={{ session: session.id }}
-            className={buttonVariants({ size: "sm", variant: "ghost" })}
-          >
-            Open in Workbench
-          </Link>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-4">
+        {actionError ? (
+          <Alert variant="destructive">
+            <AlertTitle>Action failed</AlertTitle>
+            <AlertDescription>{actionError}</AlertDescription>
+          </Alert>
+        ) : null}
         {session.error ? (
           <Alert variant="destructive">
             <AlertTitle>{session.error.code}</AlertTitle>
@@ -4866,12 +4763,7 @@ function InlineStoryValidationCard({
           </div>
         ) : null}
         {findings.map((finding) => (
-          <AnalysisFindingCard
-            key={finding.id}
-            workspaceId={workspaceId}
-            session={session}
-            finding={finding}
-          />
+          <AnalysisFindingCard key={finding.id} finding={finding} />
         ))}
         {!isActive && findings.length === 0 && !session.error ? (
           <p className="text-sm text-muted-foreground">
@@ -4894,10 +4786,9 @@ function ValidateArtifactButton({
   artifactId: string;
   title: string;
   capabilities: Capability[];
-  onStarted?: (sessionId: string) => void;
+  onStarted: (sessionId: string) => void;
 }) {
   const client = useQueryClient();
-  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
@@ -4910,13 +4801,7 @@ function ValidateArtifactButton({
               workspaceId,
             ),
         });
-        if (onStarted) onStarted(session.id);
-        else
-          await router.navigate({
-            to: "/$workspaceSlug/workbench",
-            params: { workspaceSlug },
-            search: { session: session.id },
-          });
+        onStarted(session.id);
       },
     },
   });
