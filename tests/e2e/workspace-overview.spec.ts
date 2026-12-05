@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { workspaceNavigation } from "./workspace-navigation";
 
 test("replayed setup failures can be retried after an earlier recovery", async ({
   page,
@@ -37,6 +38,7 @@ test("replayed setup failures can be retried after an earlier recovery", async (
       "/api/workspaces": [
         {
           id,
+          slug: "operations",
           name: "Operations",
           role: "engineer",
           capabilities: ["core"],
@@ -51,7 +53,12 @@ test("replayed setup failures can be retried after an earlier recovery", async (
     return route.fulfill({ json: responses[path] ?? [] });
   });
   await page.goto(`/workspaces/${id}`);
-  const navigation = page.getByRole("navigation", { name: "Workspace" });
+  const toggle = page.getByRole("button", {
+    name: "Workspace navigation: Overview",
+  });
+  if (await toggle.isVisible())
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  const navigation = await workspaceNavigation(page);
   await expect(
     navigation.getByRole("link", { name: "Documents" }),
   ).toHaveAttribute("href", /\/artifacts/);
@@ -66,9 +73,70 @@ test("replayed setup failures can be retried after an earlier recovery", async (
     retry.click(),
   ]);
   await page.reload();
+  await workspaceNavigation(page);
   await expect(navigation).toBeVisible();
   await expect(retry).toHaveCount(0);
   await expect(
     navigation.getByRole("link", { name: "Analysis sessions" }),
   ).toHaveCount(0);
+});
+
+test("opens empty Documents and Code collections from workspace navigation and global search", async ({
+  page,
+}) => {
+  const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
+  const base = `/api/workspaces/${id}`;
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const responses: Record<string, unknown> = {
+      "/api/session": { user: { name: "Viewer", email: "viewer@example.com" } },
+      "/api/workspaces": [
+        {
+          id,
+          slug: "empty-workspace",
+          name: "Empty workspace",
+          role: "viewer",
+          capabilities: ["core"],
+          actions: ["workspace.view"],
+        },
+      ],
+      [`${base}/artifacts`]: {
+        artifacts: [],
+        indexStatus: "current",
+        sourceStatus: "current",
+      },
+      [`${base}/code`]: {
+        files: [],
+        fileMatchCount: 0,
+        indexStatus: "current",
+        sourceStatus: "current",
+        indexedRevision: "a".repeat(40),
+        repository: { url: "https://git.example/app", ref: "main" },
+        coverage: { indexedFileCount: 0, excludedFileCount: 0 },
+      },
+    };
+    return route.fulfill({ json: responses[path] ?? [] });
+  });
+  await page.goto("/empty-workspace/artifacts/");
+  await expect(
+    page.getByRole("heading", { name: "Documents", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("No documents match")).toBeVisible();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Code", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Code", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("No files match these filters.")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Search or jump to commands" })
+    .click();
+  await page.getByRole("combobox").fill("Documents");
+  await page.getByRole("option", { name: "Documents", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Documents", exact: true }),
+  ).toBeVisible();
 });

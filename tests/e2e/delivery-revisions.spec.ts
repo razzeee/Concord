@@ -18,6 +18,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
         "/api/workspaces": [
           {
             id: workspaceId,
+            slug: "delivery-test",
             name: "Delivery test",
             role: "engineer",
             capabilities: ["core", "delivery"],
@@ -34,6 +35,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
           },
         ],
         [`${base}/pull-requests`]: {
+          provider: "forgejo",
           repositoryFullName: "team/app",
           repositoryUrl: "https://forge.example/team/app",
           pullRequests: [

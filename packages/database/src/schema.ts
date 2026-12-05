@@ -2711,6 +2711,7 @@ export const interactiveThreads = pgTable(
     title: text("title").notNull(),
     storyArtifactId: text("story_artifact_id"),
     storyPath: text("story_path"),
+    storyRevision: text("story_revision"),
     branch: text("branch").notNull(),
     baseBranch: text("base_branch").notNull().default("main"),
     baseRevision: text("base_revision"),

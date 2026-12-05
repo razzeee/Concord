@@ -8,6 +8,7 @@ for (const theme of ["light", "dark"] as const)
     const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
     const thread = {
       id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
+      number: 1,
       title: "Review tax rounding",
       status: "active",
       branch: "rounding",
@@ -18,7 +19,10 @@ for (const theme of ["light", "dark"] as const)
       "diff --git a/round.cpp b/round.cpp\n--- a/round.cpp\n+++ b/round.cpp\n@@ -1 +1 @@\n-const int amount = 1;\n+const int amount = 2;\n" +
       "diff --git a/tax.el b/tax.el\n--- a/tax.el\n+++ b/tax.el\n@@ -1 +1 @@\n-(defvar tax 1)\n+(defvar tax 2)\n";
     await page.route("**/api/**", async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const path = new URL(route.request().url()).pathname.replace(
+        /\/workbench\/threads\/1$/,
+        `/workbench/threads/${thread.id}`,
+      );
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
         "/api/session": {
@@ -32,12 +36,17 @@ for (const theme of ["light", "dark"] as const)
           {
             id: workspaceId,
             name: "Billing",
+            slug: "billing",
             role: "designer",
             actions: ["product.use"],
             capabilities: ["core", "product"],
           },
         ],
-        [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+        [`/api/workspaces/${workspaceId}/artifacts`]: {
+          artifacts: [],
+          indexStatus: "current",
+          sourceStatus: "current",
+        },
         [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
         [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
           thread,
@@ -45,6 +54,7 @@ for (const theme of ["light", "dark"] as const)
             busy: true,
             items: [],
             activeTools: [],
+            pendingQuestions: [],
             queuedInputs: 0,
             streamingText:
               "| Item | Count |\n| --- | --- |\n| Cart | 2 |\n\n```ts\nconst tax = 42;",
@@ -61,19 +71,16 @@ for (const theme of ["light", "dark"] as const)
       if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
       await route.fulfill({ json: responses[path] ?? { sessions: [] } });
     });
-    await page.goto(`/workspaces/${workspaceId}/workbench`);
+    await page.goto("/billing/artifacts");
     await page
       .getByRole("button", { name: "Search or jump to commands" })
       .click();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+k");
     await page.getByRole("combobox").fill("Review tax rounding");
     await expect(
       page.getByRole("option", { name: thread.title }),
     ).toBeVisible();
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`thread=${thread.id}`));
+    await page.getByRole("option", { name: thread.title }).click();
+    await expect(page).toHaveURL(/\/billing\/workbench\/1$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();
     await expect(
@@ -113,8 +120,10 @@ test("workbench rail keeps active sessions open at the top and collapses settled
 }) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const now = new Date().toISOString();
+  const storyRevision = "a".repeat(40);
   const activeThread = {
     id: "11111111-1111-4111-8111-111111111111",
+    number: 1,
     title: "Implement: Show rubix cube",
     status: "active",
     branch: "concord/impl-show-rubix",
@@ -125,12 +134,14 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   };
   const mergedThread = {
     id: "22222222-2222-4222-8222-222222222222",
+    number: 2,
     title: "Implement: Show rubix cube",
     status: "merged",
     branch: "concord/impl-show-rubix-v1",
     baseBranch: "main",
     storyArtifactId: "story-cube",
     storyPath: "context/product/stories/cube.md",
+    storyRevision,
     pullRequestNumber: 1,
     updatedAt: now,
   };
@@ -154,7 +165,11 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const path = new URL(route.request().url()).pathname.replace(
+        /\/workbench\/threads\/([12])$/,
+        (_, number) =>
+          `/workbench/threads/${number === "1" ? activeThread.id : mergedThread.id}`,
+      );
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
         "/api/session": {
@@ -168,8 +183,9 @@ test("workbench rail keeps active sessions open at the top and collapses settled
           {
             id: workspaceId,
             name: "Rubix",
+            slug: "rubix",
             role: "engineer",
-            actions: ["engineering.use"],
+            actions: ["engineering.use", "delivery.use"],
             capabilities: ["core", "product", "delivery"],
           },
         ],
@@ -192,17 +208,62 @@ test("workbench rail keeps active sessions open at the top and collapses settled
         [`/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}`]:
           {
             thread: activeThread,
-            view: { busy: false, items: [], activeTools: [], queuedInputs: 0 },
+            view: {
+              busy: false,
+              items: [],
+              activeTools: [],
+              pendingQuestions: [],
+              queuedInputs: 0,
+            },
             diff: { changedFiles: [], diff: "" },
           },
+        [`/api/workspaces/${workspaceId}/workbench/threads/${mergedThread.id}`]:
+          {
+            thread: mergedThread,
+            view: {
+              busy: false,
+              items: [],
+              activeTools: [],
+              pendingQuestions: [],
+              queuedInputs: 0,
+            },
+            diff: { changedFiles: [], diff: "" },
+          },
+        [`/api/workspaces/${workspaceId}/pull-requests/1/diff`]: {
+          changedFiles: [],
+          diff: "",
+        },
+        [`/api/workspaces/${workspaceId}/pull-requests`]: {
+          provider: "forgejo",
+          repositoryFullName: "team/app",
+          delivery: { unavailable: false },
+          pullRequests: [
+            {
+              number: 1,
+              title: "Show rubix cube",
+              state: "merged",
+              headRef: mergedThread.branch,
+              baseRef: mergedThread.baseBranch,
+              body: "",
+              url: "https://forge.example/team/app/pulls/1",
+              workbenchThreadId: mergedThread.id,
+              workbenchThreadNumber: mergedThread.number,
+              storyPath: mergedThread.storyPath,
+              storyRevision,
+            },
+          ],
+        },
       };
       if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
       await route.fulfill({ json: responses[path] ?? [] });
     },
   );
 
-  await page.goto(`/workspaces/${workspaceId}/workbench`);
+  await page.goto("/rubix/workbench/1");
   const rail = page.getByRole("complementary", { name: "Stories and threads" });
+  await expect(rail).toBeVisible();
+  const railToggle = rail.getByRole("button", { name: /^Workbench/ });
+  if (await railToggle.isVisible()) await railToggle.click();
   await expect(rail.getByRole("button", { name: /Working/ })).toHaveCount(0);
   await expect(rail.getByRole("button", { name: /Settled/ })).toHaveAttribute(
     "aria-expanded",
@@ -218,6 +279,21 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     rail.getByText("Validate feasibility of cube story"),
   ).toHaveCount(0);
   await expect(rail.getByText(/node --test/)).toHaveCount(0);
+  await rail.getByText("show-rubix-v1", { exact: true }).click();
+  const pinnedStory = page.getByRole("link", { name: "Story at aaaaaaa" });
+  await expect(pinnedStory).toHaveAttribute(
+    "href",
+    new RegExp(`rev=${storyRevision}`),
+  );
+  await page.getByRole("link", { name: "Review PR #1" }).click();
+  await expect(page).toHaveURL(/delivery\?pr=1/);
+  await expect(pinnedStory).toHaveAttribute(
+    "href",
+    new RegExp(`rev=${storyRevision}`),
+  );
+  await expect(
+    page.getByRole("link", { name: "Workbench thread", exact: true }),
+  ).toHaveAttribute("href", "/rubix/workbench/2");
 });
 
 test("workbench docks command approvals above the composer and collapses queued and expired commands", async ({
@@ -232,6 +308,7 @@ test("workbench docks command approvals above the composer and collapses queued 
   const createdAt = new Date(now - 60_000).toISOString();
   const thread = {
     id: "11111111-1111-4111-8111-111111111111",
+    number: 1,
     title: "Implement: Move cube color selection into settings menu",
     status: "active",
     branch: "concord/impl-move-cube-color",
@@ -334,7 +411,10 @@ test("workbench docks command approvals above the composer and collapses queued 
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const path = new URL(route.request().url()).pathname.replace(
+        /\/workbench\/threads\/1$/,
+        `/workbench/threads/${thread.id}`,
+      );
       if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
       if (path.endsWith("/approve") && route.request().method() === "POST") {
         approvedCommandId = commands[0]!.id;
@@ -370,6 +450,7 @@ test("workbench docks command approvals above the composer and collapses queued 
           {
             id: workspaceId,
             name: "Rubix",
+            slug: "rubix",
             role: "engineer",
             actions: ["engineering.use"],
             capabilities: ["core", "product", "delivery"],
@@ -390,6 +471,7 @@ test("workbench docks command approvals above the composer and collapses queued 
               },
             ],
             activeTools: [],
+            pendingQuestions: [],
             queuedInputs: 0,
           },
           diff: { changedFiles: [], diff: "" },
@@ -400,7 +482,7 @@ test("workbench docks command approvals above the composer and collapses queued 
     },
   );
 
-  await page.goto(`/workspaces/${workspaceId}/workbench`);
+  await page.goto("/rubix/workbench/1");
 
   const dock = page.locator('[data-slot="composer-command-dock"]');
   const approvalBanner = dock.locator('[data-slot="composer-approval-banner"]');

@@ -4575,6 +4575,8 @@ export function registerPlatformExtensionRoutes(
               id: interactiveThreads.id,
               number: interactiveThreads.number,
               pullRequestNumber: interactiveThreads.pullRequestNumber,
+              storyPath: interactiveThreads.storyPath,
+              storyRevision: interactiveThreads.storyRevision,
               branch: interactiveThreads.branch,
               status: interactiveThreads.status,
             })
@@ -4588,24 +4590,21 @@ export function registerPlatformExtensionRoutes(
         ];
         const threadByPrNumber = new Map<
           number,
-          { id: string; number: number }
+          (typeof sortedThreads)[number]
         >();
         const threadByBranch = new Map<
           string,
-          { id: string; number: number }
+          (typeof sortedThreads)[number]
         >();
         for (const t of sortedThreads) {
           if (
             t.pullRequestNumber != null &&
             !threadByPrNumber.has(t.pullRequestNumber)
           ) {
-            threadByPrNumber.set(t.pullRequestNumber, {
-              id: t.id,
-              number: t.number,
-            });
+            threadByPrNumber.set(t.pullRequestNumber, t);
           }
           if (t.branch && !threadByBranch.has(t.branch)) {
-            threadByBranch.set(t.branch, { id: t.id, number: t.number });
+            threadByBranch.set(t.branch, t);
           }
         }
         return {
@@ -4630,6 +4629,8 @@ export function registerPlatformExtensionRoutes(
                 url: pr.url,
                 workbenchThreadId: linkedThread?.id ?? null,
                 workbenchThreadNumber: linkedThread?.number ?? null,
+                storyPath: linkedThread?.storyPath ?? null,
+                storyRevision: linkedThread?.storyRevision ?? null,
                 ...(detailed && {
                   commitStatus: await client.commitStatus(pr.headSha),
                   mergeSha:
@@ -5764,12 +5765,12 @@ export function registerPlatformExtensionRoutes(
         loadThreadSystemContext(db, {
           workspaceId,
           thread,
-          latestContextRun,
+          latestContextRun: (id) => latestContextRun(id, thread.storyRevision),
         }),
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
-        latestContextRun,
+        latestContextRun: (id) => latestContextRun(id, thread.storyRevision),
         defaultStoryArtifactId: thread.storyArtifactId,
         defaultStoryPath: thread.storyPath,
       }),
@@ -6102,6 +6103,7 @@ export function registerPlatformExtensionRoutes(
           title: r.title,
           storyArtifactId: r.storyArtifactId,
           storyPath: r.storyPath,
+          storyRevision: r.storyRevision,
           branch: r.branch,
           baseBranch: r.baseBranch,
           pullRequestNumber: r.pullRequestNumber,
@@ -6299,6 +6301,7 @@ export function registerPlatformExtensionRoutes(
       baseBranch: row.baseBranch,
       storyArtifactId: row.storyArtifactId,
       storyPath: row.storyPath,
+      storyRevision: row.storyRevision,
       parentThreadId: row.parentThreadId,
       status: row.status,
       permissionMode: row.permissionMode,
@@ -6337,6 +6340,7 @@ export function registerPlatformExtensionRoutes(
       prompt?: string;
       storyArtifactId?: string;
       storyPath?: string;
+      storyRevision?: string;
       agentProfileId?: string;
       model?: string;
       branch?: string;
@@ -6383,6 +6387,39 @@ export function registerPlatformExtensionRoutes(
         clientRequestId,
       );
       if (existing) return existing;
+    }
+
+    if (body.storyRevision) {
+      const run = await latestContextRun(ctx.workspaceId, body.storyRevision);
+      const [story] = run
+        ? await db
+            .select({ id: indexedContextArtifacts.id })
+            .from(indexedContextArtifacts)
+            .where(
+              and(
+                eq(indexedContextArtifacts.runId, run.id),
+                eq(indexedContextArtifacts.path, body.storyPath ?? ""),
+                eq(
+                  indexedContextArtifacts.stableId,
+                  body.storyArtifactId ?? "",
+                ),
+                inArray(indexedContextArtifacts.type, ["story", "feature"]),
+                eq(indexedContextArtifacts.authoritative, true),
+                arrayContained(
+                  indexedContextArtifacts.capabilities,
+                  ctx.access.capabilities,
+                ),
+              ),
+            )
+            .limit(1)
+        : [];
+      if (!story) {
+        throw new ExtensionHttpError(
+          409,
+          "story_revision_unavailable",
+          "The selected story revision is unavailable. Reopen the story and try again.",
+        );
+      }
     }
 
     const [codeRepo] = await db
@@ -6499,6 +6536,7 @@ export function registerPlatformExtensionRoutes(
           title,
           storyArtifactId: body.storyArtifactId ?? null,
           storyPath: body.storyPath ?? null,
+          storyRevision: body.storyRevision ?? null,
           branch,
           baseBranch,
           baseRevision,
@@ -6571,6 +6609,7 @@ export function registerPlatformExtensionRoutes(
         prompt?: string;
         storyArtifactId?: string;
         storyPath?: string;
+        storyRevision?: string;
         agentProfileId?: string;
         model?: string;
         branch?: string;
@@ -6588,6 +6627,7 @@ export function registerPlatformExtensionRoutes(
         baseBranch: created.baseBranch,
         storyArtifactId: created.storyArtifactId,
         storyPath: created.storyPath,
+        storyRevision: created.storyRevision,
         status: created.status,
         permissionMode: created.permissionMode,
       });
@@ -6731,6 +6771,7 @@ export function registerPlatformExtensionRoutes(
           title: thread.title,
           storyArtifactId: thread.storyArtifactId,
           storyPath: thread.storyPath,
+          storyRevision: thread.storyRevision,
           branch: thread.branch,
           baseBranch: thread.baseBranch,
           pullRequestNumber: thread.pullRequestNumber,
@@ -6997,6 +7038,7 @@ export function registerPlatformExtensionRoutes(
         permissionMode: updated!.permissionMode,
         storyArtifactId: updated!.storyArtifactId,
         storyPath: updated!.storyPath,
+        storyRevision: updated!.storyRevision,
       };
     },
   );
@@ -8204,6 +8246,7 @@ export function registerPlatformExtensionRoutes(
           title: `${parent.title} (fork)`.slice(0, 120),
           storyArtifactId: parent.storyArtifactId,
           storyPath: parent.storyPath,
+          storyRevision: parent.storyRevision,
           branch: newBranch,
           baseBranch: parent.baseBranch,
           baseRevision: parent.baseRevision,
@@ -8624,6 +8667,9 @@ export function registerPlatformExtensionRoutes(
           "",
           "---",
           thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
+          thread.storyRevision
+            ? `Story revision: \`${thread.storyRevision}\``
+            : null,
           `Branch: \`${thread.branch}\``,
         ]
           .filter((l): l is string => l !== null)
@@ -9582,7 +9628,25 @@ export function registerPlatformExtensionRoutes(
     },
   ];
 
-  async function latestContextRun(workspaceId: string) {
+  async function latestContextRun(
+    workspaceId: string,
+    revision?: string | null,
+  ) {
+    if (revision) {
+      const [pinned] = await db
+        .select()
+        .from(contextIndexRuns)
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, workspaceId),
+            eq(contextIndexRuns.revision, revision),
+            eq(contextIndexRuns.status, "completed"),
+          ),
+        )
+        .orderBy(desc(contextIndexRuns.completedAt), desc(contextIndexRuns.id))
+        .limit(1);
+      return pinned;
+    }
     const [current] = await db
       .select()
       .from(contextIndexRuns)
@@ -9664,6 +9728,7 @@ export function registerPlatformExtensionRoutes(
       title: z.string().optional(),
       storyArtifactId: z.string().optional(),
       storyPath: z.string().optional(),
+      storyRevision: commitShaSchema.optional(),
       agentProfileId: z.string().optional(),
       model: z.string().optional(),
       branch: z.string().optional(),
@@ -9758,8 +9823,17 @@ export function registerPlatformExtensionRoutes(
         });
       }
 
+      const contextThread =
+        source.kind === "workbench" &&
+        (toolName === "search_artifacts" || toolName === "get_artifact")
+          ? await loadWorkspaceWorkbenchThread(ctx.workspaceId, source.threadId)
+          : null;
+
       if (toolName === "search_artifacts") {
-        const run = await latestContextRun(ctx.workspaceId);
+        const run = await latestContextRun(
+          ctx.workspaceId,
+          contextThread?.storyRevision,
+        );
         if (!run) return respond({ revision: null, artifacts: [] });
         const q = typeof args.query === "string" ? args.query.trim() : "";
         const typeFilter =
@@ -9804,7 +9878,10 @@ export function registerPlatformExtensionRoutes(
         const idOrPath =
           typeof args.idOrPath === "string" ? args.idOrPath.trim() : "";
         if (!idOrPath) return fail(-32602, "idOrPath is required");
-        const run = await latestContextRun(ctx.workspaceId);
+        const run = await latestContextRun(
+          ctx.workspaceId,
+          contextThread?.storyRevision,
+        );
         if (!run) return respond({ found: false, revision: null, idOrPath });
         const [artifact] = await db
           .select()

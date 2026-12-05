@@ -19,6 +19,7 @@ const thread = object({
   permissionMode: c.workbenchPermissionModeSchema,
   storyArtifactId: nullableString.optional(),
   storyPath: nullableString.optional(),
+  storyRevision: nullableString.optional(),
 });
 const threadDetail = thread.extend({
   workspaceId: c.idSchema,
@@ -843,6 +844,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       prompt: optionalString,
       storyArtifactId: optionalString,
       storyPath: optionalString,
+      storyRevision: c.commitShaSchema.optional(),
       agentProfileId: optionalString,
       model: optionalString,
       branch: optionalString,

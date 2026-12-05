@@ -22,8 +22,10 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  contextIndexRuns,
   createDatabase,
   gitForgeConnections,
+  indexedContextArtifacts,
   interactiveThreads,
   migrateDatabase,
   repositoryConnections,
@@ -434,6 +436,7 @@ describe.skipIf(!url)(
       const created = createRes.json();
       expect(created.title).toBe("New thread");
       expect(created.status).toBe("active");
+      expect(created.storyRevision).toBeNull();
 
       const [threadRow] = await database.db
         .select()
@@ -466,6 +469,80 @@ describe.skipIf(!url)(
         .orderBy(desc(auditEvents.id))
         .limit(1);
       expect(audit?.actorId).toBe(engineerId);
+    });
+
+    test("creates a Workbench thread from a retained published story revision", async () => {
+      const storyPath = "context/product/stories/receipts.md";
+      const storyArtifactId = "story-receipts";
+      const storyRevision = "a".repeat(40);
+      const [context] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          ref: "main",
+          url: "file:///retained-context",
+        })
+        .returning();
+      const [retained] = await database.db
+        .insert(contextIndexRuns)
+        .values([
+          {
+            workspaceId,
+            connectionId: context!.id,
+            revision: storyRevision,
+            jobId: randomUUID(),
+            status: "completed",
+          },
+          {
+            workspaceId,
+            connectionId: context!.id,
+            revision: "b".repeat(40),
+            jobId: randomUUID(),
+            status: "completed",
+            current: true,
+          },
+        ])
+        .returning();
+      await database.db.insert(indexedContextArtifacts).values({
+        runId: retained!.id,
+        path: storyPath,
+        stableId: storyArtifactId,
+        type: "story",
+        title: "Receipt recovery",
+        markdown: "# Receipt recovery",
+        searchDocument: "Receipt recovery",
+        authoritative: true,
+      });
+
+      const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const create = (payload: {
+        storyPath: string;
+        storyArtifactId: string;
+        storyRevision: string;
+      }) =>
+        app.inject({
+          method: "POST",
+          url: threads,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload,
+        });
+      const selection = { storyPath, storyArtifactId, storyRevision };
+      const rejected = await create({
+        ...selection,
+        storyArtifactId: "another-story",
+      });
+      expect(rejected.statusCode, rejected.body).toBe(409);
+      expect(rejected.json().error.code).toBe("story_revision_unavailable");
+      const created = await create(selection);
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json()).toMatchObject(selection);
+      const detail = await app.inject({
+        url: `${threads}/${created.json().id}`,
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().thread).toMatchObject(selection);
     });
 
     test("bearer messages update default idle title, preserve custom titles, attribute author & audit log, and enforce user_agent ownership", async () => {

@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { openAccountSettings, signOut } from "./account-menu";
 import { selectComboboxOption } from "./combobox";
 import { expectContrast } from "./contrast";
+import { workspaceNavigation } from "./workspace-navigation";
 
 test("account theme persists, follows the system, and resets on sign-out", async ({
   page,
@@ -180,10 +181,15 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(
     page.getByRole("link", { name: "Stories", exact: true }),
   ).toBeVisible();
+  await workspaceNavigation(page);
   await expect(page.getByRole("link", { name: "Members" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
 
-  await page.getByRole("link", { name: "Sources" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources" })
+    .click();
   await expect(
     page.getByText(
       "Automatically provisioned repositories are platform-owned.",
@@ -240,7 +246,11 @@ test("administrator creates a workspace and replays its durable activity", async
   const fixtureApplicationRevision = await applicationRevision.textContent();
   expect(fixtureApplicationRevision).toBeTruthy();
 
-  await page.getByRole("link", { name: "Code" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Code", exact: true })
+    .click();
   await expect(async () => {
     await page.reload();
     await expect(page.getByText("Index current", { exact: true })).toBeVisible({
@@ -336,7 +346,11 @@ test("administrator creates a workspace and replays its durable activity", async
       });
     },
   );
-  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Documents", exact: true })
+    .click();
   await expect(async () => {
     await page.reload();
     await expect(
@@ -451,7 +465,11 @@ test("administrator creates a workspace and replays its durable activity", async
     ),
   ).toBe(false);
 
-  await page.getByRole("link", { name: "Members" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Members" })
+    .click();
   await page.getByLabel("Email").fill(memberEmail);
   await page.getByRole("button", { name: "Add member" }).click();
   const memberRow = page
@@ -476,6 +494,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: new RegExp(name) }).click();
+  await workspaceNavigation(page);
   await expect(
     page.getByRole("link", { name: "Stories", exact: true }),
   ).toBeVisible();
@@ -489,7 +508,11 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: new RegExp(name) }).click();
-  await page.getByRole("link", { name: "Members" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Members" })
+    .click();
   await page
     .locator(".member-list article")
     .filter({ hasText: memberEmail })
@@ -533,7 +556,11 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
     page.getByText("finished repository setup", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
 
-  await page.getByRole("link", { name: "Sources" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources" })
+    .click();
   const contextSource = page
     .locator(".repository-card")
     .filter({ hasText: "Context repository" });
@@ -551,7 +578,11 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
     .getByRole("button", { name: "Update connection" })
     .click();
   await expect(contextRevision).not.toHaveText(managedContextRevision!);
-  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Documents", exact: true })
+    .click();
   await expect(async () => {
     await page.reload();
     await expect(
@@ -559,7 +590,11 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
     ).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
 
-  await page.getByRole("link", { name: "Code" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Code", exact: true })
+    .click();
   await expect(async () => {
     await page.reload();
     await expect(page.getByText("Index current", { exact: true })).toBeVisible({
@@ -692,7 +727,11 @@ test("owner publishes a context draft through Forgejo review", async ({
   await page.getByLabel("Slug").fill(`forgejo-${suffix}`);
   await page.getByRole("button", { name: "Create workspace" }).click();
   await expect(page).toHaveURL(new RegExp(`/forgejo-${suffix}$`));
-  await page.getByRole("link", { name: "Sources" }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources" })
+    .click();
   await expect(
     page.getByText("Direct publication", { exact: true }),
   ).toBeVisible();
@@ -759,7 +798,11 @@ test("owner publishes a context draft through Forgejo review", async ({
   const firstRevision = await revision.textContent();
   expect(firstRevision).toBeTruthy();
 
-  await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Settings", exact: true })
+    .click();
   await page
     .getByLabel("How drafts are published")
     .selectOption("forge_review");
@@ -771,7 +814,11 @@ test("owner publishes a context draft through Forgejo review", async ({
     page.getByText(/authoritative only after Forgejo reports the merge/),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Documents", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Documents", exact: true })
+    .click();
   await page.getByRole("link", { name: "New draft" }).click();
   const artifactId = `review-${suffix}`;
   const artifactPath = `context/product/requirements/${artifactId}.md`;

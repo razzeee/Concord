@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { browserForgeUrl } from "@/lib/git-forge";
+import { WorkspaceSetupHint } from "@/components/workspace-readiness";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -632,25 +633,17 @@ export function SchedulesView({
             <div className="space-y-3">
               <div className="space-y-1">
                 <h2 className="text-sm font-medium">
-                  Connect a primary application repository first
+                  Set up the primary application repository
                 </h2>
                 <p className="text-sm text-muted-foreground">
                   Schedules run inside isolated Workbench threads against your
-                  workspace&apos;s primary application repository. Connect a Git
-                  forge repository in Sources before creating a Schedule.
+                  workspace&apos;s primary application repository.
                 </p>
               </div>
-              <Button
-                size="sm"
-                render={
-                  <Link
-                    to="/$workspaceSlug/repositories"
-                    params={{ workspaceSlug }}
-                  />
-                }
-              >
-                Open Sources
-              </Button>
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing="application"
+              />
             </div>
           </div>
         </div>

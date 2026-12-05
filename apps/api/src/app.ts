@@ -421,6 +421,7 @@ async function createOwnedApp(options: AppOptions) {
     });
     registerWorkspaceImportRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
+      provisioningEnabled: Boolean(options.provisioningEnabled),
       gitForgeProviderFactory:
         options.gitForgeProviderFactory ?? createGitForgeProvider,
     });

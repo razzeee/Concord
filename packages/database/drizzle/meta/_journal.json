@@ -442,6 +442,13 @@
       "when": 1796403000002,
       "tag": "0064_thread_command_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1796438226203,
+      "tag": "0065_wakeful_caretaker",
+      "breakpoints": true
     }
   ]
 }

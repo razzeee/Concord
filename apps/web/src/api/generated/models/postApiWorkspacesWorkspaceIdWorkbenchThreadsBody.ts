@@ -11,6 +11,8 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsBody = {
   prompt?: string;
   storyArtifactId?: string;
   storyPath?: string;
+  /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
+  storyRevision?: string;
   agentProfileId?: string;
   model?: string;
   branch?: string;

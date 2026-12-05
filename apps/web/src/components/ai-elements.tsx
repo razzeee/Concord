@@ -72,10 +72,11 @@ export type SelectedModel = {
 /**
  * Shared hook to fetch discovered models for all connected providers in a workspace.
  */
-export function useWorkspaceModels(workspaceId: string) {
+export function useWorkspaceModels(workspaceId: string, enabled = true) {
   return concord.useGetApiWorkspacesWorkspaceIdAgentsModels(workspaceId, {
     query: {
-      staleTime: 5 * 60_000,
+      staleTime: (query) => (query.state.data?.length ? 5 * 60_000 : 0),
+      enabled,
     },
   });
 }

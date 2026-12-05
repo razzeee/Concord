@@ -14190,6 +14190,23 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "storyPath": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "storyRevision": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -15638,6 +15655,12 @@
                           "null"
                         ]
                       },
+                      "storyRevision": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "workspaceId": {
                         "type": "string",
                         "format": "uuid",
@@ -15889,6 +15912,10 @@
                   "storyPath": {
                     "type": "string"
                   },
+                  "storyRevision": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
                   "agentProfileId": {
                     "type": "string"
                   },
@@ -15972,6 +15999,12 @@
                       ]
                     },
                     "storyPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "storyRevision": {
                       "type": [
                         "string",
                         "null"
@@ -16325,6 +16358,12 @@
                           ]
                         },
                         "storyPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "storyRevision": {
                           "type": [
                             "string",
                             "null"
@@ -19269,6 +19308,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyRevision": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -21663,6 +21708,12 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyRevision": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -21856,6 +21907,12 @@
                       ]
                     },
                     "storyPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "storyRevision": {
                       "type": [
                         "string",
                         "null"

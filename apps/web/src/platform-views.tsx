@@ -4,6 +4,10 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  useWorkbenchReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
+import {
   ChangedFilesTree,
   WorkspaceModelPicker,
   type SelectedModel,
@@ -1309,11 +1313,15 @@ export function ImplementStoryCard({
   artifactId,
   path,
   title,
+  revision,
+  activeThreadNumber,
 }: {
   workspaceId: string;
   artifactId: string;
   path: string;
   title: string;
+  revision: string;
+  activeThreadNumber?: number;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -1322,7 +1330,7 @@ export function ImplementStoryCard({
     null,
   );
   const [extraInstruction, setExtraInstruction] = useState("");
-  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
+  const readiness = useWorkbenchReadiness(workspaceId);
   const prsQuery =
     concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId);
   const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
@@ -1333,7 +1341,6 @@ export function ImplementStoryCard({
       },
     },
   );
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const startInteractiveMutation =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
       mutation: {
@@ -1357,6 +1364,7 @@ export function ImplementStoryCard({
         title: `Implement: ${title}`,
         storyArtifactId: artifactId,
         storyPath: path,
+        storyRevision: revision,
         prompt: [
           basePrompt,
           ...(extraInstruction.trim()
@@ -1426,7 +1434,7 @@ export function ImplementStoryCard({
               one-shot pull request.
             </CardDescription>
           </div>
-          {enabledAgents.length > 0 ? (
+          {readiness.hasModels ? (
             <WorkspaceModelPicker
               workspaceId={workspaceId}
 
@@ -1441,7 +1449,14 @@ export function ImplementStoryCard({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 pt-5">
-        {enabledAgents.length > 0 ? (
+        {readiness.missing ? (
+          <WorkspaceSetupHint
+            workspaceId={workspaceId}
+            missing={readiness.missing}
+            onRetry={readiness.retry}
+            preserveTask
+          />
+        ) : !readiness.checking ? (
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Input
@@ -1451,18 +1466,20 @@ export function ImplementStoryCard({
                 className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="default"
-                  variant="secondary"
-                  disabled={startInteractiveMutation.isPending}
-                  onClick={submitStartInteractiveMutation}
-                >
-                  <TerminalSquareIcon data-icon="inline-start" />
-                  {startInteractiveMutation.isPending
-                    ? "Creating worktree..."
-                    : "Start coding in worktree"}
-                </Button>
+                {activeThreadNumber === undefined ? (
+                  <Button
+                    type="button"
+                    size="default"
+                    variant="secondary"
+                    disabled={startInteractiveMutation.isPending}
+                    onClick={submitStartInteractiveMutation}
+                  >
+                    <TerminalSquareIcon data-icon="inline-start" />
+                    {startInteractiveMutation.isPending
+                      ? "Creating worktree..."
+                      : "Start coding"}
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="default"
@@ -1483,19 +1500,7 @@ export function ImplementStoryCard({
               </p>
             ) : null}
           </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            Configure an enabled workspace bot or personal agent in{" "}
-            <Link
-              to="/$workspaceSlug/agents"
-              params={{ workspaceSlug }}
-              className="text-primary underline"
-            >
-              Agents &amp; skills
-            </Link>{" "}
-            to generate implementation pull requests.
-          </p>
-        )}
+        ) : null}
 
         {implementMutation.isError ? (
           <Alert variant="destructive">
@@ -2799,6 +2804,7 @@ export function DeliveryHubView({
       story,
       prs: prs.filter(
         (pr) =>
+          pr.storyPath === story.path ||
           pr.body.includes(story.path) ||
           (story.id
             ? pr.headRef
@@ -3052,6 +3058,18 @@ export function DeliveryHubView({
                   Workbench thread
                 </Link>
               ) : null}
+              {pr.storyPath ? (
+                <Link
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: pr.storyPath }}
+                  search={{ product: true, rev: pr.storyRevision ?? undefined }}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  {pr.storyRevision
+                    ? `Story at ${pr.storyRevision.slice(0, 7)}`
+                    : "Published story"}
+                </Link>
+              ) : null}
               <a
                 href={browserForgeUrl(pr.url)}
                 target="_blank"
@@ -3164,8 +3182,14 @@ export function DeliveryHubView({
             <CardDescription className="wrap-break-word">
               {prsQuery.data?.repositoryFullName
                 ? `Repository: ${prsQuery.data.repositoryFullName}`
-                : "Connect an application repository from a git host in Sources to track pull requests."}
+                : "Delivery tracks pull requests from a connected Git host."}
             </CardDescription>
+            {prsQuery.isSuccess && !prsQuery.data.repositoryFullName ? (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing="application"
+              />
+            ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <WorkspaceModelPicker
@@ -3174,13 +3198,15 @@ export function DeliveryHubView({
               onChange={setSelectedModel}
               disabled={reviewPrMutation.isPending}
             />
-            <Link
-              to="/$workspaceSlug/workbench"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              Open workbench
-            </Link>
+            {prsQuery.data?.repositoryFullName ? (
+              <Link
+                to="/$workspaceSlug/workbench"
+                params={{ workspaceSlug }}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Open workbench
+              </Link>
+            ) : null}
             {prsQuery.data?.repositoryUrl ? (
               <a
                 href={forgePullRequestsUrl(
@@ -3212,9 +3238,14 @@ export function DeliveryHubView({
           {prGroups.map(({ story, prs: storyPrs }) => (
             <div key={story.path} className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 border-b pb-2">
-                <span className="text-sm font-semibold text-foreground">
+                <Link
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: story.path }}
+                  search={{ product: true }}
+                  className="text-sm font-semibold text-foreground hover:underline"
+                >
                   {story.title ?? story.path}
-                </span>
+                </Link>
                 {story.status ? (
                   <Badge variant="secondary" className="capitalize">
                     {story.status}

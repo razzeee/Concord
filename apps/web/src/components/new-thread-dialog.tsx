@@ -5,6 +5,10 @@ import { PlayIcon } from "lucide-react";
 import * as concord from "@/api/generated/concord";
 import { useWorkspace } from "@/lib/page-primitives";
 import { WorkbenchPermissionModePicker } from "@/components/workbench-permission-mode-picker";
+import {
+  useWorkbenchReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +45,7 @@ function NewThreadDialogForm({
 }) {
   const client = useQueryClient();
   const { data: workspace } = useWorkspace(workspaceId);
+  const readiness = useWorkbenchReadiness(workspaceId);
   const [title, setTitle] = useState(initialTitle);
   const [prompt, setPrompt] = useState(initialPrompt);
   const [model, setModel] = useState<SelectedModel | null>(initialModel);
@@ -70,7 +75,7 @@ function NewThreadDialogForm({
       onSubmit={(event) => {
         event.preventDefault();
         const trimmedPrompt = prompt.trim();
-        if (!trimmedPrompt) return;
+        if (!trimmedPrompt || readiness.missing || readiness.checking) return;
         const trimmedTitle = title.trim();
         createThread.mutate({
           workspaceId,
@@ -117,17 +122,19 @@ function NewThreadDialogForm({
           />
         </Field>
         <div className="flex flex-wrap items-start gap-4">
-          <Field className="w-auto">
-            <FieldLabel>Model</FieldLabel>
-            <div>
-              <WorkspaceModelPicker
-                workspaceId={workspaceId}
-                value={model}
-                onChange={setModel}
-                disabled={createThread.isPending}
-              />
-            </div>
-          </Field>
+          {readiness.hasModels ? (
+            <Field className="w-auto">
+              <FieldLabel>Model</FieldLabel>
+              <div>
+                <WorkspaceModelPicker
+                  workspaceId={workspaceId}
+                  value={model}
+                  onChange={setModel}
+                  disabled={createThread.isPending}
+                />
+              </div>
+            </Field>
+          ) : null}
           <Field className="w-auto">
             <FieldLabel>Permissions</FieldLabel>
             <div>
@@ -139,6 +146,14 @@ function NewThreadDialogForm({
             </div>
           </Field>
         </div>
+        {readiness.missing ? (
+          <WorkspaceSetupHint
+            workspaceId={workspaceId}
+            missing={readiness.missing}
+            onRetry={readiness.retry}
+            preserveTask
+          />
+        ) : null}
         {createThread.isError ? (
           <Alert variant="destructive">
             <AlertDescription>{createThread.error.message}</AlertDescription>
@@ -150,7 +165,12 @@ function NewThreadDialogForm({
           </Button>
           <Button
             type="submit"
-            disabled={createThread.isPending || !prompt.trim()}
+            disabled={
+              createThread.isPending ||
+              !prompt.trim() ||
+              readiness.checking ||
+              Boolean(readiness.missing)
+            }
           >
             {createThread.isPending ? (
               <Spinner data-icon="inline-start" />

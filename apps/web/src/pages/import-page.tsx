@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -411,9 +412,21 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                     <AlertTriangleIcon className="h-4 w-4" />
                     <AlertTitle>Code import unavailable</AlertTitle>
                     <AlertDescription>
-                      {preflight.reason === "provisioning_not_ready"
-                        ? "Workspace provisioning must complete before importing code."
-                        : "Code import requires a managed primary application repository."}
+                      {preflight.reason === "provisioning_disabled"
+                        ? "Automatic provisioning is disabled on this deployment."
+                        : preflight.reason === "provisioning_not_ready"
+                          ? "The managed repository is not ready. Check workspace setup on Overview."
+                          : "Code import requires a managed primary application repository."}{" "}
+                      To browse an existing repository, register it in{" "}
+                      <Link
+                        to="/$workspaceSlug/repositories"
+                        params={{ workspaceSlug: workspace.slug }}
+                        hash="primary_application"
+                        className="underline"
+                      >
+                        Sources
+                      </Link>
+                      .
                     </AlertDescription>
                   </Alert>
                 ) : preflight?.state === "has_existing_commits" ? (
