@@ -16,6 +16,7 @@ import {
   TerminalSquareIcon,
 } from "lucide-react";
 import {
+  useGetApiAgentsviewAccess,
   useGetApiWorkspacesWorkspaceIdAiUsage,
   usePostApiWorkspacesWorkspaceIdAgentsviewSync,
 } from "@/api/generated/concord";
@@ -755,8 +756,12 @@ export function AgentsViewSection({
     },
   });
 
+  const access = useGetApiAgentsviewAccess({ query: { retry: false } });
+  const authorized =
+    access.data?.workspaceId === workspaceId && !access.isError;
   const availabilityQuery = useQuery({
-    queryKey: ["agentsview", "availability", AGENTSVIEW_URL],
+    enabled: authorized,
+    queryKey: ["agentsview", "availability", workspaceId],
     queryFn: async ({ signal }) => {
       const controller = new AbortController();
       const onAbort = () => controller.abort();
@@ -778,10 +783,9 @@ export function AgentsViewSection({
   });
 
   const availability =
-    availabilityQuery.isPending ||
-    (availabilityQuery.isFetching && !availabilityQuery.data)
+    access.isPending || (authorized && availabilityQuery.isPending)
       ? "checking"
-      : availabilityQuery.data
+      : authorized && availabilityQuery.data
         ? "available"
         : "unavailable";
 
@@ -926,13 +930,15 @@ export function AgentsViewSection({
                 type="button"
                 size="sm"
                 variant="outline"
-                disabled={availabilityQuery.isFetching}
-                onClick={() => {
-                  void availabilityQuery.refetch().then((result) => {
-                    if (result.data) {
-                      maybeSyncSessions();
-                    }
-                  });
+                disabled={access.isFetching || availabilityQuery.isFetching}
+                onClick={async () => {
+                  const permission = await access.refetch();
+                  if (
+                    permission.isSuccess &&
+                    permission.data.workspaceId === workspaceId &&
+                    (await availabilityQuery.refetch()).data
+                  )
+                    maybeSyncSessions();
                 }}
               >
                 <RefreshCwIcon className="size-3.5" />

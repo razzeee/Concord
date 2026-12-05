@@ -17,6 +17,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@concord/contracts": "workspace:*",
     "@types/node": "^26.6.11",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"

@@ -1,3 +1,4 @@
+import type { WorkbenchThreadEntriesPage } from "@concord/contracts";
 import type { BridgeConfig } from "./config.js";
 
 export interface WorkbenchActor {
@@ -38,6 +39,7 @@ export interface WorkbenchViewItem {
   text: string;
   author?: WorkbenchActor;
   images?: Array<{ index: number; mimeType: string }>;
+  attachments?: Array<{ name: string }>;
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -73,6 +75,7 @@ export interface WorkbenchPendingQuestion {
 }
 
 export interface InteractiveThreadView {
+  beforeEntryId?: string | null;
   pendingQuestions?: WorkbenchPendingQuestion[];
   busy: boolean;
   compacting?: boolean;
@@ -367,6 +370,12 @@ export class ConcordClient {
   async getThread(threadId: string): Promise<WorkbenchThreadDetailResponse> {
     return this.requestJson<WorkbenchThreadDetailResponse>(
       `/workbench/threads/${encodeURIComponent(threadId)}`,
+    );
+  }
+
+  async getEarlierItems(threadId: string, before: string) {
+    return this.requestJson<WorkbenchThreadEntriesPage>(
+      `/workbench/threads/${encodeURIComponent(threadId)}/entries?before=${encodeURIComponent(before)}&limit=200`,
     );
   }
 

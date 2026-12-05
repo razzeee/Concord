@@ -33,6 +33,7 @@ export * from './getApiAdminAuthOidc200Source';
 export * from './getApiAdminUsers200';
 export * from './getApiAdminUsers200UsersItem';
 export * from './getApiAdminUsers200UsersItemOidcIdentitiesItem';
+export * from './getApiAgentsviewAccess200';
 export * from './getApiAuthOptions200';
 export * from './getApiSession200';
 export * from './getApiSession200Impersonation';

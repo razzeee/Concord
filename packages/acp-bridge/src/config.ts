@@ -30,7 +30,14 @@ function normalizeBaseUrl(raw: string): string | null {
   if (!trimmed) return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    const local =
+      parsed.hostname === "localhost" ||
+      parsed.hostname === "[::1]" ||
+      /^127\.\d+\.\d+\.\d+$/.test(parsed.hostname);
+    if (
+      parsed.protocol !== "https:" &&
+      !(local && parsed.protocol === "http:")
+    ) {
       return null;
     }
     return trimmed;
@@ -111,7 +118,7 @@ export function parseBridgeConfig(
   if (!normalizedUrl) {
     return {
       kind: "error",
-      message: `Invalid CONCORD_URL: "${url}". Expected an http:// or https:// URL.`,
+      message: "Invalid CONCORD_URL: use HTTPS, or HTTP on loopback.",
     };
   }
 

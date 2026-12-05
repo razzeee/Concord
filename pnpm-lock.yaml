@@ -312,6 +312,9 @@ importers:
 
   packages/acp-bridge:
     devDependencies:
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11

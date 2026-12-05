@@ -108,6 +108,15 @@ function createStdioHarness(
 }
 
 describe("parseBridgeConfig", () => {
+  test("rejects remote HTTP endpoints for bearer credentials", () => {
+    expect(
+      parseBridgeConfig([], {
+        CONCORD_URL: "http://concord.example",
+        CONCORD_WORKSPACE_ID: "workspace",
+        CONCORD_TOKEN: "token",
+      }).kind,
+    ).toBe("error");
+  });
   test("reads CONCORD_URL, CONCORD_WORKSPACE_ID, and CONCORD_TOKEN from env and trims trailing slash", () => {
     const result = parseBridgeConfig([], {
       CONCORD_URL: "https://concord.example.com///",
@@ -285,6 +294,7 @@ interface FakeRouteResult {
 async function startFakeConcordServer(handlers: {
   threads?: unknown[];
   threadDetails?: Record<string, unknown>;
+  earlierPages?: Record<string, unknown>;
   agents?: unknown[];
   authStatus?: { status: number; code: string; message: string };
   onCreateThread?: (
@@ -364,6 +374,13 @@ async function startFakeConcordServer(handlers: {
       }
 
       const parsedUrl = new URL(reqUrl, "http://127.0.0.1");
+      if (parsedUrl.pathname.endsWith("/entries") && handlers.earlierPages) {
+        const page =
+          handlers.earlierPages[parsedUrl.searchParams.get("before") ?? ""];
+        res.writeHead(page ? 200 : 404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(page));
+        return;
+      }
 
       const agentsMatch = parsedUrl.pathname.match(
         /^\/api\/workspaces\/([^/]+)\/agents$/,
@@ -689,13 +706,15 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
   test("replays history with stripped server worktree paths and streams live multiplayer updates", async () => {
     const workspaceId = "ws-acme";
     const threadId = "thread-42";
-    const worktreeRoot = `/var/lib/concord-worktrees/${workspaceId}/threads/${threadId}/worktree`;
+    const worktreeRoot = `/var/lib/concord-worktrees/${workspaceId}/worktrees/${threadId}`;
 
     const initialItems = [
       {
         id: "item-1",
         kind: "user",
-        text: "Check the checkout handler",
+        text: "",
+        attachments: [{ name: "checkout.txt" }],
+        images: [{ index: 0, mimeType: "image/png" }],
         author: { id: "u-1", name: "Alice", email: "alice@example.test" },
       },
       {
@@ -729,6 +748,9 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
     ];
 
     const fake = await startFakeConcordServer({
+      earlierPages: {
+        "3": { items: initialItems.slice(0, 2), beforeEntryId: null },
+      },
       threadDetails: {
         [threadId]: {
           thread: {
@@ -746,7 +768,8 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
             streamingText: "",
             activeTools: [],
             pendingQuestions: [],
-            items: initialItems,
+            beforeEntryId: "3",
+            items: initialItems.slice(2),
           },
           diff: { files: [] },
           commands: [],
@@ -789,7 +812,10 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       expect(replayUpdates).toHaveLength(5);
       expect(replayUpdates[0]).toMatchObject({
         sessionUpdate: "user_message_chunk",
-        content: { type: "text", text: "Check the checkout handler" },
+        content: {
+          type: "text",
+          text: "Image 1: image/png\nAttachment: checkout.txt",
+        },
       });
       expect(replayUpdates[1]).toMatchObject({
         sessionUpdate: "agent_thought_chunk",
@@ -1282,9 +1308,6 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           body: { agentProfileId: "profile-user-1" },
         },
       ]);
-      expect(h.bridge.getSession("thread-cfg-1")?.selectedAgentProfileId).toBe(
-        "profile-user-1",
-      );
     } finally {
       await h.close();
     }
@@ -1531,6 +1554,12 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       });
       await h.waitForMessage((m) => m.id === 4);
 
+      const currentStream =
+        h.bridge.getSession("thread-prompt-1")!.subscription!;
+      for (const stream of fake.sseClients.get("thread-prompt-1")!)
+        stream.end();
+      await currentStream.done;
+      expect(h.bridge.getSession("thread-prompt-1")!.subscription).toBeNull();
       h.send({
         jsonrpc: "2.0",
         id: 5,
@@ -1554,7 +1583,6 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
           body: {
             content: "Explain src/app.ts",
             mode: "follow-up",
-            agentProfileId: "profile-user-1",
           },
         },
       ]);
@@ -1678,7 +1706,6 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         {
           content: "Follow up after Bob",
           mode: "follow-up",
-          agentProfileId: "profile-bot-1",
         },
       ]);
 

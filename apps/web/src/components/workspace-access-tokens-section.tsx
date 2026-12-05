@@ -125,6 +125,9 @@ export function WorkspaceAccessTokensSection({
   isArchived: boolean;
 }) {
   const client = useQueryClient();
+  const session = concord.useGetApiSession();
+  const canMutateTokens =
+    !isArchived && !!session.data && !session.data.impersonation;
   const tokensKey =
     concord.getGetApiWorkspacesWorkspaceIdAccessTokensQueryKey(workspaceId);
 
@@ -232,10 +235,11 @@ export function WorkspaceAccessTokensSection({
 
       <div className="min-w-0 space-y-5">
         <div className="rounded-lg border border-border bg-card p-5 space-y-5">
-          {isArchived ? (
+          {!canMutateTokens ? (
             <p className="text-xs text-muted-foreground">
-              Workspace access tokens cannot be created or revoked while this
-              workspace is archived. Existing tokens are rejected automatically.
+              {isArchived
+                ? "Workspace access tokens cannot be created or revoked while this workspace is archived. Existing tokens are rejected automatically."
+                : "Token management requires an active, non-impersonated session."}
             </p>
           ) : (
             <form
@@ -527,7 +531,7 @@ export function WorkspaceAccessTokensSection({
                       </div>
                     </div>
 
-                    {!isArchived && !tok.revokedAt ? (
+                    {canMutateTokens && !tok.revokedAt ? (
                       <div className="shrink-0">
                         <Button
                           type="button"
@@ -550,7 +554,7 @@ export function WorkspaceAccessTokensSection({
       </div>
 
       <ConfirmDialog
-        open={pendingRevoke !== null}
+        open={canMutateTokens && pendingRevoke !== null}
         onOpenChange={(open) => {
           if (!open) {
             revokeMutation.reset();

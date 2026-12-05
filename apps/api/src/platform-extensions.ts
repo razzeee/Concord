@@ -145,7 +145,11 @@ import {
   authenticateWorkspaceAccessToken,
   isWorkspaceAccessTokenBearer,
 } from "./workspace-access-token-auth.js";
-import { syncScheduledRunStatusForThread } from "./schedules.js";
+import {
+  attachRunMonitor,
+  syncScheduledRunStatusForThread,
+  withActiveScheduleRun,
+} from "./schedules.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -213,7 +217,7 @@ import {
   ImportSecurityError,
   parseGitForgeType,
 } from "@concord/git";
-import { decideWorkspaceAction } from "@concord/policy";
+import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
 import {
   createContextTargetResolver,
   parseContextSnapshot,
@@ -5525,37 +5529,24 @@ export function registerPlatformExtensionRoutes(
               )
               .limit(1);
             if (existingCommand) {
-              const [[existingSession], [wsRow], terminalResult] =
-                await Promise.all([
-                  db
-                    .select({
-                      id: analysisSessions.id,
-                      number: analysisSessions.number,
-                    })
-                    .from(analysisSessions)
-                    .where(
-                      eq(
-                        analysisSessions.id,
-                        existingCommand.analysisSessionId,
-                      ),
-                    )
-                    .limit(1),
-                  db
-                    .select({ slug: workspaces.slug })
-                    .from(workspaces)
-                    .where(eq(workspaces.id, workspaceId))
-                    .limit(1),
-                  loadWorkbenchCommandResult(db, existingCommand.id),
-                ]);
+              const [[wsRow], terminalResult] = await Promise.all([
+                db
+                  .select({ slug: workspaces.slug })
+                  .from(workspaces)
+                  .where(eq(workspaces.id, workspaceId))
+                  .limit(1),
+                loadWorkbenchCommandResult(db, existingCommand.id),
+              ]);
               return {
                 id: existingCommand.id,
                 status: existingCommand.status,
                 sessionId: existingCommand.analysisSessionId,
                 digest: existingCommand.digest,
-                reviewPath:
-                  wsRow?.slug && existingSession?.number
-                    ? `/${wsRow.slug}/sessions/${existingSession.number}`
-                    : `/workspaces/${workspaceId}/sessions/${existingCommand.analysisSessionId}`,
+                reviewPath: formatWorkbenchThreadUrl(
+                  wsRow?.slug ?? null,
+                  workspaceId,
+                  thread.number,
+                ),
                 ...(terminalResult ? { terminalResult } : {}),
               };
             }
@@ -5699,9 +5690,11 @@ export function registerPlatformExtensionRoutes(
                 status: recorded.status,
                 sessionId: sessionInfo.session.id,
                 digest: recorded.digest,
-                reviewPath: workspaceRow?.slug
-                  ? `/${workspaceRow.slug}/sessions/${sessionInfo.session.number}`
-                  : `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+                reviewPath: formatWorkbenchThreadUrl(
+                  workspaceRow?.slug ?? null,
+                  workspaceId,
+                  thread.number,
+                ),
                 ...(terminalResult ? { terminalResult } : {}),
               };
             } catch (error) {
@@ -7328,7 +7321,10 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const params = request.params as { threadId: string };
       const parsedQuery = workbenchThreadEntriesQuerySchema.safeParse(
@@ -7872,11 +7868,23 @@ export function registerPlatformExtensionRoutes(
         thread.agentProfileId,
         "Selected agent profile is unavailable",
       );
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-      );
       const taskId = (request.params as { taskId: string }).taskId;
-      const outcome = await handle.respond(taskId, response);
+      const delivered = await withActiveScheduleRun(
+        db,
+        thread.scheduleRunId,
+        () =>
+          getOrOpenInteractiveSession(thread.id, () =>
+            resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+          ),
+        (handle) => handle.respond(taskId, response),
+      );
+      if (!delivered)
+        throw new ExtensionHttpError(
+          409,
+          "run_not_active",
+          "The scheduled run is no longer active.",
+        );
+      const { handle, result: outcome } = delivered;
       if (outcome === "not_found")
         throw new ExtensionHttpError(
           404,
@@ -7911,6 +7919,15 @@ export function registerPlatformExtensionRoutes(
         });
       });
       if (isScheduledThread) {
+        if (thread.scheduleRunId)
+          await attachRunMonitor(
+            db,
+            countPendingWorkbenchApprovals,
+            thread.scheduleRunId,
+            thread.id,
+            handle,
+            true,
+          );
         const snapshot = await handle.snapshot();
         await syncScheduledRunStatusForThread(
           db,
@@ -8463,6 +8480,17 @@ export function registerPlatformExtensionRoutes(
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
       requireWritableWorkspace(ctx.access);
+      if (
+        ctx.workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID ||
+        decideAnalysisRead(ctx.access.role, ctx.access.capabilities).outcome !==
+          "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "agentsview_unavailable",
+          "AgentsView is not available for this workspace",
+        );
+      }
       const [wsRow] = await db
         .select({ slug: workspaces.slug })
         .from(workspaces)
@@ -10614,18 +10642,33 @@ export function registerPlatformExtensionRoutes(
     if (!thread) {
       return { delivered: false, status: "thread_not_found" };
     }
-    const handle = await getOrOpenInteractiveSession(thread.id, () =>
-      resolveInteractiveContext(
-        thread.workspaceId,
-        command.requestedByUserId,
-        thread,
-      ),
+    const delivered = await withActiveScheduleRun(
+      db,
+      thread.scheduleRunId,
+      () =>
+        getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(
+            thread.workspaceId,
+            command.requestedByUserId,
+            thread,
+          ),
+        ),
+      (handle) => handle.signalCommandResult(link.taskId, terminalResult),
     );
-    const signalResult = await handle.signalCommandResult(
-      link.taskId,
-      terminalResult,
-    );
-    if (thread.scheduleRunId) {
+    if (!delivered) return { delivered: false, status: "run_not_active" };
+    const { handle, result: signalResult } = delivered;
+    if (
+      thread.scheduleRunId &&
+      (signalResult === "delivered" || signalResult === "duplicate")
+    ) {
+      await attachRunMonitor(
+        db,
+        countPendingWorkbenchApprovals,
+        thread.scheduleRunId,
+        thread.id,
+        handle,
+        true,
+      );
       await syncScheduledRunStatusForThread(
         db,
         thread.id,

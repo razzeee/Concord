@@ -1,7 +1,15 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { prepareAgentsViewArchive } from "./agentsview-archive.js";
 import { createServer, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -624,6 +632,59 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     if (tempDir) {
       await rm(tempDir, { recursive: true, force: true });
     }
+  });
+
+  test("migrates only owned legacy transcripts and preserves newer exports", async () => {
+    const root = join(tempDir, "migration");
+    const source = join(root, "agentsview-pi", workspaceId);
+    const destination = join(root, "scoped-agentsview", workspaceId);
+    const name = `${threadId}.jsonl`;
+    await mkdir(source, { recursive: true });
+    await writeFile(join(source, name), "legacy");
+    await writeFile(join(source, `${randomUUID()}.jsonl`), "unowned");
+    await prepareAgentsViewArchive(url!, root, workspaceId);
+    expect(await readdir(destination)).toEqual([name]);
+    expect(await readFile(join(destination, name), "utf8")).toBe("legacy");
+    await writeFile(join(destination, name), "current");
+    await prepareAgentsViewArchive(url!, root, workspaceId);
+    expect(await readFile(join(destination, name), "utf8")).toBe("current");
+  });
+
+  test("read tokens can page the thread transcript", async () => {
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/entries?limit=1`,
+      headers: { authorization: `Bearer ${patSecret}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().items).toBeInstanceOf(Array);
+  });
+
+  test("accepts a binary attachment with its declared file type", async () => {
+    const url = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/attachments`;
+    const headers = { cookie: teammateCookie, origin: "http://web.test" };
+    const response = await app.inject({
+      method: "POST",
+      url: `${url}?name=report.csv&mimeType=text%2Fcsv`,
+      headers: { ...headers, "content-type": "application/octet-stream" },
+      payload: Buffer.from("a,b\n1,2\n"),
+    });
+    expect(response.statusCode).toBe(201);
+    const uploaded = response.json();
+    expect(uploaded).toMatchObject({
+      name: "report.csv",
+      mimeType: "text/csv",
+      sizeBytes: 8,
+    });
+    expect(
+      (
+        await app.inject({
+          method: "DELETE",
+          url: `${url}/${uploaded.id}`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(204);
   });
 
   test("initialize, session/list, and session/load work end-to-end over stdio against live Concord API", async () => {

@@ -52,6 +52,18 @@ test("publishes a valid public OpenAPI contract for every registered operation",
       .content,
   ).toHaveProperty("text/event-stream");
   expect(response.body).not.toContain("not-in-the-document");
+  expect(
+    document.paths[
+      "/api/workspaces/{workspaceId}/workbench/threads/{threadId}/attachments"
+    ].post.requestBody,
+  ).toMatchObject({
+    required: true,
+    content: {
+      "application/octet-stream": {
+        schema: { type: "string", format: "binary" },
+      },
+    },
+  });
   expect(document.paths["/api/openapi.json"]).toBeUndefined();
   const docs = await app.inject("/api/docs");
   expect(docs.statusCode).toBe(200);

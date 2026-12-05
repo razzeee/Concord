@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
   gitForgeConnections,
@@ -99,7 +99,20 @@ export async function sweepDueSchedules(
   options: SweepDueSchedulesOptions,
 ): Promise<SweepDueSchedulesResult> {
   const now = options.now ?? new Date();
-  const toDispatch: Array<{ runId: string; scheduleId: string }> = [];
+  const toDispatch = await db
+    .select({
+      runId: workspaceScheduleRuns.id,
+      scheduleId: workspaceScheduleRuns.scheduleId,
+    })
+    .from(workspaceScheduleRuns)
+    .where(
+      and(
+        eq(workspaceScheduleRuns.status, "queued"),
+        isNotNull(workspaceScheduleRuns.threadId),
+      ),
+    )
+    .orderBy(workspaceScheduleRuns.createdAt)
+    .limit(50);
   let claimed = 0;
   let skipped = 0;
   let missed = 0;
@@ -371,8 +384,9 @@ export async function sweepDueSchedules(
               eq(workspaceScheduleRuns.status, "queued"),
             ),
           )
+          .for("update")
           .limit(1);
-        if (!run) return;
+        if (!run || run.threadId) return;
 
         await tx
           .update(workspaceScheduleRuns)
