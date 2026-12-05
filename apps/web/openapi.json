@@ -15721,6 +15721,14 @@
         "responses": {
           "200": {
             "description": "Default Response",
+            "headers": {
+              "x-concord-next-cursor": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Pass this value as cursor to fetch the next page."
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

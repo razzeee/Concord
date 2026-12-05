@@ -820,7 +820,14 @@ export const workspaceContracts: Record<string, HttpContract> = {
     ),
   ),
   "GET /workbench/threads": read(
-    c.workbenchThreadListSchema,
+    c.workbenchThreadListSchema.meta({
+      headers: {
+        [c.workbenchThreadNextCursorHeader]: {
+          type: "string",
+          description: "Pass this value as cursor to fetch the next page.",
+        },
+      },
+    }),
     workbenchThreadListQuerySchema,
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),

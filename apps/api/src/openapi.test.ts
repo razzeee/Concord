@@ -53,6 +53,10 @@ test("publishes a valid public OpenAPI contract for every registered operation",
   ).toHaveProperty("text/event-stream");
   expect(response.body).not.toContain("not-in-the-document");
   expect(
+    document.paths["/api/workspaces/{workspaceId}/workbench/threads"].get
+      .responses["200"].headers,
+  ).toMatchObject({ "x-concord-next-cursor": { schema: { type: "string" } } });
+  expect(
     document.paths[
       "/api/workspaces/{workspaceId}/workbench/threads/{threadId}/attachments"
     ].post.requestBody,
