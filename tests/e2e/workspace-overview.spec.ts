@@ -5,6 +5,7 @@ test("replayed setup failures can be retried after an earlier recovery", async (
 }) => {
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
   const base = `/api/workspaces/${id}`;
+  const threadId = "67185429-5fa8-4529-be4c-91b54c85f719";
   const events = [
     "workspace.provisioning_failed",
     "workspace.provisioning_retry_requested",
@@ -47,7 +48,20 @@ test("replayed setup failures can be retried after an earlier recovery", async (
       [`${base}/artifacts`]: { artifacts: [] },
       [`${base}/pull-requests`]: { pullRequests: [] },
       [`${base}/penpot/sources`]: { sources: [] },
-      [`${base}/analysis-sessions`]: { sessions: [] },
+      [`${base}/workbench/threads`]: [],
+      [`${base}/workbench/threads/${threadId}`]: {
+        thread: { id: threadId, number: 31 },
+      },
+      [`${base}/analysis-sessions`]: {
+        sessions: [
+          {
+            id: "pending",
+            status: "waiting_for_approval",
+            instruction: "Review the older thread",
+            origin: { kind: "task", taskId: `workbench:${threadId}` },
+          },
+        ],
+      },
     };
     return route.fulfill({ json: responses[path] ?? [] });
   });
@@ -57,6 +71,9 @@ test("replayed setup failures can be retried after an earlier recovery", async (
     navigation.getByRole("link", { name: "Documents" }),
   ).toHaveAttribute("href", /\/artifacts/);
   await expect(page.locator(`a[href$="/modules/design"]`)).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /Review the older thread/ }),
+  ).toHaveAttribute("href", "/operations/workbench/31");
   const retry = page.getByRole("button", { name: "Retry setup" });
   await Promise.all([
     page.waitForResponse(

@@ -1553,6 +1553,52 @@ const SCHEDULE_ATTENTION_META = {
   },
 } as const;
 
+function PendingApprovalLink({
+  workspaceId,
+  workspaceSlug,
+  threadId,
+  threadNumber,
+  headline,
+}: {
+  workspaceId: string;
+  workspaceSlug: string;
+  threadId: string;
+  threadNumber?: number;
+  headline: string;
+}) {
+  const detail = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
+    workspaceId,
+    threadId,
+    { query: { enabled: !threadNumber, retry: false } },
+  );
+  const number = threadNumber ?? detail.data?.thread.number;
+  const content = (
+    <>
+      {" "}
+      <div className="min-w-0">
+        <p className="truncate font-medium">{headline}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Workbench command awaiting human approval
+        </p>
+      </div>
+      <Badge>Command approval</Badge>
+    </>
+  );
+  const className =
+    "flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm";
+  return number ? (
+    <Link
+      to="/$workspaceSlug/workbench/$threadNumber"
+      params={{ workspaceSlug, threadNumber: String(number) }}
+      className={`${className} no-underline transition-colors hover:border-primary`}
+    >
+      {content}
+    </Link>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+}
+
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [setupEvent, setSetupEvent] = useState<Event | null>(null);
@@ -1744,8 +1790,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     (s) => {
       const threadId = workbenchThreadIdFromSession(s);
       const thread = threadsSummary.data?.find((item) => item.id === threadId);
-      return thread && !blockedThreadIds.has(thread.id)
-        ? [{ session: s, threadNumber: thread.number }]
+      return threadId && !blockedThreadIds.has(threadId)
+        ? [{ session: s, threadId, threadNumber: thread?.number }]
         : [];
     },
   );
@@ -2218,29 +2264,18 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 {canReview &&
                   visiblePendingApprovalSessions
                     .slice(0, 4)
-                    .map(({ session: s, threadNumber }) => {
-                      return (
-                        <Link
-                          key={s.id}
-                          to="/$workspaceSlug/workbench/$threadNumber"
-                          params={{
-                            workspaceSlug,
-                            threadNumber: String(threadNumber),
-                          }}
-                          className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate font-medium">
-                              {splitInstruction(s.instruction).headline}
-                            </p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              Workbench command awaiting human approval
-                            </p>
-                          </div>
-                          <Badge>Command approval</Badge>
-                        </Link>
-                      );
-                    })}
+                    .map(({ session, threadId, threadNumber }) => (
+                      <PendingApprovalLink
+                        key={session.id}
+                        workspaceId={workspaceId}
+                        workspaceSlug={workspaceSlug}
+                        threadId={threadId}
+                        threadNumber={threadNumber}
+                        headline={
+                          splitInstruction(session.instruction).headline
+                        }
+                      />
+                    ))}
                 {canEditDrafts &&
                   activeDrafts.slice(0, 6).map((d) => (
                     <Link
@@ -3070,7 +3105,7 @@ function useWorkbenchThreadSelect(workspaceSlug: string) {
 
 function WorkbenchPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
-  const search = workbenchRoute.useSearch();
+  const { draft, title, newThread } = workbenchRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3087,7 +3122,7 @@ function WorkbenchPage() {
       <AgentWorkbenchView
         workspace={workspace}
         workspaceId={workspaceId}
-        search={search}
+        search={{ draft, title, newThread }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
       />

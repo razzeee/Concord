@@ -220,7 +220,8 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     },
   );
 
-  await page.goto("/rubix/workbench/1");
+  await page.goto(`/rubix/workbench?thread=${mergedThread.id}`);
+  await expect(page).toHaveURL(/\/rubix\/workbench\/1$/);
   const rail = page.getByRole("complementary", { name: "Stories and threads" });
   if (testInfo.project.name === "narrow")
     await rail.getByRole("button", { name: "Workbench (2)" }).click();
