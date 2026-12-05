@@ -156,12 +156,13 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.keyboard.press("Enter");
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Slug").fill(`acceptance-${suffix}`);
-  await page.getByRole("checkbox", { name: "Product" }).click();
-  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(page.getByRole("checkbox", { name: "Product" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Delivery" })).toBeChecked();
   await expect(
-    page.getByRole("link", { name: new RegExp(name) }),
-  ).toBeVisible();
-  await page.getByRole("link", { name: new RegExp(name) }).click();
+    page.getByRole("checkbox", { name: "Design" }),
+  ).not.toBeChecked();
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await expect(page).toHaveURL(new RegExp(`/acceptance-${suffix}$`));
 
   await expect(
     page.getByText("created this workspace", { exact: true }),
@@ -526,9 +527,8 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
   await page.getByRole("button", { name: "New workspace" }).click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Slug").fill(`sessions-${suffix}`);
-  await page.getByRole("checkbox", { name: "Product" }).click();
   await page.getByRole("button", { name: "Create workspace" }).click();
-  await page.getByRole("link", { name: new RegExp(name) }).click();
+  await expect(page).toHaveURL(new RegExp(`/sessions-${suffix}$`));
   await expect(
     page.getByText("finished repository setup", { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
@@ -690,9 +690,8 @@ test("owner publishes a context draft through Forgejo review", async ({
   await page.getByRole("button", { name: "New workspace" }).click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Slug").fill(`forgejo-${suffix}`);
-  await page.getByRole("checkbox", { name: "Product" }).click();
   await page.getByRole("button", { name: "Create workspace" }).click();
-  await page.getByRole("link", { name: new RegExp(name) }).click();
+  await expect(page).toHaveURL(new RegExp(`/forgejo-${suffix}$`));
   await page.getByRole("link", { name: "Sources" }).click();
   await expect(
     page.getByText("Direct publication", { exact: true }),

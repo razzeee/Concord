@@ -39,6 +39,10 @@ import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
 import { pagePad, pageTitle, WorkspaceShell } from "@/lib/page-primitives";
+import {
+  canImportWorkspaceCode,
+  canImportWorkspaceStories,
+} from "@/lib/workspace-permissions";
 
 type StoryProviderOption = "github" | "jira_cloud" | "jira_dc" | "gitlab";
 
@@ -81,10 +85,8 @@ function indexStatusLabel(
 
 export function ImportPageView({ workspace }: { workspace: Workspace }) {
   const queryClient = useQueryClient();
-  const canCode = workspace.actions.includes("repositories.manage");
-  const canStories =
-    workspace.capabilities.includes("product") &&
-    workspace.actions.includes("product.use");
+  const canCode = canImportWorkspaceCode(workspace);
+  const canStories = canImportWorkspaceStories(workspace);
 
   const [sourceUrl, setSourceUrl] = useState("");
   const [codeUsername, setCodeUsername] = useState("");
@@ -353,7 +355,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
 
   if (!canCode && !canStories) {
     return (
-      <WorkspaceShell workspace={workspace} active="repositories">
+      <WorkspaceShell workspace={workspace} active="import">
         <div className={pagePad}>
           <h1 className={pageTitle}>Import</h1>
           <Alert className="mt-4">
@@ -369,7 +371,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   }
 
   return (
-    <WorkspaceShell workspace={workspace} active="repositories">
+    <WorkspaceShell workspace={workspace} active="import">
       <div className={`${pagePad} space-y-6`}>
         <div className="space-y-1">
           <div className="flex items-center gap-2">

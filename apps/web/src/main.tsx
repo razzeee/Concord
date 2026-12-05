@@ -233,6 +233,7 @@ import {
   Code2Icon,
   FileTextIcon,
   GitPullRequestIcon,
+  ImportIcon,
   LayoutGridIcon,
   LogOutIcon,
   PanelLeftCloseIcon,
@@ -258,6 +259,11 @@ import {
 } from "lucide-react";
 import { consumeImpersonationReturnPath } from "@/lib/impersonation";
 import { ApiError } from "@/lib/api-client";
+import {
+  canImportWorkspace,
+  canImportWorkspaceCode,
+  canImportWorkspaceStories,
+} from "@/lib/workspace-permissions";
 import {
   cardHeaderBorder,
   cardSectionTitle,
@@ -1433,16 +1439,21 @@ function slugifyWorkspaceName(value: string): string {
 function WorkspacesPage() {
   useDocumentTitle("Workspaces");
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const session = concord.useGetApiSession(sessionOptions);
   const workspaces = concord.useGetApiWorkspaces();
   const create = concord.usePostApiWorkspaces({
     mutation: {
-      onSuccess: async () => {
+      onSuccess: async (created) => {
         await client.invalidateQueries({
           queryKey: concord.getGetApiWorkspacesQueryKey(),
         });
         setOpen(false);
+        await navigate({
+          to: "/$workspaceSlug",
+          params: { workspaceSlug: created.slug },
+        });
       },
     },
   });
@@ -1519,6 +1530,13 @@ function WorkspacesPage() {
   );
 }
 
+type OptionalCapability = Exclude<Capability, "core">;
+
+const DEFAULT_WORKSPACE_CAPABILITIES: OptionalCapability[] = [
+  "product",
+  "delivery",
+];
+
 function WorkspaceDialog({
   create,
 }: {
@@ -1527,13 +1545,10 @@ function WorkspaceDialog({
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
-  const [capabilities, setCapabilities] = useState<
-    Array<"product" | "design" | "delivery">
-  >([]);
-  const toggleCapability = (
-    capability: "product" | "design" | "delivery",
-    checked: boolean,
-  ) =>
+  const [capabilities, setCapabilities] = useState<OptionalCapability[]>(
+    DEFAULT_WORKSPACE_CAPABILITIES,
+  );
+  const toggleCapability = (capability: OptionalCapability, checked: boolean) =>
     setCapabilities((current) =>
       checked
         ? [...current, capability]
@@ -1543,7 +1558,7 @@ function WorkspaceDialog({
     setName("");
     setSlug("");
     setSlugManuallyEdited(false);
-    setCapabilities([]);
+    setCapabilities(DEFAULT_WORKSPACE_CAPABILITIES);
   };
   return (
     <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
@@ -1661,6 +1676,29 @@ function WorkspacePage() {
   return <WorkspaceOverview key={workspaceId} workspaceId={workspaceId} />;
 }
 
+const SCHEDULE_ATTENTION_META = {
+  question: {
+    detail: "Scheduled run waiting on your answer",
+    destructive: false,
+  },
+  approval: {
+    detail: "Scheduled run awaiting command approval",
+    destructive: false,
+  },
+  auto_paused: {
+    detail: "Schedule auto-paused after failures",
+    destructive: true,
+  },
+  missed: {
+    detail: "Scheduled run was missed",
+    destructive: true,
+  },
+  failed: {
+    detail: "Latest scheduled run failed",
+    destructive: true,
+  },
+} as const;
+
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [setupEvent, setSetupEvent] = useState<Event | null>(null);
@@ -1756,6 +1794,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const canEngineer = Boolean(workspace?.actions.includes("engineering.use"));
   const canReview = Boolean(workspace?.actions.includes("reviews.manage"));
   const canDeliver = Boolean(workspace?.actions.includes("delivery.use"));
+  const canManageSchedules = Boolean(
+    workspace?.actions.includes("schedules.manage"),
+  );
   const canEditDrafts = canProduct || canDesign || canDeliver;
 
   const draftsSummary = concord.useGetApiWorkspacesWorkspaceIdDrafts(
@@ -1855,9 +1896,17 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const hasDeliveryCapability = Boolean(
     workspace?.capabilities.includes("delivery"),
   );
+  const allSchedules = schedulesOverview.data?.schedules ?? [];
+  const attentionSchedules = canManageSchedules
+    ? allSchedules.filter((s) => s.needsAttention)
+    : [];
+  const overviewSchedules = canManageSchedules
+    ? allSchedules.filter((s) => !s.needsAttention)
+    : allSchedules;
 
   const hasAttentionItems =
     blockedThreads.length > 0 ||
+    attentionSchedules.length > 0 ||
     (canReview && visiblePendingApprovalSessions.length > 0) ||
     (canEditDrafts && activeDrafts.length > 0) ||
     (canEngineer && unblockedActiveThreads.length > 0) ||
@@ -1883,14 +1932,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       agentsSummary.isError ||
       (hasDesignCapability && penpotConnection.isError));
   const repoList = repositoriesSummary.data ?? [];
-  const canImportCode = Boolean(
-    workspace?.actions.includes("repositories.manage"),
-  );
-  const canImportStories = Boolean(
-    workspace?.capabilities.includes("product") &&
-    workspace?.actions.includes("product.use"),
-  );
-  const canImportAnything = canImportCode || canImportStories;
+  const canImportCode = canImportWorkspaceCode(workspace);
+  const canImportStories = canImportWorkspaceStories(workspace);
+  const canImportAnything = canImportWorkspace(workspace);
   const importDismissKey = `concord.importCalloutDismissed.${workspaceId}`;
   const [importCalloutDismissed, setImportCalloutDismissed] = useState(() => {
     try {
@@ -2211,319 +2255,366 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           </Card>
         ) : null}
 
-        <div className="mt-8 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <Card>
-            <CardHeader className="border-b pb-4">
-              <CardTitle className={sectionTitle}>
-                Needs your attention
-              </CardTitle>
-              <CardDescription>
-                Actionable items scoped to your role in this workspace.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3 pt-4">
-              {blockedThreads.map((t) => {
-                const waitingOnDecision =
-                  canEngineer && t.pendingQuestionCount > 0;
-                const waitingOnApproval =
-                  (canReview || canEngineer) && t.pendingApprovalCount > 0;
-                const detailText =
-                  waitingOnDecision && waitingOnApproval
-                    ? "Waiting on your decision and command approval"
-                    : waitingOnDecision
-                      ? "Waiting on your decision"
-                      : "Command awaiting human approval";
-                return (
-                  <Link
-                    key={t.id}
-                    to="/$workspaceSlug/workbench/$threadNumber"
-                    params={{ workspaceSlug, threadNumber: String(t.number) }}
-                    className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{t.title}</p>
-                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                        {detailText} &middot;{" "}
-                        <span className="font-mono">{t.branch}</span>
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
-                      {waitingOnDecision ? (
-                        <Badge>Decision needed</Badge>
-                      ) : null}
-                      {waitingOnApproval ? (
-                        <Badge
-                          variant={waitingOnDecision ? "secondary" : "default"}
-                        >
-                          Command approval
-                        </Badge>
-                      ) : null}
-                    </div>
-                  </Link>
-                );
-              })}
-              {canReview &&
-                visiblePendingApprovalSessions.slice(0, 4).map((s) => {
-                  const workbenchThreadId = workbenchThreadIdFromSession(s);
-                  return workbenchThreadId ? (
+        <div className="mt-8 grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="flex min-w-0 flex-col gap-6">
+            <Card>
+              <CardHeader className="border-b pb-4">
+                <CardTitle className={sectionTitle}>
+                  Needs your attention
+                </CardTitle>
+                <CardDescription>
+                  Actionable items scoped to your role in this workspace.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-3 pt-4">
+                {blockedThreads.map((t) => {
+                  const waitingOnDecision =
+                    canEngineer && t.pendingQuestionCount > 0;
+                  const waitingOnApproval =
+                    (canReview || canEngineer) && t.pendingApprovalCount > 0;
+                  const detailText =
+                    waitingOnDecision && waitingOnApproval
+                      ? "Waiting on your decision and command approval"
+                      : waitingOnDecision
+                        ? "Waiting on your decision"
+                        : "Command awaiting human approval";
+                  return (
                     <Link
-                      key={s.id}
+                      key={t.id}
                       to="/$workspaceSlug/workbench/$threadNumber"
-                      params={{
-                        workspaceSlug,
-                        threadNumber: workbenchThreadId,
-                      }}
+                      params={{ workspaceSlug, threadNumber: String(t.number) }}
                       className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                     >
                       <div className="min-w-0">
-                        <p className="truncate font-medium">
-                          {splitInstruction(s.instruction).headline}
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Workbench command awaiting human approval
-                        </p>
-                      </div>
-                      <Badge>Command approval</Badge>
-                    </Link>
-                  ) : (
-                    <Link
-                      key={s.id}
-                      to="/$workspaceSlug/workbench"
-                      params={{ workspaceSlug }}
-                      search={{ session: s.id }}
-                      className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-medium">
-                          {splitInstruction(s.instruction).headline}
-                        </p>
-                        <p className="mt-0.5 text-xs text-muted-foreground">
-                          Command awaiting human approval
+                        <p className="truncate font-medium">{t.title}</p>
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {detailText} &middot;{" "}
+                          <span className="font-mono">{t.branch}</span>
                         </p>
                       </div>
-                      <Badge>Review</Badge>
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                        {waitingOnDecision ? (
+                          <Badge>Decision needed</Badge>
+                        ) : null}
+                        {waitingOnApproval ? (
+                          <Badge
+                            variant={
+                              waitingOnDecision ? "secondary" : "default"
+                            }
+                          >
+                            Command approval
+                          </Badge>
+                        ) : null}
+                      </div>
                     </Link>
                   );
                 })}
-              {canEditDrafts &&
-                activeDrafts.slice(0, 6).map((d) => (
-                  <Link
-                    key={d.id}
-                    to="/$workspaceSlug/drafts/$draftNumber"
-                    params={{ workspaceSlug, draftNumber: String(d.number) }}
-                    search={{}}
-                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="truncate font-medium">
-                          {draftDisplayTitle(d)}
-                        </p>
-                        <Badge
-                          variant="outline"
-                          className="shrink-0 capitalize text-[0.65rem]"
-                        >
-                          {draftTypeLabel(d)}
-                        </Badge>
-                      </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {draftGuidance(d)}
-                      </p>
-                    </div>
-                    <Badge
-                      variant={
-                        d.status === "conflicted" || d.status === "stale"
-                          ? "destructive"
-                          : "outline"
-                      }
-                      className="shrink-0 capitalize"
-                    >
-                      {d.status}
-                    </Badge>
-                  </Link>
-                ))}
-              {canEngineer &&
-                unblockedActiveThreads.slice(0, 4).map((t) => (
-                  <Link
-                    key={t.id}
-                    to="/$workspaceSlug/workbench/$threadNumber"
-                    params={{ workspaceSlug, threadNumber: String(t.number) }}
-                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{t.title}</p>
-                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                        {t.branch}
-                      </p>
-                    </div>
-                    <Badge variant="secondary">Thread</Badge>
-                  </Link>
-                ))}
-              {(canDeliver || canReview) &&
-                openPrs.slice(0, 4).map((pr) => (
-                  <div
-                    key={pr.number}
-                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm transition-colors hover:border-primary/50"
-                  >
-                    <div className="min-w-0">
-                      {hasDeliveryCapability ? (
-                        <Link
-                          to="/$workspaceSlug/delivery"
-                          params={{ workspaceSlug }}
-                          search={{ pr: pr.number }}
-                          className="block truncate font-medium text-primary hover:underline"
-                        >
-                          #{pr.number} {pr.title}
-                        </Link>
-                      ) : (
-                        <a
-                          href={browserForgeUrl(pr.url)}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="block truncate font-medium text-primary hover:underline"
-                        >
-                          #{pr.number} {pr.title}
-                        </a>
-                      )}
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                        <span className="truncate font-mono">{pr.headRef}</span>
-                        {hasDeliveryCapability ? (
-                          <a
-                            href={browserForgeUrl(pr.url)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="shrink-0 hover:text-foreground hover:underline"
-                          >
-                            {openInForgeLabel(prsSummary.data?.provider)}
-                          </a>
-                        ) : null}
-                      </div>
-                    </div>
-                    <Badge className="shrink-0">Open PR</Badge>
-                  </div>
-                ))}
-              {canDesign &&
-                staleDesigns.slice(0, 3).map((src) => (
-                  <Link
-                    key={src.id}
-                    to="/$workspaceSlug/design"
-                    params={{ workspaceSlug }}
-                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{src.name}</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        Design source needs sync
-                      </p>
-                    </div>
-                    <Badge
-                      variant={
-                        src.status === "failed" ? "destructive" : "outline"
-                      }
-                      className="capitalize"
-                    >
-                      {src.status}
-                    </Badge>
-                  </Link>
-                ))}
-              {!hasAttentionItems &&
-              (onboardingPending ||
-                (canReview && sessionsSummary.isPending) ||
-                (canEditDrafts && draftsSummary.isPending) ||
-                (canEngineer && threadsSummary.isPending) ||
-                ((canDeliver || canReview) && prsSummary.isPending) ||
-                (canDesign && penpotSummary.isPending)) ? (
-                <div className="flex flex-col gap-3">
-                  <Skeleton className="h-14 w-full rounded-md" />
-                  <Skeleton className="h-14 w-full rounded-md" />
-                </div>
-              ) : !hasAttentionItems ? (
-                <p className="py-4 text-sm text-muted-foreground">
-                  {showOnboardingChecklist
-                    ? "Complete the workspace setup checklist above to get started."
-                    : onboardingError
-                      ? "Could not check workspace setup status. Refresh to try again."
-                      : "You\u2019re all caught up. Nothing needs your attention right now."}
-                </p>
-              ) : null}
-            </CardContent>
-          </Card>
-
-          {(schedulesOverview.data?.schedules.length ?? 0) > 0 && (
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
-                <div>
-                  <CardTitle className={sectionTitle}>Schedules</CardTitle>
-                  <CardDescription>
-                    {(schedulesOverview.data?.attentionCount ?? 0) > 0
-                      ? `${schedulesOverview.data!.attentionCount} needing attention`
-                      : "Upcoming scheduled AI runs"}
-                  </CardDescription>
-                </div>
-                <Link
-                  to="/$workspaceSlug/schedules"
-                  params={{ workspaceSlug }}
-                  className="text-xs font-medium text-primary hover:underline"
-                >
-                  View all
-                </Link>
-              </CardHeader>
-              <CardContent className="divide-y pt-2">
-                {(schedulesOverview.data?.schedules ?? [])
-                  .slice()
-                  .sort((a, b) => {
-                    if (a.needsAttention !== b.needsAttention) {
-                      return a.needsAttention ? -1 : 1;
-                    }
-                    const aNext = a.nextRunAt
-                      ? new Date(a.nextRunAt).getTime()
-                      : Number.POSITIVE_INFINITY;
-                    const bNext = b.nextRunAt
-                      ? new Date(b.nextRunAt).getTime()
-                      : Number.POSITIVE_INFINITY;
-                    return aNext - bNext;
-                  })
-                  .slice(0, 4)
-                  .map((s) => (
+                {attentionSchedules.slice(0, 4).map((s) => {
+                  const meta = s.attentionKind
+                    ? SCHEDULE_ATTENTION_META[s.attentionKind]
+                    : null;
+                  const detailText =
+                    meta?.detail ?? "Scheduled run needs attention";
+                  return (
                     <Link
                       key={s.id}
                       to="/$workspaceSlug/schedules"
                       params={{ workspaceSlug }}
                       search={{ scheduleId: s.id }}
-                      className="flex items-center justify-between gap-3 py-2.5 text-sm no-underline hover:text-primary"
+                      className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                     >
                       <div className="min-w-0">
                         <p className="truncate font-medium">{s.name}</p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {s.cadenceSummary}
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                          {detailText} &middot; {s.cadenceSummary}
                         </p>
                       </div>
-                      {s.needsAttention ? (
-                        <Badge variant="destructive" className="shrink-0">
-                          Needs attention
-                        </Badge>
-                      ) : s.nextRunAt ? (
-                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                          {new Date(s.nextRunAt).toLocaleString(undefined, {
-                            month: "short",
-                            day: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      ) : (
-                        <Badge
-                          variant="outline"
-                          className="shrink-0 capitalize"
-                        >
-                          {s.status}
-                        </Badge>
-                      )}
+                      <Badge
+                        variant={meta?.destructive ? "destructive" : "default"}
+                        className="shrink-0"
+                      >
+                        Schedule
+                      </Badge>
+                    </Link>
+                  );
+                })}
+                {attentionSchedules.length > 4 ? (
+                  <Link
+                    to="/$workspaceSlug/schedules"
+                    params={{ workspaceSlug }}
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    View all {attentionSchedules.length} schedules needing
+                    attention
+                  </Link>
+                ) : null}
+                {canReview &&
+                  visiblePendingApprovalSessions.slice(0, 4).map((s) => {
+                    const workbenchThreadId = workbenchThreadIdFromSession(s);
+                    return workbenchThreadId ? (
+                      <Link
+                        key={s.id}
+                        to="/$workspaceSlug/workbench/$threadNumber"
+                        params={{
+                          workspaceSlug,
+                          threadNumber: workbenchThreadId,
+                        }}
+                        className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">
+                            {splitInstruction(s.instruction).headline}
+                          </p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Workbench command awaiting human approval
+                          </p>
+                        </div>
+                        <Badge>Command approval</Badge>
+                      </Link>
+                    ) : (
+                      <Link
+                        key={s.id}
+                        to="/$workspaceSlug/workbench"
+                        params={{ workspaceSlug }}
+                        search={{ session: s.id }}
+                        className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">
+                            {splitInstruction(s.instruction).headline}
+                          </p>
+                          <p className="mt-0.5 text-xs text-muted-foreground">
+                            Command awaiting human approval
+                          </p>
+                        </div>
+                        <Badge>Review</Badge>
+                      </Link>
+                    );
+                  })}
+                {canEditDrafts &&
+                  activeDrafts.slice(0, 6).map((d) => (
+                    <Link
+                      key={d.id}
+                      to="/$workspaceSlug/drafts/$draftNumber"
+                      params={{ workspaceSlug, draftNumber: String(d.number) }}
+                      search={{}}
+                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="truncate font-medium">
+                            {draftDisplayTitle(d)}
+                          </p>
+                          <Badge
+                            variant="outline"
+                            className="shrink-0 capitalize text-[0.65rem]"
+                          >
+                            {draftTypeLabel(d)}
+                          </Badge>
+                        </div>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {draftGuidance(d)}
+                        </p>
+                      </div>
+                      <Badge
+                        variant={
+                          d.status === "conflicted" || d.status === "stale"
+                            ? "destructive"
+                            : "outline"
+                        }
+                        className="shrink-0 capitalize"
+                      >
+                        {d.status}
+                      </Badge>
                     </Link>
                   ))}
+                {canEngineer &&
+                  unblockedActiveThreads.slice(0, 4).map((t) => (
+                    <Link
+                      key={t.id}
+                      to="/$workspaceSlug/workbench/$threadNumber"
+                      params={{ workspaceSlug, threadNumber: String(t.number) }}
+                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{t.title}</p>
+                        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                          {t.branch}
+                        </p>
+                      </div>
+                      <Badge variant="secondary">Thread</Badge>
+                    </Link>
+                  ))}
+                {(canDeliver || canReview) &&
+                  openPrs.slice(0, 4).map((pr) => (
+                    <div
+                      key={pr.number}
+                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm transition-colors hover:border-primary/50"
+                    >
+                      <div className="min-w-0">
+                        {hasDeliveryCapability ? (
+                          <Link
+                            to="/$workspaceSlug/delivery"
+                            params={{ workspaceSlug }}
+                            search={{ pr: pr.number }}
+                            className="block truncate font-medium text-primary hover:underline"
+                          >
+                            #{pr.number} {pr.title}
+                          </Link>
+                        ) : (
+                          <a
+                            href={browserForgeUrl(pr.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="block truncate font-medium text-primary hover:underline"
+                          >
+                            #{pr.number} {pr.title}
+                          </a>
+                        )}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                          <span className="truncate font-mono">
+                            {pr.headRef}
+                          </span>
+                          {hasDeliveryCapability ? (
+                            <a
+                              href={browserForgeUrl(pr.url)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="shrink-0 hover:text-foreground hover:underline"
+                            >
+                              {openInForgeLabel(prsSummary.data?.provider)}
+                            </a>
+                          ) : null}
+                        </div>
+                      </div>
+                      <Badge className="shrink-0">Open PR</Badge>
+                    </div>
+                  ))}
+                {canDesign &&
+                  staleDesigns.slice(0, 3).map((src) => (
+                    <Link
+                      key={src.id}
+                      to="/$workspaceSlug/design"
+                      params={{ workspaceSlug }}
+                      className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{src.name}</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Design source needs sync
+                        </p>
+                      </div>
+                      <Badge
+                        variant={
+                          src.status === "failed" ? "destructive" : "outline"
+                        }
+                        className="capitalize"
+                      >
+                        {src.status}
+                      </Badge>
+                    </Link>
+                  ))}
+                {!hasAttentionItems &&
+                (onboardingPending ||
+                  (canManageSchedules && schedulesOverview.isPending) ||
+                  (canReview && sessionsSummary.isPending) ||
+                  (canEditDrafts && draftsSummary.isPending) ||
+                  (canEngineer && threadsSummary.isPending) ||
+                  ((canDeliver || canReview) && prsSummary.isPending) ||
+                  (canDesign && penpotSummary.isPending)) ? (
+                  <div className="flex flex-col gap-3">
+                    <Skeleton className="h-14 w-full rounded-md" />
+                    <Skeleton className="h-14 w-full rounded-md" />
+                  </div>
+                ) : !hasAttentionItems ? (
+                  <p className="py-4 text-sm text-muted-foreground">
+                    {showOnboardingChecklist
+                      ? "Complete the workspace setup checklist above to get started."
+                      : onboardingError
+                        ? "Could not check workspace setup status. Refresh to try again."
+                        : "You\u2019re all caught up. Nothing needs your attention right now."}
+                  </p>
+                ) : null}
               </CardContent>
             </Card>
-          )}
+
+            {overviewSchedules.length > 0 && (
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
+                  <div>
+                    <CardTitle className={sectionTitle}>Schedules</CardTitle>
+                    <CardDescription>
+                      {!canManageSchedules &&
+                      overviewSchedules.some((s) => s.needsAttention)
+                        ? `${overviewSchedules.filter((s) => s.needsAttention).length} needing attention`
+                        : "Upcoming scheduled AI runs"}
+                    </CardDescription>
+                  </div>
+                  <Link
+                    to="/$workspaceSlug/schedules"
+                    params={{ workspaceSlug }}
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    View all
+                  </Link>
+                </CardHeader>
+                <CardContent className="divide-y pt-2">
+                  {overviewSchedules
+                    .slice()
+                    .sort((a, b) => {
+                      if (a.needsAttention !== b.needsAttention) {
+                        return a.needsAttention ? -1 : 1;
+                      }
+                      const aNext = a.nextRunAt
+                        ? new Date(a.nextRunAt).getTime()
+                        : Number.POSITIVE_INFINITY;
+                      const bNext = b.nextRunAt
+                        ? new Date(b.nextRunAt).getTime()
+                        : Number.POSITIVE_INFINITY;
+                      return aNext - bNext;
+                    })
+                    .slice(0, 4)
+                    .map((s) => (
+                      <Link
+                        key={s.id}
+                        to="/$workspaceSlug/schedules"
+                        params={{ workspaceSlug }}
+                        search={{ scheduleId: s.id }}
+                        className="flex items-center justify-between gap-3 py-2.5 text-sm no-underline hover:text-primary"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">{s.name}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {s.cadenceSummary}
+                          </p>
+                        </div>
+                        {s.needsAttention ? (
+                          <Badge variant="outline" className="shrink-0">
+                            Needs attention
+                          </Badge>
+                        ) : s.nextRunAt ? (
+                          <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                            {new Date(s.nextRunAt).toLocaleString(undefined, {
+                              month: "short",
+                              day: "numeric",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </span>
+                        ) : (
+                          <Badge
+                            variant="outline"
+                            className="shrink-0 capitalize"
+                          >
+                            {s.status}
+                          </Badge>
+                        )}
+                      </Link>
+                    ))}
+                </CardContent>
+              </Card>
+            )}
+          </div>
 
           <Card>
             <CardHeader className="border-b pb-4">
@@ -2704,6 +2795,7 @@ function activeWorkspaceTab(
   if (section === "schedules") return "schedules";
   if (section === "agentsview") return "agentsview";
   if (section === "repositories") return "repositories";
+  if (section === "import") return "import";
   if (section === "agents") return "agents";
   if (section === "members") return "members";
   if (section === "settings") return "settings";
@@ -2860,6 +2952,7 @@ function WorkspaceLayout() {
                 const canManageSources = Boolean(
                   workspace.actions.includes("workspace.setup"),
                 );
+                const canImport = canImportWorkspace(workspace);
                 const canManageAgents = Boolean(
                   workspace.actions.some(
                     (a) =>
@@ -2872,7 +2965,10 @@ function WorkspaceLayout() {
                   workspace.actions.includes("members.manage"),
                 );
                 const hasWorkspaceSettings =
-                  canManageSources || canManageAgents || canManageMembers;
+                  canManageSources ||
+                  canImport ||
+                  canManageAgents ||
+                  canManageMembers;
                 return (
                   <>
                     {collapsed ? (
@@ -3004,6 +3100,17 @@ function WorkspaceLayout() {
                           >
                             <PlugIcon className="size-4 shrink-0" />
                             {!collapsed ? "Sources" : null}
+                          </Link>
+                        ) : null}
+                        {canImport ? (
+                          <Link
+                            to="/$workspaceSlug/import"
+                            params={{ workspaceSlug }}
+                            title="Import"
+                            className={navLink("import")}
+                          >
+                            <ImportIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Import" : null}
                           </Link>
                         ) : null}
                         {canManageAgents ? (

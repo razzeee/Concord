@@ -205,6 +205,7 @@ export function WorkspaceShell({
     delivery: "Delivery",
     agentsview: "AgentsView",
     repositories: "Sources",
+    import: "Import",
     agents: "Agents & skills",
     members: "Members",
     settings: "Settings",

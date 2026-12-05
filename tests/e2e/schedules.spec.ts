@@ -444,7 +444,14 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await expect(questionRegion).toBeHidden();
 
   await page.goto(`/workspaces/${workspaceId}`);
-  await expect(page.getByText("Nightly cleanup")).toBeVisible();
+  const scheduleAttentionLink = page.getByRole("link", {
+    name: /Nightly cleanup/,
+  });
+  await expect(scheduleAttentionLink).toBeVisible();
+  await expect(scheduleAttentionLink).toHaveAttribute(
+    "href",
+    new RegExp(`/schedules\\?scheduleId=${scheduleId}$`),
+  );
 
   await page.keyboard.press("Control+k");
   await expect(page.getByRole("option", { name: "Schedules" })).toBeVisible();

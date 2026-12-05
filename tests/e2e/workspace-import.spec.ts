@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 const WORKSPACE_ID = "11111111-2222-4333-8444-555555555555";
 const BASE = `/api/workspaces/${WORKSPACE_ID}`;
 
-function createWorkspacePayload(role: "admin" | "product_owner") {
+function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
   return {
     id: WORKSPACE_ID,
     name: "Acme Product",
@@ -19,7 +19,9 @@ function createWorkspacePayload(role: "admin" | "product_owner") {
             "repositories.manage",
             "product.use",
           ]
-        : ["workspace.view", "product.use"],
+        : role === "product_owner"
+          ? ["workspace.view", "product.use"]
+          : ["workspace.view"],
     contextPublicationMode: "forgejo_review",
     archivedAt: null,
   };
@@ -29,7 +31,7 @@ test.describe("Workspace Import", () => {
   test("verifies entry points (Overview callout + dismiss, Sources, Stories, Cmd+K) and RBAC section gating", async ({
     page,
   }) => {
-    let role: "admin" | "product_owner" = "admin";
+    let role: "admin" | "product_owner" | "viewer" = "admin";
 
     await page.route(
       (u) => u.pathname.startsWith("/api/"),
@@ -108,10 +110,17 @@ test.describe("Workspace Import", () => {
     );
 
     await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    const navigation = page.getByRole("navigation", { name: "Workspace" });
+    await expect(
+      navigation.getByRole("link", { name: "Import", exact: true }),
+    ).toBeVisible();
     const callout = page.getByTestId("import-onboarding-callout");
     await expect(callout).toBeVisible();
     await callout.getByRole("button", { name: "Dismiss" }).click();
     await expect(callout).toHaveCount(0);
+    await expect(
+      navigation.getByRole("link", { name: "Import", exact: true }),
+    ).toBeVisible();
 
     await page.goto(`/workspaces/${WORKSPACE_ID}/repositories`);
     await expect(
@@ -134,10 +143,20 @@ test.describe("Workspace Import", () => {
 
     role = "product_owner";
     await page.goto(`/workspaces/${WORKSPACE_ID}/import`);
+    await expect(page).toHaveTitle(/^Import · /);
+    await expect(
+      navigation.getByRole("link", { name: "Import", exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByText("Import Stories", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Import Code", { exact: true })).toHaveCount(0);
+
+    role = "viewer";
+    await page.goto(`/workspaces/${WORKSPACE_ID}`);
+    await expect(
+      navigation.getByRole("link", { name: "Import", exact: true }),
+    ).toHaveCount(0);
   });
 
   test("handles destructive Code replace confirmation, Story import with warnings/PR link, cancellation, and pre-filled retry with cleared tokens", async ({
