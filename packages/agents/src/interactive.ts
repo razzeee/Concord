@@ -1,5 +1,12 @@
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   BACKGROUND_CONTEXT,
@@ -37,7 +44,11 @@ import {
   type ConversationView,
   type Extension,
 } from "@earendil-works/pi-durable";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type {
+  CacheRetention,
+  ImageContent,
+  TextContent,
+} from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -179,26 +190,254 @@ const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   },
 ];
 
-export function createConcordGuardExtension() {
+const WRITE_GUARDED_TOOLS = new Set(["write", "edit"]);
+const PROTECTED_WORKTREE_PATHS = [".pi", ".agents/skills", ".git"] as const;
+const GUARD_UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+function normalizeGuardToolPath(rawPath: string): string {
+  const normalized = rawPath.replace(GUARD_UNICODE_SPACES, " ");
+  return normalized.startsWith("@") ? normalized.slice(1) : normalized;
+}
+
+function isRelativePathWithinRoot(rel: string): boolean {
+  if (rel === "") return true;
+  if (isAbsolute(rel)) return false;
+  return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\");
+}
+
+function findProtectedWorktreePrefix(
+  root: string,
+  target: string,
+): string | undefined {
+  const rel = relative(root, target);
+  if (!rel || !isRelativePathWithinRoot(rel)) return undefined;
+  const normalizedRel = rel
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .map((segment) => segment.normalize("NFC").toLowerCase())
+    .join("/");
+  for (const prefix of PROTECTED_WORKTREE_PATHS) {
+    if (normalizedRel === prefix || normalizedRel.startsWith(`${prefix}/`)) {
+      return prefix;
+    }
+  }
+  return undefined;
+}
+
+const OUTSIDE_WORKTREE_REASON =
+  "Refusing to modify files outside the workspace worktree.";
+
+function protectedPathReason(prefix: string): string {
+  return `Refusing to modify protected path (${prefix}).`;
+}
+
+function redactJsonValue(value: JsonValue): JsonValue {
+  if (typeof value === "string") return redactToolSecrets(value);
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, JsonValue> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) out[k] = redactJsonValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+function readStringArg(args: unknown, key: string): string | undefined {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+    return undefined;
+  }
+  const value: unknown = Reflect.get(args, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+async function resolveCanonicalGuardTarget(
+  env: ExecutionEnv,
+  absoluteTarget: string,
+  context: Context,
+): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
+  let cursor = absoluteTarget;
+  const tail: string[] = [];
+  while (true) {
+    const resolved = await env.canonicalPath(cursor, context);
+    if (resolved.ok) {
+      return {
+        ok: true,
+        path:
+          tail.length > 0
+            ? join(resolved.value, ...tail.reverse())
+            : resolved.value,
+      };
+    }
+    if (resolved.error.code === "not_supported") {
+      return { ok: true, path: absoluteTarget };
+    }
+    if (resolved.error.code !== "not_found") {
+      return { ok: false, reason: "Could not safely resolve target path." };
+    }
+
+    const info = await env.fileInfo(cursor, context);
+    if (info.ok && info.value.kind === "symlink") {
+      return {
+        ok: false,
+        reason: "Refusing to write through a dangling symbolic link.",
+      };
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) {
+      return { ok: false, reason: "Could not safely resolve target path." };
+    }
+    tail.push(basename(cursor));
+    cursor = parent;
+  }
+}
+
+async function checkWritePathPolicy(
+  rawPath: string,
+  env: ExecutionEnv | undefined,
+  context: Context,
+): Promise<string | undefined> {
+  const normalized = normalizeGuardToolPath(rawPath);
+  if (normalized.length === 0) return undefined;
+
+  if (!env) {
+    if (
+      isAbsolute(normalized) ||
+      normalized === "~" ||
+      normalized.startsWith("~/") ||
+      normalized.startsWith("~\\") ||
+      /^file:\/\//i.test(normalized)
+    ) {
+      return OUTSIDE_WORKTREE_REASON;
+    }
+    const syntheticRoot = resolve("/concord-worktree");
+    const syntheticTarget = resolve(syntheticRoot, normalized);
+    if (!isRelativePathWithinRoot(relative(syntheticRoot, syntheticTarget))) {
+      return OUTSIDE_WORKTREE_REASON;
+    }
+    const protectedPrefix = findProtectedWorktreePrefix(
+      syntheticRoot,
+      syntheticTarget,
+    );
+    if (protectedPrefix) {
+      return protectedPathReason(protectedPrefix);
+    }
+    return undefined;
+  }
+
+  const rootAbsResult = await env.absolutePath(".", context);
+  const rootAbs = rootAbsResult.ok ? rootAbsResult.value : env.cwd;
+  const rootCanonical = await resolveCanonicalGuardTarget(
+    env,
+    rootAbs,
+    context,
+  );
+  if (!rootCanonical.ok) {
+    return "Could not safely resolve workspace worktree root.";
+  }
+
+  const targetAbsResult = await env.absolutePath(normalized, context);
+  if (!targetAbsResult.ok) {
+    return "Could not safely resolve target path.";
+  }
+  const targetAbs = targetAbsResult.value;
+
+  const lexicalProtected = findProtectedWorktreePrefix(rootAbs, targetAbs);
+  if (lexicalProtected) {
+    return protectedPathReason(lexicalProtected);
+  }
+
+  const canonicalTarget = await resolveCanonicalGuardTarget(
+    env,
+    targetAbs,
+    context,
+  );
+  if (!canonicalTarget.ok) {
+    return canonicalTarget.reason;
+  }
+
+  if (
+    !isRelativePathWithinRoot(
+      relative(rootCanonical.path, canonicalTarget.path),
+    )
+  ) {
+    return OUTSIDE_WORKTREE_REASON;
+  }
+
+  const canonicalProtected = findProtectedWorktreePrefix(
+    rootCanonical.path,
+    canonicalTarget.path,
+  );
+  if (canonicalProtected) {
+    return protectedPathReason(canonicalProtected);
+  }
+
+  return undefined;
+}
+
+export function createConcordGuardExtension(options?: { env?: ExecutionEnv }) {
   return defineExtension({
     name: "concord-guard",
     hooks: [
       hook(ToolTask, {
-        beforeTool: (call) => {
-          if (call.name !== "bash") return undefined;
-          const cmd =
-            typeof (call.arguments as Record<string, unknown> | undefined)
-              ?.command === "string"
-              ? String((call.arguments as Record<string, unknown>).command)
-              : "";
-          for (const rule of DANGEROUS_BASH_PATTERNS) {
-            if (rule.pattern.test(cmd)) {
+        beforeTool: async (call, _api, context) => {
+          if (call.name === "bash") {
+            const cmd = readStringArg(call.arguments, "command") ?? "";
+            for (const rule of DANGEROUS_BASH_PATTERNS) {
+              if (rule.pattern.test(cmd)) {
+                return {
+                  block: `Blocked by Concord safety policy: ${rule.reason}`,
+                };
+              }
+            }
+            return undefined;
+          }
+
+          if (WRITE_GUARDED_TOOLS.has(call.name)) {
+            const rawPath = readStringArg(call.arguments, "path");
+            if (rawPath === undefined) return undefined;
+            const reason = await checkWritePathPolicy(
+              rawPath,
+              options?.env,
+              context,
+            );
+            if (reason) {
               return {
-                block: `Blocked by Concord safety policy: ${rule.reason}`,
+                block: `Blocked by Concord safety policy: ${reason}`,
               };
             }
           }
+
           return undefined;
+        },
+        afterTool: (_call, result) => {
+          if (!result.isError) return undefined;
+          let changed = false;
+          const sanitizedOutput = result.output?.map((part) => {
+            if (part.type !== "text") return part;
+            const sanitized = redactToolSecrets(part.text);
+            if (sanitized !== part.text) changed = true;
+            return { ...part, text: sanitized };
+          });
+          let sanitizedStructured = result.structuredOutput;
+          if (result.structuredOutput !== undefined) {
+            const nextStructured = redactJsonValue(result.structuredOutput);
+            if (
+              JSON.stringify(nextStructured) !==
+              JSON.stringify(result.structuredOutput)
+            ) {
+              changed = true;
+              sanitizedStructured = nextStructured;
+            }
+          }
+          if (!changed) return undefined;
+          return {
+            ...result,
+            ...(sanitizedOutput ? { output: sanitizedOutput } : {}),
+            ...(sanitizedStructured !== undefined
+              ? { structuredOutput: sanitizedStructured }
+              : {}),
+          };
         },
       }),
     ],
@@ -1388,9 +1627,73 @@ export interface InteractiveMcpBridge {
   }>;
 }
 
+export const MAX_MCP_TOOL_OUTPUT_BYTES = 20_480;
+
+const TOOL_SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
+  {
+    pattern: /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/g,
+    replacement: "$1 [REDACTED]",
+  },
+  {
+    pattern: /\b([a-z][a-z0-9+.-]*:\/\/)([^:@/\s]*):([^@/\s]+)@/gi,
+    replacement: "$1[REDACTED]@",
+  },
+  {
+    pattern:
+      /\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[bp]-[A-Za-z0-9-]{16,})\b/g,
+    replacement: "[REDACTED]",
+  },
+];
+
+export function redactToolSecrets(text: string): string {
+  let sanitized = text;
+  for (const { pattern, replacement } of TOOL_SECRET_PATTERNS) {
+    sanitized = sanitized.replace(pattern, replacement);
+  }
+  return sanitized;
+}
+
+function sliceUtf8Bytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const buf = Buffer.from(text, "utf8");
+  let end = maxBytes;
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function boundMcpContent(
+  content: readonly { type: "text"; text: string }[],
+  maxBytes = MAX_MCP_TOOL_OUTPUT_BYTES,
+): Array<{ type: "text"; text: string }> {
+  const out: Array<{ type: "text"; text: string }> = [];
+  let remaining = maxBytes;
+
+  for (const block of content) {
+    const clean = redactToolSecrets(block.text);
+    const bytes = Buffer.byteLength(clean, "utf8");
+    if (bytes <= remaining) {
+      out.push({ type: "text", text: clean });
+      remaining -= bytes;
+      continue;
+    }
+    const prefix = sliceUtf8Bytes(clean, remaining);
+    out.push({
+      type: "text",
+      text: `${prefix}\n... (MCP tool output truncated at ${maxBytes} bytes)`,
+    });
+    break;
+  }
+
+  return out;
+}
+
 export function createConcordMcpExtension(
   mcp: InteractiveMcpBridge,
   resolveActor?: () => Promise<InteractiveMcpActor>,
+  onError?: (error: unknown, toolName: string) => void,
 ): Extension {
   return defineExtension({
     name: "concord-mcp",
@@ -1425,15 +1728,18 @@ export function createConcordMcpExtension(
               actor,
             );
             return {
-              output: result.content,
+              output: boundMcpContent(result.content),
               ...(result.isError ? { isError: true } : {}),
             };
           } catch (error) {
+            try {
+              onError?.(error, tool.name);
+            } catch {}
             return {
               output: [
                 {
                   type: "text",
-                  text: error instanceof Error ? error.message : String(error),
+                  text: `Tool "${tool.name}" failed due to an internal error.`,
                 },
               ],
               isError: true,
@@ -1500,6 +1806,8 @@ export async function openInteractivePiSession(
     storageDir: string;
     closeEnvironment?: () => void;
     onReport?: (report: Report) => void;
+    onMcpError?: (error: unknown, toolName: string) => void;
+    cacheRetention?: CacheRetention;
     systemContext?: string;
     loadSystemContext?: () => Promise<string | undefined>;
     loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
@@ -1695,15 +2003,25 @@ export async function openInteractivePiSession(
         : CodingTools,
     );
   }
+  const env =
+    config.worktreeDir === undefined
+      ? config.env
+      : new NodeExecutionEnv({ cwd: config.worktreeDir });
   if (imageProcessor)
     registry.install(createFitImagesExtension(imageProcessor));
   registry.install(createCodemodeExtension({ sandbox }));
   registry.install(createToolSearchExtension());
-  registry.install(createConcordGuardExtension());
+  registry.install(createConcordGuardExtension({ env }));
   registry.install(questionExtension);
   registry.install(createConcordSubagentExtension());
   if (config.mcp && config.mcp.tools.length > 0) {
-    registry.install(createConcordMcpExtension(config.mcp, resolveActiveActor));
+    registry.install(
+      createConcordMcpExtension(
+        config.mcp,
+        resolveActiveActor,
+        config.onMcpError,
+      ),
+    );
   }
   registry.install(
     createConcordSkillsExtension({
@@ -1715,10 +2033,6 @@ export async function openInteractivePiSession(
     }),
   );
 
-  const env =
-    config.worktreeDir === undefined
-      ? config.env
-      : new NodeExecutionEnv({ cwd: config.worktreeDir });
   const activeContextWindow = () =>
     models.getModel(activeModel.provider, activeModel.model)?.contextWindow;
   const configureActiveModel = async (provider: string, model: string) => {
@@ -1748,9 +2062,17 @@ export async function openInteractivePiSession(
         registry,
         env: () => env,
         onReport: config.onReport,
-        settings: () => ({
-          compaction: computeCompactionSettings(activeContextWindow()),
-        }),
+        settings: () => {
+          const cacheRetention =
+            config.cacheRetention ??
+            (activeModel.provider.toLowerCase() === "anthropic"
+              ? "long"
+              : undefined);
+          return {
+            ...(cacheRetention ? { stream: { cacheRetention } } : {}),
+            compaction: computeCompactionSettings(activeContextWindow()),
+          };
+        },
       },
       BACKGROUND_CONTEXT,
     );
