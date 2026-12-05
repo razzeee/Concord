@@ -175,7 +175,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
               ) : null}
               {output > 0 ? (
                 <div
-                  className="h-full bg-emerald-500/75 transition-[width] dark:bg-emerald-400/70"
+                  className="h-full bg-chart-2 transition-[width]"
                   style={{ width: `${outputShare}%` }}
                 />
               ) : null}
@@ -204,10 +204,7 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
           </div>
           <div>
             <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span
-                aria-hidden
-                className="size-2 rounded-full bg-emerald-500/75 dark:bg-emerald-400/70"
-              />
+              <span aria-hidden className="size-2 rounded-full bg-chart-2" />
               <span>Output tokens</span>
               {knownTokens > 0 ? (
                 <span className="font-mono text-[11px] tabular-nums">

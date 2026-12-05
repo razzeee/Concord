@@ -58,12 +58,8 @@ test("shows actionable empty state linking to Sources when no primary repo is co
   await expect(
     page.getByText("Connect a primary application repository first"),
   ).toBeVisible();
-  const sourcesLink = page.getByRole("link", { name: "Open Sources" });
-  await expect(sourcesLink).toBeVisible();
-  await expect(sourcesLink).toHaveAttribute(
-    "href",
-    `/workspaces/${workspaceId}/repositories`,
-  );
+  await expect(page.getByText(/Ask a workspace admin/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open Sources" })).toHaveCount(0);
 });
 
 test("create Schedule with live preview, Run now, Needs attention loop in Workbench, Overview, and ⌘K", async ({

@@ -11,6 +11,14 @@ export class ApiError extends Error {
 
 export type ErrorType<_Response> = ApiError;
 
+export function isNotIndexedError(error: unknown) {
+  return (
+    error instanceof ApiError &&
+    (error.code === "context_not_indexed" ||
+      error.code === "application_not_indexed")
+  );
+}
+
 export async function concordFetch<T>(
   path: string,
   init?: RequestInit,

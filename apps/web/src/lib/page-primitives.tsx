@@ -5,7 +5,9 @@ import type {
   RepositoryConnection,
   Workspace,
 } from "@concord/contracts";
+import { RefreshCwIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api-client";
 
@@ -59,20 +61,60 @@ export function useWorkspace(workspaceId: string) {
   });
 }
 
-export function ErrorAlert({ message }: { message: string }) {
+export function ErrorAlert({
+  message,
+  title = "Something went wrong",
+  onRetry,
+}: {
+  message: string;
+  title?: string;
+  onRetry?: () => void;
+}) {
   return (
     <Alert variant="destructive">
-      <AlertTitle>Error</AlertTitle>
-      <AlertDescription>{message}</AlertDescription>
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription className="flex flex-col items-start gap-2">
+        <p>{message}</p>
+        {onRetry ? (
+          <Button type="button" size="sm" variant="outline" onClick={onRetry}>
+            <RefreshCwIcon data-icon="inline-start" />
+            Retry
+          </Button>
+        ) : null}
+      </AlertDescription>
     </Alert>
   );
 }
 
-export function RequestErrorAlert({ error }: { error: Error }) {
+export function ListSkeleton({
+  label,
+  rows = 3,
+  rowClassName = "h-16",
+}: {
+  label: string;
+  rows?: number;
+  rowClassName?: string;
+}) {
+  return (
+    <div role="status" aria-label={label} className="flex flex-col gap-3">
+      {Array.from({ length: rows }, (_, index) => (
+        <Skeleton key={index} className={`${rowClassName} w-full`} />
+      ))}
+    </div>
+  );
+}
+
+export function RequestErrorAlert({
+  error,
+  title = "Something went wrong",
+}: {
+  error: Error;
+  title?: string;
+}) {
   const code = error instanceof ApiError ? error.code : undefined;
   return (
     <Alert variant="destructive">
-      <AlertTitle>Error</AlertTitle>
+      <AlertTitle>{title}</AlertTitle>
       <AlertDescription>
         <p>{error.message}</p>
         {code ? (
