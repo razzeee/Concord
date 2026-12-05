@@ -318,7 +318,7 @@ export async function sweepDueSchedules(
           tx,
           schedule,
           scheduledFor,
-          "Primary application Forgejo repository is not connected.",
+          "Primary application Git forge repository is not connected.",
           now,
         );
         failed += 1;

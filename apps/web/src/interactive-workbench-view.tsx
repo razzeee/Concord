@@ -33,7 +33,9 @@ import {
   BrainIcon,
   ChevronRightIcon,
   Code2Icon,
+  DownloadIcon,
   FileDiffIcon,
+  FileIcon,
   FilePenIcon,
   FileTextIcon,
   FolderOpenIcon,
@@ -99,6 +101,12 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import {
+  Attachment,
+  AttachmentGroup,
+  AttachmentMedia,
+  AttachmentTrigger,
+} from "@/components/ui/attachment";
+import {
   CodeBlock,
   CodeBlockActions,
   CodeBlockContent,
@@ -110,6 +118,15 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import {
   Message,
@@ -125,6 +142,13 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -134,6 +158,11 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   Trace,
   TraceCollapsible,
@@ -145,6 +174,7 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import {
+  AiContextUsage,
   AiPromptSuggestions,
   ChangedFilesTree,
   WorkspaceModelPicker,
@@ -169,15 +199,9 @@ import {
 import { FormattedMessage } from "@/formatted-message";
 import { parseMentionContextBlocks } from "@/components/composer-mentions";
 import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
-import {
-  hasDraggedFiles,
-  mergeStagedWorkbenchImages,
-  revokeStagedWorkbenchImages,
-  stageWorkbenchImageFiles,
-  totalStagedImageBytes,
-  toWorkbenchImageInputs,
-  type StagedWorkbenchImage,
-} from "@/lib/workbench-images";
+import { formatWorkbenchAttachmentSize } from "@/lib/workbench-files";
+import { useWorkbenchAttachments } from "@/lib/use-workbench-attachments";
+import { hasDraggedFiles } from "@/lib/workbench-images";
 import {
   mergeTranscriptWindow,
   prependEarlierTranscriptPage,
@@ -219,17 +243,6 @@ type GroupedTurn =
   | { kind: "assistant"; item: NormalizedTranscriptItem }
   | { kind: "thinking"; item: NormalizedTranscriptItem }
   | { kind: "trace"; id: string; steps: PairedToolStep[] };
-
-function formatCompactTokens(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  }
-  if (tokens >= 1_000) {
-    const k = tokens / 1_000;
-    return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, "")}k`;
-  }
-  return String(tokens);
-}
 
 function initialsFor(name: string, email?: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -283,85 +296,91 @@ function CoViewerPresenceStack({
       : `${coViewers.length} teammates also viewing: ${summaryNames}`;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            title={label}
-            aria-label={label}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border bg-background/80 px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
-          />
-        }
-      >
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-          aria-hidden="true"
-        />
-        <AvatarGroup>
-          {visible.map((viewer) => (
-            <Avatar key={viewer.id} size="sm">
-              <AvatarFallback>
-                {initialsFor(viewer.name, viewer.email)}
-              </AvatarFallback>
-            </Avatar>
-          ))}
-          {overflow > 0 ? (
-            <AvatarGroupCount>+{overflow}</AvatarGroupCount>
-          ) : null}
-        </AvatarGroup>
-        <span className="hidden pr-0.5 text-[11px] font-medium tabular-nums sm:inline">
-          {coViewers.length} viewing
-        </span>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-          Viewing this thread ({viewers.length})
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {coViewers.map((viewer) => (
-          <div
-            key={viewer.id}
-            className="flex items-center gap-2 px-2 py-1.5 text-xs"
-          >
-            <Avatar size="sm">
-              <AvatarFallback>
-                {initialsFor(viewer.name, viewer.email)}
-              </AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-foreground">
-                {viewer.name}
-              </div>
-              {viewer.email ? (
-                <div className="truncate text-[11px] text-muted-foreground">
-                  {viewer.email}
-                </div>
-              ) : null}
-            </div>
-            <span
-              className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-              aria-hidden="true"
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={label}
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border bg-background/80 px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                />
+              }
             />
-          </div>
-        ))}
-        {selfViewer ? (
-          <>
-            <DropdownMenuSeparator />
-            <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-              <UserAvatar
-                user={selfViewer}
-                currentUserId={currentUserId}
-                currentAvatarUrl={currentAvatarUrl}
+          }
+        >
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-success"
+            aria-hidden="true"
+          />
+          <AvatarGroup>
+            {visible.map((viewer) => (
+              <Avatar key={viewer.id} size="sm">
+                <AvatarFallback>
+                  {initialsFor(viewer.name, viewer.email)}
+                </AvatarFallback>
+              </Avatar>
+            ))}
+            {overflow > 0 ? (
+              <AvatarGroupCount>+{overflow}</AvatarGroupCount>
+            ) : null}
+          </AvatarGroup>
+          <span className="hidden pr-0.5 text-[11px] font-medium tabular-nums sm:inline">
+            {coViewers.length} viewing
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+      <PopoverContent align="end" className="w-64">
+        <PopoverHeader>
+          <PopoverTitle>Viewing this thread ({viewers.length})</PopoverTitle>
+        </PopoverHeader>
+        <ItemGroup>
+          {coViewers.map((viewer) => (
+            <Item key={viewer.id} size="xs">
+              <ItemMedia>
+                <Avatar size="sm">
+                  <AvatarFallback>
+                    {initialsFor(viewer.name, viewer.email)}
+                  </AvatarFallback>
+                </Avatar>
+              </ItemMedia>
+              <ItemContent className="min-w-0">
+                <ItemTitle>{viewer.name}</ItemTitle>
+                {viewer.email ? (
+                  <ItemDescription className="truncate">
+                    {viewer.email}
+                  </ItemDescription>
+                ) : null}
+              </ItemContent>
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-success"
+                aria-hidden="true"
               />
-              <span className="min-w-0 flex-1 truncate">
-                {selfViewer.name} (you)
-              </span>
-            </div>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+            </Item>
+          ))}
+          {selfViewer ? (
+            <>
+              <ItemSeparator />
+              <Item size="xs" variant="muted">
+                <ItemMedia>
+                  <UserAvatar
+                    user={selfViewer}
+                    currentUserId={currentUserId}
+                    currentAvatarUrl={currentAvatarUrl}
+                  />
+                </ItemMedia>
+                <ItemContent className="min-w-0">
+                  <ItemTitle>{selfViewer.name} (you)</ItemTitle>
+                </ItemContent>
+              </Item>
+            </>
+          ) : null}
+        </ItemGroup>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -749,18 +768,11 @@ export function InteractiveWorkbenchPanel({
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const explicitSelection = search.thread ? { id: search.thread } : null;
   const [composer, setComposer] = useState("");
-  const [stagedImageDraft, setStagedImageDraft] = useState<{
-    threadId: string | null;
-    images: StagedWorkbenchImage[];
-    error: string | null;
-  }>({ threadId: null, images: [], error: null });
   const [threadDragActive, setThreadDragActive] = useState(false);
   const [transcriptLightbox, setTranscriptLightbox] = useState<{
     images: LightboxImageItem[];
     index: number;
   } | null>(null);
-  const stagedImageDraftRef = useRef(stagedImageDraft);
-  stagedImageDraftRef.current = stagedImageDraft;
   const threadDragDepthRef = useRef(0);
   const [liveView, setLiveView] = useState<{
     threadId: string;
@@ -1072,7 +1084,15 @@ export function InteractiveWorkbenchPanel({
       }
       void refetchThread();
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible" || closedForError) return;
+      if (source.readyState === EventSource.CLOSED) {
+        setStreamNonce((nonce) => nonce + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       source.removeEventListener("update", handleUpdate as EventListener);
       source.removeEventListener("thread_updated", handleThreadUpdated);
       source.removeEventListener("presence", handlePresence as EventListener);
@@ -1517,7 +1537,7 @@ export function InteractiveWorkbenchPanel({
       mutation: {
         onSuccess: async (res) => {
           await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect({ id: res.id });
+          onSelect({ id: res.id, number: res.number });
         },
         onSettled: () => setStartingStoryId(null),
       },
@@ -1680,30 +1700,12 @@ export function InteractiveWorkbenchPanel({
     Boolean(s.id),
   );
 
-  const composerImages =
-    stagedImageDraft.threadId === activeId ? stagedImageDraft.images : [];
-  const composerImageError =
-    stagedImageDraft.threadId === activeId ? stagedImageDraft.error : null;
-
-  const activeIdRef = useRef(activeId);
-  activeIdRef.current = activeId;
-
-  useEffect(() => {
-    return () => {
-      revokeStagedWorkbenchImages(stagedImageDraftRef.current.images);
-    };
-  }, []);
-
   const sendMessage =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({
       mutation: {
         onSuccess: async (_data, variables) => {
           setComposer("");
-          setStagedImageDraft((prev) => {
-            if (prev.threadId !== variables.threadId) return prev;
-            revokeStagedWorkbenchImages(prev.images);
-            return { threadId: variables.threadId, images: [], error: null };
-          });
+          attachments.clearAfterSend(variables.threadId);
           await Promise.all([
             client.invalidateQueries({ queryKey: detailKey }),
             client.invalidateQueries({ queryKey: threadsKey }),
@@ -1712,61 +1714,22 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
-  const isSendingRef = useRef(sendMessage.isPending);
-  isSendingRef.current = sendMessage.isPending;
+  const attachments = useWorkbenchAttachments({
+    workspaceId,
+    activeThreadId: activeId,
+    isSending: sendMessage.isPending,
+    onDraftMutated: () => {
+      if (sendMessage.isError) sendMessage.reset();
+    },
+  });
 
-  const addComposerImages = async (files: File[]) => {
+  const addComposerFiles = (incomingFiles: File[]) => {
     threadDragDepthRef.current = 0;
     setThreadDragActive(false);
-    const targetThreadId = activeIdRef.current;
-    if (files.length === 0 || !targetThreadId || isSendingRef.current) return;
-    if (sendMessage.isError) sendMessage.reset();
-    const currentImages =
-      stagedImageDraftRef.current.threadId === targetThreadId
-        ? stagedImageDraftRef.current.images
-        : [];
-    const { accepted, errors } = await stageWorkbenchImageFiles(
-      files,
-      currentImages.length,
-      totalStagedImageBytes(currentImages),
-    );
-    if (activeIdRef.current !== targetThreadId || isSendingRef.current) {
-      revokeStagedWorkbenchImages(accepted);
-      return;
-    }
-    setStagedImageDraft((prev) => {
-      const baseImages = prev.threadId === targetThreadId ? prev.images : [];
-      if (prev.threadId !== targetThreadId && prev.images.length > 0) {
-        revokeStagedWorkbenchImages(prev.images);
-      }
-      const merged = mergeStagedWorkbenchImages(baseImages, accepted);
-      if (merged.rejected.length > 0) {
-        revokeStagedWorkbenchImages(merged.rejected);
-      }
-      const allErrors = [...errors, ...merged.errors];
-      return {
-        threadId: targetThreadId,
-        images: merged.next,
-        error: allErrors.length > 0 ? allErrors.join(" ") : null,
-      };
-    });
+    void attachments.addFiles(incomingFiles);
   };
 
-  const removeComposerImage = (id: string) => {
-    if (sendMessage.isError) sendMessage.reset();
-    setStagedImageDraft((prev) => {
-      if (prev.threadId !== activeId) return prev;
-      const target = prev.images.find((img) => img.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
-      return {
-        threadId: prev.threadId,
-        images: prev.images.filter((img) => img.id !== id),
-        error: null,
-      };
-    });
-  };
-
-  const canDropImages = (dataTransfer: DataTransfer | null | undefined) =>
+  const canDropAttachments = (dataTransfer: DataTransfer | null | undefined) =>
     Boolean(
       canEdit &&
       thread?.status === "active" &&
@@ -1781,17 +1744,16 @@ export function InteractiveWorkbenchPanel({
     content: string;
     mode: "steer" | "follow-up";
   }) {
-    const activeImages =
-      stagedImageDraftRef.current.threadId === activeId
-        ? stagedImageDraftRef.current.images
-        : [];
-    const images = toWorkbenchImageInputs(activeImages);
+    const collected = attachments.collectForSend();
+    if (!collected) return;
+    const { images, attachmentIds } = collected;
     sendMessage.mutate({
       workspaceId,
       threadId: activeId ?? "",
       data: {
         ...(content ? { content } : {}),
         ...(images.length > 0 ? { images } : {}),
+        ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
         mode,
         ...(selectedModel
           ? {
@@ -2081,24 +2043,30 @@ export function InteractiveWorkbenchPanel({
           {label}
         </span>
         {unreadStatus.unread ? (
-          <span
-            className={cn(
-              "size-1.5 shrink-0 rounded-full ring-2",
-              unreadStatus.reason === "blocked"
-                ? "bg-warning ring-warning/25"
-                : "bg-primary ring-primary/20",
-            )}
-            title={
-              unreadStatus.reason === "blocked"
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full ring-2",
+                    unreadStatus.reason === "blocked"
+                      ? "bg-warning ring-warning/25"
+                      : "bg-primary ring-primary/20",
+                  )}
+                  aria-label={
+                    unreadStatus.reason === "blocked"
+                      ? "Needs attention"
+                      : "Unread activity"
+                  }
+                />
+              }
+            />
+            <TooltipContent>
+              {unreadStatus.reason === "blocked"
                 ? "New question or approval"
-                : "New activity"
-            }
-            aria-label={
-              unreadStatus.reason === "blocked"
-                ? "Needs attention"
-                : "Unread activity"
-            }
-          />
+                : "New activity"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         {t.scheduleId || t.scheduleRunId ? (
           <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]">
@@ -2106,26 +2074,44 @@ export function InteractiveWorkbenchPanel({
           </Badge>
         ) : null}
         {pendingApprovals > 0 ? (
-          <Badge
-            variant="outline"
-            className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-[10px] font-medium text-warning tabular-nums"
-            title={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
-            aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
-          >
-            <ShieldIcon className="size-2.5" aria-hidden="true" />
-            {pendingApprovals}
-          </Badge>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-[10px] font-medium text-warning tabular-nums"
+                  aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
+                />
+              }
+            >
+              <ShieldIcon className="size-2.5" aria-hidden="true" />
+              {pendingApprovals}
+            </TooltipTrigger>
+            <TooltipContent>
+              {pendingApprovals} pending command{" "}
+              {pendingApprovals === 1 ? "approval" : "approvals"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         {pendingQuestions > 0 ? (
-          <Badge
-            variant="outline"
-            className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-[10px] font-medium text-primary tabular-nums"
-            title={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
-            aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
-          >
-            <HelpCircleIcon className="size-2.5" aria-hidden="true" />
-            {pendingQuestions}
-          </Badge>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-[10px] font-medium text-primary tabular-nums"
+                  aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
+                />
+              }
+            >
+              <HelpCircleIcon className="size-2.5" aria-hidden="true" />
+              {pendingQuestions}
+            </TooltipTrigger>
+            <TooltipContent>
+              {pendingQuestions} pending{" "}
+              {pendingQuestions === 1 ? "question" : "questions"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         {t.pullRequestNumber ? (
           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
@@ -2254,25 +2240,31 @@ export function InteractiveWorkbenchPanel({
             {canEdit ? (
               startableStories.length > 0 ? (
                 <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label="New coding thread"
-                        title="New coding thread"
-                        disabled={startForStory.isPending}
-                      />
-                    }
-                  >
-                    {startForStory.isPending ? (
-                      <Spinner />
-                    ) : (
-                      <PlusIcon className="size-3.5" />
-                    )}
-                  </DropdownMenuTrigger>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              className="text-muted-foreground hover:text-foreground"
+                              aria-label="New coding thread"
+                              disabled={startForStory.isPending}
+                            />
+                          }
+                        />
+                      }
+                    >
+                      {startForStory.isPending ? (
+                        <Spinner />
+                      ) : (
+                        <PlusIcon className="size-3.5" />
+                      )}
+                    </TooltipTrigger>
+                    <TooltipContent>New coding thread</TooltipContent>
+                  </Tooltip>
                   <DropdownMenuContent
                     align="end"
                     className="max-h-72 w-64 overflow-y-auto"
@@ -2305,31 +2297,43 @@ export function InteractiveWorkbenchPanel({
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : (
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  className="text-muted-foreground hover:text-foreground"
-                  aria-label="New coding thread"
-                  title="New coding thread"
-                  onClick={() => openNewThreadDialog()}
-                >
-                  <PlusIcon className="size-3.5" />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label="New coding thread"
+                        onClick={() => openNewThreadDialog()}
+                      />
+                    }
+                  >
+                    <PlusIcon className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipContent>New coding thread</TooltipContent>
+                </Tooltip>
               )
             ) : null}
-            <Link
-              to="/$workspaceSlug/agents"
-              params={{ workspaceSlug }}
-              title="Configure agents"
-              aria-label="Configure agents"
-              className={cn(
-                buttonVariants({ size: "icon-xs", variant: "ghost" }),
-                "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <Settings2Icon className="size-3.5" />
-            </Link>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Link
+                    to="/$workspaceSlug/agents"
+                    params={{ workspaceSlug }}
+                    aria-label="Configure agents"
+                    className={cn(
+                      buttonVariants({ size: "icon-xs", variant: "ghost" }),
+                      "text-muted-foreground hover:text-foreground",
+                    )}
+                  />
+                }
+              >
+                <Settings2Icon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent>Configure agents</TooltipContent>
+            </Tooltip>
           </div>
         </div>
 
@@ -2361,14 +2365,20 @@ export function InteractiveWorkbenchPanel({
               />
               {railSearch ? (
                 <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label="Clear filter"
-                    title="Clear filter"
-                    onClick={() => setRailSearch("")}
-                  >
-                    <XIcon className="size-3" />
-                  </InputGroupButton>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <InputGroupButton
+                          size="icon-xs"
+                          aria-label="Clear filter"
+                          onClick={() => setRailSearch("")}
+                        />
+                      }
+                    >
+                      <XIcon className="size-3" />
+                    </TooltipTrigger>
+                    <TooltipContent>Clear filter</TooltipContent>
+                  </Tooltip>
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
@@ -2599,7 +2609,9 @@ export function InteractiveWorkbenchPanel({
             initialTitle={newThreadSeed.title}
             initialPrompt={newThreadSeed.prompt}
             initialModel={selectedModel}
-            onCreated={(threadId) => onSelect({ id: threadId })}
+            onCreated={(created) =>
+              onSelect({ id: created.id, number: created.number })
+            }
           />
         ) : null}
       </aside>
@@ -2627,34 +2639,7 @@ export function InteractiveWorkbenchPanel({
                     </Badge>
                   ) : null}
                   {view?.contextUsage ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2 py-0.5 font-mono text-[.65rem] text-muted-foreground tabular-nums"
-                      title={`Context window: ${view.contextUsage.tokens.toLocaleString()} / ${view.contextUsage.contextWindow.toLocaleString()} tokens (${view.contextUsage.percent}%). Use /compact in the composer to summarize earlier context.`}
-                      aria-label={`Context usage ${view.contextUsage.percent}%`}
-                    >
-                      <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className={cn(
-                            "block h-full rounded-full transition-[width]",
-                            view.contextUsage.percent >= 90
-                              ? "bg-destructive"
-                              : view.contextUsage.percent >= 75
-                                ? "bg-warning"
-                                : "bg-primary/70",
-                          )}
-                          style={{
-                            width: `${Math.max(2, Math.min(100, view.contextUsage.percent))}%`,
-                          }}
-                        />
-                      </span>
-                      <span>
-                        {formatCompactTokens(view.contextUsage.tokens)} /{" "}
-                        {formatCompactTokens(view.contextUsage.contextWindow)}
-                      </span>
-                      <span className="opacity-75">
-                        {Math.round(view.contextUsage.percent)}%
-                      </span>
-                    </span>
+                    <AiContextUsage usage={view.contextUsage} />
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[.7rem] text-muted-foreground">
@@ -2831,20 +2816,26 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {canEdit ? (
                   <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          className="size-7 text-muted-foreground hover:text-foreground"
-                          aria-label="Thread actions"
-                          title="Thread actions"
-                        />
-                      }
-                    >
-                      <MoreHorizontalIcon className="size-4" />
-                    </DropdownMenuTrigger>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                className="size-7 text-muted-foreground hover:text-foreground"
+                                aria-label="Thread actions"
+                              />
+                            }
+                          />
+                        }
+                      >
+                        <MoreHorizontalIcon className="size-4" />
+                      </TooltipTrigger>
+                      <TooltipContent>Thread actions</TooltipContent>
+                    </Tooltip>
                     <DropdownMenuContent align="end" className="w-44">
                       <DropdownMenuItem
                         onClick={() => {
@@ -2901,13 +2892,13 @@ export function InteractiveWorkbenchPanel({
             <div
               className="relative flex min-h-0 flex-1 flex-col"
               onDragEnter={(e) => {
-                if (!canDropImages(e.dataTransfer)) return;
+                if (!canDropAttachments(e.dataTransfer)) return;
                 e.preventDefault();
                 threadDragDepthRef.current += 1;
                 setThreadDragActive(true);
               }}
               onDragOver={(e) => {
-                if (!canDropImages(e.dataTransfer)) return;
+                if (!canDropAttachments(e.dataTransfer)) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = "copy";
               }}
@@ -2922,18 +2913,18 @@ export function InteractiveWorkbenchPanel({
                   setThreadDragActive(false);
               }}
               onDrop={(e) => {
-                if (!canDropImages(e.dataTransfer)) return;
+                if (!canDropAttachments(e.dataTransfer)) return;
                 e.preventDefault();
                 threadDragDepthRef.current = 0;
                 setThreadDragActive(false);
                 const files = Array.from(e.dataTransfer.files);
-                if (files.length > 0) void addComposerImages(files);
+                if (files.length > 0) void addComposerFiles(files);
               }}
             >
               {threadDragActive ? (
                 <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-background/80 backdrop-blur-[2px]">
                   <span className="rounded-full bg-card px-4 py-1.5 text-sm font-medium text-foreground shadow-sm ring-1 ring-border">
-                    Drop images to attach
+                    Drop files or images to attach
                   </span>
                 </div>
               ) : null}
@@ -3157,6 +3148,16 @@ export function InteractiveWorkbenchPanel({
                                   alt: `Attached image ${idx + 1}`,
                                 }),
                               );
+                              const turnAttachments = (
+                                turn.item.attachments ?? []
+                              ).map((att) => ({
+                                ...att,
+                                href: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsAttachmentIdUrl(
+                                  workspaceId,
+                                  thread.id,
+                                  att.id,
+                                ),
+                              }));
                               return (
                                 <MessageScrollerItem
                                   key={turn.item.id}
@@ -3192,32 +3193,66 @@ export function InteractiveWorkbenchPanel({
                                       >
                                         <BubbleContent>
                                           {turnImages.length > 0 ? (
-                                            <div
+                                            <AttachmentGroup
                                               className={cn(
-                                                "flex flex-wrap gap-2",
-                                                displayText && "mb-2",
+                                                "gap-2 py-0",
+                                                (displayText ||
+                                                  turnAttachments.length > 0) &&
+                                                  "mb-2",
                                               )}
                                             >
                                               {turnImages.map((img, idx) => (
-                                                <button
+                                                <Attachment
                                                   key={`${turn.item.id}-img-${idx}`}
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setTranscriptLightbox({
-                                                      images: turnImages,
-                                                      index: idx,
-                                                    })
-                                                  }
-                                                  aria-label={`View ${img.alt}`}
-                                                  className="group relative overflow-hidden rounded-lg border bg-background/60 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                  orientation="vertical"
+                                                  className="w-36"
                                                 >
-                                                  <img
-                                                    src={img.src}
-                                                    alt={img.alt}
-                                                    loading="lazy"
-                                                    className="max-h-48 max-w-[220px] cursor-zoom-in object-cover"
+                                                  <AttachmentTrigger
+                                                    onClick={() =>
+                                                      setTranscriptLightbox({
+                                                        images: turnImages,
+                                                        index: idx,
+                                                      })
+                                                    }
+                                                    aria-label={`View ${img.alt}`}
+                                                    className="cursor-zoom-in"
                                                   />
-                                                </button>
+                                                  <AttachmentMedia variant="image">
+                                                    <img
+                                                      src={img.src}
+                                                      alt={img.alt}
+                                                      loading="lazy"
+                                                    />
+                                                  </AttachmentMedia>
+                                                </Attachment>
+                                              ))}
+                                            </AttachmentGroup>
+                                          ) : null}
+                                          {turnAttachments.length > 0 ? (
+                                            <div
+                                              className={cn(
+                                                "flex flex-wrap gap-1.5",
+                                                displayText && "mb-2",
+                                              )}
+                                            >
+                                              {turnAttachments.map((att) => (
+                                                <a
+                                                  key={`${turn.item.id}-file-${att.id}`}
+                                                  href={att.href}
+                                                  download={att.name}
+                                                  className="inline-flex max-w-64 items-center gap-2 rounded-lg border bg-background/70 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-background"
+                                                >
+                                                  <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                                                  <span className="min-w-0 flex-1 truncate font-medium">
+                                                    {att.name}
+                                                  </span>
+                                                  <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                                                    {formatWorkbenchAttachmentSize(
+                                                      att.sizeBytes,
+                                                    )}
+                                                  </span>
+                                                  <DownloadIcon className="size-3 shrink-0 text-muted-foreground" />
+                                                </a>
                                               ))}
                                             </div>
                                           ) : null}
@@ -3659,12 +3694,13 @@ export function InteractiveWorkbenchPanel({
                     workspaceId={workspaceId}
                     value={composer}
                     onChange={setComposer}
-                    images={composerImages}
-                    onAddImages={(files) => {
-                      void addComposerImages(files);
-                    }}
-                    onRemoveImage={removeComposerImage}
-                    imageError={composerImageError}
+                    images={attachments.images}
+                    files={attachments.files}
+                    onAddFiles={addComposerFiles}
+                    onRemoveImage={attachments.removeImage}
+                    onRemoveFile={attachments.removeFile}
+                    onRetryFile={attachments.retryFile}
+                    attachmentError={attachments.error}
                     dragActive={threadDragActive}
                     skills={threadSkills}
                     busy={Boolean(view?.busy)}
@@ -3693,7 +3729,8 @@ export function InteractiveWorkbenchPanel({
                     {showComposer &&
                     !view?.busy &&
                     !composer.trim() &&
-                    composerImages.length === 0 &&
+                    attachments.images.length === 0 &&
+                    attachments.files.length === 0 &&
                     !hasPendingApproval ? (
                       <AiPromptSuggestions
                         disabled={sendMessage.isPending}
@@ -4129,7 +4166,7 @@ export function InteractiveWorkbenchPanel({
                 <DialogDescription>
                   This permanently deletes &ldquo;{thread.title}&rdquo;, its
                   conversation history, and its local Git worktree. Remote
-                  branches and pull requests in Forgejo are not affected.
+                  branches and pull requests on your Git forge are not affected.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter className="mt-2">

@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAttachmentsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAttachmentsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemImagesItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemImagesItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemKind } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemKind';
@@ -14,6 +15,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsIt
   text: string;
   author?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor;
   images?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemImagesItem[];
+  attachments?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAttachmentsItem[];
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;

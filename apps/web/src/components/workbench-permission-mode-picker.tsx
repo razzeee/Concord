@@ -15,6 +15,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { InputGroupButton } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const PERMISSION_MODE_OPTIONS: ReadonlyArray<{
@@ -58,6 +63,10 @@ export function WorkbenchPermissionModePicker({
   const label = formatWorkbenchPermissionMode(value);
   const Icon = isFullAccess ? ShieldOffIcon : ShieldIcon;
 
+  const tooltipText = isFullAccess
+    ? "Full access: sandboxed commands run without per-command approval"
+    : "Supervised: commands require approval before running";
+
   const triggerElement =
     variant === "composer" ? (
       <InputGroupButton
@@ -66,11 +75,6 @@ export function WorkbenchPermissionModePicker({
         variant="ghost"
         disabled={disabled || pending}
         aria-label={`Permissions: ${label}`}
-        title={
-          isFullAccess
-            ? "Full access: sandboxed commands run without per-command approval"
-            : "Supervised: commands require approval before running"
-        }
         className={cn(
           "h-7 gap-1.5 px-2 text-xs",
           isFullAccess
@@ -92,17 +96,34 @@ export function WorkbenchPermissionModePicker({
       />
     );
 
+  const triggerContent = (
+    <>
+      {pending ? (
+        <Spinner className="size-3.5 shrink-0" />
+      ) : (
+        <Icon className="size-3.5 shrink-0" />
+      )}
+      <span>{label}</span>
+      <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+    </>
+  );
+
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={triggerElement}>
-        {pending ? (
-          <Spinner className="size-3.5 shrink-0" />
-        ) : (
-          <Icon className="size-3.5 shrink-0" />
-        )}
-        <span>{label}</span>
-        <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
-      </DropdownMenuTrigger>
+      {variant === "composer" ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={<DropdownMenuTrigger render={triggerElement} />}
+          >
+            {triggerContent}
+          </TooltipTrigger>
+          <TooltipContent>{tooltipText}</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger render={triggerElement}>
+          {triggerContent}
+        </DropdownMenuTrigger>
+      )}
       <DropdownMenuContent align="start" className="w-72">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Command permissions</DropdownMenuLabel>

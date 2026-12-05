@@ -200,7 +200,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     if (tempDir) await rm(tempDir, { recursive: true, force: true });
   });
 
-  test("internal worker notify signals the parked Workbench task", async () => {
+  test("internal worker notify delivers the completed command result to the parked task", async () => {
     const [thread] = await database.db
       .insert(interactiveThreads)
       .values({

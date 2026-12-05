@@ -15,7 +15,7 @@ import {
   signCommandRequest,
   commandBodyDigest,
 } from "@concord/commands/protocol";
-import { createCommandTestApp as createRunnerApp } from "./command-runtime-fixtures.js";
+import { createRunnerAppWithStubAdmission } from "./command-runtime-fixtures.js";
 import { CommandSourceError } from "./command-sources.js";
 import { withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";
@@ -85,7 +85,7 @@ test("signed preparation verifies independently and never journals credential by
       ],
     };
   });
-  const app = await createRunnerApp({
+  const app = await createRunnerAppWithStubAdmission({
     token: "runner-token-12345678901234567890",
     checkoutRoot: root,
     logger: false,
@@ -273,8 +273,8 @@ test.each(["materializer", "verification"])(
         },
       },
     };
-    const first = await createRunnerApp(options),
-      second = await createRunnerApp(options);
+    const first = await createRunnerAppWithStubAdmission(options),
+      second = await createRunnerAppWithStubAdmission(options);
     const route = `/commands/executions/${id}/prepare`;
     const post = (app: typeof first, input: typeof older) => {
       const body = JSON.stringify(input);
@@ -399,7 +399,7 @@ test.each(["initial", "publication"])(
         };
       },
     );
-    const app = await createRunnerApp({
+    const app = await createRunnerAppWithStubAdmission({
       token,
       checkoutRoot: root,
       logger: false,
@@ -542,7 +542,7 @@ test.each(["unknown", "safe_to_create", "existing"] as const)(
         }),
       },
     };
-    let app = await createRunnerApp(options);
+    let app = await createRunnerAppWithStubAdmission(options);
     const post = (
       route: string,
       input: {
@@ -591,7 +591,7 @@ test.each(["unknown", "safe_to_create", "existing"] as const)(
         sourceCleanup: "pending",
       });
       await app.close();
-      app = await createRunnerApp(options);
+      app = await createRunnerAppWithStubAdmission(options);
       expect((await post("/commands/executions", request)).statusCode).toBe(
         503,
       );

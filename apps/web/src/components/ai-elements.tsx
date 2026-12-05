@@ -1,5 +1,6 @@
 import type { AnalysisSessionEvidenceReference } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
+import type { InteractiveContextUsage } from "@concord/contracts";
 import * as React from "react";
 import {
   ChevronDownIcon,
@@ -27,7 +28,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import {
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+} from "@/components/ui/hover-card";
 import { InputGroupButton } from "@/components/ui/input-group";
+import {
+  Progress,
+  ProgressLabel,
+  ProgressValue,
+} from "@/components/ui/progress";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   Trace,
   TraceCollapsible,
@@ -342,15 +358,24 @@ function FileTreeItem({
       </span>
       <span className="flex shrink-0 items-center gap-1">
         {summary && summary.total > 0 ? (
-          <span
-            title={`${summary.open} open of ${summary.total} review ${summary.total === 1 ? "finding" : "findings"}`}
-            className={cn(
-              "inline-flex h-4 min-w-4 items-center justify-center rounded-sm border px-1 font-sans text-[10px] font-semibold leading-none tabular-nums",
-              pillClass,
-            )}
-          >
-            {summary.open > 0 ? summary.open : "✓"}
-          </span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "inline-flex h-4 min-w-4 items-center justify-center rounded-sm border px-1 font-sans text-[10px] font-semibold leading-none tabular-nums",
+                    pillClass,
+                  )}
+                />
+              }
+            >
+              {summary.open > 0 ? summary.open : "✓"}
+            </TooltipTrigger>
+            <TooltipContent>
+              {summary.open} open of {summary.total} review{" "}
+              {summary.total === 1 ? "finding" : "findings"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         <Badge
           variant="outline"
@@ -470,5 +495,75 @@ export function AiSourcesTrace({
         </TraceCollapsibleContent>
       </TraceCollapsible>
     </Trace>
+  );
+}
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (tokens >= 1_000) {
+    const k = tokens / 1_000;
+    return `${k >= 100 ? Math.round(k) : Number(k.toFixed(1))}k`;
+  }
+  return String(tokens);
+}
+
+export function AiContextUsage({ usage }: { usage: InteractiveContextUsage }) {
+  const clamped = Math.max(0, Math.min(100, usage.percent));
+  const rounded = Math.round(clamped);
+  const tone =
+    clamped >= 90 ? "destructive" : clamped >= 75 ? "warning" : "default";
+
+  return (
+    <HoverCard>
+      <HoverCardTrigger
+        render={
+          <Badge
+            variant="outline"
+            render={
+              <div
+                role="status"
+                tabIndex={0}
+                aria-label={`Context usage ${rounded}%`}
+              />
+            }
+            className="cursor-default gap-1.5 font-mono tabular-nums"
+          />
+        }
+      >
+        <Progress
+          value={clamped}
+          size="sm"
+          tone={tone}
+          aria-hidden="true"
+          className="w-10"
+        />
+        <span>
+          {formatCompactTokens(usage.tokens)} /{" "}
+          {formatCompactTokens(usage.contextWindow)}
+        </span>
+        <span className="opacity-75">{rounded}%</span>
+      </HoverCardTrigger>
+      <HoverCardContent align="start" className="w-72">
+        <div className="flex flex-col gap-3">
+          <Progress value={clamped} size="sm" tone={tone}>
+            <ProgressLabel>Context window</ProgressLabel>
+            <ProgressValue>{() => `${rounded}%`}</ProgressValue>
+          </Progress>
+          <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
+            <span>Used tokens</span>
+            <span className="font-mono text-foreground">
+              {usage.tokens.toLocaleString()} /{" "}
+              {usage.contextWindow.toLocaleString()}
+            </span>
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Use <code className="font-mono text-foreground">/compact</code> in
+            the composer to summarize earlier context and free up window space.
+          </p>
+        </div>
+      </HoverCardContent>
+    </HoverCard>
   );
 }

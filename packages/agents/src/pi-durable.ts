@@ -32,6 +32,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { ProviderUsageReport } from "@concord/contracts";
 import { withUsageAccounting } from "./provider-usage.js";
+import { withProviderStreamTimeouts } from "./provider-stream-timeouts.js";
 export { createModels };
 
 export const OPENROUTER_MAX_TOKENS_CAP = 32_768;
@@ -307,9 +308,10 @@ export async function registerConfiguredModel(
   const guardedStreams = isOpenRouterProvider(providerId, baseUrl)
     ? withOpenRouterGuardrails(baseStreams)
     : baseStreams;
-  const effectiveStreams = config.recordUsage
+  const accountedStreams = config.recordUsage
     ? withUsageAccounting(guardedStreams, config.recordUsage)
     : guardedStreams;
+  const effectiveStreams = withProviderStreamTimeouts(accountedStreams);
   const metadata = resolveConfiguredModelMetadata({
     ...config,
     provider: providerId,

@@ -16,6 +16,9 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@concord/contracts": "workspace:*"
+  },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "typescript": "^5.9.2",

@@ -70,7 +70,7 @@ test("the members page refreshes its prefetched list after each change", async (
   await expect(role).toHaveValue("engineer");
   await guest.getByRole("button", { name: "Remove" }).click();
   await page
-    .getByRole("dialog")
+    .getByRole("alertdialog")
     .getByRole("button", { name: "Remove member" })
     .click();
   await expect(guest).toHaveCount(0);

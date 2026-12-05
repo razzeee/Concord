@@ -36,29 +36,6 @@ export function requireCommandStoreBinding(
     throw new Error("command_store_binding_invalid");
 }
 
-// Called under the pool bootstrap lock, before the finalized inventory is published.
-export function bindCommandStore(db: DatabaseSync, journalId: string) {
-  transaction(db, () => {
-    const existing = db
-      .prepare("SELECT journal_id FROM runtime_binding WHERE id=1")
-      .get();
-    if (!existing) {
-      for (const table of [
-        "operations",
-        "nonces",
-        "preparation_actions",
-        "preparation_fences",
-        "execution_admissions",
-      ]) {
-        if (db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())
-          throw new Error("command_store_not_empty");
-      }
-      db.prepare("INSERT INTO runtime_binding VALUES(1,?)").run(journalId);
-    }
-    requireCommandStoreBinding(db, journalId);
-  });
-}
-
 function bind(db: DatabaseSync, identity: ExecutionIdentity) {
   z.string().uuid().parse(identity.executionOperationId);
   z.string().uuid().parse(identity.policyDecisionId);
@@ -126,21 +103,9 @@ function assertAdmitted(db: DatabaseSync, identity: ExecutionIdentity) {
     throw new Error("command_operation_not_admitted");
 }
 
-export function admitCommandAction<T>(
-  db: DatabaseSync,
-  identity: ExecutionIdentity,
-  action: () => T,
-) {
-  return transaction(db, () => {
-    bind(db, identity);
-    return action();
-  });
-}
-
-export async function readRuntimeJournalId(root: string) {
-  const directory = join(root, "command-runtime");
+export async function readJournalIdentity(root: string) {
   const file = await open(
-    join(directory, "identity"),
+    join(root, "command-runtime", "identity"),
     constants.O_RDONLY | constants.O_NOFOLLOW,
   );
   try {
@@ -152,26 +117,44 @@ export async function readRuntimeJournalId(root: string) {
       stat.size !== 36
     )
       throw new Error("command_runtime_journal_lost");
-    const id = z
+    return z
       .string()
       .uuid()
       .parse(await file.readFile("utf8"));
-    const db = new DatabaseSync(join(directory, "runtime.sqlite"), {
-      readOnly: true,
-    });
-    try {
-      if (
-        db.prepare("SELECT value FROM identity WHERE id=1").get()?.value !==
-          id ||
-        !db.prepare("SELECT 1 FROM inventory WHERE id=1").get()
-      )
-        throw new Error("command_runtime_journal_lost");
-    } finally {
-      db.close();
-    }
-    return id;
   } finally {
     await file.close();
+  }
+}
+
+export function requireJournalIdentity(db: DatabaseSync, journalId: string) {
+  if (
+    db.prepare("SELECT value FROM identity WHERE id=1").get()?.value !==
+    journalId
+  )
+    throw new Error("command_runtime_journal_lost");
+}
+
+async function readRuntimeJournalId(root: string) {
+  const id = await readJournalIdentity(root);
+  const db = new DatabaseSync(join(root, "command-runtime", "runtime.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    requireJournalIdentity(db, id);
+    if (
+      !db
+        .prepare(
+          `SELECT 1 FROM bootstrap JOIN inventory USING (id)
+      WHERE id=1 AND json_extract(value, '$.state')='inventory_finalized'
+        AND json_extract(value, '$.journalId')=?
+        AND json_extract(value, '$.inventoryDigest')=digest`,
+        )
+        .get(id)
+    )
+      throw new Error("command_runtime_journal_lost");
+    return id;
+  } finally {
+    db.close();
   }
 }
 
@@ -207,8 +190,11 @@ export function createCommandAdmission(root: string) {
     ) => {
       const journalId = await readRuntimeJournalId(root);
       withCommandStore(root, journalId, () => undefined);
-      requireCommandStoreBinding(db, journalId);
-      return admitCommandAction(db, identity, action);
+      return transaction(db, () => {
+        requireCommandStoreBinding(db, journalId);
+        bind(db, identity);
+        action();
+      });
     },
     assert: async (identity: ExecutionIdentity) => {
       const journalId = await readRuntimeJournalId(root);

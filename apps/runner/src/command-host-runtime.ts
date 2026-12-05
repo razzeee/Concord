@@ -161,6 +161,7 @@ export async function createHostCommandRuntime(options: {
     process.getgid?.() !== inventory.serviceGid
   )
     throw new Error("command_runtime_configuration_invalid");
+  await verifyCommandStore(options.root, inventory.journalId);
   const store = createCommandArtifactStore(env);
   if (!store) throw new Error("command_runtime_store_missing");
   const podman = createCommandPodman(inventory.socket, options.transport);

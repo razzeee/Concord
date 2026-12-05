@@ -490,7 +490,7 @@ test("administrator creates a workspace and replays its durable activity", async
     .getByRole("button", { name: "Remove" })
     .click();
   await page
-    .getByRole("dialog")
+    .getByRole("alertdialog")
     .getByRole("button", { name: "Remove member" })
     .click();
   await expect(

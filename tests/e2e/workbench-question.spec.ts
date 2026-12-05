@@ -100,8 +100,8 @@ for (const theme of ["light", "dark"] as const)
         "/api/workspaces": [
           {
             id: workspaceId,
-            name: "Billing",
             slug: "billing",
+            name: "Billing",
             role: "engineer",
             actions: ["engineering.use"],
             capabilities: ["core"],

@@ -1,5 +1,153 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer, request as forwardRequest } from "node:http";
+
+const contextPath = "context/product/features/payments.md";
+const applicationPath = "src/acceptance.ts";
+
+test("workspace overview reconnects and applies a missed setup event", async ({
+  browser,
+  baseURL,
+}) => {
+  const databaseUrl = process.env.TEST_DATABASE_URL;
+  if (!databaseUrl)
+    throw new Error("Run this suite through scripts/acceptance.sh");
+  const origin = new URL(baseURL!);
+  const requireWorkspacePackage = createRequire(
+    `${process.cwd()}/apps/api/package.json`,
+  );
+  const { createDatabase, sessionEvents } = (await import(
+    requireWorkspacePackage.resolve("@concord/database")
+  )) as typeof import("../../packages/database/src/index.js");
+  const { db, pool } = createDatabase(databaseUrl);
+  let streamPath: string;
+  let initialId: number;
+  let cursor: string | undefined;
+  const replayedIds: number[] = [];
+  let releaseReplay!: () => void;
+  const replayAllowed = new Promise<void>((resolve) => {
+    releaseReplay = resolve;
+  });
+  const proxy = createServer(async (incoming, outgoing) => {
+    const stream = incoming.url === streamPath;
+    const lastEventId = incoming.headers["last-event-id"];
+    if (stream && typeof lastEventId === "string") {
+      cursor = lastEventId;
+      await replayAllowed;
+    }
+    const upstream = forwardRequest(
+      new URL(incoming.url!, origin),
+      {
+        method: incoming.method,
+        headers: { ...incoming.headers, host: origin.host },
+      },
+      (response) => {
+        outgoing.writeHead(response.statusCode!, response.headers);
+        response.on("error", () => outgoing.destroy());
+        if (!stream) {
+          response.pipe(outgoing);
+          return;
+        }
+        let pending = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          pending += chunk;
+          let end: number;
+          while ((end = pending.indexOf("\n\n")) !== -1) {
+            const event = pending.slice(0, end + 2);
+            pending = pending.slice(end + 2);
+            outgoing.write(event);
+            const id = /^id: (\d+)\n/.exec(event)?.[1];
+            if (lastEventId && id) replayedIds.push(Number(id));
+            if (!lastEventId && id === String(initialId)) {
+              outgoing.end();
+              upstream.destroy();
+              return;
+            }
+          }
+        });
+      },
+    );
+    upstream.on("error", () => outgoing.destroy());
+    outgoing.on("close", () => upstream.destroy());
+    incoming.pipe(upstream);
+  });
+  const context = await browser.newContext({ baseURL: origin.href });
+  try {
+    await post(context.request, origin.origin, "/api/auth/login", {
+      email: process.env.BOOTSTRAP_EMAIL,
+      password: process.env.BOOTSTRAP_PASSWORD,
+    });
+    const workspace = await post(
+      context.request,
+      origin.origin,
+      "/api/workspaces",
+      {
+        name: "Workspace event replay",
+        slug: `workspace-replay-${crypto.randomUUID()}`,
+        capabilities: ["core"],
+      },
+    );
+    await expect
+      .poll(
+        async () => {
+          const activity = await context.request.get(
+            `/api/workspaces/${workspace.id}/activity`,
+          );
+          if (!activity.ok()) return false;
+          return (await activity.json()).some(
+            (event: { action: string }) => event.action === "workspace.ready",
+          );
+        },
+        { timeout: 90_000 },
+      )
+      .toBe(true);
+    const [initial] = await db
+      .insert(sessionEvents)
+      .values({
+        workspaceId: workspace.id,
+        type: "workspace.provisioning_retry_requested",
+        payload: {},
+      })
+      .returning({ id: sessionEvents.id });
+    initialId = initial!.id;
+    streamPath = `/api/workspaces/${workspace.id}/events`;
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const address = proxy.address();
+    if (!address || typeof address === "string")
+      throw new Error("SSE proxy unavailable");
+    const page = await context.newPage();
+    const proxied = new URL(origin);
+    proxied.port = String(address.port);
+    await page.goto(new URL(`/${workspace.slug}`, proxied).href);
+    await expect.poll(() => cursor).toBe(String(initialId));
+    const retry = page.getByRole("button", { name: "Retry setup" });
+    await expect(retry).toHaveCount(0);
+    const [missed] = await db
+      .insert(sessionEvents)
+      .values({
+        workspaceId: workspace.id,
+        type: "workspace.provisioning_failed",
+        payload: {},
+      })
+      .returning({ id: sessionEvents.id });
+    releaseReplay();
+    await expect(retry).toBeVisible();
+    expect(replayedIds).toContain(missed!.id);
+    expect(replayedIds.every((id) => id > initialId)).toBe(true);
+  } finally {
+    releaseReplay();
+    try {
+      await context.close();
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await pool.end();
+    }
+  }
+});
 
 async function post(
   request: APIRequestContext,
@@ -26,6 +174,8 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
       const reviewerEmail = process.env.MEMBER_EMAIL;
       const password = process.env.BOOTSTRAP_PASSWORD;
       const forgejo = process.env.FORGEJO_INTERNAL_URL;
+      const forgejoHost = process.env.FORGEJO_TEST_URL;
+      const forgejoToken = process.env.FORGEJO_TEST_TOKEN;
       const transport = process.env.COMMAND_PROXY_URL;
       const token = process.env.ACCEPTANCE_PROXY_TOKEN;
       if (
@@ -34,6 +184,8 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
         requesterEmail === reviewerEmail ||
         !password ||
         !forgejo ||
+        !forgejoHost ||
+        !forgejoToken ||
         !transport ||
         !token
       )
@@ -51,7 +203,7 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
       const workspace = await post(page.request, origin, "/api/workspaces", {
         name: `Command acceptance (${testInfo.project.name})`,
         slug: `command-${testInfo.project.name}-${outcome}-${crypto.randomUUID()}`,
-        capabilities: ["core", "delivery"],
+        capabilities: ["core", "product", "delivery"],
       });
       const workspaceUrl = `/api/workspaces/${workspace.id}`;
       await post(page.request, origin, `${workspaceUrl}/members`, {
@@ -84,6 +236,62 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
           { timeout: 90_000 },
         )
         .toBe(true);
+      if (outcome === "deny") {
+        const repositories = await (
+          await page.request.get(`${workspaceUrl}/repositories`)
+        ).json();
+        for (const [kind, path, content] of [
+          [
+            "context",
+            contextPath,
+            await readFile(`tests/fixtures/context-repository/${contextPath}`),
+          ],
+          [
+            "primary_application",
+            applicationPath,
+            Buffer.from("export const acceptance = true;\n"),
+          ],
+        ] as const) {
+          const repository = repositories.find(
+            (repo: { kind: string }) => repo.kind === kind,
+          );
+          const remote = new URL(repository.url);
+          const response = await page.request.post(
+            new URL(
+              `/api/v1/repos${remote.pathname.replace(/\.git$/, "")}/contents/${path}`,
+              forgejoHost,
+            ).href,
+            {
+              headers: { authorization: `token ${forgejoToken}` },
+              data: {
+                content: content.toString("base64"),
+                message: `Seed ${kind} evidence`,
+              },
+            },
+          );
+          expect(response.ok()).toBe(true);
+          const { commit } = await response.json();
+          await post(
+            page.request,
+            origin,
+            `${workspaceUrl}/repositories/${kind}/synchronize`,
+            {},
+          );
+          await expect
+            .poll(
+              async () => {
+                const current = await (
+                  await page.request.get(`${workspaceUrl}/repositories`)
+                ).json();
+                return current.find(
+                  (repo: { kind: string }) => repo.kind === kind,
+                )?.revision;
+              },
+              { timeout: 90_000 },
+            )
+            .toBe(commit.sha);
+        }
+      }
       for (const collection of ["artifacts", "code"]) {
         await expect
           .poll(
@@ -104,7 +312,7 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
         {
           origin: { kind: "task", taskId: "command-acceptance" },
           instruction: "Execute the fixed command on the managed Forgejo pins",
-          capabilities: ["core"],
+          capabilities: ["core", "product"],
         },
       );
       const detailUrl = `${workspaceUrl}/analysis-sessions/${session.id}`;
@@ -205,6 +413,24 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
             expect.objectContaining({
               evidenceCoverage: expect.objectContaining({ level: "complete" }),
               uncertainty: "low",
+              evidenceReferences: expect.arrayContaining([
+                {
+                  source: "context",
+                  revision: command.request.sources.find(
+                    (pin: { kind: string }) => pin.kind === "context",
+                  ).revision,
+                  reference: contextPath,
+                },
+                {
+                  source: "code",
+                  revision: command.request.sources.find(
+                    (pin: { kind: string }) => pin.kind === "code",
+                  ).revision,
+                  reference: expect.stringMatching(
+                    /^src\/acceptance\.ts(?::|$)/,
+                  ),
+                },
+              ]),
             }),
           );
           expect((await read(reviewer.request)).events).toEqual(detail.events);

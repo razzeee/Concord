@@ -65,6 +65,7 @@ export interface LoadedWorkspaceDesignContext {
   briefs: PenpotDesignBrief[];
   promptBlock: string;
   linkedCount: number;
+  hasNewerRevision: boolean;
 }
 
 export async function loadWorkspaceDesignContext(
@@ -73,6 +74,7 @@ export async function loadWorkspaceDesignContext(
   options?: {
     storyArtifactId?: string;
     publishedObjects?: import("@concord/contracts").PenpotReviewObject[];
+    fullBriefs?: boolean;
   },
 ): Promise<LoadedWorkspaceDesignContext> {
   const sources = await db
@@ -117,6 +119,7 @@ export async function loadWorkspaceDesignContext(
     })),
   ];
   const gaps: string[] = [];
+  let hasNewerRevision = false;
   for (const link of links) {
     if (!sources.some((source) => source.sourceId === link.penpotSourceId))
       gaps.push(
@@ -196,6 +199,7 @@ export async function loadWorkspaceDesignContext(
           `Only indexed object metadata is available for Penpot snapshot ${snap.id}.`,
         );
       if (mapped.length && snapshotId !== src.currentSnapshotId) {
+        hasNewerRevision ||= src.currentSnapshotId !== null;
         gaps.push(
           src.currentSnapshotId
             ? `A newer revision exists for ${src.sourceName}. Only the accepted revision ${snap.sourceRevision} (snapshot ${snap.id}) was supplied.`
@@ -210,6 +214,7 @@ export async function loadWorkspaceDesignContext(
           revision: snap.sourceRevision,
           objects: snap.objects,
           document,
+          includeNestedBoards: options?.fullBriefs,
           preferredObjectIds: mapped
             .filter((link) => link.pinnedSnapshotId === snap.id)
             .map((link) => link.penpotObjectId),
@@ -225,9 +230,13 @@ export async function loadWorkspaceDesignContext(
     confirmedObjects,
     briefs,
     gaps,
-    promptBlock: [formatDesignBriefsForPrompt(briefs), ...gaps]
+    promptBlock: [
+      formatDesignBriefsForPrompt(briefs, { full: options?.fullBriefs }),
+      ...gaps,
+    ]
       .filter(Boolean)
       .join("\n"),
     linkedCount: links.length,
+    hasNewerRevision,
   };
 }

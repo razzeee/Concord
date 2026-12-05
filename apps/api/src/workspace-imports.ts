@@ -573,7 +573,7 @@ export function registerWorkspaceImportRoutes(
             throw new ImportHttpError(
               409,
               "forge_review_unavailable",
-              "Forgejo review publication requires an active Forgejo connection for the context repository",
+              "Git forge review publication requires an active Git forge connection for the context repository",
             );
           }
           const [fj] = await db
@@ -585,7 +585,7 @@ export function registerWorkspaceImportRoutes(
             throw new ImportHttpError(
               409,
               "forge_review_unavailable",
-              "Forgejo connection is not active",
+              "Git forge connection is not active",
             );
           }
         }

@@ -12,9 +12,7 @@ import {
 import type { SandboxSpec, PodmanContainer } from "./command-podman.js";
 import { createRunnerApp, type RunnerAppOptions } from "./app.js";
 
-// These route tests isolate authority/preparation from the separately tested
-// durable admission boundary. No production factory has a guard bypass.
-export function createCommandTestApp(options: RunnerAppOptions) {
+export function createRunnerAppWithStubAdmission(options: RunnerAppOptions) {
   const admission: CommandAdmission = {
     assert: async () => {},
     admit: async (_db, _identity, action) => action(),

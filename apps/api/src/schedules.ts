@@ -20,7 +20,11 @@ import {
 } from "@concord/auth";
 import { decideWorkspaceAction } from "@concord/policy";
 import { recordAudit } from "@concord/audit";
-import { decryptRepositoryCredential } from "@concord/git";
+import {
+  decryptRepositoryCredential,
+  gitHttpUsername,
+  parseGitForgeType,
+} from "@concord/git";
 import {
   ACTIVE_SCHEDULE_RUN_STATUSES,
   createScheduleInputSchema,
@@ -562,6 +566,7 @@ export function registerScheduleRoutes(
       .select({
         run: workspaceScheduleRuns,
         triggeredByName: users.name,
+        threadNumber: interactiveThreads.number,
         branch: interactiveThreads.branch,
         pullRequestNumber: interactiveThreads.pullRequestNumber,
         pullRequestUrl: interactiveThreads.pullRequestUrl,
@@ -584,6 +589,7 @@ export function registerScheduleRoutes(
     runs: Array<{
       run: typeof workspaceScheduleRuns.$inferSelect;
       triggeredByName: string | null;
+      threadNumber: number | null;
       branch: string | null;
       pullRequestNumber: number | null;
       pullRequestUrl: string | null;
@@ -646,6 +652,7 @@ export function registerScheduleRoutes(
       id: entry.run.id,
       scheduleId: entry.run.scheduleId,
       threadId: entry.run.threadId,
+      threadNumber: entry.threadNumber ?? null,
       triggerSource: entry.run.triggerSource,
       triggeredByUserId: entry.run.triggeredByUserId,
       triggeredByName: entry.triggeredByName,
@@ -689,12 +696,14 @@ export function registerScheduleRoutes(
           : s.timezone;
 
     const attention = computeScheduleAttention(s, latestRun, activeWaitingRun);
-    const attentionThreadId =
+    const attentionRun =
       activeWaitingRun?.status === "waiting_for_attention"
-        ? activeWaitingRun.threadId
+        ? activeWaitingRun
         : latestRun?.status === "waiting_for_attention"
-          ? latestRun.threadId
+          ? latestRun
           : null;
+    const attentionThreadId = attentionRun?.threadId ?? null;
+    const attentionThreadNumber = attentionRun?.threadNumber ?? null;
 
     return {
       id: s.id,
@@ -721,6 +730,7 @@ export function registerScheduleRoutes(
       needsAttention: attention.needsAttention,
       attentionKind: attention.attentionKind,
       attentionThreadId,
+      attentionThreadNumber,
       latestRun,
       createdByUserId: s.createdByUserId,
       updatedByUserId: s.updatedByUserId,
@@ -920,7 +930,8 @@ export function registerScheduleRoutes(
 
     const primaryRepo = await loadPrimaryAppRepo(schedule.workspaceId);
     if (!primaryRepo) {
-      const reason = "Primary application Forgejo repository is not connected.";
+      const reason =
+        "Primary application Git forge repository is not connected.";
       await finalizeScheduleRun(db, runId, {
         status: "failed",
         statusReason: reason,
@@ -960,7 +971,10 @@ export function registerScheduleRoutes(
           repoCloneUrl: cloneUrl,
           baseBranch,
           branch,
-          username: primaryRepo.forgejo.accountUsername,
+          username: gitHttpUsername(
+            parseGitForgeType(primaryRepo.forgejo.provider),
+            primaryRepo.forgejo.accountUsername,
+          ),
           token: forgejoToken,
         });
 
@@ -1205,7 +1219,7 @@ export function registerScheduleRoutes(
         throw new ScheduleHttpError(
           400,
           "repository_not_configured",
-          "Connect a primary application Forgejo repository in Sources before creating a Schedule.",
+          "Connect a primary application Git forge repository in Sources before creating a Schedule.",
         );
       }
 
@@ -1755,7 +1769,7 @@ export function registerScheduleRoutes(
           throw new ScheduleHttpError(
             400,
             "repository_not_configured",
-            "Connect a primary application Forgejo repository in Sources first.",
+            "Connect a primary application Git forge repository in Sources first.",
           );
         }
 

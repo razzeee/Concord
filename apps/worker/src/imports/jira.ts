@@ -142,7 +142,10 @@ export async function fetchJiraIssues(
 ): Promise<ExternalIssueRecord[]> {
   const baseUrl = input.baseUrl.replace(/\/+$/, "");
   const maxIssues = options.maxIssues ?? DEFAULT_MAX_ISSUES;
-  const { fetchJson, checkCancelled } = createRateLimitedFetcher(options);
+  const { fetchJson, checkCancelled } = createRateLimitedFetcher(
+    baseUrl,
+    options,
+  );
   const jql = `project = "${input.projectKey.replace(/"/g, "")}" ORDER BY created ASC`;
 
   const headers: Record<string, string> = {

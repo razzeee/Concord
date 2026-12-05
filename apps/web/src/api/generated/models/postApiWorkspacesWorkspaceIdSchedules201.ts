@@ -48,6 +48,7 @@ export type PostApiWorkspacesWorkspaceIdSchedules201 = {
   needsAttention: boolean;
   attentionKind: PostApiWorkspacesWorkspaceIdSchedules201AttentionKind;
   attentionThreadId: string | null;
+  attentionThreadNumber?: number | null;
   latestRun: PostApiWorkspacesWorkspaceIdSchedules201LatestRun;
   createdByUserId: string | null;
   updatedByUserId: string | null;

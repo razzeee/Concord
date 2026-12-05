@@ -15,6 +15,7 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
   };
   const root = `/api/workspaces/${workspaceId}/workbench/threads`;
   const retryAt = Date.now() + 25_000;
+  let streamRequests = 0;
 
   const liveView = {
     busy: true,
@@ -71,7 +72,14 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
 
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    if (path.endsWith("/stream")) {
+      streamRequests++;
+      if (streamRequests === 1) return route.fulfill({ status: 503 });
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: update\ndata: ${JSON.stringify(liveView)}\n\n`,
+      });
+    }
     const fixtures: Record<string, unknown> = {
       "/api/account/theme": { themePreference: "system" },
       "/api/session": {
@@ -140,4 +148,11 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   expect(overflow).toBeLessThanOrEqual(1);
+
+  await expect(page.getByText("Live update stream closed.")).toBeVisible();
+  expect(streamRequests).toBe(1);
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
+  await expect.poll(() => streamRequests).toBeGreaterThan(1);
 });

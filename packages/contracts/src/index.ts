@@ -6,6 +6,7 @@ import {
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
+import { workbenchTranscriptAttachmentSchema } from "./workbench-files.js";
 import { workbenchTranscriptImageSchema } from "./workbench-images.js";
 
 export * from "./admin.js";
@@ -185,6 +186,53 @@ export const workspaceSlugSchema = z
   .refine((slug) => !reservedWorkspaceSlugSet.has(slug), {
     message: "Workspace slug is reserved",
   });
+export const workbenchThreadPathSchema = z
+  .string()
+  .regex(/^\/[a-z0-9]+(?:-[a-z0-9]+)*\/workbench\/[1-9]\d*$/);
+export const workbenchThreadSchema = z.object({
+  id: idSchema,
+  number: z.number().int().positive(),
+  title: z.string(),
+  branch: z.string(),
+  baseBranch: z.string(),
+  status: z.string(),
+  permissionMode: workbenchPermissionModeSchema,
+  storyArtifactId: z.string().nullable().optional(),
+  storyPath: z.string().nullable().optional(),
+});
+export const workbenchThreadCreatedSchema = workbenchThreadSchema.extend({
+  url: workbenchThreadPathSchema,
+});
+export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
+  {
+    workspaceId: idSchema,
+    agentProfileId: idSchema,
+    activeProvider: z.string().nullable(),
+    activeModel: z.string().nullable(),
+    modelOverride: z.string().nullable(),
+    scheduleId: idSchema.nullable().optional(),
+    scheduleName: z.string().nullable().optional(),
+    scheduleRunId: idSchema.nullable().optional(),
+    parentThreadId: idSchema.nullable().optional(),
+    createdBy: actorSchema.optional(),
+    pullRequestNumber: z.number().nullable(),
+    pullRequestUrl: z.string().nullable(),
+    busy: z.boolean(),
+    pendingQuestionCount: z.number().int().nonnegative(),
+    pendingApprovalCount: z.number().int().nonnegative(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  },
+);
+export const workbenchThreadListSchema = z.array(workbenchThreadSummarySchema);
+export type WorkbenchThread = z.infer<typeof workbenchThreadSchema>;
+export type WorkbenchThreadCreated = z.infer<
+  typeof workbenchThreadCreatedSchema
+>;
+export type WorkbenchThreadSummary = z.infer<
+  typeof workbenchThreadSummarySchema
+>;
+
 export const workspaceSchema = z.object({
   id: idSchema,
   name: z.string().min(2).max(100),
@@ -1675,6 +1723,7 @@ export const aiUsageResponseSchema = z.object({
   runs: z.array(
     aiUsageTotalsSchema.extend({
       runId: idSchema,
+      runNumber: z.number().int().positive().nullable().optional(),
       kind: aiUsageKindSchema,
       lastCallAt: z.string().datetime(),
       models: z.array(z.string()),
@@ -2512,6 +2561,7 @@ export const interactiveTranscriptItemSchema = z.object({
   text: z.string(),
   author: actorSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
+  attachments: z.array(workbenchTranscriptAttachmentSchema).optional(),
   toolName: z.string().optional(),
   toolCallId: z.string().optional(),
   isError: z.boolean().optional(),
@@ -2665,6 +2715,7 @@ export type ResetWorkbenchThreadInput = z.infer<
   typeof resetWorkbenchThreadSchema
 >;
 export * from "./prompts.js";
+export * from "./workbench-files.js";
 export * from "./workbench-images.js";
 export * from "./workbench-question.js";
 export * from "./workspace-imports.js";

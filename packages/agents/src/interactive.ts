@@ -1,5 +1,12 @@
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+} from "node:path";
 import {
   BACKGROUND_CONTEXT,
   type Context,
@@ -36,7 +43,11 @@ import {
   type ConversationView,
   type Extension,
 } from "@earendil-works/pi-durable";
-import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type {
+  CacheRetention,
+  ImageContent,
+  TextContent,
+} from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
@@ -59,7 +70,16 @@ import {
   imageLimits,
   type ImageProcessor,
 } from "@earendil-works/pi-durable/tools";
-import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
+import {
+  arr,
+  int,
+  lit,
+  obj,
+  opt,
+  str,
+  union,
+  type Static,
+} from "@earendil-works/pi-schema";
 import {
   actorSchema,
   commandSchema,
@@ -67,12 +87,16 @@ import {
   matchesQuestions,
   pendingQuestionSchema,
   questionParametersSchema,
+  formatWorkbenchAttachmentSize,
   questionResponseSchema,
   TERMINAL_WORKBENCH_COMMAND_STATUSES,
+  sanitizeWorkbenchAttachmentMimeType,
+  sanitizeWorkbenchAttachmentName,
   WORKBENCH_MAX_IMAGE_BYTES,
   workbenchCommandResultSchema,
   workbenchImageMimeTypeSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchTranscriptAttachmentSchema,
   type Actor,
   type Command,
   type InteractiveActiveTool,
@@ -91,7 +115,9 @@ import {
   type WorkbenchImageMimeType,
   type WorkbenchSkillSummary,
   type WorkbenchThreadEntriesPage,
+  type WorkbenchTranscriptAttachment,
   type WorkbenchTranscriptImage,
+  type WorkbenchUploadedAttachment,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -120,12 +146,18 @@ import {
 export { isRepoSkillPath } from "./skills.js";
 import { expandMentionedContext } from "./mentions.js";
 
-export interface WorkspaceContextLookupInput {
-  action: "list" | "search" | "get" | "design";
-  query?: string;
-  idOrPath?: string;
-  type?: string;
-}
+const workspaceContextParameters = obj({
+  action: union([lit("list"), lit("search"), lit("get"), lit("design")]),
+  query: opt(str()),
+  idOrPath: opt(str()),
+  type: opt(str()),
+  offset: opt(int({ minimum: 0 })),
+  revision: opt(str()),
+});
+
+export type WorkspaceContextLookupInput = Static<
+  typeof workspaceContextParameters
+>;
 
 export interface WorkspaceContextLookupResult {
   text: string;
@@ -134,6 +166,7 @@ export interface WorkspaceContextLookupResult {
 
 export type WorkspaceContextLookup = (
   input: WorkspaceContextLookupInput,
+  actor?: InteractiveMcpActor,
 ) => Promise<WorkspaceContextLookupResult>;
 
 const MAX_WORKSPACE_CONTEXT_TOOL_CHARS = 24_000;
@@ -178,26 +211,254 @@ const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   },
 ];
 
-export function createConcordGuardExtension() {
+const WRITE_GUARDED_TOOLS = new Set(["write", "edit"]);
+const PROTECTED_WORKTREE_PATHS = [".pi", ".agents/skills", ".git"] as const;
+const GUARD_UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+function normalizeGuardToolPath(rawPath: string): string {
+  const normalized = rawPath.replace(GUARD_UNICODE_SPACES, " ");
+  return normalized.startsWith("@") ? normalized.slice(1) : normalized;
+}
+
+function isRelativePathWithinRoot(rel: string): boolean {
+  if (rel === "") return true;
+  if (isAbsolute(rel)) return false;
+  return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\");
+}
+
+function findProtectedWorktreePrefix(
+  root: string,
+  target: string,
+): string | undefined {
+  const rel = relative(root, target);
+  if (!rel || !isRelativePathWithinRoot(rel)) return undefined;
+  const normalizedRel = rel
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .map((segment) => segment.normalize("NFC").toLowerCase())
+    .join("/");
+  for (const prefix of PROTECTED_WORKTREE_PATHS) {
+    if (normalizedRel === prefix || normalizedRel.startsWith(`${prefix}/`)) {
+      return prefix;
+    }
+  }
+  return undefined;
+}
+
+const OUTSIDE_WORKTREE_REASON =
+  "Refusing to modify files outside the workspace worktree.";
+
+function protectedPathReason(prefix: string): string {
+  return `Refusing to modify protected path (${prefix}).`;
+}
+
+function redactJsonValue(value: JsonValue): JsonValue {
+  if (typeof value === "string") return redactToolSecrets(value);
+  if (Array.isArray(value)) return value.map(redactJsonValue);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, JsonValue> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) out[k] = redactJsonValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+function readStringArg(args: unknown, key: string): string | undefined {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) {
+    return undefined;
+  }
+  const value: unknown = Reflect.get(args, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+async function resolveCanonicalGuardTarget(
+  env: ExecutionEnv,
+  absoluteTarget: string,
+  context: Context,
+): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
+  let cursor = absoluteTarget;
+  const tail: string[] = [];
+  while (true) {
+    const resolved = await env.canonicalPath(cursor, context);
+    if (resolved.ok) {
+      return {
+        ok: true,
+        path:
+          tail.length > 0
+            ? join(resolved.value, ...tail.reverse())
+            : resolved.value,
+      };
+    }
+    if (resolved.error.code === "not_supported") {
+      return { ok: true, path: absoluteTarget };
+    }
+    if (resolved.error.code !== "not_found") {
+      return { ok: false, reason: "Could not safely resolve target path." };
+    }
+
+    const info = await env.fileInfo(cursor, context);
+    if (info.ok && info.value.kind === "symlink") {
+      return {
+        ok: false,
+        reason: "Refusing to write through a dangling symbolic link.",
+      };
+    }
+    const parent = dirname(cursor);
+    if (parent === cursor) {
+      return { ok: false, reason: "Could not safely resolve target path." };
+    }
+    tail.push(basename(cursor));
+    cursor = parent;
+  }
+}
+
+async function checkWritePathPolicy(
+  rawPath: string,
+  env: ExecutionEnv | undefined,
+  context: Context,
+): Promise<string | undefined> {
+  const normalized = normalizeGuardToolPath(rawPath);
+  if (normalized.length === 0) return undefined;
+
+  if (!env) {
+    if (
+      isAbsolute(normalized) ||
+      normalized === "~" ||
+      normalized.startsWith("~/") ||
+      normalized.startsWith("~\\") ||
+      /^file:\/\//i.test(normalized)
+    ) {
+      return OUTSIDE_WORKTREE_REASON;
+    }
+    const syntheticRoot = resolve("/concord-worktree");
+    const syntheticTarget = resolve(syntheticRoot, normalized);
+    if (!isRelativePathWithinRoot(relative(syntheticRoot, syntheticTarget))) {
+      return OUTSIDE_WORKTREE_REASON;
+    }
+    const protectedPrefix = findProtectedWorktreePrefix(
+      syntheticRoot,
+      syntheticTarget,
+    );
+    if (protectedPrefix) {
+      return protectedPathReason(protectedPrefix);
+    }
+    return undefined;
+  }
+
+  const rootAbsResult = await env.absolutePath(".", context);
+  const rootAbs = rootAbsResult.ok ? rootAbsResult.value : env.cwd;
+  const rootCanonical = await resolveCanonicalGuardTarget(
+    env,
+    rootAbs,
+    context,
+  );
+  if (!rootCanonical.ok) {
+    return "Could not safely resolve workspace worktree root.";
+  }
+
+  const targetAbsResult = await env.absolutePath(normalized, context);
+  if (!targetAbsResult.ok) {
+    return "Could not safely resolve target path.";
+  }
+  const targetAbs = targetAbsResult.value;
+
+  const lexicalProtected = findProtectedWorktreePrefix(rootAbs, targetAbs);
+  if (lexicalProtected) {
+    return protectedPathReason(lexicalProtected);
+  }
+
+  const canonicalTarget = await resolveCanonicalGuardTarget(
+    env,
+    targetAbs,
+    context,
+  );
+  if (!canonicalTarget.ok) {
+    return canonicalTarget.reason;
+  }
+
+  if (
+    !isRelativePathWithinRoot(
+      relative(rootCanonical.path, canonicalTarget.path),
+    )
+  ) {
+    return OUTSIDE_WORKTREE_REASON;
+  }
+
+  const canonicalProtected = findProtectedWorktreePrefix(
+    rootCanonical.path,
+    canonicalTarget.path,
+  );
+  if (canonicalProtected) {
+    return protectedPathReason(canonicalProtected);
+  }
+
+  return undefined;
+}
+
+export function createConcordGuardExtension(options?: { env?: ExecutionEnv }) {
   return defineExtension({
     name: "concord-guard",
     hooks: [
       hook(ToolTask, {
-        beforeTool: (call) => {
-          if (call.name !== "bash") return undefined;
-          const cmd =
-            typeof (call.arguments as Record<string, unknown> | undefined)
-              ?.command === "string"
-              ? String((call.arguments as Record<string, unknown>).command)
-              : "";
-          for (const rule of DANGEROUS_BASH_PATTERNS) {
-            if (rule.pattern.test(cmd)) {
+        beforeTool: async (call, _api, context) => {
+          if (call.name === "bash") {
+            const cmd = readStringArg(call.arguments, "command") ?? "";
+            for (const rule of DANGEROUS_BASH_PATTERNS) {
+              if (rule.pattern.test(cmd)) {
+                return {
+                  block: `Blocked by Concord safety policy: ${rule.reason}`,
+                };
+              }
+            }
+            return undefined;
+          }
+
+          if (WRITE_GUARDED_TOOLS.has(call.name)) {
+            const rawPath = readStringArg(call.arguments, "path");
+            if (rawPath === undefined) return undefined;
+            const reason = await checkWritePathPolicy(
+              rawPath,
+              options?.env,
+              context,
+            );
+            if (reason) {
               return {
-                block: `Blocked by Concord safety policy: ${rule.reason}`,
+                block: `Blocked by Concord safety policy: ${reason}`,
               };
             }
           }
+
           return undefined;
+        },
+        afterTool: (_call, result) => {
+          if (!result.isError) return undefined;
+          let changed = false;
+          const sanitizedOutput = result.output?.map((part) => {
+            if (part.type !== "text") return part;
+            const sanitized = redactToolSecrets(part.text);
+            if (sanitized !== part.text) changed = true;
+            return { ...part, text: sanitized };
+          });
+          let sanitizedStructured = result.structuredOutput;
+          if (result.structuredOutput !== undefined) {
+            const nextStructured = redactJsonValue(result.structuredOutput);
+            if (
+              JSON.stringify(nextStructured) !==
+              JSON.stringify(result.structuredOutput)
+            ) {
+              changed = true;
+              sanitizedStructured = nextStructured;
+            }
+          }
+          if (!changed) return undefined;
+          return {
+            ...result,
+            ...(sanitizedOutput ? { output: sanitizedOutput } : {}),
+            ...(sanitizedStructured !== undefined
+              ? { structuredOutput: sanitizedStructured }
+              : {}),
+          };
         },
       }),
     ],
@@ -311,6 +572,7 @@ export function createConcordSkillsExtension(input: {
   loadSystemContext?: () => Promise<string | undefined>;
   loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
   lookupWorkspaceContext?: WorkspaceContextLookup;
+  resolveActor?: () => Promise<InteractiveMcpActor>;
 }) {
   const lookupWorkspaceContext = input.lookupWorkspaceContext;
   return defineExtension({
@@ -403,27 +665,15 @@ export function createConcordSkillsExtension(input: {
               name: "workspace_context",
               description:
                 "Read-only lookup of Concord's indexed canonical context artifacts (stories, features, requirements, decisions, glossary) and Penpot design briefs.",
-              parameters: obj({
-                action: union([
-                  lit("list"),
-                  lit("search"),
-                  lit("get"),
-                  lit("design"),
-                ]),
-                query: opt(str()),
-                idOrPath: opt(str()),
-                type: opt(str()),
-              }),
+              parameters: workspaceContextParameters,
               replay: "safe",
               execute: async (args) => {
-                const res = await lookupWorkspaceContext({
-                  action: args.action,
-                  ...(args.query !== undefined ? { query: args.query } : {}),
-                  ...(args.idOrPath !== undefined
-                    ? { idOrPath: args.idOrPath }
-                    : {}),
-                  ...(args.type !== undefined ? { type: args.type } : {}),
-                });
+                const res = await lookupWorkspaceContext(
+                  args,
+                  args.action === "design"
+                    ? await input.resolveActor?.()
+                    : undefined,
+                );
                 const bounded =
                   res.text.length > MAX_WORKSPACE_CONTEXT_TOOL_CHARS
                     ? `${res.text.slice(0, MAX_WORKSPACE_CONTEXT_TOOL_CHARS)}\n... (truncated)`
@@ -507,12 +757,54 @@ export class WorkbenchImageError extends Error {
   }
 }
 
+async function withModelSwitchError<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    throw new WorkbenchModelSwitchError(
+      error instanceof Error ? error.message : "Could not switch model",
+    );
+  }
+}
+
+export class WorkbenchModelSwitchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkbenchModelSwitchError";
+  }
+}
+
+export type WorkbenchSubmittedFile = WorkbenchUploadedAttachment & {
+  diskPath: string;
+};
+
+export function formatAttachedFilePromptLine(
+  file: WorkbenchSubmittedFile,
+): string {
+  const safeName = sanitizeWorkbenchAttachmentName(file.name);
+  const safeMime = sanitizeWorkbenchAttachmentMimeType(file.mimeType);
+  const formattedSize = formatWorkbenchAttachmentSize(file.sizeBytes);
+  return `[Attached file: ${file.diskPath} (${safeName}, ${safeMime}, ${formattedSize}). Read it from disk when needed.]`;
+}
+
+const ATTACHED_FILE_PROMPT_LINE_RE =
+  /^\[Attached file: [^\n]+ \(.+\)\. Read it from disk when needed\.\]$/;
+
+function stripAttachedFilePromptLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !ATTACHED_FILE_PROMPT_LINE_RE.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
 export interface NormalizedTranscriptItem {
   id: string;
   kind: InteractiveTranscriptItemKind;
   text: string;
   author?: Actor;
   images?: WorkbenchTranscriptImage[];
+  attachments?: WorkbenchTranscriptAttachment[];
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -664,9 +956,7 @@ function extractEntryImages(
   }
   if (collected.length === 0) {
     collected.push(
-      ...extractModelImageBlocks(
-        (entry.data as Record<string, unknown> | undefined)?.content,
-      ),
+      ...extractModelImageBlocks(asUnknownRecord(entry.data).content),
     );
   }
   return collected;
@@ -706,17 +996,30 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
       }
       const parsedAuthor = actorSchema.safeParse(entryData?.author);
       const author = parsedAuthor.success ? parsedAuthor.data : undefined;
-      const text = textParts.join("\n\n").trim();
+      const attachments: WorkbenchTranscriptAttachment[] = Array.isArray(
+        entryData?.attachments,
+      )
+        ? entryData.attachments
+            .map((raw) => workbenchTranscriptAttachmentSchema.safeParse(raw))
+            .filter((parsed) => parsed.success)
+            .map((parsed) => parsed.data)
+        : [];
+      const rawText = textParts.join("\n\n").trim();
+      const text =
+        attachments.length > 0
+          ? stripAttachedFilePromptLines(rawText)
+          : rawText;
       const images: WorkbenchTranscriptImage[] = extractEntryImages(entry).map(
         (img, index) => ({ index, mimeType: img.mimeType }),
       );
-      if (text || images.length > 0) {
+      if (text || images.length > 0 || attachments.length > 0) {
         items.push({
           id,
           kind: "user",
           text,
           ...(author ? { author } : {}),
           ...(images.length > 0 ? { images } : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
           timestamp,
         });
       }
@@ -1234,13 +1537,17 @@ export interface InteractiveSessionHandle {
     actor?: string | Actor,
     submittedImages?: readonly WorkbenchImageInput[],
     nextModel?: ConfiguredModel,
+    submittedFiles?: readonly WorkbenchSubmittedFile[],
   ): Promise<{ submissionId: string }>;
   getEntryImage(
     entryId: string,
     imageIndex: number,
   ): Promise<{ data: Buffer; mimeType: string } | null>;
-  continue(): Promise<{ submissionId: string }>;
-  compactAndContinue(instructions?: string): Promise<{
+  continue(actorId?: string): Promise<{ submissionId: string }>;
+  compactAndContinue(
+    instructions?: string,
+    actorId?: string,
+  ): Promise<{
     taskId: string;
     done: Promise<{ submissionId: string }>;
   }>;
@@ -1346,9 +1653,73 @@ export interface InteractiveMcpBridge {
   }>;
 }
 
+export const MAX_MCP_TOOL_OUTPUT_BYTES = 20_480;
+
+const TOOL_SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
+  {
+    pattern: /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/g,
+    replacement: "$1 [REDACTED]",
+  },
+  {
+    pattern: /\b([a-z][a-z0-9+.-]*:\/\/)([^:@/\s]*):([^@/\s]+)@/gi,
+    replacement: "$1[REDACTED]@",
+  },
+  {
+    pattern:
+      /\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[bp]-[A-Za-z0-9-]{16,})\b/g,
+    replacement: "[REDACTED]",
+  },
+];
+
+export function redactToolSecrets(text: string): string {
+  let sanitized = text;
+  for (const { pattern, replacement } of TOOL_SECRET_PATTERNS) {
+    sanitized = sanitized.replace(pattern, replacement);
+  }
+  return sanitized;
+}
+
+function sliceUtf8Bytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return "";
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const buf = Buffer.from(text, "utf8");
+  let end = maxBytes;
+  while (end > 0 && (buf[end]! & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function boundMcpContent(
+  content: readonly { type: "text"; text: string }[],
+  maxBytes = MAX_MCP_TOOL_OUTPUT_BYTES,
+): Array<{ type: "text"; text: string }> {
+  const out: Array<{ type: "text"; text: string }> = [];
+  let remaining = maxBytes;
+
+  for (const block of content) {
+    const clean = redactToolSecrets(block.text);
+    const bytes = Buffer.byteLength(clean, "utf8");
+    if (bytes <= remaining) {
+      out.push({ type: "text", text: clean });
+      remaining -= bytes;
+      continue;
+    }
+    const prefix = sliceUtf8Bytes(clean, remaining);
+    out.push({
+      type: "text",
+      text: `${prefix}\n... (MCP tool output truncated at ${maxBytes} bytes)`,
+    });
+    break;
+  }
+
+  return out;
+}
+
 export function createConcordMcpExtension(
   mcp: InteractiveMcpBridge,
   resolveActor?: () => Promise<InteractiveMcpActor>,
+  onError?: (error: unknown, toolName: string) => void,
 ): Extension {
   return defineExtension({
     name: "concord-mcp",
@@ -1383,15 +1754,18 @@ export function createConcordMcpExtension(
               actor,
             );
             return {
-              output: result.content,
+              output: boundMcpContent(result.content),
               ...(result.isError ? { isError: true } : {}),
             };
           } catch (error) {
+            try {
+              onError?.(error, tool.name);
+            } catch {}
             return {
               output: [
                 {
                   type: "text",
-                  text: error instanceof Error ? error.message : String(error),
+                  text: `Tool "${tool.name}" failed due to an internal error.`,
                 },
               ],
               isError: true,
@@ -1458,6 +1832,8 @@ export async function openInteractivePiSession(
     storageDir: string;
     closeEnvironment?: () => void;
     onReport?: (report: Report) => void;
+    onMcpError?: (error: unknown, toolName: string) => void;
+    cacheRetention?: CacheRetention;
     systemContext?: string;
     loadSystemContext?: () => Promise<string | undefined>;
     loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
@@ -1653,15 +2029,25 @@ export async function openInteractivePiSession(
         : CodingTools,
     );
   }
+  const env =
+    config.worktreeDir === undefined
+      ? config.env
+      : new NodeExecutionEnv({ cwd: config.worktreeDir });
   if (imageProcessor)
     registry.install(createFitImagesExtension(imageProcessor));
   registry.install(createCodemodeExtension({ sandbox }));
   registry.install(createToolSearchExtension());
-  registry.install(createConcordGuardExtension());
+  registry.install(createConcordGuardExtension({ env }));
   registry.install(questionExtension);
   registry.install(createConcordSubagentExtension());
   if (config.mcp && config.mcp.tools.length > 0) {
-    registry.install(createConcordMcpExtension(config.mcp, resolveActiveActor));
+    registry.install(
+      createConcordMcpExtension(
+        config.mcp,
+        resolveActiveActor,
+        config.onMcpError,
+      ),
+    );
   }
   registry.install(
     createConcordSkillsExtension({
@@ -1670,13 +2056,10 @@ export async function openInteractivePiSession(
       loadSystemContext: config.loadSystemContext,
       loadWorkspaceSkills: config.loadWorkspaceSkills,
       lookupWorkspaceContext: config.lookupWorkspaceContext,
+      resolveActor: resolveActiveActor,
     }),
   );
 
-  const env =
-    config.worktreeDir === undefined
-      ? config.env
-      : new NodeExecutionEnv({ cwd: config.worktreeDir });
   const activeContextWindow = () =>
     models.getModel(activeModel.provider, activeModel.model)?.contextWindow;
   const configureActiveModel = async (provider: string, model: string) => {
@@ -1706,9 +2089,17 @@ export async function openInteractivePiSession(
         registry,
         env: () => env,
         onReport: config.onReport,
-        settings: () => ({
-          compaction: computeCompactionSettings(activeContextWindow()),
-        }),
+        settings: () => {
+          const cacheRetention =
+            config.cacheRetention ??
+            (activeModel.provider.toLowerCase() === "anthropic"
+              ? "long"
+              : undefined);
+          return {
+            ...(cacheRetention ? { stream: { cacheRetention } } : {}),
+            compaction: computeCompactionSettings(activeContextWindow()),
+          };
+        },
       },
       BACKGROUND_CONTEXT,
     );
@@ -1838,6 +2229,17 @@ export async function openInteractivePiSession(
     return { id, task };
   }
 
+  const continueTurn = async (actorId?: string) => {
+    const sub = await conversation.submit(
+      {
+        type: "continue",
+        ...(actorId ? { requestId: `${actorId}:${crypto.randomUUID()}` } : {}),
+      },
+      BACKGROUND_CONTEXT,
+    );
+    return { submissionId: String(sub.id) };
+  };
+
   return {
     closed: harness.closed,
     conversation,
@@ -1894,9 +2296,12 @@ export async function openInteractivePiSession(
       actor?: string | Actor,
       submittedImages?: readonly WorkbenchImageInput[],
       nextModel?: ConfiguredModel,
+      submittedFiles?: readonly WorkbenchSubmittedFile[],
     ) {
       if (nextModel) {
-        await registerConfiguredModel(models, credentials, nextModel);
+        await withModelSwitchError(() =>
+          registerConfiguredModel(models, credentials, nextModel),
+        );
       }
       const targetModelRef = nextModel
         ? { provider: nextModel.provider, model: nextModel.model }
@@ -1925,6 +2330,14 @@ export async function openInteractivePiSession(
           primedBlocks.length > 0
             ? `${trimmedContent}\n\n${primedBlocks.join("\n\n")}`
             : trimmedContent;
+      }
+      const filePromptLines = (submittedFiles ?? []).map(
+        formatAttachedFilePromptLine,
+      );
+      if (filePromptLines.length > 0) {
+        expanded = expanded
+          ? `${expanded}\n\n${filePromptLines.join("\n")}`
+          : filePromptLines.join("\n");
       }
       const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
@@ -1996,8 +2409,26 @@ export async function openInteractivePiSession(
       }
 
       if (nextModel) {
-        await configureActiveModel(nextModel.provider, nextModel.model);
+        await withModelSwitchError(() =>
+          configureActiveModel(nextModel.provider, nextModel.model),
+        );
       }
+
+      const transcriptAttachments: WorkbenchTranscriptAttachment[] = (
+        submittedFiles ?? []
+      ).map((file) => ({
+        id: file.id,
+        name: sanitizeWorkbenchAttachmentName(file.name),
+        mimeType: sanitizeWorkbenchAttachmentMimeType(file.mimeType),
+        sizeBytes: file.sizeBytes,
+      }));
+      const entryData = {
+        ...(author ? { author } : {}),
+        ...(transcriptAttachments.length > 0
+          ? { attachments: transcriptAttachments }
+          : {}),
+      };
+      const hasEntryData = Boolean(author) || transcriptAttachments.length > 0;
 
       const sub = await conversation.submit(
         {
@@ -2007,8 +2438,8 @@ export async function openInteractivePiSession(
           ...(actorId
             ? { requestId: `${actorId}:${crypto.randomUUID()}` }
             : {}),
-          ...(author
-            ? { entry: { kind: "concord.user", data: { author } } }
+          ...(hasEntryData
+            ? { entry: { kind: "concord.user", data: entryData } }
             : {}),
         },
         BACKGROUND_CONTEXT,
@@ -2041,14 +2472,8 @@ export async function openInteractivePiSession(
         mimeType: safeMime.data,
       };
     },
-    async continue() {
-      const sub = await conversation.submit(
-        { type: "continue" },
-        BACKGROUND_CONTEXT,
-      );
-      return { submissionId: String(sub.id) };
-    },
-    async compactAndContinue(instructions?: string) {
+    continue: continueTurn,
+    async compactAndContinue(instructions, actorId) {
       const taskId = await conversation.compact(
         instructions,
         BACKGROUND_CONTEXT,
@@ -2063,11 +2488,7 @@ export async function openInteractivePiSession(
             `Compaction ended with status "${outcome.status}"`;
           throw new Error(reason);
         }
-        const sub = await conversation.submit(
-          { type: "continue" },
-          BACKGROUND_CONTEXT,
-        );
-        return { submissionId: String(sub.id) };
+        return continueTurn(actorId);
       })();
       return { taskId: String(taskId), done };
     },

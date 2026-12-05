@@ -9,36 +9,6 @@ const jsonObject = z.record(string, z.unknown());
 const optionalString = string.optional();
 const nullableString = string.nullable();
 const actor = c.actorSchema;
-const thread = object({
-  id: c.idSchema,
-  number: number.int().positive(),
-  title: string,
-  branch: string,
-  baseBranch: string,
-  status: string,
-  permissionMode: c.workbenchPermissionModeSchema,
-  storyArtifactId: nullableString.optional(),
-  storyPath: nullableString.optional(),
-});
-const threadDetail = thread.extend({
-  workspaceId: c.idSchema,
-  agentProfileId: c.idSchema,
-  activeProvider: nullableString,
-  activeModel: nullableString,
-  modelOverride: nullableString,
-  scheduleId: c.idSchema.nullable().optional(),
-  scheduleName: nullableString.optional(),
-  scheduleRunId: c.idSchema.nullable().optional(),
-  parentThreadId: c.idSchema.nullable().optional(),
-  createdBy: actor.optional(),
-  pullRequestNumber: number.nullable(),
-  pullRequestUrl: nullableString,
-  busy: boolean,
-  pendingQuestionCount: number.int().nonnegative(),
-  pendingApprovalCount: number.int().nonnegative(),
-  createdAt: string,
-  updatedAt: string,
-});
 const penpotLogin = object({
   email: string,
   password: nullableString,
@@ -799,7 +769,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     ),
   ),
   "GET /workbench/threads": read(
-    z.array(threadDetail),
+    c.workbenchThreadListSchema,
     object({ scheduled: z.enum(["true", "false"]).optional() }),
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
@@ -837,7 +807,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "POST /workbench/threads": response(
     201,
-    thread,
+    c.workbenchThreadCreatedSchema,
     object({
       title: optionalString,
       prompt: optionalString,
@@ -851,7 +821,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /workbench/threads/:threadId": read(
     object({
-      thread: threadDetail,
+      thread: c.workbenchThreadSummarySchema,
       view,
       diff,
       commands: z.array(c.commandReceiptSchema),
@@ -863,7 +833,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
   "PATCH /workbench/threads/:threadId": response(
     200,
-    thread,
+    c.workbenchThreadSchema,
     c.patchWorkbenchThreadSchema,
   ),
   "DELETE /workbench/threads/:threadId": noContent,
@@ -888,6 +858,24 @@ export const workspaceContracts: Record<string, HttpContract> = {
       },
     },
   },
+  "POST /workbench/threads/:threadId/attachments": {
+    querystring: object({
+      name: optionalString,
+      mimeType: optionalString,
+    }),
+    response: {
+      201: c.workbenchUploadedAttachmentSchema,
+    },
+  },
+  "DELETE /workbench/threads/:threadId/attachments/:attachmentId": noContent,
+  "GET /workbench/threads/:threadId/attachments/:attachmentId": {
+    response: {
+      200: {
+        content: { "application/octet-stream": { schema: string } },
+        description: "Workbench message file attachment bytes",
+      },
+    },
+  },
   "POST /workbench/threads/:threadId/messages": response(
     202,
     object({
@@ -899,6 +887,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({
       content: optionalString,
       images: c.workbenchImagesInputSchema.optional(),
+      attachmentIds: c.workbenchMessageAttachmentIdsSchema.optional(),
       mode: z.enum(["steer", "follow-up"]).optional(),
       agentProfileId: optionalString,
       model: optionalString,
@@ -943,7 +932,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "POST /analysis-sessions/:sessionId/continue": response(
     201,
-    thread,
+    c.workbenchThreadSchema,
     object({
       prompt: optionalString,
       agentProfileId: optionalString,

@@ -183,7 +183,7 @@ test("member can create, inspect, copy snippet, and revoke Workspace Access Toke
   await expect(newRow.getByText("Never used")).toBeVisible();
 
   await newRow.getByRole("button", { name: "Revoke" }).click();
-  const dialog = page.getByRole("dialog", {
+  const dialog = page.getByRole("alertdialog", {
     name: "Revoke workspace access token?",
   });
   await expect(dialog).toBeVisible();
@@ -308,7 +308,7 @@ test("workspace admin with members.manage can view and revoke another member's t
 
   await row.getByRole("button", { name: "Revoke" }).click();
   await page
-    .getByRole("dialog")
+    .getByRole("alertdialog")
     .getByRole("button", { name: "Revoke token" })
     .click();
   await expect(row.getByText("Revoked", { exact: true })).toBeVisible();

@@ -229,7 +229,7 @@ say 'No packages, accounts, services, formats, images, mounts, ownership, or fil
 say 'Only public account/path values are captured in memory. Nothing is saved for a later run; do not enter secrets.'
 say 'Use the qualified Podman 5.8.4 and crun 1.28 packages and rootless service documentation:'
 say 'https://docs.podman.io/en/latest/markdown/podman-system-service.1.html'
-say 'See docs/runner-host.md for controlled defaults, explicit bootstrap and quiesced activation.'
+say 'See docs/runner-host.md for pool bootstrap and inventory finalization.'
 say 'Retain the existing rootful Docker daemon and socket. Do NOT follow the optional stop/disable/remove-socket steps in the docs.'
 say 'Install Podman 5.8.4, crun 1.28, newuidmap/newgidmap, and xfs_quota without changing application Docker.'
 say 'Also require systemd/logind, cgroup v2 with cpu/memory/pids delegation, id, getent, realpath, findmnt, sudo/runuser, and Node.js.'

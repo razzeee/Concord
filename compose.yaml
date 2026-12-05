@@ -57,6 +57,7 @@ services:
       RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
       RUNNER_VERIFICATION_TOKEN: ${RUNNER_VERIFICATION_TOKEN:-}
       CONCORD_ARTIFACT_DIR: /var/lib/concord-artifacts
+      CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS: ${CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS:-}
     ports:
       - "${API_HOST_PORT:-4100}:4100"
     volumes:
@@ -227,7 +228,7 @@ services:
     environment:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
       PENPOT_SECRET_KEY: ${PENPOT_SECRET_KEY:-concord-penpot-local-secret-change-me}
-      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry
+      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
       PENPOT_DATABASE_URI: postgresql://penpot-postgres/penpot
       PENPOT_DATABASE_USERNAME: penpot
       PENPOT_DATABASE_PASSWORD: ${PENPOT_DB_PASSWORD:-concord-penpot-local}
@@ -250,7 +251,7 @@ services:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
       PENPOT_INTERNAL_URI: http://penpot-frontend:8080
       PENPOT_SECRET_KEY: ${PENPOT_SECRET_KEY:-concord-penpot-local-secret-change-me}
-      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry
+      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
       PENPOT_REDIS_URI: redis://penpot-redis/0
     depends_on:
       penpot-redis:
@@ -261,7 +262,7 @@ services:
     profiles: ["penpot"]
     environment:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
-      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry
+      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
     ports:
       - "${PENPOT_PORT:-9090}:8080"
     depends_on:

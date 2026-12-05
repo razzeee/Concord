@@ -1,5 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream } from "node:fs";
+import type { Readable } from "node:stream";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   and,
@@ -58,8 +60,11 @@ import {
   updateAgentProfileSchema,
   updateAgentSkillSchema,
   updateWorkspacePromptSchema,
+  WORKBENCH_MAX_FILE_BYTES,
   WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
+  workbenchAttachmentIdSchema,
   workbenchImagesInputSchema,
+  workbenchMessageAttachmentIdsSchema,
   workbenchNonNegativeIntParamSchema,
   workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
@@ -121,7 +126,14 @@ import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
 import {
   bulkImportWorkspaceSkills,
   discoverUpstreamSkills,
+  parseSkillFrontmatter,
 } from "./skills-bulk.js";
+import {
+  fetchDirectSkill,
+  fetchGitHubSkillText,
+  fetchModelList,
+  UpstreamHttpError,
+} from "./upstream-fetch.js";
 import {
   getWorkspacePrompt,
   listWorkspacePrompts,
@@ -177,6 +189,7 @@ import {
   isRepoSkillPath,
   listWorktreeSkills,
   WorkbenchImageError,
+  WorkbenchModelSwitchError,
   type InteractiveMcpActor,
   type InteractiveMcpTool,
   type InteractiveThreadView,
@@ -195,6 +208,8 @@ import {
   decryptRepositoryCredential,
   gitHttpUsername,
   GitForgeRequestError,
+  ExternalResponseTooLargeError,
+  ImportSecurityError,
   parseGitForgeType,
 } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -206,6 +221,16 @@ import {
   compareRequirement,
   requirementVersions,
 } from "./requirement-impact.js";
+import {
+  claimPendingWorkbenchAttachments,
+  deletePendingWorkbenchAttachment,
+  formatContentDispositionAttachment,
+  resolveClaimedWorkbenchAttachment,
+  rollbackClaimedWorkbenchAttachments,
+  safeDownloadContentType,
+  storePendingWorkbenchAttachment,
+  WorkbenchAttachmentError,
+} from "./workbench-attachments.js";
 import { DeliveryError, forgeDelivery } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
@@ -460,28 +485,6 @@ function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
   });
 }
 
-function parseSkillMarkdown(raw: string, fallbackName: string) {
-  const computedHash = createHash("sha256").update(raw, "utf8").digest("hex");
-  let name = fallbackName;
-  let description = "";
-  let instructions = raw.trim();
-  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (fm) {
-    const frontmatter = fm[1]!;
-    instructions = fm[2]!.trim() || raw.trim();
-    const nameMatch = frontmatter.match(/^name:\s*["']?(.+?)["']?\s*$/m);
-    const descMatch = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/m);
-    if (nameMatch?.[1]) name = nameMatch[1].trim().slice(0, 120);
-    if (descMatch?.[1]) description = descMatch[1].trim().slice(0, 500);
-  }
-  return {
-    name: name.slice(0, 120),
-    description: description.slice(0, 500),
-    instructions: instructions.slice(0, 40_000),
-    computedHash,
-  };
-}
-
 async function fetchUpstreamSkill(
   reference: string,
   explicitSkillPath?: string,
@@ -492,24 +495,23 @@ async function fetchUpstreamSkill(
     /^https?:\/\//i.test(ref) &&
     !/^https?:\/\/(?:www\.)?skills\.sh\//i.test(ref)
   ) {
-    const parsed = new URL(ref);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-      throw new ExtensionHttpError(
-        400,
-        "invalid_skill_url",
-        "Skill URL must use http or https",
-      );
-    const res = await fetch(ref, {
-      headers: { Accept: "text/plain, text/markdown, */*" },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok)
+    let raw: string;
+    try {
+      raw = await fetchDirectSkill(ref);
+    } catch (error) {
+      if (error instanceof ImportSecurityError) {
+        throw new ExtensionHttpError(400, "invalid_skill_url", error.message);
+      }
       throw new ExtensionHttpError(
         502,
         "skill_fetch_failed",
-        `Could not fetch skill from ${ref} (HTTP ${res.status})`,
+        error instanceof UpstreamHttpError ||
+          error instanceof ExternalResponseTooLargeError
+          ? `Could not fetch skill (${error.message})`
+          : "Could not fetch skill",
       );
-    const raw = await res.text();
+    }
+    const parsed = new URL(ref);
     const fallbackName =
       parsed.pathname.split("/").filter(Boolean).slice(-2, -1)[0] ||
       "imported-skill";
@@ -517,7 +519,7 @@ async function fetchUpstreamSkill(
       source: ref,
       sourceType: "url" as const,
       skillPath: parsed.pathname,
-      ...parseSkillMarkdown(raw, fallbackName),
+      ...parseSkillFrontmatter(raw, fallbackName),
     };
   }
 
@@ -561,25 +563,29 @@ async function fetchUpstreamSkill(
         ]
       : ["SKILL.md"];
 
+  let oversizedResponse: ExternalResponseTooLargeError | undefined;
   for (const pathCandidate of candidates) {
     const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${pathCandidate}`;
     try {
-      const res = await fetch(rawUrl, {
-        headers: { Accept: "text/plain, text/markdown" },
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (res.ok) {
-        const raw = await res.text();
-        return {
-          source: `${owner}/${repo}`,
-          sourceType: "github" as const,
-          skillPath: pathCandidate,
-          ...parseSkillMarkdown(raw, skillSlug || repo),
-        };
+      const raw = await fetchGitHubSkillText(rawUrl);
+      return {
+        source: `${owner}/${repo}`,
+        sourceType: "github" as const,
+        skillPath: pathCandidate,
+        ...parseSkillFrontmatter(raw, skillSlug || repo),
+      };
+    } catch (error) {
+      if (error instanceof ExternalResponseTooLargeError) {
+        oversizedResponse = error;
       }
-    } catch {
-      /* try next candidate */
     }
+  }
+  if (oversizedResponse) {
+    throw new ExtensionHttpError(
+      502,
+      "skill_fetch_failed",
+      oversizedResponse.message,
+    );
   }
   throw new ExtensionHttpError(
     404,
@@ -1975,60 +1981,30 @@ export function registerPlatformExtensionRoutes(
 
       for (const candidateUrl of candidates) {
         try {
-          const res = await fetch(candidateUrl, {
-            method: "GET",
-            headers,
-            signal: AbortSignal.timeout(10_000),
-          });
-          if (!res.ok) {
-            lastError = `Endpoint returned HTTP ${res.status}`;
-            continue;
+          const result = await fetchModelList(candidateUrl, headers, 10_000);
+          if (!result) continue;
+          discovered = result.models;
+          if (
+            result.format === "data" &&
+            candidateUrl.endsWith("/v1/models") &&
+            detectedProvider !== "anthropic" &&
+            !cleanBase.endsWith("/v1")
+          ) {
+            effectiveBaseUrl = `${cleanBase}/v1`;
+          } else if (
+            result.format === "models" &&
+            candidateUrl.endsWith("/api/tags")
+          ) {
+            effectiveBaseUrl = `${parsedUrl.origin}/v1`;
           }
-          const json = (await res.json()) as {
-            data?: Array<{ id?: string; display_name?: string; name?: string }>;
-            models?: Array<{ name?: string; model?: string; id?: string }>;
-          };
-          if (Array.isArray(json.data)) {
-            discovered = json.data
-              .filter(
-                (
-                  item,
-                ): item is {
-                  id: string;
-                  display_name?: string;
-                  name?: string;
-                } => typeof item?.id === "string" && item.id.trim().length > 0,
-              )
-              .map((item) => ({
-                id: item.id.trim(),
-                name: (item.display_name || item.name || item.id).trim(),
-              }));
-            if (
-              candidateUrl.endsWith("/v1/models") &&
-              detectedProvider !== "anthropic" &&
-              !cleanBase.endsWith("/v1")
-            ) {
-              effectiveBaseUrl = `${cleanBase}/v1`;
-            }
-            break;
-          }
-          if (Array.isArray(json.models)) {
-            discovered = json.models
-              .map((item) => {
-                const id = (item.id || item.model || item.name || "").trim();
-                return id ? { id, name: (item.name || id).trim() } : null;
-              })
-              .filter(
-                (item): item is { id: string; name: string } => item !== null,
-              );
-            if (candidateUrl.endsWith("/api/tags")) {
-              effectiveBaseUrl = `${parsedUrl.origin}/v1`;
-            }
-            break;
-          }
+          break;
         } catch (err) {
           lastError =
-            err instanceof Error ? err.message : "Failed to reach endpoint";
+            err instanceof UpstreamHttpError
+              ? `Endpoint returned ${err.message}`
+              : err instanceof ImportSecurityError
+                ? err.message
+                : "Failed to read model list";
         }
       }
 
@@ -2188,55 +2164,10 @@ export function registerPlatformExtensionRoutes(
           let discovered: Array<{ id: string; name: string }> = [];
           for (const candidateUrl of candidates) {
             try {
-              const res = await fetch(candidateUrl, {
-                method: "GET",
-                headers,
-                signal: AbortSignal.timeout(4_500),
-              });
-              if (!res.ok) continue;
-              const json = (await res.json()) as {
-                data?: Array<{
-                  id?: string;
-                  display_name?: string;
-                  name?: string;
-                }>;
-                models?: Array<{ name?: string; model?: string; id?: string }>;
-              };
-              if (Array.isArray(json.data)) {
-                discovered = json.data
-                  .filter(
-                    (
-                      item,
-                    ): item is {
-                      id: string;
-                      display_name?: string;
-                      name?: string;
-                    } =>
-                      typeof item?.id === "string" && item.id.trim().length > 0,
-                  )
-                  .map((item) => ({
-                    id: item.id.trim(),
-                    name: (item.display_name || item.name || item.id).trim(),
-                  }));
-                break;
-              }
-              if (Array.isArray(json.models)) {
-                discovered = json.models
-                  .map((item) => {
-                    const id = (
-                      item.id ||
-                      item.model ||
-                      item.name ||
-                      ""
-                    ).trim();
-                    return id ? { id, name: (item.name || id).trim() } : null;
-                  })
-                  .filter(
-                    (item): item is { id: string; name: string } =>
-                      item !== null,
-                  );
-                break;
-              }
+              const result = await fetchModelList(candidateUrl, headers, 4_500);
+              if (!result) continue;
+              discovered = result.models;
+              break;
             } catch {
               /* try next candidate */
             }
@@ -4641,6 +4572,7 @@ export function registerPlatformExtensionRoutes(
           db
             .select({
               id: interactiveThreads.id,
+              number: interactiveThreads.number,
               pullRequestNumber: interactiveThreads.pullRequestNumber,
               branch: interactiveThreads.branch,
               status: interactiveThreads.status,
@@ -4653,17 +4585,26 @@ export function registerPlatformExtensionRoutes(
           ...workspaceThreads.filter((t) => t.status === "active"),
           ...workspaceThreads.filter((t) => t.status !== "active"),
         ];
-        const threadByPrNumber = new Map<number, string>();
-        const threadByBranch = new Map<string, string>();
+        const threadByPrNumber = new Map<
+          number,
+          { id: string; number: number }
+        >();
+        const threadByBranch = new Map<
+          string,
+          { id: string; number: number }
+        >();
         for (const t of sortedThreads) {
           if (
             t.pullRequestNumber != null &&
             !threadByPrNumber.has(t.pullRequestNumber)
           ) {
-            threadByPrNumber.set(t.pullRequestNumber, t.id);
+            threadByPrNumber.set(t.pullRequestNumber, {
+              id: t.id,
+              number: t.number,
+            });
           }
           if (t.branch && !threadByBranch.has(t.branch)) {
-            threadByBranch.set(t.branch, t.id);
+            threadByBranch.set(t.branch, { id: t.id, number: t.number });
           }
         }
         return {
@@ -4672,30 +4613,34 @@ export function registerPlatformExtensionRoutes(
           repositoryUrl,
           provider,
           pullRequests: await Promise.all(
-            raw.slice(0, 30).map(async (pr) => ({
-              number: pr.number,
-              title: pr.title,
-              body: pr.body,
-              state: pr.merged ? "merged" : pr.state,
-              headRef: pr.headRef,
-              headSha: pr.headSha,
-              baseRef: pr.baseRef,
-              url: pr.url,
-              workbenchThreadId:
+            raw.slice(0, 30).map(async (pr) => {
+              const linkedThread =
                 threadByPrNumber.get(pr.number) ??
                 threadByBranch.get(pr.headRef) ??
-                null,
-              ...(detailed && {
-                commitStatus: await client.commitStatus(pr.headSha),
-                mergeSha:
-                  pr.merged &&
-                  commitShaSchema.safeParse(pr.mergeRevision).success
-                    ? pr.mergeRevision
-                    : null,
-              }),
-              createdAt: pr.createdAt,
-              updatedAt: pr.updatedAt,
-            })),
+                null;
+              return {
+                number: pr.number,
+                title: pr.title,
+                body: pr.body,
+                state: pr.merged ? "merged" : pr.state,
+                headRef: pr.headRef,
+                headSha: pr.headSha,
+                baseRef: pr.baseRef,
+                url: pr.url,
+                workbenchThreadId: linkedThread?.id ?? null,
+                workbenchThreadNumber: linkedThread?.number ?? null,
+                ...(detailed && {
+                  commitStatus: await client.commitStatus(pr.headSha),
+                  mergeSha:
+                    pr.merged &&
+                    commitShaSchema.safeParse(pr.mergeRevision).success
+                      ? pr.mergeRevision
+                      : null,
+                }),
+                createdAt: pr.createdAt,
+                updatedAt: pr.updatedAt,
+              };
+            }),
           ),
         };
       } catch {
@@ -5544,23 +5489,12 @@ export function registerPlatformExtensionRoutes(
     userId: string,
     thread: typeof interactiveThreads.$inferSelect,
   ) {
-    const [{ profile, apiKey }, workspaceRow] = await Promise.all([
-      resolveAuthorizedAgentProfile(
-        workspaceId,
-        userId,
-        thread.agentProfileId,
-        "Configured agent profile is no longer enabled",
-      ),
-      db
-        .select({ capabilities: workspaces.capabilities })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1)
-        .then((rows) => rows[0] ?? null),
-    ]);
-    const workspaceCapabilities = (workspaceRow?.capabilities ?? [
-      "core",
-    ]) as Capability[];
+    const { profile, apiKey } = await resolveAuthorizedAgentProfile(
+      workspaceId,
+      userId,
+      thread.agentProfileId,
+      "Configured agent profile is no longer enabled",
+    );
 
     const commandArtifacts = options.commandArtifacts;
     const requestCommand =
@@ -5590,37 +5524,19 @@ export function registerPlatformExtensionRoutes(
               )
               .limit(1);
             if (existingCommand) {
-              const [[existingSession], [wsRow], terminalResult] =
-                await Promise.all([
-                  db
-                    .select({
-                      id: analysisSessions.id,
-                      number: analysisSessions.number,
-                    })
-                    .from(analysisSessions)
-                    .where(
-                      eq(
-                        analysisSessions.id,
-                        existingCommand.analysisSessionId,
-                      ),
-                    )
-                    .limit(1),
-                  db
-                    .select({ slug: workspaces.slug })
-                    .from(workspaces)
-                    .where(eq(workspaces.id, workspaceId))
-                    .limit(1),
-                  loadWorkbenchCommandResult(db, existingCommand.id),
-                ]);
+              const [workspaceSlug, terminalResult] = await Promise.all([
+                loadWorkspaceSlug(workspaceId),
+                loadWorkbenchCommandResult(db, existingCommand.id),
+              ]);
               return {
                 id: existingCommand.id,
                 status: existingCommand.status,
                 sessionId: existingCommand.analysisSessionId,
                 digest: existingCommand.digest,
-                reviewPath:
-                  wsRow?.slug && existingSession?.number
-                    ? `/${wsRow.slug}/sessions/${existingSession.number}`
-                    : `/workspaces/${workspaceId}/sessions/${existingCommand.analysisSessionId}`,
+                reviewPath: formatWorkbenchThreadUrl(
+                  workspaceSlug,
+                  thread.number,
+                ),
                 ...(terminalResult ? { terminalResult } : {}),
               };
             }
@@ -5749,12 +5665,8 @@ export function registerPlatformExtensionRoutes(
                   countPendingWorkbenchApprovals,
                 );
               }
-              const [[workspaceRow], terminalResult] = await Promise.all([
-                db
-                  .select({ slug: workspaces.slug })
-                  .from(workspaces)
-                  .where(eq(workspaces.id, workspaceId))
-                  .limit(1),
+              const [workspaceSlug, terminalResult] = await Promise.all([
+                loadWorkspaceSlug(workspaceId),
                 isTerminalWorkbenchCommandStatus(recorded.status)
                   ? loadWorkbenchCommandResult(db, recorded.id)
                   : Promise.resolve(null),
@@ -5764,9 +5676,10 @@ export function registerPlatformExtensionRoutes(
                 status: recorded.status,
                 sessionId: sessionInfo.session.id,
                 digest: recorded.digest,
-                reviewPath: workspaceRow?.slug
-                  ? `/${workspaceRow.slug}/sessions/${sessionInfo.session.number}`
-                  : `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+                reviewPath: formatWorkbenchThreadUrl(
+                  workspaceSlug,
+                  thread.number,
+                ),
                 ...(terminalResult ? { terminalResult } : {}),
               };
             } catch (error) {
@@ -5814,6 +5727,12 @@ export function registerPlatformExtensionRoutes(
         workspaceId,
         threadId: thread.id,
       }),
+      onMcpError: (error: unknown, toolName: string) => {
+        app.log.warn(
+          { workspaceId, threadId: thread.id, toolName, err: error },
+          "Workbench MCP tool execution failed",
+        );
+      },
       recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
       provider: profile.provider,
       model: thread.modelOverride || profile.model,
@@ -5828,9 +5747,9 @@ export function registerPlatformExtensionRoutes(
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
-        capabilities: workspaceCapabilities,
         latestContextRun,
         defaultStoryArtifactId: thread.storyArtifactId,
+        defaultStoryPath: thread.storyPath,
       }),
       mcp: {
         tools: mcpTools,
@@ -6093,38 +6012,41 @@ export function registerPlatformExtensionRoutes(
                 isNull(interactiveThreads.scheduleRunId),
               )
             : null;
-      const [rows, pendingApprovalsByThread] = await Promise.all([
-        db
-          .select({
-            thread: interactiveThreads,
-            creatorName: users.name,
-            creatorEmail: users.email,
-            profileProvider: workspaceAgentProfiles.provider,
-            profileModel: workspaceAgentProfiles.model,
-            scheduleName: workspaceSchedules.name,
-          })
-          .from(interactiveThreads)
-          .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
-          .leftJoin(
-            workspaceAgentProfiles,
-            eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
-          )
-          .leftJoin(
-            workspaceSchedules,
-            eq(interactiveThreads.scheduleId, workspaceSchedules.id),
-          )
-          .where(
-            scheduledFilter
-              ? and(
-                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                  scheduledFilter,
-                )
-              : eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          )
-          .orderBy(desc(interactiveThreads.updatedAt))
-          .limit(30),
-        countPendingWorkbenchApprovals(ctx.workspaceId),
-      ]);
+      const [rows, pendingApprovalsByThread, workspaceSlug] = await Promise.all(
+        [
+          db
+            .select({
+              thread: interactiveThreads,
+              creatorName: users.name,
+              creatorEmail: users.email,
+              profileProvider: workspaceAgentProfiles.provider,
+              profileModel: workspaceAgentProfiles.model,
+              scheduleName: workspaceSchedules.name,
+            })
+            .from(interactiveThreads)
+            .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+            .leftJoin(
+              workspaceAgentProfiles,
+              eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
+            )
+            .leftJoin(
+              workspaceSchedules,
+              eq(interactiveThreads.scheduleId, workspaceSchedules.id),
+            )
+            .where(
+              scheduledFilter
+                ? and(
+                    eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                    scheduledFilter,
+                  )
+                : eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            )
+            .orderBy(desc(interactiveThreads.updatedAt))
+            .limit(30),
+          countPendingWorkbenchApprovals(ctx.workspaceId),
+          loadWorkspaceSlug(ctx.workspaceId),
+        ],
+      );
       const liveStatusByThread = new Map(
         await Promise.all(
           rows
@@ -6150,6 +6072,7 @@ export function registerPlatformExtensionRoutes(
           id: r.id,
           number: r.number,
           workspaceId: r.workspaceId,
+          url: formatWorkbenchThreadUrl(workspaceSlug, r.number),
           agentProfileId: r.agentProfileId,
           activeProvider: profileProvider ?? null,
           activeModel: r.modelOverride || profileModel || null,
@@ -6275,11 +6198,38 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
-  function workbenchThreadUrl(
-    workspaceId: string,
+  async function loadWorkspaceSlug(workspaceId: string): Promise<string> {
+    const [workspaceRow] = await db
+      .select({ slug: workspaces.slug })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    if (!workspaceRow)
+      throw new ExtensionHttpError(
+        404,
+        "workspace_not_found",
+        "Workspace not found",
+      );
+    return workspaceRow.slug;
+  }
+
+  function formatWorkbenchThreadUrl(
+    workspaceSlug: string,
     threadNumber: number,
   ): string {
-    return `/workspaces/${workspaceId}/workbench/${threadNumber}`;
+    return `/${workspaceSlug}/workbench/${threadNumber}`;
+  }
+
+  function assertThreadActive(
+    thread: Pick<typeof interactiveThreads.$inferSelect, "status">,
+  ) {
+    if (thread.status !== "active") {
+      throw new ExtensionHttpError(
+        409,
+        "thread_closed",
+        "Thread is no longer active",
+      );
+    }
   }
 
   async function loadEnabledAgentProfiles(workspaceId: string, userId: string) {
@@ -6319,7 +6269,7 @@ export function registerPlatformExtensionRoutes(
     return thread ?? null;
   }
 
-  function formatStartedWorkbenchThread(
+  async function formatStartedWorkbenchThread(
     workspaceId: string,
     row: typeof interactiveThreads.$inferSelect,
     deduplicated: boolean,
@@ -6335,7 +6285,10 @@ export function registerPlatformExtensionRoutes(
       parentThreadId: row.parentThreadId,
       status: row.status,
       permissionMode: row.permissionMode,
-      url: workbenchThreadUrl(workspaceId, row.number),
+      url: formatWorkbenchThreadUrl(
+        await loadWorkspaceSlug(workspaceId),
+        row.number,
+      ),
       deduplicated,
     };
   }
@@ -6377,6 +6330,7 @@ export function registerPlatformExtensionRoutes(
     },
     requestId: string,
   ) {
+    requireWritableWorkspace(ctx.access);
     if (
       decideWorkspaceAction(
         ctx.access.role,
@@ -6611,6 +6565,7 @@ export function registerPlatformExtensionRoutes(
       return reply.code(201).send({
         id: created.id,
         number: created.number,
+        url: created.url,
         title: created.title,
         branch: created.branch,
         baseBranch: created.baseBranch,
@@ -6673,6 +6628,7 @@ export function registerPlatformExtensionRoutes(
         linkedCommandSessions,
         pendingApprovalsByThread,
         commandGrants,
+        workspaceSlug,
       ] = await Promise.all([
         handle.snapshot(),
         readWorktreeDiff(
@@ -6709,6 +6665,7 @@ export function registerPlatformExtensionRoutes(
           .limit(10),
         countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
         listThreadCommandGrants(db, ctx.workspaceId, thread.id),
+        loadWorkspaceSlug(ctx.workspaceId),
       ]);
       const commands: CommandReceipt[] = [];
       for (const s of linkedCommandSessions) {
@@ -6744,6 +6701,7 @@ export function registerPlatformExtensionRoutes(
           id: thread.id,
           number: thread.number,
           workspaceId: thread.workspaceId,
+          url: formatWorkbenchThreadUrl(workspaceSlug, thread.number),
           agentProfileId: thread.agentProfileId,
           activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
           activeModel:
@@ -7439,6 +7397,129 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  function parseAttachmentIdParam(raw: string): string {
+    const parsed = workbenchAttachmentIdSchema.safeParse(raw);
+    if (!parsed.success) {
+      throw new ExtensionHttpError(
+        400,
+        "invalid_attachment_id",
+        "Invalid attachment ID",
+      );
+    }
+    return parsed.data;
+  }
+
+  function rethrowWorkbenchAttachmentError(err: unknown): never {
+    if (err instanceof WorkbenchAttachmentError) {
+      throw new ExtensionHttpError(err.statusCode, err.code, err.message);
+    }
+    throw err;
+  }
+
+  app.register(async (uploadScope) => {
+    uploadScope.removeAllContentTypeParsers();
+    uploadScope.addContentTypeParser("*", (_req, payload, done) => {
+      done(null, payload);
+    });
+
+    uploadScope.post(
+      "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments",
+      { bodyLimit: WORKBENCH_MAX_FILE_BYTES + 1024 },
+      async (request, reply) => {
+        const access = await requireEngineeringThread(
+          request,
+          reply,
+          "Your workspace role cannot upload files to interactive threads",
+        );
+        if (!access) return;
+        const { thread } = access;
+        const query = (request.query ?? {}) as {
+          name?: string;
+          mimeType?: string;
+        };
+        const fileName =
+          typeof query.name === "string" && query.name.trim()
+            ? query.name
+            : typeof request.headers["x-attachment-filename"] === "string"
+              ? request.headers["x-attachment-filename"]
+              : "attachment";
+        const mimeType =
+          typeof query.mimeType === "string" && query.mimeType.trim()
+            ? query.mimeType
+            : typeof request.headers["content-type"] === "string"
+              ? request.headers["content-type"]
+              : "application/octet-stream";
+
+        try {
+          const uploaded = await storePendingWorkbenchAttachment({
+            storagePath: thread.storagePath,
+            stream: request.body as Readable,
+            fileName,
+            mimeType,
+          });
+          return reply.code(201).send(uploaded);
+        } catch (err) {
+          rethrowWorkbenchAttachmentError(err);
+        }
+      },
+    );
+  });
+
+  app.delete(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot remove uploaded files from interactive threads",
+      );
+      if (!access) return;
+      const { thread } = access;
+      const params = request.params as { attachmentId: string };
+      const attachmentId = parseAttachmentIdParam(params.attachmentId);
+      await deletePendingWorkbenchAttachment(thread.storagePath, attachmentId);
+      return reply.code(204).send();
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/attachments/:attachmentId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const params = request.params as {
+        threadId: string;
+        attachmentId: string;
+      };
+      const attachmentId = parseAttachmentIdParam(params.attachmentId);
+      const thread = await findWorkspaceThread(
+        ctx.workspaceId,
+        params.threadId,
+      );
+      const attachment = await resolveClaimedWorkbenchAttachment(
+        thread.storagePath,
+        attachmentId,
+      );
+      if (!attachment) {
+        throw new ExtensionHttpError(
+          404,
+          "attachment_not_found",
+          "Message attachment not found",
+        );
+      }
+      return reply
+        .header("Content-Type", safeDownloadContentType(attachment.mimeType))
+        .header(
+          "Content-Disposition",
+          formatContentDispositionAttachment(attachment.name),
+        )
+        .header("Content-Security-Policy", "sandbox")
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .send(createReadStream(attachment.diskPath));
+    },
+  );
+
   async function maybeSwitchThreadModel(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
@@ -7504,6 +7585,7 @@ export function registerPlatformExtensionRoutes(
           updatedAt: new Date(),
         })
         .where(eq(interactiveThreads.id, thread.id));
+      notifyThreadUpdated(thread.id);
     }
 
     return { provider: activeProvider, model: activeModel };
@@ -7521,10 +7603,12 @@ export function registerPlatformExtensionRoutes(
       );
       if (!access) return;
       const { ctx, thread } = access;
+      assertThreadActive(thread);
 
       const body = (request.body ?? {}) as {
         content?: string;
         images?: unknown;
+        attachmentIds?: unknown;
         mode?: "steer" | "follow-up";
         agentProfileId?: string;
         model?: string;
@@ -7535,11 +7619,15 @@ export function registerPlatformExtensionRoutes(
         body.images === undefined
           ? []
           : workbenchImagesInputSchema.parse(body.images);
-      if (!content && images.length === 0)
+      const attachmentIds =
+        body.attachmentIds === undefined
+          ? []
+          : workbenchMessageAttachmentIdsSchema.parse(body.attachmentIds);
+      if (!content && images.length === 0 && attachmentIds.length === 0)
         throw new ExtensionHttpError(
           400,
           "invalid_request",
-          "Message content or at least one image is required",
+          "Message content or at least one attachment is required",
         );
       const mode = body.mode === "steer" ? "steer" : "follow-up";
       const requestedProfileId =
@@ -7628,6 +7716,18 @@ export function registerPlatformExtensionRoutes(
         }
       }
 
+      let claimedAttachments: Awaited<
+        ReturnType<typeof claimPendingWorkbenchAttachments>
+      > = [];
+      try {
+        claimedAttachments = await claimPendingWorkbenchAttachments(
+          thread.storagePath,
+          attachmentIds,
+        );
+      } catch (err) {
+        rethrowWorkbenchAttachmentError(err);
+      }
+
       let result: { submissionId: string };
       try {
         result = await handle.submit(
@@ -7636,10 +7736,22 @@ export function registerPlatformExtensionRoutes(
           actorFromUser(ctx.user),
           images,
           pendingNextModel,
+          claimedAttachments,
         );
       } catch (err) {
+        await rollbackClaimedWorkbenchAttachments(
+          thread.storagePath,
+          claimedAttachments,
+        );
         if (err instanceof WorkbenchImageError) {
           throw new ExtensionHttpError(400, "invalid_image", err.message);
+        }
+        if (err instanceof WorkbenchModelSwitchError) {
+          throw new ExtensionHttpError(
+            400,
+            "model_switch_failed",
+            `Could not switch model: ${err.message}`,
+          );
         }
         throw err;
       }
@@ -7800,45 +7912,14 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/abort",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply, {
-        patScope: "workbench:write",
-        requiredAction: "engineering.use",
-      });
-      if (!ctx) return;
-      requireWritableWorkspace(ctx.access);
-      if (
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome !== "allow"
-      ) {
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Your workspace role cannot abort interactive threads",
-        );
-      }
-      const threadId = idSchema.parse(
-        (request.params as { threadId: string }).threadId,
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot abort interactive threads",
+        "workbench:write",
       );
-      const [thread] = await db
-        .select()
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.id, threadId),
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!thread)
-        throw new ExtensionHttpError(
-          404,
-          "thread_not_found",
-          "Interactive thread not found",
-        );
+      if (!access) return;
+      const { ctx, thread } = access;
 
       await resolveAuthorizedAgentProfile(
         ctx.workspaceId,
@@ -7875,6 +7956,7 @@ export function registerPlatformExtensionRoutes(
       );
       if (!access) return;
       const { ctx, thread } = access;
+      assertThreadActive(thread);
       const body = (request.body ?? {}) as { instructions?: string };
 
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
@@ -7952,13 +8034,7 @@ export function registerPlatformExtensionRoutes(
       );
       if (!access) return;
       const { ctx, thread } = access;
-      if (thread.status !== "active") {
-        throw new ExtensionHttpError(
-          409,
-          "thread_closed",
-          "Thread is no longer active",
-        );
-      }
+      assertThreadActive(thread);
       const parsed = retryWorkbenchThreadSchema.safeParse(request.body ?? {});
       if (!parsed.success) {
         throw new ExtensionHttpError(
@@ -7991,7 +8067,10 @@ export function registerPlatformExtensionRoutes(
         let submissionId: string | undefined;
         let taskId: string | undefined;
         if (compact) {
-          const res = await handle.compactAndContinue(instructions);
+          const res = await handle.compactAndContinue(
+            instructions,
+            ctx.user.id,
+          );
           taskId = res.taskId;
           void res.done.catch((err) => {
             request.log.error(
@@ -8000,7 +8079,7 @@ export function registerPlatformExtensionRoutes(
             );
           });
         } else {
-          const res = await handle.continue();
+          const res = await handle.continue(ctx.user.id);
           submissionId = res.submissionId;
         }
         await db.transaction(async (tx) => {
@@ -8056,6 +8135,7 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
+      requireWritableWorkspace(ctx.access);
       if (
         decideWorkspaceAction(
           ctx.access.role,
@@ -8340,6 +8420,7 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
+      requireWritableWorkspace(ctx.access);
       if (
         decideWorkspaceAction(
           ctx.access.role,
@@ -8480,6 +8561,8 @@ export function registerPlatformExtensionRoutes(
           .set({ updatedAt: new Date() })
           .where(eq(interactiveThreads.id, thread.id));
       }
+
+      notifyThreadUpdated(thread.id);
 
       return {
         committed: pushed.committed,
@@ -9963,19 +10046,22 @@ export function registerPlatformExtensionRoutes(
       if (toolName === "list_workbench_threads") {
         const input = listWorkbenchThreadsArgsSchema.parse(args);
         const includeArchived = input.includeArchived === true;
-        const rows = await db
-          .select()
-          .from(interactiveThreads)
-          .where(
-            includeArchived
-              ? eq(interactiveThreads.workspaceId, ctx.workspaceId)
-              : and(
-                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                  ne(interactiveThreads.status, "archived"),
-                ),
-          )
-          .orderBy(desc(interactiveThreads.updatedAt))
-          .limit(50);
+        const [rows, workspaceSlug] = await Promise.all([
+          db
+            .select()
+            .from(interactiveThreads)
+            .where(
+              includeArchived
+                ? eq(interactiveThreads.workspaceId, ctx.workspaceId)
+                : and(
+                    eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                    ne(interactiveThreads.status, "archived"),
+                  ),
+            )
+            .orderBy(desc(interactiveThreads.updatedAt))
+            .limit(50),
+          loadWorkspaceSlug(ctx.workspaceId),
+        ]);
         const threads = await Promise.all(
           rows.map(async (t) => {
             const live = await readThreadLiveStatus(t.id, t.storagePath);
@@ -9991,7 +10077,7 @@ export function registerPlatformExtensionRoutes(
               storyPath: t.storyPath,
               pullRequestNumber: t.pullRequestNumber,
               pullRequestUrl: t.pullRequestUrl,
-              url: workbenchThreadUrl(ctx.workspaceId, t.number),
+              url: formatWorkbenchThreadUrl(workspaceSlug, t.number),
               busy: live.busy,
               pendingQuestionCount: live.pendingQuestionCount,
               createdAt: t.createdAt.toISOString(),
@@ -10037,7 +10123,10 @@ export function registerPlatformExtensionRoutes(
             storyPath: thread.storyPath,
             pullRequestNumber: thread.pullRequestNumber,
             pullRequestUrl: thread.pullRequestUrl,
-            url: workbenchThreadUrl(ctx.workspaceId, thread.number),
+            url: formatWorkbenchThreadUrl(
+              await loadWorkspaceSlug(ctx.workspaceId),
+              thread.number,
+            ),
             createdAt: thread.createdAt.toISOString(),
             updatedAt: thread.updatedAt.toISOString(),
           },
@@ -10116,7 +10205,10 @@ export function registerPlatformExtensionRoutes(
         return respond({
           threadId: thread.id,
           number: thread.number,
-          url: workbenchThreadUrl(ctx.workspaceId, thread.number),
+          url: formatWorkbenchThreadUrl(
+            await loadWorkspaceSlug(ctx.workspaceId),
+            thread.number,
+          ),
           submissionId: submitted.submissionId,
           mode,
         });
@@ -10211,7 +10303,10 @@ export function registerPlatformExtensionRoutes(
             branch: currentThread.branch,
             baseBranch: currentThread.baseBranch,
             parentThreadId: currentThread.parentThreadId,
-            url: workbenchThreadUrl(ctx.workspaceId, currentThread.number),
+            url: formatWorkbenchThreadUrl(
+              await loadWorkspaceSlug(ctx.workspaceId),
+              currentThread.number,
+            ),
           },
           timedOut: waited.timedOut,
           busy: waited.view.busy,
@@ -10250,7 +10345,10 @@ export function registerPlatformExtensionRoutes(
         return respond({
           threadId: thread.id,
           number: thread.number,
-          url: workbenchThreadUrl(ctx.workspaceId, thread.number),
+          url: formatWorkbenchThreadUrl(
+            await loadWorkspaceSlug(ctx.workspaceId),
+            thread.number,
+          ),
           aborted: true,
         });
       }

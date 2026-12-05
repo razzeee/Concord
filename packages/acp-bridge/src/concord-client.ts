@@ -1,34 +1,26 @@
+import {
+  patchWorkbenchThreadSchema,
+  workbenchThreadCreatedSchema,
+  workbenchThreadListSchema,
+  workbenchThreadSchema,
+  workbenchThreadSummarySchema,
+  type WorkbenchThread,
+  type WorkbenchThreadCreated as CreateWorkbenchThreadResponse,
+  type WorkbenchThreadSummary,
+  type PatchWorkbenchThread as PatchWorkbenchThreadInput,
+} from "@concord/contracts";
 import type { BridgeConfig } from "./config.js";
+
+export type {
+  CreateWorkbenchThreadResponse,
+  PatchWorkbenchThreadInput,
+  WorkbenchThreadSummary,
+};
 
 export interface WorkbenchActor {
   id: string;
   name: string;
   email?: string;
-}
-
-export interface WorkbenchThreadSummary {
-  id: string;
-  number: number;
-  workspaceId: string;
-  agentProfileId?: string;
-  activeProvider?: string | null;
-  activeModel?: string | null;
-  modelOverride?: string | null;
-  scheduleId?: string | null;
-  scheduleName?: string | null;
-  scheduleRunId?: string | null;
-  parentThreadId?: string | null;
-  title: string;
-  branch?: string | null;
-  baseBranch?: string | null;
-  status: string;
-  permissionMode?: string;
-  busy?: boolean;
-  pendingQuestionCount?: number;
-  pendingApprovalCount?: number;
-  createdBy?: WorkbenchActor;
-  createdAt?: string;
-  updatedAt: string;
 }
 
 export interface WorkbenchViewItem {
@@ -159,24 +151,6 @@ export interface CreateWorkbenchThreadInput {
   prompt?: string;
   agentProfileId?: string;
   model?: string;
-}
-
-export interface CreateWorkbenchThreadResponse {
-  id: string;
-  number: number;
-  title: string;
-  branch?: string | null;
-  baseBranch?: string | null;
-  status: string;
-  permissionMode?: string;
-  agentProfileId?: string;
-}
-
-export interface PatchWorkbenchThreadInput {
-  title?: string;
-  status?: "active" | "archived";
-  permissionMode?: "supervised" | "full_access";
-  agentProfileId?: string;
 }
 
 export interface PostWorkbenchMessageInput {
@@ -345,7 +319,9 @@ export class ConcordClient {
   }
 
   async listThreads(): Promise<WorkbenchThreadSummary[]> {
-    return this.requestJson<WorkbenchThreadSummary[]>("/workbench/threads");
+    return workbenchThreadListSchema.parse(
+      await this.requestJson<unknown>("/workbench/threads"),
+    );
   }
 
   async listAgents(): Promise<WorkbenchAgentProfile[]> {
@@ -355,31 +331,36 @@ export class ConcordClient {
   async createThread(
     input: CreateWorkbenchThreadInput = {},
   ): Promise<CreateWorkbenchThreadResponse> {
-    return this.requestJson<CreateWorkbenchThreadResponse>(
-      "/workbench/threads",
-      {
+    return workbenchThreadCreatedSchema.parse(
+      await this.requestJson<unknown>("/workbench/threads", {
         method: "POST",
         body: input,
-      },
+      }),
     );
   }
 
   async getThread(threadId: string): Promise<WorkbenchThreadDetailResponse> {
-    return this.requestJson<WorkbenchThreadDetailResponse>(
-      `/workbench/threads/${encodeURIComponent(threadId)}`,
-    );
+    const detail = await this.requestJson<
+      Omit<WorkbenchThreadDetailResponse, "thread"> & { thread: unknown }
+    >(`/workbench/threads/${encodeURIComponent(threadId)}`);
+    return {
+      ...detail,
+      thread: workbenchThreadSummarySchema.parse(detail.thread),
+    };
   }
 
   async updateThread(
     threadId: string,
     input: PatchWorkbenchThreadInput,
-  ): Promise<CreateWorkbenchThreadResponse> {
-    return this.requestJson<CreateWorkbenchThreadResponse>(
-      `/workbench/threads/${encodeURIComponent(threadId)}`,
-      {
-        method: "PATCH",
-        body: input,
-      },
+  ): Promise<WorkbenchThread> {
+    return workbenchThreadSchema.parse(
+      await this.requestJson<unknown>(
+        `/workbench/threads/${encodeURIComponent(threadId)}`,
+        {
+          method: "PATCH",
+          body: patchWorkbenchThreadSchema.parse(input),
+        },
+      ),
     );
   }
 

@@ -37,8 +37,8 @@ test("replayed setup failures can be retried after an earlier recovery", async (
       "/api/workspaces": [
         {
           id,
-          name: "Operations",
           slug: "operations",
+          name: "Operations",
           role: "engineer",
           capabilities: ["core"],
           actions: ["workspace.view", "reviews.manage"],
@@ -51,12 +51,12 @@ test("replayed setup failures can be retried after an earlier recovery", async (
     };
     return route.fulfill({ json: responses[path] ?? [] });
   });
-  await page.goto(`/operations`);
+  await page.goto("/operations");
   const navigation = page.getByRole("navigation", { name: "Workspace" });
   await expect(
     navigation.getByRole("link", { name: "Documents" }),
   ).toHaveAttribute("href", /\/artifacts/);
-  await expect(page.locator(`a[href$="/design"]`)).toHaveCount(0);
+  await expect(page.locator(`a[href$="/modules/design"]`)).toHaveCount(0);
   const retry = page.getByRole("button", { name: "Retry setup" });
   await Promise.all([
     page.waitForResponse(

@@ -92,11 +92,7 @@ try {
   const state =
     action === "bootstrap"
       ? await bootstrapCommandPool(root, identity, client)
-      : await finalizeCommandPool(
-          root,
-          await readCommandPoolInventory(input),
-          client,
-        );
+      : await finalizeCommandPool(root, identity, client);
   console.log(JSON.stringify(state));
 } catch (error) {
   console.error(

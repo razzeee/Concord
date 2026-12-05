@@ -19,6 +19,8 @@ import {
 } from "@concord/database";
 import {
   decryptRepositoryCredential,
+  gitForgeCommitUrl,
+  parseGitForgeType,
   RepositoryImportError,
   RepositoryPublicationError,
   type ForgejoProvider,
@@ -699,7 +701,7 @@ async function runStoryImport(
     if (!contextRepo.gitForgeConnectionId || !contextRepo.fullName) {
       throw new ImportProcessingError(
         "forge_review_unavailable",
-        "Forgejo review publication is unavailable",
+        "Git forge review publication is unavailable",
       );
     }
     const [fj] = await db
@@ -710,7 +712,7 @@ async function runStoryImport(
     if (!fj || fj.status !== "current") {
       throw new ImportProcessingError(
         "forge_review_unavailable",
-        "Forgejo connection is not active",
+        "Git forge connection is not active",
       );
     }
     forgejoConnection = fj;
@@ -937,8 +939,12 @@ async function runStoryImport(
 
   if (isDirect) {
     if (forgejoConnection && contextRepo.fullName) {
-      const base = forgejoConnection.baseUrl.replace(/\/+$/, "");
-      commitUrl = `${base}/${contextRepo.fullName}/commit/${published.revision}`;
+      commitUrl = gitForgeCommitUrl(
+        parseGitForgeType(forgejoConnection.provider),
+        forgejoConnection.baseUrl,
+        contextRepo.fullName,
+        published.revision,
+      );
     }
     await db.transaction(async (tx) => {
       await tx.execute(
