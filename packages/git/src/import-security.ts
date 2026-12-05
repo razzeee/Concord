@@ -193,7 +193,7 @@ export function parseAllowedPrivateHosts(
       }
       continue;
     }
-    const v4 = parseIpv4(entry);
+    const v4 = parseIpv4(extractMappedIpv4(entry) ?? entry);
     if (v4 !== null) {
       ipv4Cidrs.push({ base: v4, mask: 0xffffffff >>> 0 });
       continue;
@@ -397,6 +397,12 @@ interface ExternalFetchOptions extends SafeExternalUrlOptions {
 
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308]);
 
+export class ExternalResponseTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`External response exceeded ${maxBytes} byte limit`);
+  }
+}
+
 async function resolveBeforeAbort(
   rawUrl: string,
   options: SafeExternalUrlOptions,
@@ -540,10 +546,7 @@ export async function readBoundedText(
     const declared = Number(contentLength);
     if (Number.isFinite(declared) && declared > maxBytes) {
       await response.body?.cancel().catch(() => {});
-      throw new ImportSecurityError(
-        "invalid_source_url",
-        `External response exceeded ${maxBytes} byte limit`,
-      );
+      throw new ExternalResponseTooLargeError(maxBytes);
     }
   }
 
@@ -560,10 +563,7 @@ export async function readBoundedText(
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
         await reader.cancel().catch(() => {});
-        throw new ImportSecurityError(
-          "invalid_source_url",
-          `External response exceeded ${maxBytes} byte limit`,
-        );
+        throw new ExternalResponseTooLargeError(maxBytes);
       }
       chunks.push(value);
     }
@@ -571,6 +571,5 @@ export async function readBoundedText(
     reader.releaseLock();
   }
 
-  const merged = Buffer.concat(chunks, totalBytes);
-  return merged.toString("utf8");
+  return new TextDecoder().decode(Buffer.concat(chunks, totalBytes));
 }

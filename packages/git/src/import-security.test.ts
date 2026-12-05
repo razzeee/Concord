@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   assertSafeExternalUrl,
@@ -10,6 +12,48 @@ import {
 } from "./import-security.js";
 
 describe("import URL and SSRF validation", () => {
+  it("connects through the validated lookup and preserves the request hostname", async () => {
+    const server = createServer((request, response) =>
+      response.end(request.headers.host),
+    );
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    try {
+      const { port } = server.address() as AddressInfo;
+      const lookup = vi.fn(async () => [{ address: "127.0.0.1", family: 4 }]);
+      const response = await fetchPinnedExternalUrl(
+        `http://localhost:${port}/`,
+        { signal: AbortSignal.timeout(2_000) },
+        { allowHttp: true, allowLocalModelEndpoint: true, lookup },
+      );
+      expect(await response.text()).toBe(`localhost:${port}`);
+      expect(lookup).toHaveBeenCalledExactlyOnceWith("localhost");
+      await expect(
+        fetchPinnedExternalUrl(
+          `http://localhost:${port}/`,
+          { signal: AbortSignal.timeout(2_000) },
+          {
+            allowHttp: true,
+            allowLocalModelEndpoint: true,
+            lookup: async () => [{ address: "::1", family: 6 }],
+          },
+        ),
+      ).rejects.toThrow("fetch failed");
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("matches a private IPv4 address entered in mapped IPv6 form", async () => {
+    const url = "https://[::ffff:c0a8:10f]/models";
+    await expect(
+      assertSafeExternalUrl(url, {
+        allowedPrivateHosts: parseAllowedPrivateHosts("::ffff:192.168.1.15"),
+      }),
+    ).resolves.toMatchObject({ href: url });
+  });
+
   it("matches expanded private IPv6 addresses against canonical URL hosts", async () => {
     const url = "https://[fd00::12]/models";
     await expect(
@@ -209,6 +253,12 @@ describe("import URL and SSRF validation", () => {
   it("bounds streamed response bytes even without a content-length header", async () => {
     await expect(readBoundedText(new Response("éé"), 3)).rejects.toThrow(
       "byte limit",
+    );
+  });
+
+  it("strips the UTF-8 BOM like Response.text()", async () => {
+    await expect(readBoundedText(new Response("\uFEFFskill"), 8)).resolves.toBe(
+      "skill",
     );
   });
 });

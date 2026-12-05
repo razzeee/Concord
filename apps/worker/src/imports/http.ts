@@ -1,4 +1,5 @@
 import {
+  ExternalResponseTooLargeError,
   fetchPinnedExternalUrl,
   getEnvAllowedPrivateHosts,
   ImportSecurityError,
@@ -168,12 +169,11 @@ export function createRateLimitedFetcher(
       try {
         text = await readBoundedText(response, MAX_ISSUE_PAGE_BYTES);
       } catch (error) {
-        if (error instanceof ImportSecurityError) {
-          throw new StoryImportProviderError(error.code, error.message);
-        }
         throw new StoryImportProviderError(
           "provider_unavailable",
-          "External issue tracker response could not be read",
+          error instanceof ExternalResponseTooLargeError
+            ? error.message
+            : "External issue tracker response could not be read",
         );
       }
       if (text) {
