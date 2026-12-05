@@ -1557,7 +1557,7 @@ describe.skipIf(!url)(
       const startedRes = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/analysis-sessions`,
-        headers: { cookie: engineerCookie, origin },
+        headers: { cookie: engineerCookie },
         payload: {
           origin: { kind: "artifact", artifactId: "mcp-story-1" },
           instruction: "Review via MCP",
