@@ -1,0 +1,1 @@
+ALTER TABLE "interactive_threads" ADD COLUMN "delivered_story_fingerprint" text;

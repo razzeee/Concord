@@ -5550,15 +5550,18 @@ integration("walking-skeleton API", () => {
     expect(detail.json().incomingRelationships).toMatchObject([
       { type: "part-of", sourcePath: linked!.path },
     ]);
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: `/api/workspaces/${workspaceId}/artifact?path=${feature!.path}&revision=${oldRun!.revision}`,
-          headers: { cookie },
-        })
-      ).statusCode,
-    ).toBe(409);
+    const retained = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifact?path=context/product/features/old.md&revision=${oldRun!.revision}`,
+      headers: { cookie },
+    });
+    expect(retained.statusCode, retained.body).toBe(200);
+    expect(retained.json()).toMatchObject({
+      indexedRevision: oldRun!.revision,
+      historical: true,
+      artifact: { title: "Old feature" },
+      incomingRelationships: [{ type: "part-of", sourcePath: oldStory!.path }],
+    });
     const outsider = await signIn("story-outsider@example.com");
     expect(
       (

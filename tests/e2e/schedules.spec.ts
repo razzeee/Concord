@@ -54,16 +54,15 @@ test("shows actionable empty state linking to Sources when no primary repo is co
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto("/acme/schedules");
   await expect(
-    page.getByText("Connect a primary application repository first"),
+    page.getByText(
+      /Connect a primary application repository through a Git host/,
+    ),
   ).toBeVisible();
-  const sourcesLink = page.getByRole("link", { name: "Open Sources" });
-  await expect(sourcesLink).toBeVisible();
-  await expect(sourcesLink).toHaveAttribute(
-    "href",
-    `/workspaces/${workspaceId}/repositories`,
-  );
+  await expect(
+    page.getByText(/Ask a workspace admin to update Sources/),
+  ).toBeVisible();
 });
 
 test("create Schedule with live preview, Run now, Needs attention loop in Workbench, Overview, and ⌘K", async ({
@@ -141,6 +140,17 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
             role: "product_owner",
             actions: ["workspace.view", "product.use", "schedules.manage"],
             capabilities: ["core", "product"],
+          },
+        ],
+      });
+    }
+    if (path === `/api/workspaces/${workspaceId}/repositories`) {
+      return route.fulfill({
+        json: [
+          {
+            kind: "primary_application",
+            activeGitHost: true,
+            revision: "a".repeat(40),
           },
         ],
       });

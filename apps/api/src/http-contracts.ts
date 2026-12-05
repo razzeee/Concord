@@ -20,6 +20,7 @@ const thread = object({
   storyArtifactId: nullableString.optional(),
   storyPath: nullableString.optional(),
   storyRevision: nullableString.optional(),
+  storyMatchesCurrent: z.boolean().optional(),
 });
 const threadDetail = thread.extend({
   workspaceId: c.idSchema,
@@ -443,7 +444,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.contextDraftSchema,
     c.publishContextDraftSchema,
   ),
-  "POST /drafts/:draftId/rebase": read(c.contextDraftSchema),
+  "POST /drafts/:draftId/rebase": response(
+    200,
+    c.contextDraftSchema,
+    object({ resolution: c.resolveContextDraftSchema.optional() }).optional(),
+  ),
   "POST /drafts/:draftId/resolve": response(
     200,
     c.contextDraftSchema,
@@ -619,6 +624,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
         name: string,
         provider: string,
         defaultModel: string,
+        allowedCapabilities: z.array(c.capabilitySchema).optional(),
         models: z.array(object({ id: string, name: string })),
       }),
     ),
@@ -652,6 +658,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       agentProfileId: optionalString,
       model: optionalString,
       pullRequestNumber: number.optional(),
+      expectedPullRequestUrl: optionalString,
     }).optional(),
   ),
   "POST /code-reviews/findings/:findingId/decision": response(
@@ -741,7 +748,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
   "GET /pull-requests": read(
     c.deliveryPullRequestsSchema,
-    object({ delivery: z.literal("true").optional() }),
+    object({
+      delivery: z.literal("true").optional(),
+      include: z.coerce.number().int().positive().optional(),
+    }),
   ),
   "GET /imports": read(c.workspaceImportListResponseSchema),
   "GET /imports/code/preflight": read(c.codeImportPreflightResponseSchema),
@@ -778,11 +788,12 @@ export const workspaceContracts: Record<string, HttpContract> = {
       mergeCommitSha: nullableString,
       contextUpdated: boolean,
       updatedStoryPath: nullableString,
+      storyUpdateRequiresReview: boolean.optional(),
     }),
     object({
       strategy: optionalString,
       deleteBranch: boolean.optional(),
-      storyPath: optionalString,
+      expectedPullRequestUrl: optionalString,
     }).optional(),
   ),
   "GET /activity": read(
@@ -842,9 +853,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({
       title: optionalString,
       prompt: optionalString,
-      storyArtifactId: optionalString,
-      storyPath: optionalString,
-      storyRevision: c.commitShaSchema.optional(),
+      ...c.workbenchStorySelectionSchema.shape,
       agentProfileId: optionalString,
       model: optionalString,
       branch: optionalString,

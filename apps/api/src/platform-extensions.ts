@@ -36,6 +36,7 @@ import {
   createAgentProfileSchema,
   createAgentSkillSchema,
   commitShaSchema,
+  workbenchStorySelectionSchema,
   createCodeReviewSchema,
   createdMcpTokenSchema,
   createMcpTokenSchema,
@@ -109,6 +110,7 @@ import {
   penpotSnapshots,
   penpotSources,
   repositoryConnections,
+  repositoryRevisions,
   storyDesignLinks,
   users,
   workspaceAccessTokens,
@@ -216,7 +218,9 @@ import {
 import { decideWorkspaceAction } from "@concord/policy";
 import {
   createContextTargetResolver,
+  editableArtifact,
   parseContextSnapshot,
+  renderContextArtifact,
 } from "@concord/context";
 import {
   compareRequirement,
@@ -713,6 +717,7 @@ async function autoCloseResolvedCodeReviewFindings(
     workspaceId: string;
     newReviewId: string;
     newHeadRevision: string;
+    pullRequestUrl: string | null;
     newFindings: Array<{
       filePath: string;
       startLine: number;
@@ -739,6 +744,9 @@ async function autoCloseResolvedCodeReviewFindings(
         eq(codeReviewFindings.workspaceId, input.workspaceId),
         eq(codeReviewFindings.decision, "open"),
         ne(codeReviewFindings.reviewId, input.newReviewId),
+        input.pullRequestUrl
+          ? eq(codeReviews.pullRequestUrl, input.pullRequestUrl)
+          : isNull(codeReviews.pullRequestNumber),
       ),
     );
 
@@ -2130,6 +2138,7 @@ export function registerPlatformExtensionRoutes(
               name: profile.name,
               provider: profile.provider,
               defaultModel: profile.model,
+              allowedCapabilities: profile.allowedCapabilities,
               models: fallback,
             };
           }
@@ -2194,6 +2203,7 @@ export function registerPlatformExtensionRoutes(
             name: profile.name,
             provider: profile.provider,
             defaultModel: profile.model,
+            allowedCapabilities: profile.allowedCapabilities,
             models: sorted.length > 0 ? sorted : fallback,
           };
         }),
@@ -2440,6 +2450,7 @@ export function registerPlatformExtensionRoutes(
           baseRevision: review.baseRevision,
           headRevision: review.headRevision,
           pullRequestNumber: review.pullRequestNumber,
+          pullRequestUrl: review.pullRequestUrl,
           mergeAdvice: review.mergeAdvice,
           summary: review.summary,
           model: review.model,
@@ -2537,6 +2548,7 @@ export function registerPlatformExtensionRoutes(
           workspaceId: ctx.workspaceId,
           newReviewId: review!.id,
           newHeadRevision: review!.headRevision,
+          pullRequestUrl: null,
           newFindings: insertedFindings,
           actorId: ctx.user.id,
           requestId: request.id,
@@ -2681,6 +2693,7 @@ export function registerPlatformExtensionRoutes(
         agentProfileId?: string;
         model?: string;
         pullRequestNumber?: number;
+        expectedPullRequestUrl?: string;
       };
       const mode = body.mode === "agent" ? "agent" : "human";
       const sessionId = body.analysisSessionId
@@ -2770,6 +2783,7 @@ export function registerPlatformExtensionRoutes(
         baseRef: string;
         body: string;
       } | null = null;
+      let pullRequestUrl: string | null = null;
       let prChangedFiles: Array<{
         path: string;
         status: string;
@@ -2790,6 +2804,7 @@ export function registerPlatformExtensionRoutes(
             and(
               eq(repositoryConnections.workspaceId, ctx.workspaceId),
               eq(repositoryConnections.kind, "primary_application"),
+              isNull(repositoryConnections.deletedAt),
             ),
           )
           .limit(1);
@@ -2820,7 +2835,18 @@ export function registerPlatformExtensionRoutes(
                 )
                 .catch(() => null),
             ]);
+            if (
+              body.expectedPullRequestUrl &&
+              prDetail?.url !== body.expectedPullRequestUrl
+            ) {
+              throw new ExtensionHttpError(
+                409,
+                "pull_request_source_changed",
+                "This pull request is no longer in the connected application repository.",
+              );
+            }
             if (prDetail) {
+              pullRequestUrl = prDetail.url;
               if (prDetail.headSha) headRevision = prDetail.headSha;
               if (prDetail.baseSha) baseRevision = prDetail.baseSha;
               pullRequestInfo = {
@@ -2859,6 +2885,14 @@ export function registerPlatformExtensionRoutes(
             }
           }
         }
+      }
+
+      if (body.expectedPullRequestUrl && !pullRequestInfo) {
+        throw new ExtensionHttpError(
+          409,
+          "pull_request_source_changed",
+          "This pull request is no longer in the connected application repository.",
+        );
       }
 
       const decidedList = priorFindings
@@ -2983,6 +3017,7 @@ export function registerPlatformExtensionRoutes(
             baseRevision: parsedOut.baseRevision,
             headRevision: parsedOut.headRevision,
             pullRequestNumber: parsedOut.pullRequestNumber ?? null,
+            pullRequestUrl,
             mergeAdvice: parsedOut.mergeAdvice,
             summary: parsedOut.summary,
             model: parsedOut.model,
@@ -3013,6 +3048,7 @@ export function registerPlatformExtensionRoutes(
           workspaceId: ctx.workspaceId,
           newReviewId: review!.id,
           newHeadRevision: review!.headRevision,
+          pullRequestUrl,
           newFindings: insertedFindings,
           actorId: ctx.user.id,
           requestId: request.id,
@@ -3044,6 +3080,7 @@ export function registerPlatformExtensionRoutes(
           baseRevision: created.review.baseRevision,
           headRevision: created.review.headRevision,
           pullRequestNumber: created.review.pullRequestNumber,
+          pullRequestUrl: created.review.pullRequestUrl,
           mergeAdvice: created.review.mergeAdvice,
           summary: created.review.summary,
           model: created.review.model,
@@ -3923,6 +3960,7 @@ export function registerPlatformExtensionRoutes(
           and(
             eq(repositoryConnections.workspaceId, ctx.workspaceId),
             eq(repositoryConnections.kind, "primary_application"),
+            isNull(repositoryConnections.deletedAt),
           ),
         )
         .limit(1);
@@ -3995,6 +4033,13 @@ export function registerPlatformExtensionRoutes(
         latestContextRun(ctx.workspaceId),
         latestApplicationRun(ctx.workspaceId),
       ]);
+      if (input.storyRevision && ctxRun?.revision !== input.storyRevision) {
+        throw new ExtensionHttpError(
+          409,
+          "story_revision_changed",
+          "Context changed. Reopen the current story before generating a pull request.",
+        );
+      }
       const targetArtifact =
         ctxRun && (input.artifactId || input.path)
           ? (
@@ -4319,6 +4364,9 @@ export function registerPlatformExtensionRoutes(
           metadata: {
             branch,
             pullRequestNumber: prJson.number,
+            pullRequestUrl,
+            storyPath: targetArtifact?.path ?? null,
+            storyRevision: ctxRun?.revision ?? null,
             filesCount: validatedChanges.length,
             profileId: profile.id,
           },
@@ -4527,7 +4575,64 @@ export function registerPlatformExtensionRoutes(
       )
       .limit(1);
     if (!row?.repo.fullName || !row.forge) return null;
-    return { fullName: row.repo.fullName, forge: row.forge };
+    return { id: row.repo.id, fullName: row.repo.fullName, forge: row.forge };
+  }
+
+  async function recordedImplementationStories(
+    workspaceId: string,
+    repositoryId: string,
+    urls: string[],
+  ) {
+    const stories = new Map<
+      string,
+      {
+        id: string;
+        storyPath: string;
+        storyRevision: string;
+        deliveredStoryFingerprint: string | null;
+      }
+    >();
+    if (!urls.length) return stories;
+    const rows = await db
+      .select({ metadata: auditEvents.metadata })
+      .from(auditEvents)
+      .where(
+        and(
+          eq(auditEvents.workspaceId, workspaceId),
+          eq(auditEvents.targetId, repositoryId),
+          inArray(auditEvents.action, [
+            "story.implementation_pr_opened",
+            "pull_request.merged_in_tandem",
+          ]),
+          inArray(
+            sql<string>`${auditEvents.metadata}->>'pullRequestUrl'`,
+            urls,
+          ),
+        ),
+      )
+      .orderBy(asc(auditEvents.id));
+    for (const { metadata } of rows) {
+      if (typeof metadata.pullRequestUrl !== "string") continue;
+      const existing = stories.get(metadata.pullRequestUrl);
+      if (existing && typeof metadata.deliveredStoryFingerprint === "string") {
+        existing.deliveredStoryFingerprint = metadata.deliveredStoryFingerprint;
+      }
+      const selection = workbenchStorySelectionSchema.safeParse(metadata);
+      if (
+        selection.success &&
+        selection.data.storyPath &&
+        selection.data.storyRevision &&
+        typeof metadata.pullRequestUrl === "string"
+      ) {
+        stories.set(metadata.pullRequestUrl, {
+          id: metadata.pullRequestUrl,
+          storyPath: selection.data.storyPath,
+          storyRevision: selection.data.storyRevision,
+          deliveredStoryFingerprint: null,
+        });
+      }
+    }
+    return stories;
   }
 
   app.get(
@@ -4535,8 +4640,14 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const detailed =
-        (request.query as { delivery?: string }).delivery === "true";
+      const query = request.query as {
+        delivery?: string;
+        include?: number | string;
+      };
+      const detailed = query.delivery === "true";
+      const includedPr = parsePositiveResourceNumber(
+        String(query.include ?? ""),
+      );
       if (detailed && !ctx.access.capabilities.includes("delivery")) {
         throw new DeliveryError(
           403,
@@ -4569,15 +4680,36 @@ export function registerPlatformExtensionRoutes(
           ).token,
         );
         const [raw, workspaceThreads] = await Promise.all([
-          client.listPullRequests({ state: "all", limit: 30 }),
+          (async () => {
+            const prs = await client.listPullRequests({
+              state: "all",
+              limit: 30,
+            });
+            const latest = prs.slice(0, 30);
+            if (!includedPr || latest.some((pr) => pr.number === includedPr))
+              return latest;
+            const requested = await client
+              .getPullRequest(includedPr)
+              .catch((error: unknown) => {
+                if (
+                  error instanceof GitForgeRequestError &&
+                  error.status === 404
+                )
+                  return null;
+                throw error;
+              });
+            return requested ? [...latest, requested] : latest;
+          })(),
           db
             .select({
               id: interactiveThreads.id,
               number: interactiveThreads.number,
               pullRequestNumber: interactiveThreads.pullRequestNumber,
+              pullRequestUrl: interactiveThreads.pullRequestUrl,
               storyPath: interactiveThreads.storyPath,
               storyRevision: interactiveThreads.storyRevision,
-              branch: interactiveThreads.branch,
+              deliveredStoryFingerprint:
+                interactiveThreads.deliveredStoryFingerprint,
               status: interactiveThreads.status,
             })
             .from(interactiveThreads)
@@ -4588,36 +4720,30 @@ export function registerPlatformExtensionRoutes(
           ...workspaceThreads.filter((t) => t.status === "active"),
           ...workspaceThreads.filter((t) => t.status !== "active"),
         ];
-        const threadByPrNumber = new Map<
-          number,
-          (typeof sortedThreads)[number]
-        >();
-        const threadByBranch = new Map<
-          string,
-          (typeof sortedThreads)[number]
-        >();
+        const threadByPrUrl = new Map<string, (typeof sortedThreads)[number]>();
         for (const t of sortedThreads) {
-          if (
-            t.pullRequestNumber != null &&
-            !threadByPrNumber.has(t.pullRequestNumber)
-          ) {
-            threadByPrNumber.set(t.pullRequestNumber, t);
-          }
-          if (t.branch && !threadByBranch.has(t.branch)) {
-            threadByBranch.set(t.branch, t);
+          if (t.pullRequestUrl && !threadByPrUrl.has(t.pullRequestUrl)) {
+            threadByPrUrl.set(t.pullRequestUrl, t);
           }
         }
+        const implementationStories = await recordedImplementationStories(
+          ctx.workspaceId,
+          repository.id,
+          raw.map((pr) => pr.url),
+        );
+        const currentStories = await findThreadsWithUnchangedStories(
+          ctx.workspaceId,
+          [...sortedThreads, ...implementationStories.values()],
+        );
         return {
           delivery,
           repositoryFullName: fullName,
           repositoryUrl,
           provider,
           pullRequests: await Promise.all(
-            raw.slice(0, 30).map(async (pr) => {
-              const linkedThread =
-                threadByPrNumber.get(pr.number) ??
-                threadByBranch.get(pr.headRef) ??
-                null;
+            raw.map(async (pr) => {
+              const linkedThread = threadByPrUrl.get(pr.url) ?? null;
+              const story = linkedThread ?? implementationStories.get(pr.url);
               return {
                 number: pr.number,
                 title: pr.title,
@@ -4629,8 +4755,11 @@ export function registerPlatformExtensionRoutes(
                 url: pr.url,
                 workbenchThreadId: linkedThread?.id ?? null,
                 workbenchThreadNumber: linkedThread?.number ?? null,
-                storyPath: linkedThread?.storyPath ?? null,
-                storyRevision: linkedThread?.storyRevision ?? null,
+                storyPath: story?.storyPath ?? null,
+                storyRevision: story?.storyRevision ?? null,
+                ...(story?.storyRevision
+                  ? { storyMatchesCurrent: currentStories.has(story.id) }
+                  : {}),
                 ...(detailed && {
                   commitStatus: await client.commitStatus(pr.headSha),
                   mergeSha:
@@ -5221,7 +5350,7 @@ export function registerPlatformExtensionRoutes(
       const body = (request.body ?? {}) as {
         strategy?: "merge" | "squash" | "rebase";
         deleteBranch?: boolean;
-        storyPath?: string;
+        expectedPullRequestUrl?: string;
       };
       const strategy =
         body.strategy === "squash" || body.strategy === "rebase"
@@ -5236,6 +5365,7 @@ export function registerPlatformExtensionRoutes(
           and(
             eq(repositoryConnections.workspaceId, ctx.workspaceId),
             eq(repositoryConnections.kind, "primary_application"),
+            isNull(repositoryConnections.deletedAt),
           ),
         )
         .limit(1);
@@ -5276,6 +5406,16 @@ export function registerPlatformExtensionRoutes(
           `Review request #${prNumber} not found in the Git forge`,
         );
       }
+      if (
+        body.expectedPullRequestUrl &&
+        prDetail.url !== body.expectedPullRequestUrl
+      ) {
+        throw new ExtensionHttpError(
+          409,
+          "pull_request_source_changed",
+          "This pull request is no longer in the connected application repository.",
+        );
+      }
 
       if (!prDetail.merged) {
         await runForgeOp(
@@ -5301,7 +5441,6 @@ export function registerPlatformExtensionRoutes(
         prDetail.headSha ??
         null;
 
-      // 3. In tandem: locate linked story (explicit storyPath, interactive_threads, or `Story: \`...\`` in PR body)
       const [matchingThread] = await db
         .select()
         .from(interactiveThreads)
@@ -5309,84 +5448,190 @@ export function registerPlatformExtensionRoutes(
           and(
             eq(interactiveThreads.workspaceId, ctx.workspaceId),
             eq(interactiveThreads.pullRequestNumber, prNumber),
+            eq(interactiveThreads.pullRequestUrl, prDetail.url),
           ),
         )
+        .orderBy(desc(interactiveThreads.updatedAt))
         .limit(1);
-      const bodyStoryMatch = /Story:\s*`([^`]+)`/.exec(prDetail.body);
-      const linkedStoryPath =
-        body.storyPath ||
-        matchingThread?.storyPath ||
-        bodyStoryMatch?.[1] ||
-        null;
+      const linkedStory =
+        matchingThread ??
+        (
+          await recordedImplementationStories(ctx.workspaceId, codeRepo.id, [
+            prDetail.url,
+          ])
+        ).get(prDetail.url);
+      const linkedStoryPath = linkedStory?.storyPath;
+      const storyRevision = linkedStory?.storyRevision;
 
       let contextUpdated = false;
       let updatedStoryPath: string | null = null;
-      if (linkedStoryPath && linkedStoryPath.startsWith("context/")) {
-        const [contextRepo] = await db
-          .select()
-          .from(repositoryConnections)
-          .where(
-            and(
-              eq(repositoryConnections.workspaceId, ctx.workspaceId),
-              eq(repositoryConnections.kind, "context"),
-            ),
-          )
-          .limit(1);
-        if (contextRepo?.gitForgeConnectionId && contextRepo.fullName) {
-          const [ctxForgejo] = await db
+      let deliveredStoryFingerprint: string | undefined;
+      const storyUpdateRequiresReview = await db.transaction(async (tx) => {
+        const access = await loadWorkspaceAccess(
+          tx,
+          ctx.user.id,
+          ctx.workspaceId,
+          { forUpdate: true },
+        );
+        const canRecordDelivery = (
+          ["reviews.manage", "engineering.use"] as const
+        ).some(
+          (action) =>
+            decideWorkspaceAction(
+              access?.role ?? null,
+              access?.capabilities ?? [],
+              action,
+              access?.archived,
+            ).outcome === "allow",
+        );
+        const [workspace] = await tx
+          .select({ publicationMode: workspaces.contextPublicationMode })
+          .from(workspaces)
+          .where(eq(workspaces.id, ctx.workspaceId))
+          .limit(1)
+          .for("update");
+        const storyUpdateRequiresReview = Boolean(
+          linkedStoryPath && workspace?.publicationMode === "forge_review",
+        );
+        if (
+          workspace?.publicationMode === "direct" &&
+          canRecordDelivery &&
+          access?.capabilities.includes("product") &&
+          storyRevision &&
+          linkedStoryPath?.startsWith("context/")
+        ) {
+          const [contextRepo] = await tx
             .select()
-            .from(gitForgeConnections)
+            .from(repositoryConnections)
             .where(
               and(
-                eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId),
-                eq(gitForgeConnections.workspaceId, ctx.workspaceId),
+                eq(repositoryConnections.workspaceId, ctx.workspaceId),
+                eq(repositoryConnections.kind, "context"),
+                isNull(repositoryConnections.deletedAt),
               ),
             )
             .limit(1);
-          if (ctxForgejo) {
-            const ctxProvider = forgeProviderFor(
-              ctxForgejo,
-              options.encryptionKey,
-            );
-            const ctxBranch =
-              contextRepo.ref || contextRepo.defaultBranch || "main";
-            const fileInfo = await ctxProvider
-              .getFileContent(contextRepo.fullName, linkedStoryPath, ctxBranch)
-              .catch(() => null);
-            if (fileInfo?.sha && fileInfo.content) {
-              const original = fileInfo.content;
-              let updated = original.replace(
-                /^status:\s*proposed\s*$/m,
-                "status: active",
+          if (contextRepo?.gitForgeConnectionId && contextRepo.fullName) {
+            const [ctxForgejo] = await tx
+              .select()
+              .from(gitForgeConnections)
+              .where(
+                and(
+                  eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId),
+                  eq(gitForgeConnections.workspaceId, ctx.workspaceId),
+                ),
+              )
+              .limit(1)
+              .for("update");
+            const [source] = await tx
+              .select({ id: repositoryConnections.id })
+              .from(repositoryConnections)
+              .where(
+                and(
+                  eq(repositoryConnections.id, contextRepo.id),
+                  eq(repositoryConnections.generation, contextRepo.generation),
+                  eq(
+                    repositoryConnections.gitForgeConnectionId,
+                    contextRepo.gitForgeConnectionId,
+                  ),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              )
+              .limit(1)
+              .for("update");
+            if (ctxForgejo && source) {
+              const ctxProvider = forgeProviderFor(
+                ctxForgejo,
+                options.encryptionKey,
               );
-              const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
-              if (!updated.includes(`PR #${prNumber}`)) {
-                updated = updated.includes("## Delivery")
-                  ? `${updated.trimEnd()}\n${deliveryLine}\n`
-                  : `${updated.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
-              }
-              if (updated !== original) {
-                const written = await ctxProvider
-                  .writeFileContent(contextRepo.fullName, {
-                    path: linkedStoryPath,
-                    branch: ctxBranch,
-                    sha: fileInfo.sha,
-                    content: updated,
-                    message: `Mark story active after merging PR #${prNumber}`,
-                  })
-                  .then(
-                    () => true,
-                    () => false,
-                  );
-                if (written) {
-                  contextUpdated = true;
-                  updatedStoryPath = linkedStoryPath;
+              const ctxBranch =
+                contextRepo.ref || contextRepo.defaultBranch || "main";
+              const fileInfo = await ctxProvider
+                .getFileContent(
+                  contextRepo.fullName,
+                  linkedStoryPath,
+                  ctxBranch,
+                )
+                .catch(() => null);
+              const pinnedFile = fileInfo?.sha
+                ? await ctxProvider
+                    .getFileContent(
+                      contextRepo.fullName,
+                      linkedStoryPath,
+                      storyRevision,
+                    )
+                    .catch(() => null)
+                : null;
+              if (
+                fileInfo?.sha &&
+                fileInfo.content &&
+                pinnedFile?.sha === fileInfo.sha &&
+                (ctxProvider.type !== "gitlab" || fileInfo.lastCommitId)
+              ) {
+                const original = fileInfo.content;
+                const editable = editableArtifact(
+                  linkedStoryPath,
+                  original,
+                  ctx.access.capabilities,
+                );
+                if (!editable || editable.type !== "story")
+                  return storyUpdateRequiresReview;
+                const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
+                const markdown = /^## Delivery\s*$/m.test(editable.markdown)
+                  ? editable.markdown.replace(
+                      /^## Delivery[^\S\n]*\n/m,
+                      `$&\n${deliveryLine}\n`,
+                    )
+                  : `${editable.markdown.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
+                const updated = renderContextArtifact(original, {
+                  ...editable,
+                  markdown,
+                  status:
+                    editable.status === "proposed" ? "active" : editable.status,
+                });
+                const [artifact] = parseContextSnapshot(
+                  [{ path: linkedStoryPath, content: updated }],
+                  ctx.access.capabilities,
+                ).artifacts;
+                if (
+                  artifact?.id === editable.id &&
+                  artifact.errors.length === 0 &&
+                  !editable.markdown
+                    .split("\n")
+                    .some((line) =>
+                      line.startsWith(`- Merged PR #${prNumber} `),
+                    )
+                ) {
+                  const written = await ctxProvider
+                    .writeFileContent(contextRepo.fullName, {
+                      path: linkedStoryPath,
+                      branch: ctxBranch,
+                      sha: fileInfo.sha,
+                      lastCommitId: fileInfo.lastCommitId,
+                      content: updated,
+                      message: `Mark story active after merging PR #${prNumber}`,
+                    })
+                    .then(
+                      () => true,
+                      () => false,
+                    );
+                  if (written) {
+                    contextUpdated = true;
+                    updatedStoryPath = linkedStoryPath;
+                    const {
+                      rows: [row],
+                    } = await tx.execute<{ fingerprint: string }>(
+                      sql`select ${storyFingerprint(sql`${JSON.stringify(artifact.properties)}::jsonb`, sql`${artifact.markdown}::text`)} as fingerprint`,
+                    );
+                    deliveredStoryFingerprint = row?.fingerprint;
+                  }
                 }
               }
             }
           }
         }
-      }
+        return storyUpdateRequiresReview;
+      });
 
       // 4. Clean up any associated interactive thread & worktree
       if (matchingThread) {
@@ -5397,7 +5642,11 @@ export function registerPlatformExtensionRoutes(
         ).catch(() => {});
         await db
           .update(interactiveThreads)
-          .set({ status: "merged", updatedAt: new Date() })
+          .set({
+            status: "merged",
+            updatedAt: new Date(),
+            deliveredStoryFingerprint,
+          })
           .where(eq(interactiveThreads.id, matchingThread.id));
       }
 
@@ -5416,6 +5665,8 @@ export function registerPlatformExtensionRoutes(
             mergeCommitSha,
             contextUpdated,
             updatedStoryPath,
+            pullRequestUrl: prDetail.url,
+            ...(deliveredStoryFingerprint ? { deliveredStoryFingerprint } : {}),
           },
         });
       });
@@ -5426,6 +5677,7 @@ export function registerPlatformExtensionRoutes(
         mergeCommitSha,
         contextUpdated,
         updatedStoryPath,
+        storyUpdateRequiresReview,
       };
     },
   );
@@ -5744,6 +5996,10 @@ export function registerPlatformExtensionRoutes(
           }
         : undefined;
 
+    const storyRevision = thread.storyRevision;
+    const loadStoryContextRun = storyRevision
+      ? (id: string) => retainedContextRun(id, storyRevision)
+      : undefined;
     const baseConfig = {
       storageDir: thread.storagePath,
       onReport: createInteractiveReportLogger(app.log, {
@@ -5765,12 +6021,13 @@ export function registerPlatformExtensionRoutes(
         loadThreadSystemContext(db, {
           workspaceId,
           thread,
-          latestContextRun: (id) => latestContextRun(id, thread.storyRevision),
+          latestContextRun: loadStoryContextRun ?? latestContextRun,
         }),
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
-        latestContextRun: (id) => latestContextRun(id, thread.storyRevision),
+        latestContextRun,
+        loadStoryContextRun,
         defaultStoryArtifactId: thread.storyArtifactId,
         defaultStoryPath: thread.storyPath,
       }),
@@ -6080,6 +6337,10 @@ export function registerPlatformExtensionRoutes(
             ),
         ),
       );
+      const currentStories = await findThreadsWithUnchangedStories(
+        ctx.workspaceId,
+        rows.map(({ thread }) => thread),
+      );
       return rows.map(
         ({
           thread: r,
@@ -6104,6 +6365,9 @@ export function registerPlatformExtensionRoutes(
           storyArtifactId: r.storyArtifactId,
           storyPath: r.storyPath,
           storyRevision: r.storyRevision,
+          ...(r.storyRevision
+            ? { storyMatchesCurrent: currentStories.has(r.id) }
+            : {}),
           branch: r.branch,
           baseBranch: r.baseBranch,
           pullRequestNumber: r.pullRequestNumber,
@@ -6335,12 +6599,9 @@ export function registerPlatformExtensionRoutes(
 
   async function startWorkbenchThread(
     ctx: WorkspaceActorContext,
-    body: {
+    body: z.infer<typeof workbenchStorySelectionSchema> & {
       title?: string;
       prompt?: string;
-      storyArtifactId?: string;
-      storyPath?: string;
-      storyRevision?: string;
       agentProfileId?: string;
       model?: string;
       branch?: string;
@@ -6390,7 +6651,7 @@ export function registerPlatformExtensionRoutes(
     }
 
     if (body.storyRevision) {
-      const run = await latestContextRun(ctx.workspaceId, body.storyRevision);
+      const run = await retainedContextRun(ctx.workspaceId, body.storyRevision);
       const [story] = run
         ? await db
             .select({ id: indexedContextArtifacts.id })
@@ -6429,6 +6690,7 @@ export function registerPlatformExtensionRoutes(
         and(
           eq(repositoryConnections.workspaceId, ctx.workspaceId),
           eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
         ),
       )
       .limit(1);
@@ -6537,6 +6799,7 @@ export function registerPlatformExtensionRoutes(
           storyArtifactId: body.storyArtifactId ?? null,
           storyPath: body.storyPath ?? null,
           storyRevision: body.storyRevision ?? null,
+          applicationRepositoryUrl: cloneUrl,
           branch,
           baseBranch,
           baseRevision,
@@ -6604,12 +6867,11 @@ export function registerPlatformExtensionRoutes(
         requiredAction: "engineering.use",
       });
       if (!ctx) return;
-      const body = (request.body ?? {}) as {
+      const body = (request.body ?? {}) as z.infer<
+        typeof workbenchStorySelectionSchema
+      > & {
         title?: string;
         prompt?: string;
-        storyArtifactId?: string;
-        storyPath?: string;
-        storyRevision?: string;
         agentProfileId?: string;
         model?: string;
         branch?: string;
@@ -8247,6 +8509,7 @@ export function registerPlatformExtensionRoutes(
           storyArtifactId: parent.storyArtifactId,
           storyPath: parent.storyPath,
           storyRevision: parent.storyRevision,
+          applicationRepositoryUrl: parent.applicationRepositoryUrl,
           branch: newBranch,
           baseBranch: parent.baseBranch,
           baseRevision: parent.baseRevision,
@@ -8462,6 +8725,7 @@ export function registerPlatformExtensionRoutes(
           title,
           storyArtifactId,
           storyPath: null,
+          applicationRepositoryUrl: cloneUrl,
           branch,
           baseBranch,
           baseRevision,
@@ -8607,6 +8871,7 @@ export function registerPlatformExtensionRoutes(
           and(
             eq(repositoryConnections.workspaceId, ctx.workspaceId),
             eq(repositoryConnections.kind, "primary_application"),
+            isNull(repositoryConnections.deletedAt),
           ),
         )
         .limit(1);
@@ -8646,8 +8911,52 @@ export function registerPlatformExtensionRoutes(
 
       const commitMessage =
         body.commitMessage?.trim() || `Implement ${thread.title}`;
+      const repositoryUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+      const existingPr =
+        thread.pullRequestNumber && thread.pullRequestUrl
+          ? await provider.getPullRequest(
+              codeRepo.fullName,
+              thread.pullRequestNumber,
+            )
+          : null;
+      const [legacySource] =
+        !thread.applicationRepositoryUrl &&
+        !thread.pullRequestNumber &&
+        thread.baseRevision &&
+        codeRepo.sourceGeneration === 1 &&
+        codeRepo.createdAt <= thread.createdAt
+          ? await db
+              .select({ url: repositoryRevisions.url })
+              .from(repositoryRevisions)
+              .where(
+                and(
+                  eq(repositoryRevisions.connectionId, codeRepo.id),
+                  eq(
+                    repositoryRevisions.sourceGeneration,
+                    codeRepo.sourceGeneration,
+                  ),
+                  eq(repositoryRevisions.revision, thread.baseRevision),
+                  eq(repositoryRevisions.url, repositoryUrl),
+                ),
+              )
+              .limit(1)
+          : [];
+      if (
+        (thread.applicationRepositoryUrl &&
+          thread.applicationRepositoryUrl !== repositoryUrl) ||
+        (thread.pullRequestNumber
+          ? !existingPr || existingPr.url !== thread.pullRequestUrl
+          : !thread.applicationRepositoryUrl && !legacySource)
+      ) {
+        throw new ExtensionHttpError(
+          409,
+          "workbench_repository_changed",
+          "This thread cannot push to the connected application repository. Start a thread from the current source.",
+        );
+      }
       const pushed = await commitAndPushWorktree({
         worktreePath: thread.worktreePath,
+        repositoryUrl,
         branch: thread.branch,
         commitMessage,
         username: gitHttpUsername(
@@ -9313,6 +9622,9 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  const mcpStorySelection = z.toJSONSchema(
+    workbenchStorySelectionSchema,
+  ).properties;
   const mcpTools: readonly InteractiveMcpTool[] = [
     {
       name: "workspace_overview",
@@ -9559,8 +9871,7 @@ export function registerPlatformExtensionRoutes(
               "Initial prompt to submit to the new Workbench thread.",
           },
           title: { type: "string" },
-          storyArtifactId: { type: "string" },
-          storyPath: { type: "string" },
+          ...mcpStorySelection,
           agentProfileId: { type: "string" },
           model: { type: "string" },
           branch: { type: "string" },
@@ -9628,25 +9939,115 @@ export function registerPlatformExtensionRoutes(
     },
   ];
 
-  async function latestContextRun(
+  async function retainedContextRun(workspaceId: string, revision: string) {
+    const [pinned] = await db
+      .select()
+      .from(contextIndexRuns)
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.revision, revision),
+          eq(contextIndexRuns.status, "completed"),
+        ),
+      )
+      .orderBy(
+        desc(contextIndexRuns.current),
+        desc(contextIndexRuns.completedAt),
+        desc(contextIndexRuns.id),
+      )
+      .limit(1);
+    return pinned;
+  }
+
+  async function findThreadsWithUnchangedStories(
     workspaceId: string,
-    revision?: string | null,
+    threads: readonly {
+      id: string;
+      storyPath: string | null;
+      storyRevision: string | null;
+      deliveredStoryFingerprint: string | null;
+    }[],
   ) {
-    if (revision) {
-      const [pinned] = await db
-        .select()
-        .from(contextIndexRuns)
-        .where(
-          and(
-            eq(contextIndexRuns.workspaceId, workspaceId),
-            eq(contextIndexRuns.revision, revision),
-            eq(contextIndexRuns.status, "completed"),
-          ),
-        )
-        .orderBy(desc(contextIndexRuns.completedAt), desc(contextIndexRuns.id))
-        .limit(1);
-      return pinned;
-    }
+    const linked = threads.flatMap((thread) =>
+      thread.storyPath && thread.storyRevision
+        ? [
+            {
+              ...thread,
+              storyPath: thread.storyPath,
+              storyRevision: thread.storyRevision,
+            },
+          ]
+        : [],
+    );
+    if (!linked.length) return new Set<string>();
+    const currentRun = await latestContextRun(workspaceId);
+    if (!currentRun) return new Set<string>();
+    const revisions = [
+      ...new Set(linked.map((thread) => thread.storyRevision)),
+    ];
+    const runs = await Promise.all(
+      revisions.map(
+        async (revision) =>
+          [
+            revision,
+            (await retainedContextRun(workspaceId, revision))?.id,
+          ] as const,
+      ),
+    );
+    const runByRevision = new Map(runs);
+    const runIds = [
+      currentRun.id,
+      ...runs.flatMap(([, id]) => (id ? [id] : [])),
+    ];
+    const artifacts = await db
+      .select({
+        runId: indexedContextArtifacts.runId,
+        path: indexedContextArtifacts.path,
+        fingerprint: storyFingerprint(
+          indexedContextArtifacts.properties,
+          indexedContextArtifacts.markdown,
+        ),
+      })
+      .from(indexedContextArtifacts)
+      .where(
+        and(
+          inArray(indexedContextArtifacts.runId, runIds),
+          inArray(indexedContextArtifacts.path, [
+            ...new Set(linked.map((thread) => thread.storyPath)),
+          ]),
+          eq(indexedContextArtifacts.authoritative, true),
+        ),
+      );
+    const byRunAndPath = new Map(
+      artifacts.map((a) => [`${a.runId}:${a.path}`, a.fingerprint]),
+    );
+    return new Set(
+      linked
+        .filter((thread) => {
+          const original = byRunAndPath.get(
+            `${runByRevision.get(thread.storyRevision)}:${thread.storyPath}`,
+          );
+          const current = byRunAndPath.get(
+            `${currentRun.id}:${thread.storyPath}`,
+          );
+          return (
+            current !== undefined &&
+            (current === original ||
+              current === thread.deliveredStoryFingerprint)
+          );
+        })
+        .map((thread) => thread.id),
+    );
+  }
+
+  function storyFingerprint(
+    properties: Parameters<typeof sql.join>[0][number],
+    markdown: Parameters<typeof sql.join>[0][number],
+  ) {
+    return sql<string>`encode(sha256(convert_to(jsonb_build_array(${properties}, ${markdown})::text, 'UTF8')), 'hex')`;
+  }
+
+  async function latestContextRun(workspaceId: string) {
     const [current] = await db
       .select()
       .from(contextIndexRuns)
@@ -9726,9 +10127,7 @@ export function registerPlatformExtensionRoutes(
     .object({
       prompt: z.string(),
       title: z.string().optional(),
-      storyArtifactId: z.string().optional(),
-      storyPath: z.string().optional(),
-      storyRevision: commitShaSchema.optional(),
+      ...workbenchStorySelectionSchema.shape,
       agentProfileId: z.string().optional(),
       model: z.string().optional(),
       branch: z.string().optional(),
@@ -9823,17 +10222,8 @@ export function registerPlatformExtensionRoutes(
         });
       }
 
-      const contextThread =
-        source.kind === "workbench" &&
-        (toolName === "search_artifacts" || toolName === "get_artifact")
-          ? await loadWorkspaceWorkbenchThread(ctx.workspaceId, source.threadId)
-          : null;
-
       if (toolName === "search_artifacts") {
-        const run = await latestContextRun(
-          ctx.workspaceId,
-          contextThread?.storyRevision,
-        );
+        const run = await latestContextRun(ctx.workspaceId);
         if (!run) return respond({ revision: null, artifacts: [] });
         const q = typeof args.query === "string" ? args.query.trim() : "";
         const typeFilter =
@@ -9878,10 +10268,18 @@ export function registerPlatformExtensionRoutes(
         const idOrPath =
           typeof args.idOrPath === "string" ? args.idOrPath.trim() : "";
         if (!idOrPath) return fail(-32602, "idOrPath is required");
-        const run = await latestContextRun(
-          ctx.workspaceId,
-          contextThread?.storyRevision,
-        );
+        const thread =
+          source.kind === "workbench"
+            ? await loadWorkspaceWorkbenchThread(
+                ctx.workspaceId,
+                source.threadId,
+              )
+            : null;
+        const run =
+          thread?.storyRevision &&
+          (idOrPath === thread.storyPath || idOrPath === thread.storyArtifactId)
+            ? await retainedContextRun(ctx.workspaceId, thread.storyRevision)
+            : await latestContextRun(ctx.workspaceId);
         if (!run) return respond({ found: false, revision: null, idOrPath });
         const [artifact] = await db
           .select()

@@ -47,6 +47,7 @@ for (const theme of ["light", "dark"] as const)
           indexStatus: "current",
           sourceStatus: "current",
         },
+        [`/api/workspaces/${workspaceId}/repositories`]: [],
         [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
         [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
           thread,
@@ -165,7 +166,8 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
-      const path = new URL(route.request().url()).pathname.replace(
+      const url = new URL(route.request().url());
+      const path = url.pathname.replace(
         /\/workbench\/threads\/([12])$/,
         (_, number) =>
           `/workbench/threads/${number === "1" ? activeThread.id : mergedThread.id}`,
@@ -190,6 +192,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
           },
         ],
         [`/api/workspaces/${workspaceId}/artifacts`]: {
+          indexedRevision: "b".repeat(40),
           artifacts: [
             {
               id: "story-cube",
@@ -198,6 +201,32 @@ test("workbench rail keeps active sessions open at the top and collapses settled
             },
           ],
         },
+        [`/api/workspaces/${workspaceId}/artifact`]: {
+          artifact: {
+            id: "story-cube",
+            path: "context/product/stories/cube.md",
+            type: "story",
+            title:
+              url.searchParams.get("revision") === storyRevision
+                ? "Original cube story"
+                : "Current cube story",
+            authoritative: true,
+            owners: [],
+            capabilities: [],
+            properties: {},
+            markdown: "# Cube",
+            links: [],
+            relationships: [],
+          },
+          historical: url.searchParams.get("revision") === storyRevision,
+          indexedRevision: url.searchParams.get("revision") ?? "b".repeat(40),
+          sourceRevision: "b".repeat(40),
+          sourceStatus: "current",
+          indexStatus: "current",
+          backlinks: [],
+          incomingRelationships: [],
+          outgoingRelationships: [],
+        },
         [`/api/workspaces/${workspaceId}/workbench/threads`]: [
           activeThread,
           mergedThread,
@@ -205,6 +234,12 @@ test("workbench rail keeps active sessions open at the top and collapses settled
         [`/api/workspaces/${workspaceId}/analysis-sessions`]: {
           sessions: [pendingCmd, completedAnalysis],
         },
+        [`/api/workspaces/${workspaceId}/analysis-sessions/${completedAnalysis.id}`]:
+          {
+            session: completedAnalysis,
+            findings: [],
+            events: [],
+          },
         [`/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}`]:
           {
             thread: activeThread,
@@ -294,6 +329,18 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await expect(
     page.getByRole("link", { name: "Workbench thread", exact: true }),
   ).toHaveAttribute("href", "/rubix/workbench/2");
+  await pinnedStory.click();
+  await expect(
+    page.getByRole("heading", { name: "Original cube story" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Shipped", { exact: true }).first(),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "Open current artifact" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Current cube story" }),
+  ).toBeVisible();
+  await expect(page.getByText("Shipped", { exact: true })).toHaveCount(0);
 });
 
 test("workbench docks command approvals above the composer and collapses queued and expired commands", async ({

@@ -6,34 +6,48 @@ import { useWorkspaceModels } from "@/components/ai-elements";
 import { Button } from "@/components/ui/button";
 
 type SetupRequirement =
-  "context" | "application" | "application-sync" | "agent" | "check-failed";
+  | "context"
+  | "application"
+  | "application-sync"
+  | "agent"
+  | "bot"
+  | "check-failed";
 
-export function useWorkbenchReadiness(workspaceId: string, enabled = true) {
+export function useWorkbenchReadiness(
+  workspaceId: string,
+  enabled = true,
+  checkModels = true,
+) {
   const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     { query: { enabled } },
   );
-  const models = useWorkspaceModels(workspaceId, enabled);
+  const models = useWorkspaceModels(workspaceId, enabled && checkModels);
   const application = repositories.data?.find(
     (repository) => repository.kind === "primary_application",
   );
+  const activeGitHost =
+    application?.activeGitHost ?? Boolean(application?.provider?.fullName);
   const missing: SetupRequirement | null =
-    repositories.isSuccess && !application?.provider?.fullName
+    repositories.isSuccess && !activeGitHost && !application?.provider?.fullName
       ? "application"
-      : repositories.isSuccess && !application?.revision
+      : repositories.isSuccess && (!activeGitHost || !application?.revision)
         ? "application-sync"
-        : models.isSuccess && models.data.length === 0
+        : checkModels &&
+            models.isSuccess &&
+            !models.data.some((agent) => agent.models.length > 0)
           ? "agent"
-          : repositories.isError || models.isError
+          : repositories.isError || (checkModels && models.isError)
             ? "check-failed"
             : null;
   return {
     missing,
     hasModels: Boolean(models.data?.some((agent) => agent.models.length > 0)),
-    checking: enabled && (repositories.isPending || models.isPending),
+    checking:
+      enabled && (repositories.isPending || (checkModels && models.isPending)),
     retry: () => {
       if (repositories.isError) void repositories.refetch();
-      if (models.isError) void models.refetch();
+      if (checkModels && models.isError) void models.refetch();
     },
   };
 }
@@ -60,6 +74,7 @@ export function WorkspaceSetupHint({
     "application-sync":
       "Synchronize the primary application repository to use Workbench.",
     agent: "Enable a workspace bot or personal agent to use AI.",
+    bot: "Enable a workspace bot to run schedules.",
     "check-failed": "Could not check workspace setup.",
   }[missing];
 
@@ -72,7 +87,9 @@ export function WorkspaceSetupHint({
             Retry setup check
           </Button>
         ) : null
-      ) : missing === "agent" ? (
+      ) : missing === "bot" && !canManageSources ? (
+        "Ask a workspace admin to enable a workspace bot."
+      ) : missing === "agent" || missing === "bot" ? (
         <Link
           to="/$workspaceSlug/agents"
           params={{ workspaceSlug }}

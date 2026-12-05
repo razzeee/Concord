@@ -435,7 +435,7 @@ describe("loadThreadSystemContext", () => {
     const { sql, params } = new PgDialect().sqlToQuery(db.conditions[1]!);
     expect(sql).toContain('"authoritative" =');
     expect(sql).toContain('"capabilities" <@');
-    expect(sql).toContain('"type" =');
+    expect(sql).toContain('"type" in');
     expect(sql).toContain('"stable_id" =');
     expect(sql).not.toContain('"path" =');
     expect(params).toEqual([
@@ -443,6 +443,7 @@ describe("loadThreadSystemContext", () => {
       true,
       '{"core","product","design"}',
       "story",
+      "feature",
       "STORY-1",
     ]);
     expect(prompt).toContain("Current Workbench thread ID: thread-1");

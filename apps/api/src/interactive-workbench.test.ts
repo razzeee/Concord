@@ -15,6 +15,7 @@ import { expect, test, vi } from "vitest";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
+  commitAndPushWorktree,
   createSessionWorktree,
   forkSessionWorktree,
   getActiveInteractiveSessionCount,
@@ -163,6 +164,26 @@ test("opens the pinned application commit, preserves existing threads and includ
         newBranch: "fork",
       }),
     ).rejects.toThrow();
+    const replacement = join(directory, "replacement.git");
+    git(directory, "clone", "--bare", repo, replacement);
+    await createSessionWorktree({
+      ...input,
+      threadId: "replacement",
+      branch: "thread-replacement",
+      repoCloneUrl: replacement,
+    });
+    const pushed = await commitAndPushWorktree({
+      worktreePath: thread.worktreePath,
+      repositoryUrl: repo,
+      branch: input.branch,
+      commitMessage: "Implement reviewed story",
+      username: input.username,
+      token: input.token,
+    });
+    expect(git(repo, "rev-parse", `refs/heads/${input.branch}`)).toBe(
+      pushed.headSha,
+    );
+    expect(git(replacement, "branch", "--list", input.branch)).toBe("");
   } finally {
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });

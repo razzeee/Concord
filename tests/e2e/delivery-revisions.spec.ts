@@ -10,7 +10,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
-      const path = new URL(route.request().url()).pathname;
+      const { pathname: path, searchParams } = new URL(route.request().url());
       const responses: Record<string, unknown> = {
         "/api/session": {
           user: { name: "Engineer", email: "eng@example.com" },
@@ -38,30 +38,34 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
           provider: "forgejo",
           repositoryFullName: "team/app",
           repositoryUrl: "https://forge.example/team/app",
-          pullRequests: [
-            {
-              number: 7,
-              title: "Handle refunds",
-              state: "open",
-              headRef: "refunds",
-              baseRef: "main",
-              body: "refunds.md",
-              headSha: head,
-              url: "https://forge.example/team/app/pulls/7",
-              commitStatus: head === first ? "success" : "none",
-            },
-          ],
+          pullRequests:
+            searchParams.get("include") === "7"
+              ? [
+                  {
+                    number: 7,
+                    title: "Handle refunds",
+                    state: "open",
+                    headRef: "refunds",
+                    baseRef: "main",
+                    body: "refunds.md",
+                    headSha: head,
+                    url: "https://forge.example/team/app/pulls/7",
+                    commitStatus: head === first ? "success" : "none",
+                  },
+                ]
+              : [],
           delivery: { unavailable: false },
         },
         [`${base}/artifacts`]: {
           artifacts: [{ path: "refunds.md", title: "Refunds" }],
         },
+        [`${base}/pull-requests/7/diff`]: { changedFiles: [], diff: "" },
       };
       return route.fulfill({ json: responses[path] ?? [] });
     },
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/delivery`);
-  await expect(page.getByText("CI: Passed")).toBeVisible();
+  await page.goto("/delivery-test/delivery?pr=7");
+  await expect(page.locator("#delivery-pr-7")).toContainText("CI: Passed");
   const header = page
     .locator('[data-slot="card-header"]')
     .filter({ hasText: "Pull requests & reviews" });
@@ -86,5 +90,9 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
   await expect(page.getByText("Linked issues", { exact: true })).toHaveCount(0);
   head = "b".repeat(40);
   await page.reload();
-  await expect(page.getByText("CI: No status reported")).toBeVisible();
+  await expect(page.locator("#delivery-pr-7")).toContainText(
+    "CI: No status reported",
+  );
+  await page.goto("/delivery-test/delivery?pr=8");
+  await expect(page.getByText("Pull request #8 is unavailable.")).toBeVisible();
 });

@@ -20,6 +20,8 @@ export type GetApiWorkspacesWorkspaceIdCodeReviews200Item = {
   /** @pattern ^[0-9a-f]{40,64}$ */
   headRevision: string;
   pullRequestNumber: number | null;
+  /** @nullable */
+  pullRequestUrl?: string | null;
   /**
      * @minLength 1
      * @maxLength 500

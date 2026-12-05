@@ -449,6 +449,27 @@
       "when": 1796438226203,
       "tag": "0065_wakeful_caretaker",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1796462012453,
+      "tag": "0066_harsh_roughhouse",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1796463254832,
+      "tag": "0067_cold_venom",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1796463804598,
+      "tag": "0068_watery_bullseye",
+      "breakpoints": true
     }
   ]
 }

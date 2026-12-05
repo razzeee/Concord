@@ -622,7 +622,7 @@ export function validateContextDraft(
   );
 }
 
-function editableArtifact(
+export function editableArtifact(
   path: string,
   content: string,
   capabilities: readonly Capability[],
@@ -657,6 +657,7 @@ export function mergeContextDraft(
   currentContent: string | null,
   capabilities: readonly Capability[],
   draftContent = "",
+  resolvedFields: readonly string[] = [],
 ) {
   if (baseContent === null && currentContent === null) {
     return {
@@ -709,7 +710,7 @@ export function mergeContextDraft(
     "markdown",
   ] as const;
   for (const field of fields) {
-    if (same(draft[field], base[field]))
+    if (same(draft[field], base[field]) && !resolvedFields.includes(field))
       merged[field] = current[field] as never;
     else if (
       !same(current[field], base[field]) &&

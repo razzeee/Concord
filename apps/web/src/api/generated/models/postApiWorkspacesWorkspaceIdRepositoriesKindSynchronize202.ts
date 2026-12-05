@@ -24,4 +24,5 @@ export type PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202 = {
   /** @nullable */
   errorCode: string | null;
   provider: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Provider;
+  activeGitHost?: boolean;
 };

@@ -77,6 +77,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import {
   useWorkbenchReadiness,
   WorkspaceSetupHint,
@@ -776,7 +777,11 @@ function productSearch(search: Record<string, unknown>) {
 }
 function moduleSearch(search: Record<string, unknown>) {
   const pr = parsePrSearchParam(search.pr);
-  return { ...productSearch(search), ...(pr ? { pr } : {}) };
+  return {
+    ...productSearch(search),
+    ...(pr ? { pr } : {}),
+    ...(typeof search.prUrl === "string" ? { prUrl: search.prUrl } : {}),
+  };
 }
 function productNavigation(search: Record<string, unknown>) {
   return {
@@ -830,7 +835,7 @@ function prefetchModuleData(
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
-        { delivery: "true" },
+        { delivery: "true", include: deps.pr },
       ),
     );
   }
@@ -1707,6 +1712,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const createStory = useCreateStoryDraft(workspaceId);
   const canDesign = Boolean(workspace?.actions.includes("design.use"));
   const canEngineer = Boolean(workspace?.actions.includes("engineering.use"));
+  const workbenchReadiness = useWorkbenchReadiness(workspaceId, canEngineer);
   const canReview = Boolean(workspace?.actions.includes("reviews.manage"));
   const canDeliver = Boolean(workspace?.actions.includes("delivery.use"));
   const canManageSchedules = Boolean(
@@ -1969,6 +1975,13 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               )}
               {createStory.isPending ? "Creating..." : "New story"}
             </Button>
+          ) : null}
+          {canEngineer && workbenchReadiness.missing ? (
+            <WorkspaceSetupHint
+              workspaceId={workspaceId}
+              missing={workbenchReadiness.missing}
+              onRetry={workbenchReadiness.retry}
+            />
           ) : null}
           {canEngineer ? (
             <Link
@@ -3445,6 +3458,12 @@ function ArtifactPage() {
     {
       query: {
         enabled: Boolean(path),
+        retry: (count, error) =>
+          error.code === "indexed_revision_pending" && count < 4,
+        refetchInterval: (query) =>
+          query.state.error?.code === "indexed_revision_pending"
+            ? 3_000
+            : false,
       },
     },
   );
@@ -3503,10 +3522,25 @@ function ArtifactPage() {
         },
       },
     );
+  const storyThreads = (storyThreadsQuery.data ?? []).filter(
+    (t) =>
+      (artifact?.id && t.storyArtifactId === artifact.id) ||
+      (artifact?.path && t.storyPath === artifact.path),
+  );
+  const linkedPr = storyThreads.find(
+    (thread) =>
+      thread.pullRequestNumber &&
+      (!thread.storyRevision ||
+        thread.storyRevision === detail.data?.indexedRevision ||
+        (!detail.data?.historical && thread.storyMatchesCurrent)),
+  );
   const showDelivery = workspace?.capabilities.includes("delivery");
   const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
-    showDelivery ? { delivery: "true" } : undefined,
+    {
+      ...(showDelivery && { delivery: "true" }),
+      include: linkedPr?.pullRequestNumber ?? undefined,
+    },
     {
       query: {
         enabled: isStoryOrFeature,
@@ -3526,26 +3560,23 @@ function ArtifactPage() {
   );
   const latestValidationId =
     activeValidationId ?? storyValidationSessions[0]?.id ?? null;
-  const storyThreads = (storyThreadsQuery.data ?? []).filter(
-    (t) =>
-      (artifact?.id && t.storyArtifactId === artifact.id) ||
-      (artifact?.path && t.storyPath === artifact.path),
-  );
   const activeStoryThread = storyThreads.find(
     (t) =>
       t.status === "active" &&
-      (!t.storyRevision || t.storyRevision === detail.data?.indexedRevision),
+      (!t.storyRevision ||
+        t.storyRevision === detail.data?.indexedRevision ||
+        (!detail.data?.historical && t.storyMatchesCurrent)),
   );
   const storyPrs = (
     storyPrsQuery.isError ? [] : (storyPrsQuery.data?.pullRequests ?? [])
   ).filter(
     (pr) =>
-      storyThreads.some((thread) => thread.id === pr.workbenchThreadId) ||
-      (artifact?.path && pr.body.includes(artifact.path)) ||
-      (artifact?.id &&
-        pr.headRef
-          .toLowerCase()
-          .includes(artifact.id.slice(0, 16).toLowerCase())),
+      artifact &&
+      matchesStoryPullRequest(pr, artifact, {
+        revision: detail.data?.indexedRevision,
+        historical: detail.data?.historical,
+        threadIds: storyThreads.map((thread) => thread.id),
+      }),
   );
   const openStoryPr = storyPrs.find((pr) => pr.state === "open");
   const mergedStoryPr = storyPrs.find((pr) => pr.state === "merged");
@@ -3576,12 +3607,14 @@ function ArtifactPage() {
       detail.data.outgoingRelationships.length > 0),
   );
   const isSourceHealthy =
+    !detail.data?.historical &&
     detail.data?.indexStatus === "current" &&
     detail.data?.sourceStatus === "current";
   const [confirmingDeletePath, setConfirmingDeletePath] = useState<
     string | null
   >(null);
   const canDeleteStory = Boolean(
+    !detail.data?.historical &&
     artifact?.type === "story" &&
     artifact.path.startsWith("context/product/stories/") &&
     workspace?.actions.includes("product.use"),
@@ -3590,6 +3623,7 @@ function ArtifactPage() {
     canDeleteStory && artifact && confirmingDeletePath === artifact.path,
   );
   const canEditDraft = Boolean(
+    !detail.data?.historical &&
     artifact &&
     (artifact.authoritative ||
       (artifact.type === "story" &&
@@ -3616,7 +3650,9 @@ function ArtifactPage() {
 
   const showValidationCard = Boolean(isStoryOrFeature && latestValidationId);
   const showImplementCard = Boolean(
-    isStoryOrFeature && workspace?.actions.includes("engineering.use"),
+    isStoryOrFeature &&
+    artifact?.authoritative &&
+    workspace?.actions.includes("engineering.use"),
   );
   const showDesignLinksCard = Boolean(
     artifact?.id && workspace?.capabilities.includes("design"),
@@ -3692,7 +3728,20 @@ function ArtifactPage() {
         </nav>
 
         {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
-        {detail.isError && revision ? (
+        {detail.isError &&
+        revision &&
+        detail.error.code !== "indexed_revision_changed" ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void detail.refetch()}
+          >
+            Check this revision again
+          </Button>
+        ) : null}
+        {detail.isError &&
+        revision &&
+        detail.error.code === "indexed_revision_changed" ? (
           <Link
             to="/$workspaceSlug/artifacts/$"
             params={{ workspaceSlug, _splat: path }}
@@ -3751,7 +3800,8 @@ function ArtifactPage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {isStoryOrFeature &&
+                {!detail.data.historical &&
+                isStoryOrFeature &&
                 workspace?.actions.some(
                   (a) => a === "product.use" || a === "engineering.use",
                 ) ? (
@@ -3781,7 +3831,10 @@ function ArtifactPage() {
                       <Link
                         to="/$workspaceSlug/delivery"
                         params={{ workspaceSlug }}
-                        search={{ pr: openStoryPr.number }}
+                        search={{
+                          pr: openStoryPr.number,
+                          prUrl: openStoryPr.url,
+                        }}
                         className={buttonVariants({ size: "default" })}
                       >
                         <GitPullRequestIcon data-icon="inline-start" />
@@ -3856,7 +3909,23 @@ function ArtifactPage() {
             ) : null}
 
             {/* Only surface sync banner when something actually needs attention */}
-            {!isSourceHealthy ? (
+            {detail.data.historical ? (
+              <Alert>
+                <AlertTitle>
+                  Published revision {detail.data.indexedRevision.slice(0, 7)}
+                </AlertTitle>
+                <AlertDescription>
+                  <Link
+                    to="/$workspaceSlug/artifacts/$"
+                    params={{ workspaceSlug, _splat: path }}
+                    search={navigation}
+                    className="text-primary underline"
+                  >
+                    Open current artifact
+                  </Link>
+                </AlertDescription>
+              </Alert>
+            ) : !isSourceHealthy ? (
               <SourceNotice
                 sourceStatus={detail.data.sourceStatus}
                 errorCode={detail.data.sourceErrorCode}
@@ -3929,6 +3998,7 @@ function ArtifactPage() {
                         title={artifact.title ?? artifact.path}
                         revision={detail.data.indexedRevision}
                         activeThreadNumber={activeStoryThread?.number}
+                        allowOneShot={!detail.data.historical}
                       />
                     ) : null}
 
@@ -4090,7 +4160,10 @@ function ArtifactPage() {
                                 <Link
                                   to="/$workspaceSlug/delivery"
                                   params={{ workspaceSlug }}
-                                  search={{ pr: openStoryPr.number }}
+                                  search={{
+                                    pr: openStoryPr.number,
+                                    prUrl: openStoryPr.url,
+                                  }}
                                   className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
                                 >
                                   <GitPullRequestIcon className="size-3.5 shrink-0" />
@@ -4895,23 +4968,49 @@ function ValidateArtifactButton({
       },
     },
   });
+  const eligibleAgents =
+    models.data?.filter(
+      (agent) =>
+        agent.models.length > 0 &&
+        capabilities.every((capability) =>
+          agent.allowedCapabilities?.includes(capability),
+        ),
+    ) ?? [];
+  const defaultAgent = eligibleAgents[0];
   function submitValidate() {
+    if (!defaultAgent) return;
+    const model =
+      selectedModel &&
+      eligibleAgents.some(
+        (agent) => agent.agentId === selectedModel.agentProfileId,
+      )
+        ? selectedModel
+        : {
+            agentProfileId: defaultAgent.agentId,
+            model: defaultAgent.defaultModel || defaultAgent.models[0]!.id,
+          };
     validate.mutate({
       workspaceId,
       data: {
         origin: { kind: "artifact", artifactId },
         instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
         capabilities,
-        ...(selectedModel
-          ? {
-              agentProfileId: selectedModel.agentProfileId,
-              model: selectedModel.model,
-            }
-          : {}),
+        agentProfileId: model.agentProfileId,
+        model: model.model,
       },
     });
   }
-  if (models.isSuccess && !models.data.length) {
+  const hasModels = eligibleAgents.length > 0;
+  if (models.isError) {
+    return (
+      <WorkspaceSetupHint
+        workspaceId={workspaceId}
+        missing="check-failed"
+        onRetry={() => void models.refetch()}
+      />
+    );
+  }
+  if (models.isSuccess && !hasModels) {
     return <WorkspaceSetupHint workspaceId={workspaceId} missing="agent" />;
   }
   return (
@@ -4922,6 +5021,7 @@ function ValidateArtifactButton({
 
           value={selectedModel}
           onChange={setSelectedModel}
+          allowedAgentIds={eligibleAgents.map((agent) => agent.agentId)}
           variant="composer"
           disabled={validate.isPending || models.isPending}
         />
@@ -4929,7 +5029,7 @@ function ValidateArtifactButton({
           variant="ghost"
           size="sm"
           className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted"
-          disabled={validate.isPending}
+          disabled={validate.isPending || !hasModels}
           onClick={submitValidate}
         >
           {validate.isPending ? (
@@ -5344,7 +5444,7 @@ function DraftPage() {
     },
   });
   function submitResolve(artifact: DraftArtifactInput) {
-    resolve.mutate({
+    const request = {
       workspaceId,
       draftId,
       data: {
@@ -5352,7 +5452,15 @@ function DraftPage() {
         artifact,
         restoreDeleted: restoringDeletedStory(draft.data!),
       },
-    });
+    };
+    if (resolve.error?.code === "target_changed") {
+      rebase.mutate(
+        { ...request, data: { resolution: request.data } },
+        { onSuccess: () => resolve.reset() },
+      );
+    } else {
+      resolve.mutate(request);
+    }
   }
   const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
     mutation: {
@@ -5625,7 +5733,10 @@ function DraftPage() {
               draft={current}
               features={features.data}
               featureError={features.error}
-              pending={resolve.isPending || abandon.isPending}
+              pending={
+                resolve.isPending || rebase.isPending || abandon.isPending
+              }
+              refreshRequired={resolve.error?.code === "target_changed"}
               onResolve={(artifact) => submitResolve(artifact)}
               onAbandon={() => abandon.mutate({ workspaceId, draftId })}
             />
@@ -5653,7 +5764,11 @@ function DraftPage() {
                         disabled={rebase.isPending}
                         onClick={() => {
                           setPreview(undefined);
-                          rebase.mutate({ workspaceId, draftId });
+                          rebase.mutate({
+                            workspaceId,
+                            draftId,
+                            data: {},
+                          });
                         }}
                       >
                         {rebase.isPending
@@ -5765,7 +5880,9 @@ function DraftPage() {
                   <div className="mt-4 flex flex-wrap gap-3">
                     <Button
                       disabled={rebase.isPending}
-                      onClick={() => rebase.mutate({ workspaceId, draftId })}
+                      onClick={() =>
+                        rebase.mutate({ workspaceId, draftId, data: {} })
+                      }
                     >
                       {rebase.isPending
                         ? "Comparing revisions..."
@@ -5785,7 +5902,10 @@ function DraftPage() {
               <ConflictDraft
                 key={`${current.updatedAt}:${current.conflictRevision}`}
                 draft={current}
-                pending={resolve.isPending || abandon.isPending}
+                pending={
+                  resolve.isPending || rebase.isPending || abandon.isPending
+                }
+                refreshRequired={resolve.error?.code === "target_changed"}
                 onResolve={(artifact) => submitResolve(artifact)}
                 onAbandon={() => abandon.mutate({ workspaceId, draftId })}
               />
@@ -6587,6 +6707,7 @@ function ConflictDraft({
   features,
   featureError,
   pending,
+  refreshRequired = false,
   onResolve,
   onAbandon,
 }: {
@@ -6594,6 +6715,7 @@ function ConflictDraft({
   features?: ArtifactCollection;
   featureError?: Error | null;
   pending: boolean;
+  refreshRequired?: boolean;
   onResolve: (artifact: DraftArtifactInput) => void;
   onAbandon: () => void;
 }) {
@@ -6606,9 +6728,11 @@ function ConflictDraft({
   const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
 
   const isStory = draft.artifact.type === "story";
-  const submitLabel = restoringDeletedStory(draft)
-    ? "Restore deleted story"
-    : "Validate resolution";
+  const submitLabel = refreshRequired
+    ? "Compare with latest source"
+    : restoringDeletedStory(draft)
+      ? "Restore deleted story"
+      : "Validate resolution";
 
   function readCurrentArtifact(
     fallback: DraftArtifactInput,
@@ -6655,6 +6779,7 @@ function ConflictDraft({
             workspaceId={draft.workspaceId}
             draft={draft}
             initialArtifact={resolvedArtifact}
+            initialDirty={Object.keys(choices).length > 0}
             features={features}
             featureError={featureError}
             pending={pending}
@@ -7230,17 +7355,14 @@ function ProductStories({
                   (t) =>
                     t.status === "active" &&
                     (!t.storyRevision ||
-                      t.storyRevision === stories.data?.indexedRevision),
+                      t.storyRevision === stories.data?.indexedRevision ||
+                      t.storyMatchesCurrent),
                 );
-                const storyPrs = prs.filter(
-                  (pr) =>
-                    pr.storyPath === story.path ||
-                    pr.body.includes(story.path) ||
-                    (story.id
-                      ? pr.headRef
-                          .toLowerCase()
-                          .includes(story.id.slice(0, 16).toLowerCase())
-                      : false),
+                const storyPrs = prs.filter((pr) =>
+                  matchesStoryPullRequest(pr, story, {
+                    revision: stories.data?.indexedRevision,
+                    threadIds: storyThreads.map((thread) => thread.id),
+                  }),
                 );
                 const openPr = storyPrs.find((pr) => pr.state === "open");
                 const primaryOwner = story.owners[0] ?? "Unassigned";
@@ -7339,7 +7461,10 @@ function ProductStories({
                                 <Link
                                   to="/$workspaceSlug/delivery"
                                   params={{ workspaceSlug }}
-                                  search={{ pr: openPr.number }}
+                                  search={{
+                                    pr: openPr.number,
+                                    prUrl: openPr.url,
+                                  }}
                                   className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
                                 >
                                   <GitPullRequestIcon className="size-3" />
@@ -7402,13 +7527,16 @@ function ProductStories({
                           <TerminalSquareIcon data-icon="inline-start" />
                           Resume thread
                         </Link>
-                      ) : canStartCoding && story.id && coding.missing ? (
+                      ) : canStartCoding &&
+                        story.id &&
+                        story.authoritative &&
+                        coding.missing ? (
                         <WorkspaceSetupHint
                           workspaceId={workspaceId}
                           missing={coding.missing}
                           onRetry={coding.retry}
                         />
-                      ) : canStartCoding && story.id ? (
+                      ) : canStartCoding && story.id && story.authoritative ? (
                         <Button
                           size="sm"
                           variant="outline"
@@ -7707,6 +7835,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
               workspace?.actions.includes("engineering.use"),
             )}
             initialPrNumber={search.pr}
+            initialPrUrl={search.prUrl}
           />
         )}
       </section>

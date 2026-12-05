@@ -25,4 +25,5 @@ export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue201 = {
   storyPath?: string | null;
   /** @nullable */
   storyRevision?: string | null;
+  storyMatchesCurrent?: boolean;
 };

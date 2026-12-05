@@ -1351,9 +1351,7 @@ export function InteractiveWorkbenchPanel({
     },
   );
   const prReviews = (reviewsQuery.data ?? []).filter(
-    (r) =>
-      thread?.pullRequestNumber &&
-      r.pullRequestNumber === thread.pullRequestNumber,
+    (r) => thread?.pullRequestUrl && r.pullRequestUrl === thread.pullRequestUrl,
   );
   const latestPrReview = prReviews[0] ?? null;
   const allReviewFindings = latestPrReview?.findings ?? [];
@@ -1433,6 +1431,7 @@ export function InteractiveWorkbenchPanel({
       data: {
         mode: "human",
         pullRequestNumber: thread!.pullRequestNumber!,
+        expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
         ...(selectedModel
           ? {
               agentProfileId: selectedModel.agentProfileId,
@@ -1704,7 +1703,7 @@ export function InteractiveWorkbenchPanel({
     [threads, seenState, activeId],
   );
   const startableStories = stories.filter((s): s is typeof s & { id: string } =>
-    Boolean(s.id),
+    Boolean(s.id && s.authoritative),
   );
 
   const sendMessage =
@@ -1970,7 +1969,7 @@ export function InteractiveWorkbenchPanel({
       data: {
         strategy: "merge",
         deleteBranch: true,
-        ...(thread?.storyPath ? { storyPath: thread.storyPath } : {}),
+        expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
       },
     });
   }
@@ -2147,7 +2146,7 @@ export function InteractiveWorkbenchPanel({
                 {story.title ?? story.path}
               </span>
             </div>
-            {canEdit && story.id ? (
+            {canEdit && story.id && story.authoritative ? (
               <Button
                 size="sm"
                 variant="ghost"
@@ -2557,7 +2556,7 @@ export function InteractiveWorkbenchPanel({
                         {story.title ?? story.path}
                       </span>
                     </div>
-                    {canEdit && story.id ? (
+                    {canEdit && story.id && story.authoritative ? (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -2771,7 +2770,10 @@ export function InteractiveWorkbenchPanel({
                   <Link
                     to="/$workspaceSlug/delivery"
                     params={{ workspaceSlug }}
-                    search={{ pr: thread.pullRequestNumber }}
+                    search={{
+                      pr: thread.pullRequestNumber,
+                      prUrl: thread.pullRequestUrl ?? undefined,
+                    }}
                     className={buttonVariants({
                       variant: "outline",
                       size: "sm",

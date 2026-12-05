@@ -41,6 +41,8 @@ export function forgeDelivery(
       state?: "open" | "closed" | "all";
       limit?: number;
     }) => provider.listPullRequests(fullName, options),
+    getPullRequest: (prNumber: number) =>
+      provider.getPullRequest(fullName, prNumber),
     async pullRequestDiff(prNumber: number) {
       try {
         return await provider.getPullRequestDiff(fullName, prNumber);

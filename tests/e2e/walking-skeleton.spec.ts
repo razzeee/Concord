@@ -178,10 +178,10 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(
     page.getByText("finished repository setup", { exact: true }),
   ).toBeVisible();
+  await workspaceNavigation(page);
   await expect(
     page.getByRole("link", { name: "Stories", exact: true }),
   ).toBeVisible();
-  await workspaceNavigation(page);
   await expect(page.getByRole("link", { name: "Members" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
 
@@ -330,6 +330,11 @@ test("administrator creates a workspace and replays its durable activity", async
     ),
   ).toBe(false);
 
+  await page.getByRole("link", { name: "All code" }).click();
+  await expect(
+    page.getByRole("searchbox", { name: "Search code" }),
+  ).toBeVisible();
+
   await page.route(
     /\/api\/workspaces\/[^/]+\/artifacts(?:\?.*)?$/,
     async (route) => {
@@ -452,6 +457,10 @@ test("administrator creates a workspace and replays its durable activity", async
   ).toBeVisible();
   await expect(
     incoming.getByRole("link", { name: "the checkout requirement" }),
+  ).toBeVisible();
+  await page.getByRole("link", { name: "All documents" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Documents", exact: true }),
   ).toBeVisible();
   await expect(page.locator("body")).toHaveCSS(
     "background-color",

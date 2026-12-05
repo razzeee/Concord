@@ -115,6 +115,7 @@ export function StoryForm({
   workspaceId,
   draft,
   initialArtifact,
+  initialDirty = false,
   features,
   featureError,
   pending,
@@ -141,6 +142,7 @@ export function StoryForm({
   provider?: string | null;
   draft: ContextDraft;
   initialArtifact?: DraftArtifactInput;
+  initialDirty?: boolean;
   features?: ArtifactCollection;
   featureError?: Error | null;
   pending: boolean;
@@ -165,7 +167,7 @@ export function StoryForm({
   const [bodyFields, setBodyFields] = useState(() =>
     projectStoryMarkdown(startingArtifact.markdown),
   );
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(initialDirty);
   const editVersion = useRef(0);
   useBlocker({
     disabled: !dirty,

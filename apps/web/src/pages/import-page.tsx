@@ -415,8 +415,33 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                       {preflight.reason === "provisioning_disabled"
                         ? "Automatic provisioning is disabled on this deployment."
                         : preflight.reason === "provisioning_not_ready"
-                          ? "The managed repository is not ready. Check workspace setup on Overview."
-                          : "Code import requires a managed primary application repository."}{" "}
+                          ? "The managed repository is not ready."
+                          : preflight.reason === "provisioning_not_requested"
+                            ? "Automatic setup was never started for this workspace."
+                            : "Code import requires a managed primary application repository."}{" "}
+                      {preflight.reason === "provisioning_not_ready" ? (
+                        <>
+                          Check workspace setup on{" "}
+                          <Link
+                            to="/$workspaceSlug"
+                            params={{ workspaceSlug: workspace.slug }}
+                            className="underline"
+                          >
+                            Overview
+                          </Link>
+                          .{" "}
+                        </>
+                      ) : null}
+                      {preflight.reason === "provisioning_not_requested" ? (
+                        <>
+                          Open{" "}
+                          <Link to="/" className="underline">
+                            Workspaces
+                          </Link>{" "}
+                          and choose New workspace to create a managed workspace
+                          for Git history import.{" "}
+                        </>
+                      ) : null}
                       To browse an existing repository, register it in{" "}
                       <Link
                         to="/$workspaceSlug/repositories"

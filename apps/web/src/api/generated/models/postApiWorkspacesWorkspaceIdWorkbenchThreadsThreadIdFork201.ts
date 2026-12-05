@@ -25,4 +25,5 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201 = {
   storyPath?: string | null;
   /** @nullable */
   storyRevision?: string | null;
+  storyMatchesCurrent?: boolean;
 };

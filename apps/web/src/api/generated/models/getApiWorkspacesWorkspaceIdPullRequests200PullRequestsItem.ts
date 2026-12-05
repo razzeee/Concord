@@ -26,4 +26,5 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   /** @nullable */
   storyPath?: string | null;
   storyRevision?: string | null;
+  storyMatchesCurrent?: boolean;
 };

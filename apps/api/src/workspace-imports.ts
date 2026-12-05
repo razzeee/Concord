@@ -291,9 +291,10 @@ export function registerWorkspaceImportRoutes(
           const response: CodeImportPreflightResponse = {
             ready: false,
             state: "not_ready",
-            reason:
-              provisioning || options.provisioningEnabled
-                ? "provisioning_not_ready"
+            reason: provisioning
+              ? "provisioning_not_ready"
+              : options.provisioningEnabled
+                ? "provisioning_not_requested"
                 : "provisioning_disabled",
             repositoryId: null,
             repositoryFullName: null,

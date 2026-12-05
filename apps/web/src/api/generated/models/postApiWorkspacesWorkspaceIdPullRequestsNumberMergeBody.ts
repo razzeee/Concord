@@ -8,5 +8,5 @@
 export type PostApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody = {
   strategy?: string;
   deleteBranch?: boolean;
-  storyPath?: string;
+  expectedPullRequestUrl?: string;
 };

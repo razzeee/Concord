@@ -33,6 +33,50 @@ describe("GitLab provider registry and HTTP auth helpers", () => {
 });
 
 describe("createGitLabProvider", () => {
+  it("uses the last file commit to guard an update against concurrent edits", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          blob_id: "file-blob",
+          last_commit_id: "last-file-commit",
+          encoding: "base64",
+          content: Buffer.from("original").toString("base64"),
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ message: "File changed" }, { status: 400 }),
+      );
+    const provider = createGitLabProvider(
+      "https://git.internal.test",
+      "glpat-test",
+      fetchMock,
+    );
+    const file = await provider.getFileContent(
+      "org/context",
+      "story.md",
+      "main",
+    );
+    expect(file).toEqual({
+      sha: "file-blob",
+      lastCommitId: "last-file-commit",
+      content: "original",
+    });
+    await expect(
+      provider.writeFileContent("org/context", {
+        path: "story.md",
+        branch: "main",
+        message: "Record delivery",
+        content: "updated",
+        sha: file?.sha,
+        lastCommitId: file?.lastCommitId,
+      }),
+    ).rejects.toThrow();
+    expect(
+      JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body)),
+    ).toMatchObject({ last_commit_id: "last-file-commit" });
+  });
+
   it("supports sub-path self-hosted base URLs, nested subgroups, and origin-aligned clone URLs", async () => {
     const calls: Array<{ url: string; headers: Headers; method: string }> = [];
     const fetchMock: typeof fetch = vi.fn(async (input, init) => {

@@ -10384,6 +10384,18 @@
                       "defaultModel": {
                         "type": "string"
                       },
+                      "allowedCapabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "core",
+                            "product",
+                            "design",
+                            "delivery"
+                          ]
+                        }
+                      },
                       "models": {
                         "type": "array",
                         "items": {
@@ -10984,6 +10996,12 @@
                           }
                         ]
                       },
+                      "pullRequestUrl": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "mergeAdvice": {
                         "type": "string",
                         "minLength": 1,
@@ -11467,6 +11485,12 @@
                         {
                           "type": "null"
                         }
+                      ]
+                    },
+                    "pullRequestUrl": {
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     },
                     "mergeAdvice": {
@@ -12032,6 +12056,9 @@
                   },
                   "pullRequestNumber": {
                     "type": "number"
+                  },
+                  "expectedPullRequestUrl": {
+                    "type": "string"
                   }
                 }
               }
@@ -12108,6 +12135,12 @@
                         {
                           "type": "null"
                         }
+                      ]
+                    },
+                    "pullRequestUrl": {
+                      "type": [
+                        "string",
+                        "null"
                       ]
                     },
                     "mergeAdvice": {
@@ -13686,6 +13719,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "storyRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
                   "artifactId": {
                     "type": "string",
                     "minLength": 1,
@@ -14065,6 +14102,16 @@
           },
           {
             "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "include",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -14207,6 +14254,9 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "storyMatchesCurrent": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -15416,7 +15466,7 @@
                   "deleteBranch": {
                     "type": "boolean"
                   },
-                  "storyPath": {
+                  "expectedPullRequestUrl": {
                     "type": "string"
                   }
                 }
@@ -15475,6 +15525,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyUpdateRequiresReview": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -15660,6 +15713,9 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "storyMatchesCurrent": {
+                        "type": "boolean"
                       },
                       "workspaceId": {
                         "type": "string",
@@ -16009,6 +16065,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyMatchesCurrent": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -16368,6 +16427,9 @@
                             "string",
                             "null"
                           ]
+                        },
+                        "storyMatchesCurrent": {
+                          "type": "boolean"
                         },
                         "workspaceId": {
                           "type": "string",
@@ -19314,6 +19376,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyMatchesCurrent": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -21714,6 +21779,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyMatchesCurrent": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -21917,6 +21985,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "storyMatchesCurrent": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -39957,6 +40028,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "activeGitHost": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -40202,6 +40276,9 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "activeGitHost": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -41928,6 +42005,9 @@
                       "type": "string",
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "historical": {
+                      "type": "boolean"
                     },
                     "artifact": {
                       "type": "object",
@@ -48430,6 +48510,136 @@
     },
     "/api/workspaces/{workspaceId}/drafts/{draftId}/rebase": {
       "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resolution": {
+                    "type": "object",
+                    "properties": {
+                      "targetRevision": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      },
+                      "artifact": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "initiative",
+                              "feature",
+                              "story",
+                              "requirement",
+                              "decision",
+                              "persona",
+                              "journey",
+                              "flow",
+                              "screen",
+                              "component",
+                              "research",
+                              "plan",
+                              "impact-review",
+                              "acceptance-evidence"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "proposed",
+                              "active",
+                              "approved",
+                              "deprecated",
+                              "superseded",
+                              "archived"
+                            ]
+                          },
+                          "owners": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "capabilities": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "core",
+                                "product",
+                                "design",
+                                "delivery"
+                              ]
+                            }
+                          },
+                          "relationships": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": [
+                                    "implements",
+                                    "verified-by",
+                                    "represented-by",
+                                    "depends-on",
+                                    "supersedes",
+                                    "part-of"
+                                  ]
+                                },
+                                "target": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "target"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "markdown": {
+                            "type": "string",
+                            "maxLength": 524288
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "type",
+                          "title",
+                          "status",
+                          "owners",
+                          "capabilities",
+                          "relationships",
+                          "markdown"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "restoreDeleted": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "targetRevision",
+                      "artifact"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            }
+          }
+        },
         "parameters": [
           {
             "schema": {
@@ -50577,6 +50787,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "activeGitHost": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -51102,6 +51315,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "activeGitHost": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

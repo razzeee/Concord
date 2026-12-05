@@ -484,7 +484,7 @@ describe.skipIf(!url)(
           url: "file:///retained-context",
         })
         .returning();
-      const [retained] = await database.db
+      const [retained, current] = await database.db
         .insert(contextIndexRuns)
         .values([
           {
@@ -543,6 +543,34 @@ describe.skipIf(!url)(
       });
       expect(detail.statusCode, detail.body).toBe(200);
       expect(detail.json().thread).toMatchObject(selection);
+
+      const currentStory = {
+        runId: current!.id,
+        path: storyPath,
+        stableId: storyArtifactId,
+        type: "story" as const,
+        title: "Receipt recovery",
+        markdown: "# Receipt recovery",
+        searchDocument: "Receipt recovery",
+        authoritative: true,
+      };
+      await database.db.insert(indexedContextArtifacts).values(currentStory);
+      const listThread = async () => {
+        const response = await app.inject({
+          url: threads,
+          headers: { authorization: `Bearer ${readToken}` },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response
+          .json()
+          .find((thread: { id: string }) => thread.id === created.json().id);
+      };
+      expect(await listThread()).toMatchObject({ storyMatchesCurrent: true });
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: { status: "active" } })
+        .where(eq(indexedContextArtifacts.runId, current!.id));
+      expect(await listThread()).toMatchObject({ storyMatchesCurrent: false });
     });
 
     test("bearer messages update default idle title, preserve custom titles, attribute author & audit log, and enforce user_agent ownership", async () => {

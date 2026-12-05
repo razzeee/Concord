@@ -8,4 +8,9 @@ import type { GetApiWorkspacesWorkspaceIdPullRequestsDelivery } from './getApiWo
 
 export type GetApiWorkspacesWorkspaceIdPullRequestsParams = {
   delivery?: GetApiWorkspacesWorkspaceIdPullRequestsDelivery;
+  /**
+   * @maximum 9007199254740991
+   * @exclusiveMinimum 0
+   */
+  include?: number;
 };

@@ -1,0 +1,1 @@
+ALTER TABLE "code_reviews" ADD COLUMN "pull_request_url" text;
