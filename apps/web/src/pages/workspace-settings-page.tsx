@@ -33,6 +33,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
+import { WorkspaceAccessTokensSection } from "@/components/workspace-access-tokens-section";
 import { formatWorkbenchPermissionMode } from "@/components/workbench-permission-mode-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
@@ -104,6 +105,8 @@ export function WorkspaceSettingsPage({
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canSetup = workspace?.actions.includes("workspace.setup") ?? false;
+  const canManageMembers =
+    workspace?.actions.includes("members.manage") ?? false;
   const isArchived = Boolean(workspace?.archivedAt);
 
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -470,6 +473,12 @@ export function WorkspaceSettingsPage({
             isArchived={isArchived}
           />
         ) : null}
+
+        <WorkspaceAccessTokensSection
+          workspaceId={workspaceId}
+          canManageMembers={canManageMembers}
+          isArchived={isArchived}
+        />
 
         <SettingsSection
           title="Workspace lifecycle"

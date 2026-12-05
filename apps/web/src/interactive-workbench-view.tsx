@@ -908,6 +908,10 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny(
       { mutation: { onSettled: () => void refreshThreadDetail() } },
     );
+  const revokeCommandGrant =
+    concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCommandGrantsGrantId(
+      { mutation: { onSettled: () => void refreshThreadDetail() } },
+    );
 
   const currentUserId = account.data?.user.id ?? "";
   const canManageReviews = Boolean(
@@ -921,6 +925,7 @@ export function InteractiveWorkbenchPanel({
     cmd: CommandReceipt,
     action: "approve" | "deny",
     note: string,
+    options?: { alwaysAllow?: boolean },
   ) {
     return (action === "approve" ? approveCommand : denyCommand).mutateAsync({
       workspaceId,
@@ -931,6 +936,9 @@ export function InteractiveWorkbenchPanel({
         expectedDigest: cmd.digest,
         expectedDestination: cmd.requestedDestination,
         expectedSecretName: cmd.requestedSecretName,
+        ...(action === "approve" && options?.alwaysAllow
+          ? { alwaysAllow: true }
+          : {}),
       },
     });
   }
@@ -3706,12 +3714,25 @@ export function InteractiveWorkbenchPanel({
                       <ComposerCommandDock
                         key={thread.id}
                         commands={threadCommands}
+                        commandGrants={detailQuery.data?.commandGrants ?? []}
                         userId={currentUserId}
                         canManageReviews={canManageReviews}
                         canUseEngineering={canUseEngineering}
+                        canAlwaysAllow={thread.status === "active"}
+                        canRevokeGrants={
+                          (canUseEngineering || canManageReviews) &&
+                          thread.status === "active"
+                        }
                         permissionMode={thread.permissionMode}
                         attached={showComposer}
                         onReview={reviewCommandReceipt}
+                        onRevokeGrant={(grantId) =>
+                          revokeCommandGrant.mutateAsync({
+                            workspaceId,
+                            threadId: thread.id,
+                            grantId,
+                          })
+                        }
                         onApproveAndAllowThread={
                           canUseEngineering && thread.status === "active"
                             ? () =>
@@ -3730,7 +3751,10 @@ export function InteractiveWorkbenchPanel({
                           workspaceId={workspaceId}
                           threadId={thread.id}
                           pending={pendingQuestion}
-                          attached={threadCommands.length > 0}
+                          attached={
+                            threadCommands.length > 0 ||
+                            (detailQuery.data?.commandGrants?.length ?? 0) > 0
+                          }
                           queue={
                             pendingQuestions.length > 1
                               ? {

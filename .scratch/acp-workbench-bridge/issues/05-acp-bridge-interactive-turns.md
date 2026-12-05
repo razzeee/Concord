@@ -4,12 +4,12 @@
 
 **Blocked by:** 02: Bearer-authenticated Workbench write, idle thread creation, and command approval API, 04: concord-acp stdio bridge — session discovery, replay, and live streaming
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] `session/new` creates a real idle **Workbench thread** in Concord using the workspace's default enabled agent profile, subscribes to its live SSE stream, and returns the real thread ID as `sessionId` along with `configOptions`.
-- [ ] `session/prompt` posts the prompt to the **Workbench thread** under the token's owning user, streams assistant text, thoughts, and tool calls via `session/update`, and resolves with an ACP v1 `stopReason` (`end_turn`, `cancelled`, etc.) once the turn finishes.
-- [ ] Sending `session/prompt` while a turn is already running on the **Workbench thread** (for example, started by another user in the web UI or a scheduled **Run**) submits the message with `mode: "follow-up"` and resolves once the thread returns to idle.
-- [ ] `session/cancel` invokes Concord's thread abort endpoint and resolves the in-flight `session/prompt` with `stopReason: "cancelled"`.
-- [ ] `session/new` and `session/load` expose enabled profiles/models the token's user is authorized to use (`workspace_bot` plus their own `user_agent`) as an ACP `configOptions` selector (`category: "model"`), and `session/set_config_option` applies the chosen profile/model to subsequent prompts.
-- [ ] Read-only (`workbench:read`) tokens receive clean ACP permission errors on `session/new`, `session/prompt`, `session/cancel`, and `session/set_config_option`.
-- [ ] Stdio protocol tests against a fake Concord server and an end-to-end integration test against a live Concord API server verify `session/new`, `session/prompt` (idle and busy `follow-up`), `session/cancel`, `session/set_config_option`, and read-only token rejection.
+- [x] `session/new` creates a real idle **Workbench thread** in Concord using the workspace's default enabled agent profile, subscribes to its live SSE stream, and returns the real thread ID as `sessionId` along with `configOptions`.
+- [x] `session/prompt` posts the prompt to the **Workbench thread** under the token's owning user, streams assistant text, thoughts, and tool calls via `session/update`, and resolves with an ACP v1 `stopReason` (`end_turn`, `cancelled`, etc.) once the turn finishes.
+- [x] Sending `session/prompt` while a turn is already running on the **Workbench thread** (for example, started by another user in the web UI or a scheduled **Run**) submits the message with `mode: "follow-up"` and resolves once the thread returns to idle.
+- [x] `session/cancel` invokes Concord's thread abort endpoint and resolves the in-flight `session/prompt` with `stopReason: "cancelled"`.
+- [x] `session/new` and `session/load` expose enabled profiles/models the token's user is authorized to use (`workspace_bot` plus their own `user_agent`) as an ACP `configOptions` selector (`category: "model"`), and `session/set_config_option` applies the chosen profile/model to subsequent prompts.
+- [x] Read-only (`workbench:read`) tokens receive clean ACP permission errors on `session/new`, `session/prompt`, `session/cancel`, and `session/set_config_option`.
+- [x] Stdio protocol tests against a fake Concord server and an end-to-end integration test against a live Concord API server verify `session/new`, `session/prompt` (idle and busy `follow-up`), `session/cancel`, `session/set_config_option`, and read-only token rejection.

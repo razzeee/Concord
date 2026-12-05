@@ -75,14 +75,17 @@ export const patchWorkbenchThreadSchema = z
       .optional(),
     status: z.enum(["active", "archived"]).optional(),
     permissionMode: workbenchPermissionModeSchema.optional(),
+    agentProfileId: z.string().uuid().optional(),
   })
   .refine(
     (value) =>
       value.title !== undefined ||
       value.status !== undefined ||
-      value.permissionMode !== undefined,
+      value.permissionMode !== undefined ||
+      value.agentProfileId !== undefined,
     {
-      message: "Provide a title, status, or permission mode to update",
+      message:
+        "Provide a title, status, permission mode, or agent profile to update",
     },
   );
 export type PatchWorkbenchThread = z.infer<typeof patchWorkbenchThreadSchema>;

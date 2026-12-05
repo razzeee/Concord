@@ -840,7 +840,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     thread,
     object({
       title: optionalString,
-      prompt: string,
+      prompt: optionalString,
       storyArtifactId: optionalString,
       storyPath: optionalString,
       agentProfileId: optionalString,
@@ -856,8 +856,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
       diff,
       commands: z.array(c.commandReceiptSchema),
       viewers: z.array(c.workbenchThreadViewerSchema),
+      commandGrants: z.array(c.workbenchCommandGrantSchema),
+      canApproveCommands: boolean,
     }),
   ),
+  "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
   "PATCH /workbench/threads/:threadId": response(
     200,
     thread,
@@ -979,6 +982,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.createMcpTokenSchema,
   ),
   "DELETE /mcp/tokens/:tokenId": noContent,
+  "GET /access-tokens": read(z.array(c.workspaceAccessTokenSchema)),
+  "POST /access-tokens": response(
+    201,
+    c.createdWorkspaceAccessTokenSchema,
+    c.createWorkspaceAccessTokenSchema,
+  ),
+  "DELETE /access-tokens/:tokenId": noContent,
   "POST /mcp": {
     body: object({
       jsonrpc: z.literal("2.0"),

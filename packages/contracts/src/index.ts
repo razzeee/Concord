@@ -22,6 +22,7 @@ export * from "./penpot.js";
 export * from "./pilot.js";
 export * from "./theme.js";
 export * from "./schedules.js";
+export * from "./workspace-access-tokens.js";
 
 export const idSchema = z.string().uuid();
 

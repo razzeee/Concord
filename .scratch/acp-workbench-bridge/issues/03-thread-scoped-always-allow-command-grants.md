@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Thread-scoped command auto-approval grants are persisted per **Workbench thread**, storing workspace ID, thread ID, normalized command match (executable/form), granting user ID, creation timestamp, and revocation state.
-- [ ] Approving a pending Workbench command supports an `alwaysAllow` option that records both the immediate approval and a thread-scoped grant, writing an audit event identifying the granting user.
-- [ ] When a subsequent command on that **Workbench thread** evaluates to `approval_required` under workspace command policy and matches an active grant on that thread, Concord automatically records an approved command review attributed to the granting user and proceeds to execution.
-- [ ] Commands evaluated as `deny` by workspace command policy are never auto-approved, regardless of any active thread grant.
-- [ ] Thread details expose active "Always allow" grants, and a revoke endpoint allows authorized workspace members to revoke a grant (with an audit event), immediately restoring manual approval prompts for future matching commands.
-- [ ] The Workbench command approval dock in the web UI offers "Always allow" alongside one-time approve/deny and displays active grants with a revoke control on both desktop and narrow viewports; shared contracts, OpenAPI spec, and Orval client hooks are regenerated.
-- [ ] DB-backed API integration tests verify grant creation, automatic approval of matching `approval_required` commands, refusal to override `deny`, revocation, and audit logging; Playwright E2E tests verify granting and revoking in the Workbench dock across desktop and narrow viewports.
+- [x] Thread-scoped command auto-approval grants are persisted per **Workbench thread**, storing workspace ID, thread ID, normalized command match (executable/form), granting user ID, creation timestamp, and revocation state.
+- [x] Approving a pending Workbench command supports an `alwaysAllow` option that records both the immediate approval and a thread-scoped grant, writing an audit event identifying the granting user.
+- [x] When a subsequent command on that **Workbench thread** evaluates to `approval_required` under workspace command policy and matches an active grant on that thread, Concord automatically records an approved command review attributed to the granting user and proceeds to execution.
+- [x] Commands evaluated as `deny` by workspace command policy are never auto-approved, regardless of any active thread grant.
+- [x] Thread details expose active "Always allow" grants, and a revoke endpoint allows authorized workspace members to revoke a grant (with an audit event), immediately restoring manual approval prompts for future matching commands.
+- [x] The Workbench command approval dock in the web UI offers "Always allow" alongside one-time approve/deny and displays active grants with a revoke control on both desktop and narrow viewports; shared contracts, OpenAPI spec, and Orval client hooks are regenerated.
+- [x] DB-backed API integration tests verify grant creation, automatic approval of matching `approval_required` commands, refusal to override `deny`, revocation, and audit logging; Playwright E2E tests verify granting and revoking in the Workbench dock across desktop and narrow viewports.

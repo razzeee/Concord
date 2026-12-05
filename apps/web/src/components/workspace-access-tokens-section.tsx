@@ -1,0 +1,579 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  XIcon,
+} from "lucide-react";
+import type {
+  WorkspaceAccessToken,
+  WorkspaceAccessTokenScope,
+} from "@concord/contracts";
+import * as concord from "@/api/generated/concord";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { RelativeTime } from "@/components/relative-time";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { toast } from "@/components/ui/toast";
+import { RequestErrorAlert } from "@/lib/page-primitives";
+
+const SCOPE_OPTIONS: Array<{
+  id: WorkspaceAccessTokenScope;
+  description: string;
+}> = [
+  {
+    id: "workbench:read",
+    description:
+      "List Workbench threads, read history, inspect skills, and subscribe to live updates.",
+  },
+  {
+    id: "workbench:write",
+    description:
+      "Create idle threads, send prompts, answer parked questions, and cancel runs.",
+  },
+  {
+    id: "workbench:approve",
+    description:
+      "Approve or deny sandboxed command requests from external ACP clients.",
+  },
+];
+
+type ExpiryPreset = "none" | "7d" | "30d" | "90d" | "custom";
+
+function resolveExpiresAt(
+  preset: ExpiryPreset,
+  customDate: string,
+): string | null {
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  if (preset === "7d") return new Date(now + 7 * dayMs).toISOString();
+  if (preset === "30d") return new Date(now + 30 * dayMs).toISOString();
+  if (preset === "90d") return new Date(now + 90 * dayMs).toISOString();
+  if (preset === "custom" && customDate) {
+    const parsed = new Date(`${customDate}T23:59:59.000Z`);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  return null;
+}
+
+function tokenStatus(
+  token: WorkspaceAccessToken,
+): "active" | "expired" | "revoked" {
+  if (token.revokedAt) return "revoked";
+  if (token.expiresAt && new Date(token.expiresAt).getTime() <= Date.now()) {
+    return "expired";
+  }
+  return "active";
+}
+
+function CopyButton({
+  value,
+  label,
+  text = "Copy",
+}: {
+  value: string;
+  label: string;
+  text?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      toast.add({ title: `Copied ${label}` });
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.add({ title: `Could not copy ${label}` });
+    }
+  };
+
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      onClick={() => void handleCopy()}
+      className="shrink-0"
+    >
+      {copied ? (
+        <CheckIcon className="size-3.5" />
+      ) : (
+        <CopyIcon className="size-3.5" />
+      )}
+      {copied ? "Copied" : text}
+    </Button>
+  );
+}
+
+export function WorkspaceAccessTokensSection({
+  workspaceId,
+  canManageMembers,
+  isArchived,
+}: {
+  workspaceId: string;
+  canManageMembers: boolean;
+  isArchived: boolean;
+}) {
+  const client = useQueryClient();
+  const tokensKey =
+    concord.getGetApiWorkspacesWorkspaceIdAccessTokensQueryKey(workspaceId);
+
+  const tokensQuery = concord.useGetApiWorkspacesWorkspaceIdAccessTokens(
+    workspaceId,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+
+  const [label, setLabel] = useState("");
+  const [selectedScopes, setSelectedScopes] = useState<
+    WorkspaceAccessTokenScope[]
+  >(["workbench:read"]);
+  const [expiryPreset, setExpiryPreset] = useState<ExpiryPreset>("none");
+  const [customExpiryDate, setCustomExpiryDate] = useState("");
+  const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
+  const [showSnippet, setShowSnippet] = useState(false);
+  const [pendingRevoke, setPendingRevoke] =
+    useState<WorkspaceAccessToken | null>(null);
+
+  const createMutation = concord.usePostApiWorkspacesWorkspaceIdAccessTokens({
+    mutation: {
+      onSuccess: async (created) => {
+        setNewTokenSecret(created.secret);
+        setShowSnippet(true);
+        setLabel("");
+        setSelectedScopes(["workbench:read"]);
+        setExpiryPreset("none");
+        setCustomExpiryDate("");
+        toast.add({ title: "Workspace access token created" });
+        await client.invalidateQueries({ queryKey: tokensKey });
+      },
+    },
+  });
+
+  const revokeMutation =
+    concord.useDeleteApiWorkspacesWorkspaceIdAccessTokensTokenId({
+      mutation: {
+        onSuccess: async () => {
+          setPendingRevoke(null);
+          toast.add({ title: "Workspace access token revoked" });
+          await client.invalidateQueries({ queryKey: tokensKey });
+        },
+      },
+    });
+
+  const toggleScope = (scope: WorkspaceAccessTokenScope, checked: boolean) => {
+    setSelectedScopes((prev) =>
+      checked
+        ? [...new Set([...prev, scope])]
+        : prev.filter((item) => item !== scope),
+    );
+  };
+
+  const acpSnippet = JSON.stringify(
+    {
+      acpAgents: {
+        concord: {
+          command: "concord-acp",
+          env: {
+            CONCORD_URL: window.location.origin,
+            CONCORD_WORKSPACE_ID: workspaceId,
+            CONCORD_TOKEN: newTokenSecret ?? "<YOUR_WORKSPACE_ACCESS_TOKEN>",
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  const tokens = tokensQuery.data ?? [];
+  const activeCount = tokens.filter((t) => tokenStatus(t) === "active").length;
+
+  return (
+    <section
+      aria-labelledby="workspace-access-tokens-heading"
+      className="grid grid-cols-1 gap-5 border-t border-border/80 py-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10"
+    >
+      <div className="min-w-0 space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2
+            id="workspace-access-tokens-heading"
+            className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
+          >
+            Workspace access tokens
+          </h2>
+          {tokens.length > 0 ? (
+            <Badge variant="outline" className="tabular-nums">
+              {activeCount} active
+            </Badge>
+          ) : null}
+        </div>
+        <p className="text-xs leading-5 text-muted-foreground">
+          Create scoped bearer tokens to connect external ACP clients like T3
+          Code or Zed to this workspace&apos;s Workbench.
+          {canManageMembers
+            ? " As an admin, you can view and revoke tokens created by any member in this workspace."
+            : ""}
+        </p>
+      </div>
+
+      <div className="min-w-0 space-y-5">
+        <div className="rounded-lg border border-border bg-card p-5 space-y-5">
+          {isArchived ? (
+            <p className="text-xs text-muted-foreground">
+              Workspace access tokens cannot be created or revoked while this
+              workspace is archived. Existing tokens are rejected automatically.
+            </p>
+          ) : (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const trimmed = label.trim();
+                if (!trimmed || selectedScopes.length === 0) return;
+                const expiresAt = resolveExpiresAt(
+                  expiryPreset,
+                  customExpiryDate,
+                );
+                createMutation.mutate({
+                  workspaceId,
+                  data: {
+                    name: trimmed,
+                    scopes: selectedScopes,
+                    expiresAt,
+                  },
+                });
+              }}
+            >
+              <FieldGroup>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="access-token-name">
+                      Token label
+                    </FieldLabel>
+                    <Input
+                      id="access-token-name"
+                      value={label}
+                      onChange={(event) => setLabel(event.target.value)}
+                      placeholder="e.g. T3 Code on MacBook"
+                      maxLength={120}
+                      required
+                      disabled={createMutation.isPending}
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="access-token-expiry">
+                      Expiration
+                    </FieldLabel>
+                    <NativeSelect
+                      id="access-token-expiry"
+                      value={expiryPreset}
+                      onChange={(event) =>
+                        setExpiryPreset(event.target.value as ExpiryPreset)
+                      }
+                      disabled={createMutation.isPending}
+                    >
+                      <NativeSelectOption value="none">
+                        No expiration
+                      </NativeSelectOption>
+                      <NativeSelectOption value="7d">7 days</NativeSelectOption>
+                      <NativeSelectOption value="30d">
+                        30 days
+                      </NativeSelectOption>
+                      <NativeSelectOption value="90d">
+                        90 days
+                      </NativeSelectOption>
+                      <NativeSelectOption value="custom">
+                        Custom date
+                      </NativeSelectOption>
+                    </NativeSelect>
+                  </Field>
+                </div>
+
+                {expiryPreset === "custom" ? (
+                  <Field>
+                    <FieldLabel htmlFor="access-token-custom-expiry">
+                      Expiry date (UTC)
+                    </FieldLabel>
+                    <Input
+                      id="access-token-custom-expiry"
+                      type="date"
+                      value={customExpiryDate}
+                      onChange={(event) =>
+                        setCustomExpiryDate(event.target.value)
+                      }
+                      required
+                      disabled={createMutation.isPending}
+                    />
+                  </Field>
+                ) : null}
+
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-foreground">Scopes</p>
+                  <div className="divide-y divide-border/70 rounded-md border border-border/80 px-3.5">
+                    {SCOPE_OPTIONS.map((option) => {
+                      const checked = selectedScopes.includes(option.id);
+                      return (
+                        <div
+                          key={option.id}
+                          className="flex items-start gap-3 py-3"
+                        >
+                          <Checkbox
+                            id={`access-token-scope-${option.id}`}
+                            checked={checked}
+                            disabled={createMutation.isPending}
+                            onCheckedChange={(value) =>
+                              toggleScope(option.id, Boolean(value))
+                            }
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0">
+                            <FieldLabel
+                              htmlFor={`access-token-scope-${option.id}`}
+                              className="font-mono text-xs font-medium text-foreground"
+                            >
+                              {option.id}
+                            </FieldLabel>
+                            <p className="text-xs text-muted-foreground">
+                              {option.description}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {createMutation.isError ? (
+                  <RequestErrorAlert error={createMutation.error} />
+                ) : null}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={
+                      createMutation.isPending ||
+                      label.trim().length === 0 ||
+                      selectedScopes.length === 0 ||
+                      (expiryPreset === "custom" && !customExpiryDate)
+                    }
+                  >
+                    {createMutation.isPending ? "Creating..." : "Create token"}
+                  </Button>
+                </div>
+              </FieldGroup>
+            </form>
+          )}
+
+          {newTokenSecret ? (
+            <div className="space-y-3 rounded-md border border-border bg-muted/35 p-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground">
+                    Copy this token now (shown once)
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Store it securely or paste it into your ACP client
+                    configuration below.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Dismiss token secret"
+                  className="text-muted-foreground hover:text-foreground"
+                  onClick={() => setNewTokenSecret(null)}
+                >
+                  <XIcon className="size-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 rounded border border-border bg-background p-2.5">
+                <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
+                  {newTokenSecret}
+                </code>
+                <CopyButton
+                  value={newTokenSecret}
+                  label="workspace access token"
+                />
+              </div>
+            </div>
+          ) : null}
+
+          <div className="border-t border-border/70 pt-4">
+            <button
+              type="button"
+              onClick={() => setShowSnippet((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+            >
+              {showSnippet ? (
+                <ChevronDownIcon className="size-3.5" />
+              ) : (
+                <ChevronRightIcon className="size-3.5" />
+              )}
+              ACP client configuration JSON
+            </button>
+            {showSnippet ? (
+              <div className="mt-2.5 space-y-2">
+                <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
+                  {acpSnippet}
+                </pre>
+                <CopyButton
+                  value={acpSnippet}
+                  label="ACP client config"
+                  text="Copy JSON"
+                />
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border bg-card overflow-hidden">
+          {tokensQuery.isError ? (
+            <div className="p-4">
+              <RequestErrorAlert error={tokensQuery.error} />
+            </div>
+          ) : tokens.length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+              No workspace access tokens created yet.
+            </div>
+          ) : (
+            <ul className="divide-y divide-border/70">
+              {tokens.map((tok) => {
+                const status = tokenStatus(tok);
+                return (
+                  <li
+                    key={tok.id}
+                    className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
+                  >
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="truncate font-medium text-foreground">
+                          {tok.name}
+                        </span>
+                        <Badge
+                          variant={
+                            status === "active"
+                              ? "default"
+                              : status === "expired"
+                                ? "secondary"
+                                : "outline"
+                          }
+                        >
+                          {status === "active"
+                            ? "Active"
+                            : status === "expired"
+                              ? "Expired"
+                              : "Revoked"}
+                        </Badge>
+                      </div>
+
+                      {canManageMembers ? (
+                        <p className="text-xs text-muted-foreground">
+                          {tok.userName} ({tok.userEmail})
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {tok.scopes.map((scope) => (
+                          <code
+                            key={scope}
+                            className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[0.68rem] text-foreground"
+                          >
+                            {scope}
+                          </code>
+                        ))}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.72rem] text-muted-foreground">
+                        <span className="font-mono">{tok.tokenPrefix}…</span>
+                        <span>
+                          Created <RelativeTime iso={tok.createdAt} />
+                        </span>
+                        <span>
+                          {tok.lastUsedAt ? (
+                            <>
+                              Last used <RelativeTime iso={tok.lastUsedAt} />
+                            </>
+                          ) : (
+                            "Never used"
+                          )}
+                        </span>
+                        <span>
+                          {tok.expiresAt ? (
+                            <>
+                              Expires <RelativeTime iso={tok.expiresAt} />
+                            </>
+                          ) : (
+                            "No expiration"
+                          )}
+                        </span>
+                        {tok.revokedAt ? (
+                          <span>
+                            Revoked <RelativeTime iso={tok.revokedAt} />
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    {!isArchived && !tok.revokedAt ? (
+                      <div className="shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          disabled={revokeMutation.isPending}
+                          onClick={() => setPendingRevoke(tok)}
+                        >
+                          Revoke
+                        </Button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={pendingRevoke !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            revokeMutation.reset();
+            setPendingRevoke(null);
+          }
+        }}
+        title="Revoke workspace access token?"
+        description={
+          pendingRevoke
+            ? `Revoking "${pendingRevoke.name}" (${pendingRevoke.tokenPrefix}…) immediately disconnects any ACP client using it.`
+            : ""
+        }
+        confirmLabel="Revoke token"
+        pending={revokeMutation.isPending}
+        error={revokeMutation.error}
+        onConfirm={() => {
+          if (!pendingRevoke) return;
+          revokeMutation.mutate({
+            workspaceId,
+            tokenId: pendingRevoke.id,
+          });
+        }}
+      />
+    </section>
+  );
+}

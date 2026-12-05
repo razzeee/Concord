@@ -99,6 +99,9 @@ importers:
         specifier: ^4.5.4
         version: 4.5.4
     devDependencies:
+      '@concord/acp-bridge':
+        specifier: workspace:*
+        version: link:../../packages/acp-bridge
       '@seriousme/openapi-schema-validator':
         specifier: ^2.12.0
         version: 2.12.0
@@ -300,6 +303,18 @@ importers:
       tsx:
         specifier: ^4.20.5
         version: 4.23.13
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@26.6.11)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)(yaml@2.9.1)
+
+  packages/acp-bridge:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
       typescript:
         specifier: ^5.9.2
         version: 5.9.3

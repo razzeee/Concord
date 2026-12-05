@@ -14,4 +14,5 @@ export type PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommand
   expectedDigest?: string;
   /** @maxLength 1000 */
   note?: string;
+  alwaysAllow?: boolean;
 };

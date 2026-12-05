@@ -211,6 +211,10 @@ import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
 import { registerWorkspaceImportRoutes } from "./workspace-imports.js";
 import { registerScheduleRoutes } from "./schedules.js";
 import {
+  authenticateWorkspaceAccessToken,
+  isWorkspaceAccessTokenBearer,
+} from "./workspace-access-token-auth.js";
+import {
   cancelPendingCommands,
   CommandConflict,
   reviewCommand,
@@ -6597,20 +6601,41 @@ async function createOwnedApp(options: AppOptions) {
       app.post(
         `/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${action}`,
         async (request, reply) => {
-          const user = await requireUser(request, reply);
-          if (!user) return;
-          if (request.headers.origin !== options.webOrigin)
-            throw new HttpError(
-              403,
-              "invalid_origin",
-              "Request origin is required",
-            );
           const params = request.params as {
             workspaceId: string;
             sessionId: string;
             commandId: string;
           };
           const workspaceId = idSchema.parse(params.workspaceId);
+          let reviewerUserId: string;
+          if (isWorkspaceAccessTokenBearer(request.headers.authorization)) {
+            const patResult = await authenticateWorkspaceAccessToken(db, {
+              workspaceId,
+              authorizationHeader: request.headers.authorization,
+              requiredScope: "workbench:approve",
+              requiredAction: "reviews.manage",
+            });
+            if (!patResult.ok) {
+              return reply.code(patResult.status).send({
+                error: {
+                  code: patResult.code,
+                  message: patResult.message,
+                  requestId: request.id,
+                },
+              });
+            }
+            reviewerUserId = patResult.user.id;
+          } else {
+            const user = await requireUser(request, reply);
+            if (!user) return;
+            if (request.headers.origin !== options.webOrigin)
+              throw new HttpError(
+                403,
+                "invalid_origin",
+                "Request origin is required",
+              );
+            reviewerUserId = user.id;
+          }
           const analysisSessionId = idSchema.parse(params.sessionId);
           const commandId = idSchema.parse(params.commandId);
           const input = commandReviewRequestSchema.parse(request.body ?? {});
@@ -6619,7 +6644,7 @@ async function createOwnedApp(options: AppOptions) {
               workspaceId,
               analysisSessionId,
               commandId,
-              reviewerUserId: user.id,
+              reviewerUserId,
               outcome: action === "approve" ? "approved" : "denied",
               ...input,
               requestId: request.id,
@@ -6637,6 +6662,7 @@ async function createOwnedApp(options: AppOptions) {
                 ? originRow.origin.taskId
                 : null;
             if (taskId?.startsWith("workbench:")) {
+              const workbenchThreadId = taskId.slice("workbench:".length);
               if (action === "deny") {
                 await notifyWorkbenchCommandTerminalBestEffort(
                   request.log,
@@ -6644,9 +6670,8 @@ async function createOwnedApp(options: AppOptions) {
                   "command denial",
                 );
               }
-              await scheduleRoutes.syncThreadRun(
-                taskId.slice("workbench:".length),
-              );
+              await scheduleRoutes.syncThreadRun(workbenchThreadId);
+              platformExtensions.notifyThreadUpdated(workbenchThreadId);
             }
             return {
               review: {

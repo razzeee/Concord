@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   commandLimitsSchema,
   commandRequestSchema,
   workbenchCaptureSchema,
   type WorkbenchCapture,
+  type WorkbenchCommandGrant,
   type WorkbenchPermissionMode,
   type Capability,
   type NormalizedCommandRequest,
@@ -15,6 +16,7 @@ import {
   analysisSessionSources,
   analysisSessions,
   auditEvents,
+  commandAccessPolicies,
   commandExecutions,
   commandPolicyDecisions,
   commandRequests,
@@ -22,14 +24,18 @@ import {
   interactiveThreads,
   type createDatabase,
   jobOutbox,
+  users,
+  workbenchCommandGrants,
   workspaceMemberships,
   workspaces,
 } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
-import { commandAccessPolicies } from "@concord/database";
 import { recordedRequestDigest } from "./workbench-capture.js";
 import { hasOtherCommandReviewer } from "./review-access.js";
+import { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
+
+export { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -245,11 +251,32 @@ export async function recordCommandRequest(
       sql`select clock_timestamp() as now`,
     );
     const now = new Date(clock.rows[0]!.now);
-    const autoApprove =
+    const isSandboxedWorkbenchApproval =
       policy.outcome === "approval_required" &&
       Boolean(capture) &&
-      threadPermissionMode === "full_access" &&
       isSandboxedCommandRequest(request);
+    const autoApproveFullAccess =
+      isSandboxedWorkbenchApproval && threadPermissionMode === "full_access";
+    let matchedGrant: typeof workbenchCommandGrants.$inferSelect | null = null;
+    if (isSandboxedWorkbenchApproval && !autoApproveFullAccess && capture) {
+      const candidateGrants = await tx
+        .select()
+        .from(workbenchCommandGrants)
+        .where(
+          and(
+            eq(workbenchCommandGrants.workspaceId, request.workspaceId),
+            eq(workbenchCommandGrants.threadId, capture.threadId),
+            eq(workbenchCommandGrants.executable, request.command.executable),
+            isNull(workbenchCommandGrants.revokedAt),
+          ),
+        )
+        .orderBy(asc(workbenchCommandGrants.createdAt));
+      matchedGrant =
+        candidateGrants.find((grant) =>
+          matchesCommandGrant(request.command, grant),
+        ) ?? null;
+    }
+    const autoApprove = autoApproveFullAccess || matchedGrant !== null;
     const [command] = await tx
       .insert(commandRequests)
       .values({
@@ -313,15 +340,20 @@ export async function recordCommandRequest(
     );
     if (autoApprove) {
       const consumingOperationId = crypto.randomUUID();
+      const autoReviewerUserId =
+        matchedGrant?.grantedByUserId ?? session.requestedByUserId;
+      const autoNote = matchedGrant
+        ? `Auto-approved (Always allow: ${matchedGrant.commandPattern})`
+        : FULL_ACCESS_AUTO_APPROVE_NOTE;
       const [review] = await tx
         .insert(commandReviews)
         .values({
           commandId: command!.id,
           policyDecisionId: decision!.id,
           commandDigest: digest,
-          reviewerUserId: session.requestedByUserId,
+          reviewerUserId: autoReviewerUserId,
           outcome: "approved",
-          note: FULL_ACCESS_AUTO_APPROVE_NOTE,
+          note: autoNote,
           decidedAt: now,
           consumedAt: now,
           consumingOperationId,
@@ -331,14 +363,19 @@ export async function recordCommandRequest(
         tx,
         command!,
         "review_approved",
-        session.requestedByUserId,
+        autoReviewerUserId,
         agentEventIdentity,
         {
           policyDecisionId: decision!.id,
           reviewId: review!.id,
           note: review!.note,
           autoApproved: true,
-          permissionMode: "full_access",
+          ...(matchedGrant
+            ? {
+                grantId: matchedGrant.id,
+                commandPattern: matchedGrant.commandPattern,
+              }
+            : { permissionMode: "full_access" }),
         },
       );
       await queueCommandOutcome(tx, command!, now, decision!, review!);
@@ -457,12 +494,14 @@ export async function reviewCommand(
     expectedDestination?: string;
     expectedSecretName?: string;
     note?: string;
+    alwaysAllow?: boolean;
     requestId: string;
   },
 ) {
   if (
     !["approved", "denied"].includes(input.outcome) ||
-    (input.note?.length ?? 0) > 1000
+    (input.note?.length ?? 0) > 1000 ||
+    (input.alwaysAllow && input.outcome !== "approved")
   )
     throw new CommandConflict("command_review_invalid");
   const result = await db.transaction(async (tx) => {
@@ -622,6 +661,15 @@ export async function reviewCommand(
     }
     if (
       !code &&
+      input.alwaysAllow &&
+      (!command.workbenchCapture ||
+        Boolean(command.requestedDestination) ||
+        Boolean(command.requestedSecretName))
+    ) {
+      code = "command_review_invalid";
+    }
+    if (
+      !code &&
       input.outcome === "approved" &&
       (command.requestedDestination || command.requestedSecretName)
     ) {
@@ -679,6 +727,63 @@ export async function reviewCommand(
         updatedAt: now,
       })
       .where(eq(commandRequests.id, command.id));
+    let createdGrantId: string | undefined;
+    if (input.alwaysAllow && command.workbenchCapture) {
+      const parsedCommand = commandRequestSchema.parse(command.request);
+      if (!isSandboxedCommandRequest(parsedCommand)) {
+        throw new CommandConflict("command_review_invalid");
+      }
+      const pattern = deriveCommandGrantPattern(parsedCommand.command);
+      const [existingGrant] = await tx
+        .select()
+        .from(workbenchCommandGrants)
+        .where(
+          and(
+            eq(
+              workbenchCommandGrants.threadId,
+              command.workbenchCapture.threadId,
+            ),
+            eq(workbenchCommandGrants.matchKey, pattern.matchKey),
+            isNull(workbenchCommandGrants.revokedAt),
+          ),
+        )
+        .limit(1);
+      if (existingGrant) {
+        createdGrantId = existingGrant.id;
+      } else {
+        const [insertedGrant] = await tx
+          .insert(workbenchCommandGrants)
+          .values({
+            workspaceId: input.workspaceId,
+            threadId: command.workbenchCapture.threadId,
+            executable: pattern.executable,
+            commandPrefix: pattern.commandPrefix,
+            matchKey: pattern.matchKey,
+            commandPattern: pattern.commandPattern,
+            grantedByUserId: input.reviewerUserId,
+            sourceCommandId: command.id,
+            createdAt: now,
+          })
+          .returning();
+        createdGrantId = insertedGrant!.id;
+        await tx.insert(auditEvents).values({
+          workspaceId: input.workspaceId,
+          actorId: input.reviewerUserId,
+          action: "command_grant.created",
+          targetType: "workbench_command_grant",
+          targetId: insertedGrant!.id,
+          requestId: input.requestId,
+          outcome: "succeeded",
+          metadata: {
+            threadId: command.workbenchCapture.threadId,
+            commandId: command.id,
+            executable: pattern.executable,
+            commandPrefix: pattern.commandPrefix,
+            commandPattern: pattern.commandPattern,
+          },
+        });
+      }
+    }
     await recordTransition(
       tx,
       command,
@@ -689,6 +794,9 @@ export async function reviewCommand(
         reviewId: review!.id,
         policyDecisionId: decision!.id,
         operationId,
+        ...(createdGrantId
+          ? { grantId: createdGrantId, alwaysAllow: true }
+          : {}),
         ...(command.requestedDestination
           ? { destination: command.requestedDestination }
           : {}),
@@ -702,6 +810,100 @@ export async function reviewCommand(
   });
   if (result.code) throw new CommandConflict(result.code);
   return result.review!;
+}
+
+export async function listThreadCommandGrants(
+  db: Database,
+  workspaceId: string,
+  threadId: string,
+): Promise<WorkbenchCommandGrant[]> {
+  const rows = await db
+    .select({
+      id: workbenchCommandGrants.id,
+      threadId: workbenchCommandGrants.threadId,
+      executable: workbenchCommandGrants.executable,
+      commandPrefix: workbenchCommandGrants.commandPrefix,
+      commandPattern: workbenchCommandGrants.commandPattern,
+      createdAt: workbenchCommandGrants.createdAt,
+      grantedById: users.id,
+      grantedByName: users.name,
+      grantedByEmail: users.email,
+    })
+    .from(workbenchCommandGrants)
+    .innerJoin(users, eq(workbenchCommandGrants.grantedByUserId, users.id))
+    .where(
+      and(
+        eq(workbenchCommandGrants.workspaceId, workspaceId),
+        eq(workbenchCommandGrants.threadId, threadId),
+        isNull(workbenchCommandGrants.revokedAt),
+      ),
+    )
+    .orderBy(asc(workbenchCommandGrants.createdAt));
+
+  return rows.map((row) => ({
+    id: row.id,
+    threadId: row.threadId,
+    executable: row.executable,
+    commandPrefix: row.commandPrefix,
+    commandPattern: row.commandPattern,
+    grantedBy: {
+      id: row.grantedById,
+      name: row.grantedByName,
+      email: row.grantedByEmail,
+    },
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+export async function revokeThreadCommandGrant(
+  db: Database,
+  input: {
+    workspaceId: string;
+    threadId: string;
+    grantId: string;
+    revokedByUserId: string;
+    requestId: string;
+  },
+): Promise<{ id: string } | null> {
+  return db.transaction(async (tx) => {
+    const clock = await tx.execute<{ now: string }>(
+      sql`select clock_timestamp() as now`,
+    );
+    const now = new Date(clock.rows[0]!.now);
+    const [revoked] = await tx
+      .update(workbenchCommandGrants)
+      .set({
+        revokedAt: now,
+        revokedByUserId: input.revokedByUserId,
+      })
+      .where(
+        and(
+          eq(workbenchCommandGrants.id, input.grantId),
+          eq(workbenchCommandGrants.workspaceId, input.workspaceId),
+          eq(workbenchCommandGrants.threadId, input.threadId),
+          isNull(workbenchCommandGrants.revokedAt),
+        ),
+      )
+      .returning();
+    if (!revoked) return null;
+    await tx.insert(auditEvents).values({
+      workspaceId: input.workspaceId,
+      actorId: input.revokedByUserId,
+      action: "command_grant.revoked",
+      targetType: "workbench_command_grant",
+      targetId: revoked.id,
+      requestId: input.requestId,
+      outcome: "succeeded",
+      metadata: {
+        threadId: revoked.threadId,
+        executable: revoked.executable,
+        commandPrefix: revoked.commandPrefix,
+        commandPattern: revoked.commandPattern,
+        grantedByUserId: revoked.grantedByUserId,
+      },
+    });
+    return { id: revoked.id };
+  });
 }
 
 export async function approvePendingWorkbenchCommands(

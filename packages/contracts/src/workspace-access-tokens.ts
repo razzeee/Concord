@@ -1,0 +1,61 @@
+import { z } from "zod";
+
+const idSchema = z.string().uuid();
+
+export const workspaceAccessTokenScopeSchema = z.enum([
+  "workbench:read",
+  "workbench:write",
+  "workbench:approve",
+]);
+
+export const workspaceAccessTokenScopesSchema = z
+  .array(workspaceAccessTokenScopeSchema)
+  .min(1, "Select at least one scope")
+  .max(3)
+  .refine((scopes) => new Set(scopes).size === scopes.length, {
+    message: "Scopes must be unique",
+  });
+
+export const workspaceAccessTokenSchema = z
+  .object({
+    id: idSchema,
+    workspaceId: idSchema,
+    userId: idSchema,
+    userName: z.string().min(1),
+    userEmail: z.string().email(),
+    name: z.string().trim().min(1).max(120),
+    tokenPrefix: z.string().min(8).max(24),
+    scopes: z.array(workspaceAccessTokenScopeSchema).min(1),
+    expiresAt: z.string().datetime().nullable(),
+    lastUsedAt: z.string().datetime().nullable(),
+    revokedAt: z.string().datetime().nullable(),
+    revokedByUserId: idSchema.nullable(),
+    createdAt: z.string().datetime(),
+  })
+  .strict();
+
+export const createWorkspaceAccessTokenSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    scopes: workspaceAccessTokenScopesSchema,
+    expiresAt: z.string().datetime().nullable().optional(),
+  })
+  .strict();
+
+export const createdWorkspaceAccessTokenSchema = z
+  .object({
+    token: workspaceAccessTokenSchema,
+    secret: z.string().min(20),
+  })
+  .strict();
+
+export type WorkspaceAccessTokenScope = z.infer<
+  typeof workspaceAccessTokenScopeSchema
+>;
+export type WorkspaceAccessToken = z.infer<typeof workspaceAccessTokenSchema>;
+export type CreateWorkspaceAccessToken = z.infer<
+  typeof createWorkspaceAccessTokenSchema
+>;
+export type CreatedWorkspaceAccessToken = z.infer<
+  typeof createdWorkspaceAccessTokenSchema
+>;
