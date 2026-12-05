@@ -18,6 +18,7 @@ import {
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaceScheduleRuns,
+  workspaceSchedules,
   workspaces,
 } from "@concord/database";
 import {
@@ -93,6 +94,9 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
       return { submissionId: randomUUID() };
     },
     async getEntryImage() {
+      return null;
+    },
+    async findSubmission() {
       return null;
     },
     async continue() {
@@ -289,7 +293,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         provider: "openai-compatible",
         model: "gpt-test",
         baseUrl: "http://127.0.0.1:1/v1",
-        encryptedCredential: encryptedCred,
+        encryptedCredential: "unreadable-disabled-credential",
         enabled: false,
         allowedCapabilities: ["core"],
         createdByUserId: adminUserId,
@@ -571,6 +575,47 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     );
   });
 
+  test("pages equally timed runs in descending ID order", async () => {
+    const scheduleId = randomUUID();
+    await database.db.insert(workspaceSchedules).values({
+      id: scheduleId,
+      workspaceId,
+      name: "Run ordering",
+      createdByUserId: poUserId,
+      updatedByUserId: poUserId,
+      prompt: "Check dependencies",
+      triggerKind: "recurring",
+      cronExpression: "0 2 * * *",
+      timezone: "UTC",
+      agentProfileId: botProfileId,
+    });
+    const createdAt = new Date();
+    const tiedIds = [randomUUID(), randomUUID(), randomUUID()].sort();
+    const oldest = randomUUID();
+    await database.db.insert(workspaceScheduleRuns).values(
+      [...tiedIds, oldest].map((id) => ({
+        id,
+        workspaceId,
+        scheduleId,
+        createdAt:
+          id === oldest ? new Date(createdAt.getTime() - 1000) : createdAt,
+        scheduledFor: createdAt,
+        triggerSource: "manual" as const,
+        status: "completed" as const,
+      })),
+    );
+    const fetchPage = async (offset: number) => {
+      const response = await app.inject({
+        url: `/api/workspaces/${workspaceId}/schedules/${scheduleId}?limit=2&offset=${offset}`,
+        headers: { cookie: poCookie },
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().runs.map((run: { id: string }) => run.id);
+    };
+    expect(await fetchPage(0)).toEqual([tiedIds[2], tiedIds[1]]);
+    expect(await fetchPage(2)).toEqual([tiedIds[0], oldest]);
+  });
+
   test("manual Run now, branch naming, parked question split RBAC, cancel, no-op cleanup, and thread-preserving delete", async () => {
     const fakeSession = makeFakeSessionHandle();
     const removeWorktreeSpy = vi
@@ -689,6 +734,15 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       method: "GET",
       url: `/api/workspaces/${workspaceId}/schedules`,
       headers: { cookie: poCookie },
+    });
+    const selectedRun = await app.inject({
+      url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}?runId=${waitingDetail.json().runs[0].id}&limit=1`,
+      headers: { cookie: poCookie },
+    });
+    expect(selectedRun.json()).toMatchObject({
+      runs: [{ id: waitingDetail.json().runs[0].id }],
+      totalRuns: 1,
+      hasMore: false,
     });
     const skippedSchedule = listAfterSkip
       .json()
@@ -892,15 +946,90 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(workbench.createSessionWorktree).toHaveBeenCalledTimes(createCount);
     submitAfterRestart.mockRestore();
 
-    const cancelRes = await app.inject({
+    await database.db
+      .update(interactiveThreads)
+      .set({ agentProfileId: personalProfileId })
+      .where(eq(interactiveThreads.id, run2.threadId));
+    const privateDetail = await app.inject({
+      url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}?runId=${run2.id}`,
+      headers: { cookie: designerCookie },
+    });
+    expect(privateDetail.json().runs).toMatchObject([
+      { id: run2.id, profileRestriction: "private" },
+    ]);
+    const privateCancellation = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/runs/${run2.id}/cancel`,
       headers: { cookie: designerCookie },
     });
+    expect(privateCancellation.statusCode, privateCancellation.body).toBe(400);
+    expect(privateCancellation.json().error.code).toBe(
+      "agent_profile_required",
+    );
+    const [activeRun] = await database.db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.id, run2.id));
+    expect(activeRun?.status).toBe("running");
+    await database.db
+      .update(interactiveThreads)
+      .set({ agentProfileId: disabledBotProfileId })
+      .where(eq(interactiveThreads.id, run2.threadId));
+    const disabledDetail = await app.inject({
+      url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}?runId=${run2.id}`,
+      headers: { cookie: designerCookie },
+    });
+    expect(disabledDetail.json().runs).toMatchObject([
+      { id: run2.id, profileRestriction: "disabled" },
+    ]);
+    const coldOpen = async (
+      _id: string,
+      load: Parameters<typeof workbench.getOrOpenInteractiveSession>[1],
+    ) => {
+      const config = await load();
+      expect(config.openForAbort).toBe(true);
+      expect(config.apiKey).toBeUndefined();
+      return fakeSession;
+    };
+    vi.mocked(workbench.getOrOpenInteractiveSession)
+      .mockImplementationOnce(coldOpen)
+      .mockImplementationOnce(coldOpen);
+    let activeRowWasUnlocked = false;
+    const abort = vi
+      .spyOn(fakeSession, "abort")
+      .mockImplementationOnce(async () => {
+        const [run] = await database.db
+          .select()
+          .from(workspaceScheduleRuns)
+          .where(eq(workspaceScheduleRuns.id, run2.id))
+          .for("update", { noWait: true });
+        activeRowWasUnlocked = run?.status === "running";
+        throw new Error("Cannot abort the journal");
+      });
+    const cancel = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/runs/${run2.id}/cancel`,
+        headers: { cookie: designerCookie },
+      });
+    expect((await cancel()).statusCode).toBe(500);
+    expect(activeRowWasUnlocked).toBe(true);
+    const [notCancelled] = await database.db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.id, run2.id));
+    expect(notCancelled).toMatchObject({ status: "running", finishedAt: null });
+    const cancelRes = await cancel();
     expect(cancelRes.statusCode).toBe(200);
     expect(cancelRes.json().run.status).toBe("cancelled");
     expect(fakeSession.aborted).toBe(true);
     expect(fakeSession.abortedBy).toBe(designerUserId);
+    expect((await cancel()).statusCode).toBe(409);
+    expect(abort).toHaveBeenCalledTimes(2);
+    await database.db
+      .update(interactiveThreads)
+      .set({ agentProfileId: botProfileId })
+      .where(eq(interactiveThreads.id, run2.threadId));
     const respond = vi.spyOn(fakeSession, "respond");
     const closedQuestion = await app.inject({
       method: "POST",
@@ -910,6 +1039,54 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     expect(closedQuestion.statusCode).toBe(409);
     expect(respond).not.toHaveBeenCalled();
+
+    const racingRun = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/run-now`,
+      headers: { cookie: engineerCookie },
+    });
+    expect(racingRun.statusCode, racingRun.body).toBe(201);
+    const racing = racingRun.json().run;
+    let startAbort!: () => void;
+    const startedAbort = new Promise<void>((resolve) => {
+      startAbort = resolve;
+    });
+    let finishAbort!: () => void;
+    const finishedAbort = new Promise<void>((resolve) => {
+      finishAbort = resolve;
+    });
+    abort.mockImplementationOnce(async () => {
+      startAbort();
+      await finishedAbort;
+    });
+    const racingCancel = app
+      .inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/runs/${racing.id}/cancel`,
+        headers: { cookie: designerCookie },
+      })
+      .then((reply) => reply);
+    await startedAbort;
+    try {
+      await syncScheduledRunStatusForThread(
+        database.db,
+        racing.threadId,
+        async () => new Map(),
+        {
+          ...(await fakeSession.snapshot()),
+          busy: false,
+          pendingQuestions: [],
+        },
+      );
+    } finally {
+      finishAbort();
+    }
+    expect((await racingCancel).statusCode).toBe(409);
+    const [winner] = await database.db
+      .select()
+      .from(workspaceScheduleRuns)
+      .where(eq(workspaceScheduleRuns.id, racing.id));
+    expect(winner?.status).toBe("completed");
 
     const createWorktree = vi.mocked(workbench.createSessionWorktree);
     const create = createWorktree.getMockImplementation()!;

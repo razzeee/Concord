@@ -1,4 +1,5 @@
 import type {
+  AgentProfileScope,
   Capability,
   ContextPublicationMode,
   SystemAction,
@@ -12,6 +13,22 @@ import {
 } from "@concord/auth/workspace-roles";
 
 export { decideCommand } from "./commands.js";
+
+export function workbenchProfileRestriction(
+  profile: {
+    scope: AgentProfileScope;
+    ownerUserId: string | null;
+    enabled: boolean;
+  } | null,
+  userId: string,
+) {
+  if (
+    !profile ||
+    (profile.scope === "user_agent" && profile.ownerUserId !== userId)
+  )
+    return "private";
+  return profile.enabled ? undefined : "disabled";
+}
 
 const actionCapabilities: Record<WorkspaceAction, Capability> = {
   "workspace.view": "core",

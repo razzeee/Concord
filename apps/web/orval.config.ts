@@ -15,6 +15,9 @@ export default defineConfig({
       override: {
         urlEncodeParameters: true,
         operations: {
+          GetApiWorkspacesWorkspaceIdSchedulesScheduleId: {
+            query: { useInfinite: true, useInfiniteQueryParam: "offset" },
+          },
           PostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight: {
             query: { useQuery: true, useMutation: false },
           },

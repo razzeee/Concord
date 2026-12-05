@@ -350,6 +350,7 @@ export function useWorkbenchAttachments(input: {
     }
     return {
       images: toWorkbenchImageInputs(activeImages),
+      imageIds: activeImages.map((image) => image.id),
       attachmentIds: activeFiles
         .map((f) => f.uploadedId)
         .filter((id): id is string => Boolean(id)),

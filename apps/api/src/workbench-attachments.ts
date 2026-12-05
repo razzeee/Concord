@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import {
   mkdir,
+  opendir,
   readdir,
   readFile,
   rename,
@@ -11,7 +12,11 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import type { Readable } from "node:stream";
-import type { WorkbenchSubmittedFile } from "@concord/agents/interactive";
+import {
+  readInteractiveSubmissionId,
+  type WorkbenchSubmittedFile,
+} from "@concord/agents/interactive";
+import { tryThreadMaintenance } from "./workbench-thread-lock.js";
 import { z } from "zod";
 import {
   inferSafeWorkbenchFileExtension,
@@ -77,6 +82,62 @@ function claimedDir(storagePath: string): string {
   return join(storagePath, "attachments", "claimed");
 }
 
+function reservationParts(name: string) {
+  const [id, meta, json, actorId, requestId, ...rest] = name.split(".");
+  if (
+    meta !== "meta" ||
+    json !== "json" ||
+    !actorId ||
+    !requestId ||
+    rest.length ||
+    !workbenchAttachmentIdSchema.safeParse(id).success
+  )
+    return null;
+  return { id: id!, actorId, requestId };
+}
+
+function reservationDir(storagePath: string) {
+  return join(storagePath, "attachments", "reserved");
+}
+
+async function sweepExpiredReservations(storagePath: string, nowMs: number) {
+  const dir = reservationDir(storagePath);
+  if (!existsSync(dir)) return 0;
+  let removed = 0;
+  let checked = 0;
+  for await (const entry of await opendir(dir)) {
+    const parts = reservationParts(entry.name);
+    if (!parts || !entry.isFile()) continue;
+    const marker = join(dir, entry.name);
+    const meta = await readAttachmentMeta(marker);
+    if (!meta || !(Date.parse(meta.createdAt) + PENDING_TTL_MS <= nowMs))
+      continue;
+    if (
+      await readInteractiveSubmissionId(
+        storagePath,
+        parts.actorId,
+        parts.requestId,
+      )
+    ) {
+      await rename(
+        marker,
+        attachmentMetaPath(claimedDir(storagePath), parts.id),
+      );
+    } else {
+      await unlink(attachmentDataPath(claimedDir(storagePath), parts.id)).catch(
+        ignoreMissingFile,
+      );
+      await unlink(attachmentDataPath(pendingDir(storagePath), parts.id)).catch(
+        ignoreMissingFile,
+      );
+      await unlink(marker);
+      removed++;
+    }
+    if (++checked === 64) break;
+  }
+  return removed;
+}
+
 function attachmentDataPath(dir: string, id: string): string {
   const ext = parseAttachmentExtension(id);
   return join(dir, `${id}.${ext}`);
@@ -116,6 +177,7 @@ export async function sweepStalePendingWorkbenchAttachments(
 export async function sweepAllStalePendingWorkbenchAttachments(
   worktreeRoot: string,
   nowMs = Date.now(),
+  reportError: (error: unknown) => void = () => {},
 ): Promise<number> {
   if (!existsSync(worktreeRoot)) return 0;
   let removed = 0;
@@ -125,17 +187,64 @@ export async function sweepAllStalePendingWorkbenchAttachments(
       if (!ws.isDirectory()) continue;
       const sessionsDir = join(worktreeRoot, ws.name, "sessions");
       if (!existsSync(sessionsDir)) continue;
-      const sessions = await readdir(sessionsDir, { withFileTypes: true });
+      const sessions = await readdir(sessionsDir, {
+        withFileTypes: true,
+      }).catch((error) => {
+        reportError(error);
+        return [];
+      });
       for (const session of sessions) {
         if (!session.isDirectory()) continue;
-        removed += await sweepStalePendingWorkbenchAttachments(
-          join(sessionsDir, session.name),
-          nowMs,
-        );
+        const storagePath = join(sessionsDir, session.name);
+        try {
+          removed += await tryThreadMaintenance(session.name, async () => {
+            const pending = await sweepStalePendingWorkbenchAttachments(
+              storagePath,
+              nowMs,
+            );
+            const reservations = await sweepExpiredReservations(
+              storagePath,
+              nowMs,
+            ).catch((error) => {
+              reportError(error);
+              return 0;
+            });
+            return pending + reservations;
+          });
+        } catch (error) {
+          reportError(error);
+        }
       }
     }
-  } catch {}
+  } catch (error) {
+    reportError(error);
+  }
   return removed;
+}
+
+export function startWorkbenchAttachmentSweeper(
+  worktreeRoot: string,
+  reportError: (error: unknown) => void,
+) {
+  let running: Promise<void> | undefined;
+  function sweep() {
+    running ??= sweepAllStalePendingWorkbenchAttachments(
+      worktreeRoot,
+      Date.now(),
+      reportError,
+    )
+      .then(() => {})
+      .finally(() => {
+        running = undefined;
+      });
+    return running;
+  }
+  void sweep();
+  const timer = setInterval(sweep, 60_000).unref();
+  return async () => {
+    clearInterval(timer);
+    await running;
+  };
 }
 
 export async function storePendingWorkbenchAttachment(input: {
@@ -153,7 +262,6 @@ export async function storePendingWorkbenchAttachment(input: {
 
   const dir = pendingDir(input.storagePath);
   await mkdir(dir, { recursive: true });
-  void sweepStalePendingWorkbenchAttachments(input.storagePath);
 
   const partPath = join(dir, `${id}.part`);
   const finalDataPath = join(dir, `${id}.${ext}`);
@@ -267,18 +375,14 @@ export async function deletePendingWorkbenchAttachment(
   const dir = pendingDir(storagePath);
   const dataPath = attachmentDataPath(dir, attachmentId);
   const metaPath = attachmentMetaPath(dir, attachmentId);
-  let deleted = false;
-  for (const path of [dataPath, metaPath]) {
-    try {
-      await unlink(path);
-      deleted = true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw err;
-      }
-    }
+  try {
+    await unlink(metaPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
   }
-  return deleted;
+  await unlink(dataPath).catch(ignoreMissingFile);
+  return true;
 }
 
 async function readAttachmentMeta(
@@ -296,98 +400,94 @@ async function readAttachmentMeta(
 export async function claimPendingWorkbenchAttachments(
   storagePath: string,
   attachmentIds: readonly string[],
+  claimKey: string,
 ): Promise<WorkbenchSubmittedFile[]> {
   if (attachmentIds.length === 0) return [];
   const uniqueIds = Array.from(new Set(attachmentIds));
   const srcDir = pendingDir(storagePath);
   const dstDir = claimedDir(storagePath);
 
-  const verified: Array<{
-    id: string;
-    meta: StoredAttachmentMeta;
-    srcData: string;
-    srcMeta: string;
-    dstData: string;
-    dstMeta: string;
-  }> = [];
-
-  for (const id of uniqueIds) {
-    const srcData = attachmentDataPath(srcDir, id);
-    const srcMeta = attachmentMetaPath(srcDir, id);
-    const meta = await readAttachmentMeta(srcMeta);
-    if (!meta || !existsSync(srcData)) {
+  await mkdir(dstDir, { recursive: true });
+  const reservations = reservationDir(storagePath);
+  await mkdir(reservations, { recursive: true });
+  const reserved: string[] = [];
+  const claimed: WorkbenchSubmittedFile[] = [];
+  try {
+    for (const id of uniqueIds) {
+      const srcMeta = attachmentMetaPath(srcDir, id);
+      const requestScopedMetaPath = `${attachmentMetaPath(reservations, id)}.${claimKey}`;
+      const diskPath = attachmentDataPath(dstDir, id);
+      if (!existsSync(requestScopedMetaPath))
+        await rename(srcMeta, requestScopedMetaPath);
+      reserved.push(id);
+      const meta = await readAttachmentMeta(requestScopedMetaPath);
+      if (!meta || Date.now() - Date.parse(meta.createdAt) >= PENDING_TTL_MS) {
+        throw new WorkbenchAttachmentError(
+          400,
+          "attachment_not_found",
+          "One or more uploaded files expired or could not be found. Please attach them again.",
+        );
+      }
+      if (!existsSync(diskPath))
+        await rename(attachmentDataPath(srcDir, id), diskPath);
+      claimed.push({
+        id,
+        name: meta.name,
+        mimeType: meta.mimeType,
+        sizeBytes: meta.sizeBytes,
+        diskPath,
+      });
+    }
+  } catch (err) {
+    await rollbackClaimedWorkbenchAttachments(storagePath, reserved, claimKey);
+    if ((err as NodeJS.ErrnoException).code === "ENOENT")
       throw new WorkbenchAttachmentError(
         400,
         "attachment_not_found",
-        "One or more uploaded files expired or could not be found. Please attach them again.",
+        "One or more uploaded files could not be found. Please attach them again.",
       );
-    }
-    verified.push({
-      id,
-      meta,
-      srcData,
-      srcMeta,
-      dstData: attachmentDataPath(dstDir, id),
-      dstMeta: attachmentMetaPath(dstDir, id),
-    });
-  }
-
-  await mkdir(dstDir, { recursive: true });
-  const moved: Array<{
-    item: (typeof verified)[number];
-    dataMoved: boolean;
-    metaMoved: boolean;
-  }> = [];
-  try {
-    for (const item of verified) {
-      const record = { item, dataMoved: false, metaMoved: false };
-      moved.push(record);
-      await rename(item.srcData, item.dstData);
-      record.dataMoved = true;
-      await rename(item.srcMeta, item.dstMeta);
-      record.metaMoved = true;
-    }
-  } catch (err) {
-    for (const record of moved) {
-      if (record.dataMoved) {
-        await rename(record.item.dstData, record.item.srcData).catch(() => {});
-      }
-      if (record.metaMoved) {
-        await rename(record.item.dstMeta, record.item.srcMeta).catch(() => {});
-      }
-    }
     throw err;
   }
-
-  return moved.map(({ item }) => ({
-    id: item.id,
-    name: item.meta.name,
-    mimeType: item.meta.mimeType,
-    sizeBytes: item.meta.sizeBytes,
-    diskPath: item.dstData,
-  }));
+  return claimed;
 }
 
 export async function rollbackClaimedWorkbenchAttachments(
   storagePath: string,
-  claimed: readonly WorkbenchSubmittedFile[],
+  claimed: readonly string[],
+  claimKey: string,
 ): Promise<void> {
   if (claimed.length === 0) return;
   const srcDir = claimedDir(storagePath);
   const dstDir = pendingDir(storagePath);
+  const reservations = reservationDir(storagePath);
   await mkdir(dstDir, { recursive: true });
-  for (const file of claimed) {
-    try {
-      await rename(
-        attachmentDataPath(srcDir, file.id),
-        attachmentDataPath(dstDir, file.id),
-      ).catch(() => {});
-      await rename(
-        attachmentMetaPath(srcDir, file.id),
-        attachmentMetaPath(dstDir, file.id),
-      ).catch(() => {});
-    } catch {}
+  for (const id of claimed) {
+    const requestScopedMetaPath = `${attachmentMetaPath(reservations, id)}.${claimKey}`;
+    if (!existsSync(requestScopedMetaPath)) continue;
+    await rename(
+      attachmentDataPath(srcDir, id),
+      attachmentDataPath(dstDir, id),
+    ).catch(ignoreMissingFile);
+    await rename(requestScopedMetaPath, attachmentMetaPath(dstDir, id));
   }
+}
+
+function ignoreMissingFile(error: NodeJS.ErrnoException) {
+  if (error.code !== "ENOENT") throw error;
+}
+
+export async function finalizeWorkbenchAttachments(
+  storagePath: string,
+  ids: readonly string[],
+  claimKey: string,
+) {
+  if (!ids.length) return;
+  const reservations = reservationDir(storagePath);
+  for (const id of ids)
+    await rename(
+      `${attachmentMetaPath(reservations, id)}.${claimKey}`,
+      attachmentMetaPath(claimedDir(storagePath), id),
+    ).catch(ignoreMissingFile);
 }
 
 export async function resolveClaimedWorkbenchAttachment(
@@ -397,8 +497,26 @@ export async function resolveClaimedWorkbenchAttachment(
   const dir = claimedDir(storagePath);
   const dataPath = attachmentDataPath(dir, attachmentId);
   const metaPath = attachmentMetaPath(dir, attachmentId);
+  if (!existsSync(dataPath)) return null;
+  if (!existsSync(metaPath)) {
+    const reservations = reservationDir(storagePath);
+    if (!existsSync(reservations)) return null;
+    for await (const entry of await opendir(reservations)) {
+      const parts = reservationParts(entry.name);
+      if (parts?.id !== attachmentId) continue;
+      if (
+        await readInteractiveSubmissionId(
+          storagePath,
+          parts.actorId,
+          parts.requestId,
+        )
+      )
+        await rename(join(reservations, entry.name), metaPath);
+      break;
+    }
+  }
   const meta = await readAttachmentMeta(metaPath);
-  if (!meta || !existsSync(dataPath)) return null;
+  if (!meta) return null;
   return {
     id: meta.id,
     name: meta.name,

@@ -68,6 +68,7 @@ for (const theme of ["light", "dark"] as const)
       };
     });
     const responses: unknown[] = [];
+    let sendRequestId: string | undefined;
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (path === `${root}/${thread.id}/questions/${task}/respond`) {
@@ -80,7 +81,14 @@ for (const theme of ["light", "dark"] as const)
         expect(route.request().postDataJSON()).toMatchObject({
           content: "Check discounts next",
           mode: "follow-up",
+          requestId: expect.any(String),
         });
+        const { requestId } = route.request().postDataJSON();
+        if (!sendRequestId) {
+          sendRequestId = requestId;
+          return route.fulfill({ status: 503 });
+        }
+        expect(requestId).toBe(sendRequestId);
         queuedInputs++;
         return route.fulfill({
           status: 202,

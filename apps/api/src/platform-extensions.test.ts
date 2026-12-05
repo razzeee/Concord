@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as workbench from "./interactive-workbench.js";
 import { openInteractivePiSession } from "@concord/agents/interactive";
 import { interactiveThreads } from "@concord/database";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -607,6 +607,8 @@ describe.skipIf(!url)(
         })
         .returning();
       const dir = await mkdtemp(join(tmpdir(), "workbench-lifecycle-"));
+      vi.stubEnv("CONCORD_WORKTREE_ROOT", dir);
+      vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", otherWorkspaceId);
       try {
         await database.db.insert(workspaceMemberships).values({
           workspaceId: otherWorkspaceId,
@@ -626,6 +628,13 @@ describe.skipIf(!url)(
           })
           .returning();
         const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}`;
+        const archive = join(dir, "scoped-agentsview", otherWorkspaceId);
+        const transcript = join(archive, `${thread!.id}.jsonl`);
+        await mkdir(archive, { recursive: true });
+        await writeFile(
+          transcript,
+          `${JSON.stringify({ type: "session", id: thread!.id, name: thread!.title })}\n`,
+        );
 
         expect(
           (
@@ -671,6 +680,11 @@ describe.skipIf(!url)(
           status: "active",
           permissionMode: "supervised",
         });
+        await vi.waitFor(async () =>
+          expect(JSON.parse(await readFile(transcript, "utf8")).name).toBe(
+            "Renamed thread",
+          ),
+        );
 
         const fullAccess = await app.inject({
           method: "PATCH",
@@ -777,6 +791,7 @@ describe.skipIf(!url)(
           .where(eq(interactiveThreads.id, thread!.id));
         expect(remaining).toHaveLength(0);
       } finally {
+        vi.unstubAllEnvs();
         await rm(dir, { recursive: true, force: true });
         await database.db
           .delete(workspaceAgentProfiles)
@@ -2456,6 +2471,7 @@ describe.skipIf(!url)(
         respond: vi.fn(async () => "delivered" as const),
         submit: vi.fn(async () => ({ submissionId: "sub-0" })),
         getEntryImage: vi.fn(async () => null),
+        findSubmission: vi.fn(async () => null),
         continue: continueMock,
         compactAndContinue: compactAndContinueMock,
         setModel: setModelMock,
@@ -2722,6 +2738,7 @@ describe.skipIf(!url)(
         respond: vi.fn(async () => "delivered" as const),
         submit: vi.fn(async () => ({ submissionId: "sub-0" })),
         getEntryImage: vi.fn(async () => null),
+        findSubmission: vi.fn(async () => null),
         continue: vi.fn(async () => ({ submissionId: "sub-1" })),
         compactAndContinue: vi.fn(async () => ({
           taskId: "task-9",

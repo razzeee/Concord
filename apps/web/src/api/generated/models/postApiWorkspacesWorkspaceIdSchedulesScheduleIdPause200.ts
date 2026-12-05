@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionKind } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionKind';
+import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionProfileRestriction } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionProfileRestriction';
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200LatestRun } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200LatestRun';
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200Status } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200Status';
 import type { PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200TriggerKind } from './postApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200TriggerKind';
@@ -49,6 +50,7 @@ export type PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200 = {
   attentionKind: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionKind;
   attentionThreadId: string | null;
   attentionThreadNumber?: number | null;
+  attentionProfileRestriction?: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200AttentionProfileRestriction;
   latestRun: PostApiWorkspacesWorkspaceIdSchedulesScheduleIdPause200LatestRun;
   createdByUserId: string | null;
   updatedByUserId: string | null;

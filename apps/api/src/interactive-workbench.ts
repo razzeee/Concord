@@ -3,15 +3,25 @@ import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
+  createReadStream,
   existsSync,
   mkdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
-import { sweepAllStalePendingWorkbenchAttachments } from "./workbench-attachments.js";
 import { promisify } from "node:util";
 import {
   openInteractivePiSession,
@@ -23,7 +33,7 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-function resolveWorktreeRoot(): string {
+export function resolveWorktreeRoot(): string {
   const configured =
     process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
   try {
@@ -429,6 +439,7 @@ const DEFAULT_IDLE_HANDLE_TTL_MS = 10 * 60_000;
 const IDLE_EVICTION_SWEEP_INTERVAL_MS = 60_000;
 
 type ActiveHandleEntry = {
+  stopExport?: () => Promise<void>;
   rawPromise: Promise<InteractiveSessionHandle>;
   wrappedPromise: Promise<InteractiveSessionHandle>;
   lastUsedAt: number;
@@ -444,7 +455,6 @@ function ensureEvictionTimer(): void {
   if (evictionTimer) return;
   evictionTimer = setInterval(() => {
     void evictIdleInteractiveSessions();
-    void sweepAllStalePendingWorkbenchAttachments(resolveWorktreeRoot());
   }, IDLE_EVICTION_SWEEP_INTERVAL_MS);
   evictionTimer.unref?.();
 }
@@ -468,6 +478,10 @@ function wrapManagedHandle(
   return {
     closed: raw.closed,
     conversation: raw.conversation,
+    findSubmission(actorId, requestId) {
+      touch();
+      return raw.findSubmission(actorId, requestId);
+    },
     respond(taskId, response) {
       touch();
       return raw.respond(taskId, response);
@@ -539,7 +553,7 @@ function wrapManagedHandle(
       };
       try {
         const unsubscribe = await raw.subscribe(onUpdate, {
-          onError: options?.onError,
+          ...options,
           onEnd: (end) => {
             release();
             options?.onEnd?.(end);
@@ -564,7 +578,11 @@ function closeEntry(threadId: string, entry: ActiveHandleEntry): Promise<void> {
   const closing = (async () => {
     try {
       const handle = await entry.rawPromise;
-      await handle.close();
+      try {
+        if (entry.stopExport) await entry.stopExport();
+      } finally {
+        await handle.close();
+      }
     } catch {}
   })().finally(() => {
     if (closingHandles.get(threadId) === closing) {
@@ -612,7 +630,11 @@ export function createInteractiveReportLogger(
 
 export async function getOrOpenInteractiveSession(
   threadId: string,
-  loader: () => Promise<Parameters<typeof openInteractivePiSession>[0]>,
+  loader: () => Promise<
+    Parameters<typeof openInteractivePiSession>[0] & {
+      threadExport?: ThreadExportContext;
+    }
+  >,
 ): Promise<InteractiveSessionHandle> {
   const pendingClose = closingHandles.get(threadId);
   if (pendingClose) await pendingClose;
@@ -626,14 +648,22 @@ export async function getOrOpenInteractiveSession(
 
   let entry!: ActiveHandleEntry;
   const rawPromise = (async () => {
-    const config = await loader();
-    return openInteractivePiSession(config);
+    const { threadExport, ...config } = await loader();
+    const raw = await openInteractivePiSession(config);
+    if (
+      threadExport &&
+      threadExport.workspaceId === process.env.AGENTSVIEW_WORKSPACE_ID
+    ) {
+      entry.stopExport = observeThreadExport(raw, threadExport, threadId);
+    }
+    return raw;
   })();
   const wrappedPromise = rawPromise.then((raw) => {
     void raw.closed.then((end) => {
       if (end.kind === "failed" && activeHandles.get(threadId) === entry) {
         activeHandles.delete(threadId);
         maybeStopEvictionTimer();
+        if (entry.stopExport) void closeEntry(threadId, entry);
       }
     });
     return wrapManagedHandle(threadId, entry, raw);
@@ -668,6 +698,12 @@ export async function closeInteractiveSession(threadId: string): Promise<void> {
   activeHandles.delete(threadId);
   maybeStopEvictionTimer();
   await closeEntry(threadId, existing);
+}
+
+export async function getCachedInteractiveSession(threadId: string) {
+  const closing = closingHandles.get(threadId);
+  if (closing) await closing;
+  return activeHandles.get(threadId)?.wrappedPromise;
 }
 
 export async function evictIdleInteractiveSessions(
@@ -842,162 +878,362 @@ export async function readThreadLiveStatus(
   };
 }
 
-/** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/scoped-agentsview/<workspaceId>/<threadId>.jsonl. */
-export async function syncThreadToAgentsView(input: {
+type ThreadExportContext = {
   workspaceId: string;
-  threadId: string;
-  title: string;
   worktreePath: string;
+  loadTitle: () => Promise<string>;
+  reportError: (error: unknown) => void;
+};
+
+type ThreadExport = ThreadExportContext & {
+  threadId: string;
+  revision: string;
   provider: string;
   model: string;
   view: InteractiveThreadView;
-  handle?: Pick<InteractiveSessionHandle, "entries">;
-}): Promise<void> {
-  try {
-    const olderPages: InteractiveThreadView["items"][] = [];
-    let cursor =
-      input.view.hasEarlier && input.view.beforeEntryId
-        ? input.view.beforeEntryId
-        : null;
-    while (cursor && input.handle) {
-      const page = await input.handle.entries({ before: cursor, limit: 200 });
-      olderPages.push(page.items);
-      if (
-        !page.hasEarlier ||
-        !page.beforeEntryId ||
-        page.beforeEntryId === cursor
-      ) {
+  handle: Pick<InteractiveSessionHandle, "entries">;
+};
+
+export function observeThreadExport(
+  handle: Pick<InteractiveSessionHandle, "subscribe" | "entries" | "getModel">,
+  context: ThreadExportContext,
+  threadId: string,
+) {
+  let stopped = false;
+  let pending: ThreadExport | undefined;
+  let writing: Promise<void> | undefined;
+  let retryWrite: NodeJS.Timeout | undefined;
+  let retryWatch: NodeJS.Timeout | undefined;
+  let unsubscribe: (() => Promise<void>) | undefined;
+  let attaching: Promise<void>;
+
+  async function drain() {
+    while (pending) {
+      const input = pending;
+      pending = undefined;
+      try {
+        await withThreadExport(input.workspaceId, threadId, (path) =>
+          writeThreadExport(path, input),
+        );
+      } catch (error) {
+        context.reportError(error);
+        pending ??= input;
+        if (!stopped) {
+          retryWrite = setTimeout(() => {
+            retryWrite = undefined;
+            startWrite();
+          }, 5000).unref();
+        }
         break;
       }
-      cursor = page.beforeEntryId;
     }
-    const seenIds = new Set<string>();
-    const allItems: InteractiveThreadView["items"] = [];
-    for (const batch of [...olderPages.reverse(), input.view.items]) {
-      for (const item of batch) {
-        if (seenIds.has(item.id)) continue;
-        seenIds.add(item.id);
-        allItems.push(item);
-      }
+  }
+  function startWrite() {
+    if (writing || retryWrite) return;
+    writing = drain().finally(() => {
+      writing = undefined;
+      if (pending && !stopped && !retryWrite) startWrite();
+    });
+  }
+  function reconnect() {
+    if (stopped || retryWatch) return;
+    retryWatch = setTimeout(() => {
+      retryWatch = undefined;
+      attaching = listen();
+    }, 5000).unref();
+  }
+  async function listen() {
+    try {
+      unsubscribe = await handle.subscribe(
+        (view, revision) => {
+          if (revision === undefined) return;
+          pending = {
+            ...context,
+            ...handle.getModel(),
+            threadId,
+            view,
+            revision,
+            handle,
+          };
+          startWrite();
+        },
+        {
+          transcriptOnly: true,
+          onEnd: reconnect,
+          onError: context.reportError,
+        },
+      );
+    } catch (error) {
+      context.reportError(error);
+      reconnect();
     }
+  }
+  attaching = listen();
+  return async () => {
+    stopped = true;
+    clearTimeout(retryWatch);
+    clearTimeout(retryWrite);
+    await attaching;
+    try {
+      await unsubscribe?.();
+    } finally {
+      await writing;
+      if (pending) await drain();
+    }
+  };
+}
 
-    const root = resolveWorktreeRoot();
-    const dir = join(root, "scoped-agentsview", input.workspaceId);
-    mkdirSync(dir, { recursive: true });
-    const now = new Date().toISOString();
-    const lines: string[] = [
-      JSON.stringify({
-        type: "session",
-        version: 3,
-        id: input.threadId,
-        timestamp: allItems[0]?.timestamp ?? now,
-        cwd: input.worktreePath,
-        name: input.title,
-      }),
-      JSON.stringify({
-        type: "model_change",
-        id: `${input.threadId}-model`,
-        timestamp: allItems[0]?.timestamp ?? now,
-        provider: input.provider,
-        modelId: input.model,
-      }),
-    ];
-    let parentId: string | null = `${input.threadId}-model`;
-    for (const item of allItems) {
-      const ts = item.timestamp ?? now;
-      if (item.kind === "user") {
-        const imageNote =
-          item.images && item.images.length > 0
-            ? `[${item.images.length} ${item.images.length === 1 ? "image" : "images"} attached]`
-            : "";
-        const fileNote =
-          item.attachments && item.attachments.length > 0
-            ? `[${item.attachments.length} ${item.attachments.length === 1 ? "file" : "files"} attached]`
-            : "";
-        const userText = [item.text, imageNote, fileNote]
-          .filter(Boolean)
-          .join("\n");
-        lines.push(
-          JSON.stringify({
-            type: "message",
-            id: item.id,
-            parentId,
-            timestamp: ts,
-            message: {
-              role: "user",
-              content: [{ type: "text", text: userText }],
-            },
-          }),
-        );
-      } else if (item.kind === "assistant") {
-        lines.push(
-          JSON.stringify({
-            type: "message",
-            id: item.id,
-            parentId,
-            timestamp: ts,
-            message: {
-              role: "assistant",
-              provider: input.provider,
-              model: input.model,
-              content: [{ type: "text", text: item.text }],
-            },
-          }),
-        );
-      } else if (item.kind === "tool_call") {
-        let parsedArgs: unknown = {};
-        try {
-          parsedArgs = JSON.parse(item.text);
-        } catch {
-          parsedArgs = { raw: item.text };
-        }
-        lines.push(
-          JSON.stringify({
-            type: "message",
-            id: item.id,
-            parentId,
-            timestamp: ts,
-            message: {
-              role: "assistant",
-              provider: input.provider,
-              model: input.model,
-              content: [
-                {
-                  type: "toolCall",
-                  id: item.toolCallId ?? item.id,
-                  name: item.toolName ?? "tool",
-                  arguments: parsedArgs,
-                },
-              ],
-            },
-          }),
-        );
-      } else if (item.kind === "tool_result") {
-        lines.push(
-          JSON.stringify({
-            type: "message",
-            id: item.id,
-            parentId,
-            timestamp: ts,
-            message: {
-              role: "toolResult",
-              toolCallId: item.toolCallId ?? item.id,
-              toolName: item.toolName ?? "tool",
-              isError: Boolean(item.isError),
-              content: [{ type: "text", text: item.text }],
-            },
-          }),
-        );
+const exportWrites = new Map<string, Promise<void>>();
+
+async function withThreadExport(
+  workspaceId: string,
+  threadId: string,
+  write: (path: string) => Promise<void>,
+) {
+  const path = join(
+    resolveWorktreeRoot(),
+    "scoped-agentsview",
+    workspaceId,
+    `${threadId}.jsonl`,
+  );
+  const previous = exportWrites.get(path);
+  const next = (previous ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => write(path));
+  exportWrites.set(path, next);
+  try {
+    await next;
+  } finally {
+    if (exportWrites.get(path) === next) exportWrites.delete(path);
+  }
+}
+
+async function readExportHeader(path: string) {
+  try {
+    const parts: Buffer[] = [];
+    for await (const chunk of createReadStream(path)) {
+      const end = chunk.indexOf(10);
+      if (end < 0) {
+        parts.push(chunk);
+        continue;
       }
-      parentId = item.id;
+      parts.push(chunk.subarray(0, end));
+      const line = Buffer.concat(parts);
+      const header = JSON.parse(line.toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+      if (header?.type === "session")
+        return { header, bodyOffset: line.length + 1 };
+      break;
     }
-    writeFileSync(
-      join(dir, `${input.threadId}.jsonl`),
-      `${lines.join("\n")}\n`,
-      "utf8",
+  } catch (error) {
+    if (
+      !(error instanceof SyntaxError) &&
+      (error as NodeJS.ErrnoException).code !== "ENOENT"
+    )
+      throw error;
+  }
+}
+
+async function updateExportTitle(
+  path: string,
+  existing: NonNullable<Awaited<ReturnType<typeof readExportHeader>>>,
+  title: string,
+) {
+  if (existing.header.name === title) return;
+  async function* content() {
+    yield Buffer.from(
+      `${JSON.stringify({ ...existing.header, name: title })}\n`,
     );
-  } catch {
-    /* non-fatal */
+    yield* createReadStream(path, { start: existing.bodyOffset });
+  }
+  await replaceExport(path, content());
+}
+
+export async function refreshThreadExportTitle(
+  workspaceId: string,
+  threadId: string,
+  loadTitle: () => Promise<string>,
+) {
+  if (workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID) return;
+  await withThreadExport(workspaceId, threadId, async (path) => {
+    const existing = await readExportHeader(path);
+    if (existing) await updateExportTitle(path, existing, await loadTitle());
+  });
+}
+
+async function writeThreadExport(
+  path: string,
+  input: ThreadExport,
+): Promise<void> {
+  const title = await input.loadTitle();
+  const existing = await readExportHeader(path);
+  if (existing && existing.header.concordJournalRevision === input.revision) {
+    await updateExportTitle(path, existing, title);
+    return;
+  }
+  const olderPages: InteractiveThreadView["items"][] = [];
+  let cursor =
+    input.view.hasEarlier && input.view.beforeEntryId
+      ? input.view.beforeEntryId
+      : null;
+  while (cursor) {
+    const page = await input.handle.entries({ before: cursor, limit: 200 });
+    olderPages.push(page.items);
+    if (
+      !page.hasEarlier ||
+      !page.beforeEntryId ||
+      page.beforeEntryId === cursor
+    ) {
+      break;
+    }
+    cursor = page.beforeEntryId;
+  }
+  const seenIds = new Set<string>();
+  const allItems: InteractiveThreadView["items"] = [];
+  for (const batch of [...olderPages.reverse(), input.view.items]) {
+    for (const item of batch) {
+      if (seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      allItems.push(item);
+    }
+  }
+
+  await mkdir(dirname(path), { recursive: true });
+  const now = new Date().toISOString();
+  const lines: string[] = [
+    JSON.stringify({
+      concordJournalRevision: input.revision,
+      type: "session",
+      version: 3,
+      id: input.threadId,
+      timestamp: allItems[0]?.timestamp ?? now,
+      cwd: input.worktreePath,
+      name: title,
+    }),
+    JSON.stringify({
+      type: "model_change",
+      id: `${input.threadId}-model`,
+      timestamp: allItems[0]?.timestamp ?? now,
+      provider: input.provider,
+      modelId: input.model,
+    }),
+  ];
+  let parentId: string | null = `${input.threadId}-model`;
+  for (const item of allItems) {
+    const ts = item.timestamp ?? now;
+    if (item.kind === "user") {
+      const imageNote =
+        item.images && item.images.length > 0
+          ? `[${item.images.length} ${item.images.length === 1 ? "image" : "images"} attached]`
+          : "";
+      const fileNote =
+        item.attachments && item.attachments.length > 0
+          ? `[${item.attachments.length} ${item.attachments.length === 1 ? "file" : "files"} attached]`
+          : "";
+      const userText = [item.text, imageNote, fileNote]
+        .filter(Boolean)
+        .join("\n");
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "user",
+            content: [{ type: "text", text: userText }],
+          },
+        }),
+      );
+    } else if (item.kind === "assistant") {
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "assistant",
+            provider: input.provider,
+            model: input.model,
+            content: [{ type: "text", text: item.text }],
+          },
+        }),
+      );
+    } else if (item.kind === "tool_call") {
+      let parsedArgs: unknown = {};
+      try {
+        parsedArgs = JSON.parse(item.text);
+      } catch {
+        parsedArgs = { raw: item.text };
+      }
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "assistant",
+            provider: input.provider,
+            model: input.model,
+            content: [
+              {
+                type: "toolCall",
+                id: item.toolCallId ?? item.id,
+                name: item.toolName ?? "tool",
+                arguments: parsedArgs,
+              },
+            ],
+          },
+        }),
+      );
+    } else if (item.kind === "system") {
+      lines.push(
+        JSON.stringify({
+          type: "custom_message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          customType: "concord.context",
+          content: item.text,
+          display: true,
+        }),
+      );
+    } else if (item.kind === "tool_result") {
+      lines.push(
+        JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "toolResult",
+            toolCallId: item.toolCallId ?? item.id,
+            toolName: item.toolName ?? "tool",
+            isError: Boolean(item.isError),
+            content: [{ type: "text", text: item.text }],
+          },
+        }),
+      );
+    } else continue;
+    parentId = item.id;
+  }
+  await replaceExport(path, `${lines.join("\n")}\n`);
+}
+
+async function replaceExport(
+  path: string,
+  content: string | AsyncIterable<Uint8Array>,
+) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, content, { flag: "wx" });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true });
   }
 }
 

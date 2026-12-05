@@ -849,6 +849,9 @@ const schedulesRoute = createRoute({
     ...(typeof search.scheduleId === "string" && search.scheduleId
       ? { scheduleId: search.scheduleId }
       : {}),
+    ...(typeof search.runId === "string" && search.runId
+      ? { runId: search.runId }
+      : {}),
     ...(search.new === true || search.new === "true" ? { new: true } : {}),
   }),
   loader: ({ context: { workspaceId } }) => {
@@ -3260,9 +3263,11 @@ function SchedulesPage() {
     <WorkspaceShell workspace={workspace} active="schedules">
       <section className={`${pagePad} max-w-6xl`}>
         <SchedulesView
+          key={search.scheduleId}
           workspaceId={workspaceId}
           canManage={canManage}
           initialScheduleId={search.scheduleId}
+          runId={search.runId}
           openNewOnMount={Boolean(search.new)}
         />
       </section>

@@ -7,6 +7,7 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { withThreadMutation } from "./workbench-thread-lock.js";
 import type { Readable } from "node:stream";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
@@ -70,8 +71,8 @@ import {
   WORKBENCH_MAX_FILE_BYTES,
   WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
   workbenchAttachmentIdSchema,
-  workbenchImagesInputSchema,
-  workbenchMessageAttachmentIdsSchema,
+  postWorkbenchMessageSchema,
+  workbenchMessageRequestIdSchema,
   workbenchNonNegativeIntParamSchema,
   workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
@@ -110,6 +111,7 @@ import {
   indexedContextArtifacts,
   indexedContextRelationships,
   interactiveThreads,
+  workbenchMessageRequests,
   jobOutbox,
   mcpTokens,
   penpotConnections,
@@ -155,6 +157,7 @@ import {
 } from "./workspace-access-token-auth.js";
 import {
   attachRunMonitor,
+  type ScheduleRouteDependencies,
   syncScheduledRunStatusForThread,
   withActiveScheduleRun,
 } from "./schedules.js";
@@ -164,15 +167,16 @@ import {
   commitAndPushWorktree,
   createInteractiveReportLogger,
   createSessionWorktree,
+  getCachedInteractiveSession,
   getOrOpenInteractiveSession,
   getThreadViewers,
   readThreadLiveStatus,
   readWorktreeDiff,
+  refreshThreadExportTitle,
   registerThreadViewer,
   removeSessionStorage,
   removeSessionWorktree,
   syncAnalysisSessionToAgentsView,
-  syncThreadToAgentsView,
 } from "./interactive-workbench.js";
 import {
   approvePendingWorkbenchCommands,
@@ -200,6 +204,9 @@ import {
   isConversationBusyError,
   isRepoSkillPath,
   listWorktreeSkills,
+  readInteractiveSubmissionId,
+  readInteractiveRunBusy,
+  readInteractiveSubmissionReceipt,
   WorkbenchImageError,
   WorkbenchModelSwitchError,
   type InteractiveMcpActor,
@@ -225,7 +232,11 @@ import {
   ImportSecurityError,
   parseGitForgeType,
 } from "@concord/git";
-import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
+import {
+  workbenchProfileRestriction,
+  decideAnalysisRead,
+  decideWorkspaceAction,
+} from "@concord/policy";
 import {
   createContextTargetResolver,
   editableArtifact,
@@ -238,6 +249,7 @@ import {
 } from "./requirement-impact.js";
 import {
   claimPendingWorkbenchAttachments,
+  finalizeWorkbenchAttachments,
   deletePendingWorkbenchAttachment,
   formatContentDispositionAttachment,
   resolveClaimedWorkbenchAttachment,
@@ -5912,6 +5924,7 @@ export function registerPlatformExtensionRoutes(
     userId: string,
     profileId: string,
     unavailableMessage: string,
+    requireEnabled = true,
   ) {
     const [profile] = await db
       .select()
@@ -5923,10 +5936,11 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .limit(1);
+    const restriction = workbenchProfileRestriction(profile ?? null, userId);
     if (
       !profile ||
-      !profile.enabled ||
-      (profile.scope === "user_agent" && profile.ownerUserId !== userId)
+      restriction === "private" ||
+      (requireEnabled && restriction === "disabled")
     ) {
       throw new ExtensionHttpError(
         400,
@@ -5934,25 +5948,221 @@ export function registerPlatformExtensionRoutes(
         unavailableMessage,
       );
     }
-    const apiKey = profile.encryptedCredential
+    return profile;
+  }
+
+  function agentProfileApiKey(
+    profile: typeof workspaceAgentProfiles.$inferSelect,
+  ) {
+    return profile.encryptedCredential
       ? decryptRepositoryCredential(
           profile.encryptedCredential,
           options.encryptionKey,
         ).token
       : null;
-    return { profile, apiKey };
+  }
+
+  function threadExportContext(thread: typeof interactiveThreads.$inferSelect) {
+    const workspaceId = thread.workspaceId;
+    return {
+      workspaceId,
+      worktreePath: thread.worktreePath,
+      loadTitle: async () => {
+        const [current] = await db
+          .select({ title: interactiveThreads.title })
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, thread.id));
+        return current?.title ?? thread.title;
+      },
+      reportError: (err: unknown) =>
+        app.log.warn(
+          { workspaceId, threadId: thread.id, err },
+          "Workbench transcript export failed",
+        ),
+    };
+  }
+
+  type MessagePlan = typeof workbenchMessageRequests.$inferSelect;
+
+  function messageRequestKey(
+    plan: Pick<MessagePlan, "threadId" | "actorId" | "requestId">,
+  ) {
+    return and(
+      eq(workbenchMessageRequests.threadId, plan.threadId),
+      eq(workbenchMessageRequests.actorId, plan.actorId),
+      eq(workbenchMessageRequests.requestId, plan.requestId),
+    );
+  }
+
+  async function applyAcceptedMessageModel(
+    tx: Pick<Database, "update">,
+    plan: MessagePlan,
+  ) {
+    const change = plan.modelUpdate;
+    if (!change) return;
+    const [claimed] = await tx
+      .update(workbenchMessageRequests)
+      .set({ modelUpdate: null })
+      .where(
+        and(
+          messageRequestKey(plan),
+          isNotNull(workbenchMessageRequests.modelUpdate),
+        ),
+      )
+      .returning({ requestId: workbenchMessageRequests.requestId });
+    if (claimed)
+      await tx
+        .update(interactiveThreads)
+        .set({
+          agentProfileId: change.agentProfileId,
+          modelOverride: change.modelOverride,
+        })
+        .where(
+          and(
+            eq(interactiveThreads.id, plan.threadId),
+            eq(interactiveThreads.agentProfileId, change.previousProfileId),
+            sql`${interactiveThreads.modelOverride} is not distinct from ${change.previousOverride}`,
+          ),
+        );
+  }
+
+  async function reconcileAcceptedMessageModels(
+    thread: typeof interactiveThreads.$inferSelect,
+    reason: "opening" | "mutation",
+  ) {
+    const pending = await db
+      .select()
+      .from(workbenchMessageRequests)
+      .where(
+        and(
+          eq(workbenchMessageRequests.threadId, thread.id),
+          isNull(workbenchMessageRequests.submissionId),
+          isNotNull(workbenchMessageRequests.modelUpdate),
+        ),
+      );
+    for (const plan of pending) {
+      const accepted = await readInteractiveSubmissionId(
+        thread.storagePath,
+        plan.actorId,
+        plan.requestId,
+      );
+      if (accepted)
+        await db.transaction((tx) => applyAcceptedMessageModel(tx, plan));
+      else if (reason === "mutation") await clearUnacceptedModelUpdate(plan);
+    }
+    const [current] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(eq(interactiveThreads.id, thread.id));
+    if (!current)
+      throw new ExtensionHttpError(
+        404,
+        "thread_not_found",
+        "Interactive thread not found",
+      );
+    return current;
+  }
+
+  async function clearUnacceptedModelUpdate(plan: MessagePlan) {
+    await db
+      .update(workbenchMessageRequests)
+      .set({ modelUpdate: null })
+      .where(messageRequestKey(plan));
+  }
+
+  async function resolveMutationProfile(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+    requestedProfileId?: string | null,
+    allowDisabledCurrentProfile = false,
+  ) {
+    const current = await reconcileAcceptedMessageModels(thread, "mutation");
+    const switching =
+      requestedProfileId != null &&
+      requestedProfileId !== current.agentProfileId;
+    const currentProfile = await resolveAuthorizedAgentProfile(
+      ctx.workspaceId,
+      ctx.user.id,
+      current.agentProfileId,
+      "Selected agent profile is unavailable",
+      !switching && !allowDisabledCurrentProfile,
+    );
+    const profile = switching
+      ? await resolveAuthorizedAgentProfile(
+          ctx.workspaceId,
+          ctx.user.id,
+          requestedProfileId,
+          "Selected agent profile is unavailable",
+        )
+      : currentProfile;
+    return { thread: current, profile, currentProfile };
+  }
+
+  async function requireReadableThreadProfile(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const current = await reconcileAcceptedMessageModels(thread, "opening");
+    await resolveAuthorizedAgentProfile(
+      ctx.workspaceId,
+      ctx.user.id,
+      current.agentProfileId,
+      "Configured agent profile is unavailable",
+    );
+    return current;
+  }
+
+  async function readThreadSession<T>(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+    read: (
+      handle: Awaited<ReturnType<typeof getOrOpenInteractiveSession>>,
+    ) => T | Promise<T>,
+  ) {
+    return withThreadMutation(thread.id, async () => {
+      const current = await requireReadableThreadProfile(ctx, thread);
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, current),
+      );
+      const activeProfileId = handle.getModel().agentProfileId;
+      if (activeProfileId && activeProfileId !== current.agentProfileId) {
+        await resolveAuthorizedAgentProfile(
+          ctx.workspaceId,
+          ctx.user.id,
+          activeProfileId,
+          "Active agent profile is unavailable",
+        );
+      }
+      return read(handle);
+    });
   }
 
   async function resolveInteractiveContext(
     workspaceId: string,
     userId: string,
     thread: typeof interactiveThreads.$inferSelect,
+    purpose?: "abort" | { replacementId: string; model: string | null },
   ) {
-    const { profile, apiKey } = await resolveAuthorizedAgentProfile(
+    thread = await reconcileAcceptedMessageModels(thread, "opening");
+    if (purpose && purpose !== "abort") {
+      if (await readInteractiveRunBusy(thread.storagePath))
+        throw new ExtensionHttpError(
+          409,
+          "model_switch_busy",
+          "Wait for the current run to finish or stop it before switching models",
+        );
+      thread = {
+        ...thread,
+        agentProfileId: purpose.replacementId,
+        modelOverride: purpose.model,
+      };
+    }
+    const profile = await resolveAuthorizedAgentProfile(
       workspaceId,
       userId,
       thread.agentProfileId,
       "Configured agent profile is no longer enabled",
+      purpose !== "abort",
     );
 
     const commandArtifacts = options.commandArtifacts;
@@ -6187,6 +6397,7 @@ export function registerPlatformExtensionRoutes(
       ? (id: string) => retainedContextRun(id, storyRevision)
       : undefined;
     const baseConfig = {
+      threadExport: threadExportContext(thread),
       storageDir: thread.storagePath,
       onReport: createInteractiveReportLogger(app.log, {
         workspaceId,
@@ -6199,10 +6410,12 @@ export function registerPlatformExtensionRoutes(
         );
       },
       recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
+      agentProfileId: profile.id,
       provider: profile.provider,
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
-      apiKey,
+      openForAbort: purpose === "abort",
+      apiKey: purpose === "abort" ? undefined : agentProfileApiKey(profile),
       loadSystemContext: () =>
         loadThreadSystemContext(db, {
           workspaceId,
@@ -6371,7 +6584,17 @@ export function registerPlatformExtensionRoutes(
   }
 
   const threadUpdateListeners = new Map<string, Set<() => void>>();
-  function notifyThreadUpdated(threadId: string) {
+  function notifyThreadUpdated(
+    threadId: string,
+    titleChange?: typeof interactiveThreads.$inferSelect,
+  ) {
+    if (titleChange) {
+      const { workspaceId, loadTitle, reportError } =
+        threadExportContext(titleChange);
+      void refreshThreadExportTitle(workspaceId, threadId, loadTitle).catch(
+        reportError,
+      );
+    }
     const listeners = threadUpdateListeners.get(threadId);
     if (!listeners) return;
     for (const notify of listeners) notify();
@@ -6491,6 +6714,11 @@ export function registerPlatformExtensionRoutes(
               creatorEmail: users.email,
               profileProvider: workspaceAgentProfiles.provider,
               profileModel: workspaceAgentProfiles.model,
+              profile: {
+                scope: workspaceAgentProfiles.scope,
+                ownerUserId: workspaceAgentProfiles.ownerUserId,
+                enabled: workspaceAgentProfiles.enabled,
+              },
               scheduleName: workspaceSchedules.name,
             })
             .from(interactiveThreads)
@@ -6555,6 +6783,7 @@ export function registerPlatformExtensionRoutes(
           creatorEmail,
           profileProvider,
           profileModel,
+          profile,
           scheduleName,
         }) => ({
           id: r.id,
@@ -6562,6 +6791,7 @@ export function registerPlatformExtensionRoutes(
           workspaceId: r.workspaceId,
           url: formatWorkbenchThreadUrl(workspaceSlug, r.number),
           agentProfileId: r.agentProfileId,
+          profileRestriction: workbenchProfileRestriction(profile, ctx.user.id),
           activeProvider: profileProvider ?? null,
           activeModel: r.modelOverride || profileModel || null,
           modelOverride: r.modelOverride ?? null,
@@ -7118,11 +7348,15 @@ export function registerPlatformExtensionRoutes(
           "Interactive thread not found",
         );
 
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      const { view, activeModel } = await readThreadSession(
+        ctx,
+        thread,
+        async (handle) => ({
+          view: await handle.snapshot(),
+          activeModel: handle.getModel(),
+        }),
       );
       const [
-        view,
         diff,
         [profileRow],
         [creatorRow],
@@ -7131,7 +7365,6 @@ export function registerPlatformExtensionRoutes(
         commandGrants,
         workspaceSlug,
       ] = await Promise.all([
-        handle.snapshot(),
         readWorktreeDiff(
           thread.worktreePath,
           thread.baseBranch,
@@ -7139,11 +7372,17 @@ export function registerPlatformExtensionRoutes(
         ),
         db
           .select({
+            agentProfileId: interactiveThreads.agentProfileId,
+            modelOverride: interactiveThreads.modelOverride,
             provider: workspaceAgentProfiles.provider,
             model: workspaceAgentProfiles.model,
           })
-          .from(workspaceAgentProfiles)
-          .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
+          .from(interactiveThreads)
+          .leftJoin(
+            workspaceAgentProfiles,
+            eq(workspaceAgentProfiles.id, interactiveThreads.agentProfileId),
+          )
+          .where(eq(interactiveThreads.id, thread.id))
           .limit(1),
         db
           .select({
@@ -7173,18 +7412,6 @@ export function registerPlatformExtensionRoutes(
         const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
         commands.push(...receipts);
       }
-      await syncThreadToAgentsView({
-        workspaceId: ctx.workspaceId,
-        threadId: thread.id,
-        title: thread.title,
-        worktreePath: thread.worktreePath,
-        provider: profileRow?.provider ?? "openai-compatible",
-        model: profileRow?.model ?? "default",
-        view,
-        handle,
-      });
-
-      const activeModel = handle.getModel();
       const userCanApproveCommands =
         decideWorkspaceAction(
           ctx.access.role,
@@ -7203,14 +7430,14 @@ export function registerPlatformExtensionRoutes(
           number: thread.number,
           workspaceId: thread.workspaceId,
           url: formatWorkbenchThreadUrl(workspaceSlug, thread.number),
-          agentProfileId: thread.agentProfileId,
+          agentProfileId: profileRow?.agentProfileId ?? thread.agentProfileId,
           activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
           activeModel:
             activeModel.model ??
-            thread.modelOverride ??
+            profileRow?.modelOverride ??
             profileRow?.model ??
             null,
-          modelOverride: thread.modelOverride ?? null,
+          modelOverride: profileRow?.modelOverride ?? null,
           scheduleId: thread.scheduleId ?? null,
           scheduleName,
           scheduleRunId: thread.scheduleRunId ?? null,
@@ -7322,7 +7549,7 @@ export function registerPlatformExtensionRoutes(
 
   app.patch(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
@@ -7330,7 +7557,7 @@ export function registerPlatformExtensionRoutes(
         "workbench:write",
       );
       if (!access) return;
-      const { ctx, thread } = access;
+      const { ctx } = access;
       const parsed = patchWorkbenchThreadSchema.safeParse(request.body ?? {});
       if (!parsed.success) {
         throw new ExtensionHttpError(
@@ -7343,6 +7570,18 @@ export function registerPlatformExtensionRoutes(
       if (parsed.data.permissionMode === "full_access") {
         requireFullAccessApprovalPermission(ctx);
       }
+      const titleOnly = Object.keys(parsed.data).every(
+        (key) => key === "title",
+      );
+      const selection = titleOnly
+        ? null
+        : await resolveMutationProfile(
+            ctx,
+            access.thread,
+            parsed.data.agentProfileId,
+            parsed.data.agentProfileId === undefined,
+          );
+      const thread = selection?.thread ?? access.thread;
 
       if (parsed.data.status !== undefined && thread.status === "merged") {
         throw new ExtensionHttpError(
@@ -7368,47 +7607,48 @@ export function registerPlatformExtensionRoutes(
         agentProfileId: string;
         modelOverride: null;
       } | null = null;
-      if (parsed.data.agentProfileId !== undefined) {
-        const { profile, apiKey } = await resolveAuthorizedAgentProfile(
-          ctx.workspaceId,
-          ctx.user.id,
-          parsed.data.agentProfileId,
-          "Selected agent profile is unavailable",
-        );
-        const handle = await getOrOpenInteractiveSession(thread.id, () =>
-          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-        );
-        const active = handle.getModel();
-        if (
-          profile.id !== thread.agentProfileId ||
-          thread.modelOverride !== null ||
-          profile.provider !== active.provider ||
-          profile.model !== active.model
-        ) {
-          const snap = await handle.snapshot();
-          if (snap.busy || snap.compacting) {
+      if (parsed.data.agentProfileId !== undefined && selection) {
+        const { profile } = selection;
+        const handle = selection.currentProfile.enabled
+          ? await getOrOpenInteractiveSession(thread.id, () =>
+              resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+            )
+          : await getCachedInteractiveSession(thread.id);
+        if (!handle) {
+          if (await readInteractiveRunBusy(thread.storagePath)) {
             throw new ExtensionHttpError(
               409,
               "model_switch_busy",
               "Wait for the current run to finish or stop it before switching models",
             );
           }
-          await handle.setModel({
-            recordUsage: recordProfileUsage(
-              db,
-              profile,
-              "workbench",
-              thread.id,
-            ),
-            provider: profile.provider,
-            model: profile.model,
-            baseUrl: profile.baseUrl,
-            apiKey,
-          });
-          modelUpdate = {
-            agentProfileId: profile.id,
-            modelOverride: null,
-          };
+          modelUpdate = { agentProfileId: profile.id, modelOverride: null };
+        } else {
+          const modelPlan = planThreadModel(
+            thread,
+            handle,
+            profile,
+            parsed.data.agentProfileId,
+            null,
+          );
+          if (modelPlan.nextModel) {
+            const snap = await handle.snapshot();
+            if (snap.busy || snap.compacting) {
+              throw new ExtensionHttpError(
+                409,
+                "model_switch_busy",
+                "Wait for the current run to finish or stop it before switching models",
+              );
+            }
+            await handle
+              .setModel(modelPlan.nextModel)
+              .catch(evictUnpersistedModel(thread.id));
+          }
+          if (modelPlan.modelUpdate)
+            modelUpdate = {
+              agentProfileId: profile.id,
+              modelOverride: null,
+            };
         }
       }
 
@@ -7437,7 +7677,8 @@ export function registerPlatformExtensionRoutes(
             eq(interactiveThreads.workspaceId, ctx.workspaceId),
           ),
         )
-        .returning();
+        .returning()
+        .catch(modelUpdate ? evictUnpersistedModel(thread.id) : undefined);
 
       const permissionModeChanged =
         parsed.data.permissionMode !== undefined &&
@@ -7473,7 +7714,10 @@ export function registerPlatformExtensionRoutes(
         });
       }
 
-      notifyThreadUpdated(thread.id);
+      notifyThreadUpdated(
+        thread.id,
+        parsed.data.title !== undefined ? updated : undefined,
+      );
 
       return {
         id: updated!.id,
@@ -7487,20 +7731,25 @@ export function registerPlatformExtensionRoutes(
         storyPath: updated!.storyPath,
         storyRevision: updated!.storyRevision,
       };
-    },
+    }),
   );
 
   app.delete(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
         "Your workspace role cannot delete interactive threads",
       );
       if (!access) return;
-      const { ctx, thread } = access;
-
+      const { ctx } = access;
+      const { thread } = await resolveMutationProfile(
+        ctx,
+        access.thread,
+        null,
+        true,
+      );
       await closeInteractiveSession(thread.id);
       await removeSessionWorktree(ctx.workspaceId, thread.worktreePath).catch(
         () => {},
@@ -7519,7 +7768,7 @@ export function registerPlatformExtensionRoutes(
         );
 
       return reply.code(204).send();
-    },
+    }),
   );
 
   app.get(
@@ -7589,8 +7838,13 @@ export function registerPlatformExtensionRoutes(
           "Interactive thread not found",
         );
 
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      const { handle, streamProfileId } = await readThreadSession(
+        ctx,
+        thread,
+        (handle) => ({
+          handle,
+          streamProfileId: handle.getModel().agentProfileId,
+        }),
       );
 
       reply.raw.writeHead(200, {
@@ -7599,15 +7853,6 @@ export function registerPlatformExtensionRoutes(
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       });
-
-      const [profileRow] = await db
-        .select({
-          provider: workspaceAgentProfiles.provider,
-          model: workspaceAgentProfiles.model,
-        })
-        .from(workspaceAgentProfiles)
-        .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
-        .limit(1);
 
       let closed = false;
       let unsubscribe: (() => Promise<void>) | null = null;
@@ -7665,23 +7910,12 @@ export function registerPlatformExtensionRoutes(
       try {
         unsubscribe = await handle.subscribe(
           (view) => {
-            sendEvent("update", view);
-            if (!view.busy) {
-              const activeModel = handle.getModel();
-              void syncThreadToAgentsView({
-                workspaceId: ctx.workspaceId,
-                threadId: thread.id,
-                title: thread.title,
-                worktreePath: thread.worktreePath,
-                provider:
-                  activeModel.provider ||
-                  profileRow?.provider ||
-                  "openai-compatible",
-                model: activeModel.model || profileRow?.model || "default",
-                view,
-                handle,
-              });
-            }
+            if (handle.getModel().agentProfileId !== streamProfileId) {
+              endWithStreamError(
+                "Thread profile changed; reconnecting...",
+                true,
+              );
+            } else sendEvent("update", view);
           },
           {
             onError: (error) => {
@@ -7715,6 +7949,10 @@ export function registerPlatformExtensionRoutes(
         return reply;
       }
 
+      if (closed) {
+        await unsubscribe?.();
+        return reply;
+      }
       if (request.raw.destroyed || reply.raw.destroyed) {
         cleanup();
         return reply;
@@ -7842,13 +8080,12 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         params.threadId,
       );
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      return readThreadSession(ctx, thread, (handle) =>
+        handle.entries({
+          before: parsedQuery.data.before,
+          limit: parsedQuery.data.limit,
+        }),
       );
-      return handle.entries({
-        before: parsedQuery.data.before,
-        limit: parsedQuery.data.limit,
-      });
     },
   );
 
@@ -7880,12 +8117,8 @@ export function registerPlatformExtensionRoutes(
         params.threadId,
       );
 
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-      );
-      const image = await handle.getEntryImage(
-        params.entryId,
-        parsedIndex.data,
+      const image = await readThreadSession(ctx, thread, (handle) =>
+        handle.getEntryImage(params.entryId, parsedIndex.data),
       );
       if (!image) {
         throw new ExtensionHttpError(
@@ -8002,9 +8235,9 @@ export function registerPlatformExtensionRoutes(
         ctx.workspaceId,
         params.threadId,
       );
-      const attachment = await resolveClaimedWorkbenchAttachment(
-        thread.storagePath,
-        attachmentId,
+      await requireReadableThreadProfile(ctx, thread);
+      const attachment = await withThreadMutation(thread.id, () =>
+        resolveClaimedWorkbenchAttachment(thread.storagePath, attachmentId),
       );
       if (!attachment) {
         throw new ExtensionHttpError(
@@ -8026,36 +8259,103 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  async function maybeSwitchThreadModel(
-    ctx: { workspaceId: string; user: { id: string } },
+  function serializeThreadMutation<T>(
+    handler: (request: FastifyRequest, reply: FastifyReply) => Promise<T>,
+  ) {
+    return (request: FastifyRequest, reply: FastifyReply) => {
+      const { threadId } = request.params as { threadId: string };
+      return withThreadMutation(threadId, () => handler(request, reply));
+    };
+  }
+
+  function planThreadModel(
     thread: typeof interactiveThreads.$inferSelect,
     handle: Awaited<ReturnType<typeof getOrOpenInteractiveSession>>,
+    profile: typeof workspaceAgentProfiles.$inferSelect,
+    requestedProfileId: string | null,
+    requestedModel: string | null,
+  ) {
+    const model =
+      requestedModel ??
+      (requestedProfileId
+        ? profile.model
+        : (thread.modelOverride ?? profile.model));
+    const provider = profile.provider;
+    const active = handle.getModel();
+    const nextModel =
+      active.agentProfileId !== profile.id ||
+      active.provider !== provider ||
+      active.model !== model
+        ? {
+            agentProfileId: profile.id,
+            provider,
+            model,
+            baseUrl: profile.baseUrl,
+            apiKey: agentProfileApiKey(profile),
+            recordUsage: recordProfileUsage(
+              db,
+              profile,
+              "workbench",
+              thread.id,
+            ),
+          }
+        : undefined;
+    const modelOverride = model === profile.model ? null : model;
+    const modelUpdate =
+      (requestedProfileId || requestedModel) &&
+      (profile.id !== thread.agentProfileId ||
+        modelOverride !== thread.modelOverride)
+        ? {
+            previousProfileId: thread.agentProfileId,
+            previousOverride: thread.modelOverride,
+            agentProfileId: profile.id,
+            modelOverride,
+          }
+        : null;
+    return { provider, model, nextModel, modelUpdate };
+  }
+
+  function openMutationSession(
+    ctx: { workspaceId: string; user: { id: string } },
+    selection: Awaited<ReturnType<typeof resolveMutationProfile>>,
+    model: string | null,
+  ) {
+    return getOrOpenInteractiveSession(selection.thread.id, () =>
+      resolveInteractiveContext(
+        ctx.workspaceId,
+        ctx.user.id,
+        selection.thread,
+        selection.currentProfile.enabled
+          ? undefined
+          : { replacementId: selection.profile.id, model },
+      ),
+    );
+  }
+
+  function evictUnpersistedModel(threadId: string) {
+    return async (error: unknown): Promise<never> => {
+      await closeInteractiveSession(threadId);
+      throw error;
+    };
+  }
+
+  async function maybeSwitchThreadModel(
+    thread: typeof interactiveThreads.$inferSelect,
+    handle: Awaited<ReturnType<typeof getOrOpenInteractiveSession>>,
+    profile: typeof workspaceAgentProfiles.$inferSelect,
     selection: {
       requestedProfileId: string | null;
       requestedModel: string | null;
     },
   ): Promise<{ provider: string; model: string }> {
-    let activeProvider = handle.getModel().provider;
-    let activeModel = handle.getModel().model;
-
-    if (!selection.requestedProfileId && !selection.requestedModel) {
-      return { provider: activeProvider, model: activeModel };
-    }
-
-    const targetProfileId =
-      selection.requestedProfileId ?? thread.agentProfileId;
-    const { profile, apiKey } = await resolveAuthorizedAgentProfile(
-      ctx.workspaceId,
-      ctx.user.id,
-      targetProfileId,
-      "Selected agent profile is unavailable",
+    const { provider, model, nextModel, modelUpdate } = planThreadModel(
+      thread,
+      handle,
+      profile,
+      selection.requestedProfileId,
+      selection.requestedModel,
     );
-    const nextModel = selection.requestedModel ?? profile.model;
-    if (
-      profile.provider !== activeProvider ||
-      nextModel !== activeModel ||
-      targetProfileId !== thread.agentProfileId
-    ) {
+    if (nextModel) {
       const snap = await handle.snapshot();
       if (snap.busy || snap.compacting) {
         throw new ExtensionHttpError(
@@ -8065,14 +8365,9 @@ export function registerPlatformExtensionRoutes(
         );
       }
       try {
-        await handle.setModel({
-          recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
-          provider: profile.provider,
-          model: nextModel,
-          baseUrl: profile.baseUrl,
-          apiKey,
-        });
+        await handle.setModel(nextModel);
       } catch (error) {
+        await closeInteractiveSession(thread.id);
         throw new ExtensionHttpError(
           400,
           "model_switch_failed",
@@ -8081,26 +8376,77 @@ export function registerPlatformExtensionRoutes(
             : "Could not switch model",
         );
       }
-      activeProvider = profile.provider;
-      activeModel = nextModel;
+    }
+    if (modelUpdate) {
       await db
         .update(interactiveThreads)
         .set({
-          agentProfileId: profile.id,
-          modelOverride: nextModel === profile.model ? null : nextModel,
+          agentProfileId: modelUpdate.agentProfileId,
+          modelOverride: modelUpdate.modelOverride,
           updatedAt: new Date(),
         })
-        .where(eq(interactiveThreads.id, thread.id));
+        .where(eq(interactiveThreads.id, thread.id))
+        .catch(evictUnpersistedModel(thread.id));
       notifyThreadUpdated(thread.id);
     }
 
-    return { provider: activeProvider, model: activeModel };
+    return { provider, model };
   }
 
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages/:requestId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot read message receipts",
+        "workbench:write",
+      );
+      if (!access) return;
+      const { requestId } = request.params as { requestId: string };
+      if (
+        access.ctx.patScopes &&
+        !access.ctx.patScopes.includes("workbench:read")
+      )
+        throw new ExtensionHttpError(
+          403,
+          "insufficient_scope",
+          "Reading transcript history requires workbench:read",
+        );
+      const key = {
+        threadId: access.thread.id,
+        actorId: access.ctx.user.id,
+        requestId: workbenchMessageRequestIdSchema.parse(requestId),
+      };
+      const [finalized] = await db
+        .select({ submissionId: workbenchMessageRequests.submissionId })
+        .from(workbenchMessageRequests)
+        .where(
+          and(
+            messageRequestKey(key),
+            isNotNull(workbenchMessageRequests.submissionId),
+          ),
+        );
+      const receipt =
+        finalized &&
+        (await readInteractiveSubmissionReceipt(
+          access.thread.storagePath,
+          key.actorId,
+          key.requestId,
+        ));
+      if (!receipt || receipt.submissionId !== finalized?.submissionId)
+        throw new ExtensionHttpError(
+          404,
+          "message_not_found",
+          "Message not found",
+        );
+      return reply.header("Cache-Control", "no-store").send(receipt);
+    },
+  );
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages",
     { bodyLimit: WORKBENCH_MESSAGE_BODY_LIMIT_BYTES },
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
@@ -8109,164 +8455,88 @@ export function registerPlatformExtensionRoutes(
       );
       if (!access) return;
       const { ctx, thread } = access;
-      assertThreadActive(thread);
 
-      const body = (request.body ?? {}) as {
-        content?: string;
-        images?: unknown;
-        attachmentIds?: unknown;
-        mode?: "steer" | "follow-up";
-        agentProfileId?: string;
-        model?: string;
-      };
-      const content =
-        typeof body.content === "string" ? body.content.trim() : "";
-      const images =
-        body.images === undefined
-          ? []
-          : workbenchImagesInputSchema.parse(body.images);
-      const attachmentIds =
-        body.attachmentIds === undefined
-          ? []
-          : workbenchMessageAttachmentIdsSchema.parse(body.attachmentIds);
-      if (!content && images.length === 0 && attachmentIds.length === 0)
-        throw new ExtensionHttpError(
-          400,
-          "invalid_request",
-          "Message content or at least one attachment is required",
-        );
-      const mode = body.mode === "steer" ? "steer" : "follow-up";
-      const requestedProfileId =
-        typeof body.agentProfileId === "string" && body.agentProfileId.trim()
-          ? idSchema.parse(body.agentProfileId.trim())
-          : null;
-      const requestedModel =
-        typeof body.model === "string" && body.model.trim()
-          ? body.model.trim().slice(0, 160)
-          : null;
-
-      const targetProfileId = requestedProfileId ?? thread.agentProfileId;
-      const authorizedProfile = await resolveAuthorizedAgentProfile(
-        ctx.workspaceId,
-        ctx.user.id,
-        targetProfileId,
-        "Selected agent profile is unavailable",
+      const body = postWorkbenchMessageSchema.parse(request.body ?? {});
+      const result = await submitWorkbenchMessage(
+        ctx,
+        thread,
+        body,
+        request.id,
       );
+      return reply.code(202).send(result);
+    }),
+  );
 
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+  async function submitWorkbenchMessage(
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    body: z.infer<typeof postWorkbenchMessageSchema>,
+    auditRequestId: string,
+  ) {
+    const content = body.content?.trim() ?? "";
+    const images = body.images ?? [];
+    const attachmentIds = body.attachmentIds ?? [];
+    if (!content && images.length === 0 && attachmentIds.length === 0)
+      throw new ExtensionHttpError(
+        400,
+        "invalid_request",
+        "Message content or at least one attachment is required",
       );
-      let activeProvider = handle.getModel().provider;
-      let activeModel = handle.getModel().model;
-
-      let pendingNextModel: Parameters<typeof handle.setModel>[0] | undefined;
-      let pendingModelUpdate: {
-        agentProfileId: string;
-        modelOverride: string | null;
-      } | null = null;
-
-      let cachedSnapshot: Awaited<ReturnType<typeof handle.snapshot>> | null =
-        null;
-      const getSnapshot = async () => {
-        if (!cachedSnapshot) {
-          cachedSnapshot = await handle.snapshot();
-        }
-        return cachedSnapshot;
-      };
-
-      if (requestedProfileId || requestedModel) {
-        const { profile, apiKey } = authorizedProfile;
-        const nextModel = requestedModel ?? profile.model;
-        if (
-          profile.provider !== activeProvider ||
-          nextModel !== activeModel ||
-          targetProfileId !== thread.agentProfileId
-        ) {
-          const snap = await getSnapshot();
-          if (snap.busy || snap.compacting) {
-            throw new ExtensionHttpError(
-              409,
-              "model_switch_busy",
-              "Wait for the current run to finish or stop it before switching models",
-            );
-          }
-          pendingNextModel = {
-            recordUsage: recordProfileUsage(
-              db,
-              profile,
-              "workbench",
-              thread.id,
-            ),
-            provider: profile.provider,
-            model: nextModel,
-            baseUrl: profile.baseUrl,
-            apiKey,
-          };
-          activeProvider = profile.provider;
-          activeModel = nextModel;
-          pendingModelUpdate = {
-            agentProfileId: profile.id,
-            modelOverride: nextModel === profile.model ? null : nextModel,
-          };
-        }
-      }
-
-      let autoTitle: string | null = null;
-      if (
-        thread.title === DEFAULT_IDLE_WORKBENCH_THREAD_TITLE &&
-        content.length > 0
-      ) {
-        const snap = await getSnapshot();
-        if (!snap.items.some((item) => item.kind === "user")) {
-          autoTitle = content.split(/\r?\n/)[0]?.trim().slice(0, 120) || null;
-        }
-      }
-
-      let claimedAttachments: Awaited<
-        ReturnType<typeof claimPendingWorkbenchAttachments>
-      > = [];
-      try {
-        claimedAttachments = await claimPendingWorkbenchAttachments(
-          thread.storagePath,
-          attachmentIds,
-        );
-      } catch (err) {
-        rethrowWorkbenchAttachmentError(err);
-      }
-
-      let result: { submissionId: string };
-      try {
-        result = await handle.submit(
+    const mode = body.mode ?? "follow-up";
+    const requestedProfileId = body.agentProfileId?.trim()
+      ? idSchema.parse(body.agentProfileId.trim())
+      : null;
+    const requestedModel = body.model?.trim().slice(0, 160) || null;
+    const requestId = body.requestId ?? crypto.randomUUID();
+    const requestKey = messageRequestKey({
+      threadId: thread.id,
+      actorId: ctx.user.id,
+      requestId,
+    });
+    const inputHash = createHash("sha256")
+      .update(
+        JSON.stringify([
           content,
-          mode,
-          actorFromUser(ctx.user),
           images,
-          pendingNextModel,
-          claimedAttachments,
-        );
-      } catch (err) {
-        await rollbackClaimedWorkbenchAttachments(
-          thread.storagePath,
-          claimedAttachments,
-        );
-        if (err instanceof WorkbenchImageError) {
-          throw new ExtensionHttpError(400, "invalid_image", err.message);
-        }
-        if (err instanceof WorkbenchModelSwitchError) {
-          throw new ExtensionHttpError(
-            400,
-            "model_switch_failed",
-            `Could not switch model: ${err.message}`,
-          );
-        }
-        throw err;
-      }
+          attachmentIds,
+          mode,
+          requestedProfileId,
+          requestedModel,
+        ]),
+      )
+      .digest("hex");
+    const [previous] = await db
+      .select()
+      .from(workbenchMessageRequests)
+      .where(requestKey);
+    if (previous && previous.inputHash !== inputHash)
+      throw new ExtensionHttpError(
+        409,
+        "request_conflict",
+        "This request ID was already used for a different message",
+      );
+    if (previous?.submissionId)
+      return {
+        submissionId: previous.submissionId,
+        mode,
+        provider: previous.provider,
+        model: previous.model,
+      };
+
+    const recordAcceptedMessage = async (
+      plan: typeof workbenchMessageRequests.$inferSelect,
+      submissionId: string,
+    ) => {
       await db.transaction(async (tx) => {
+        await applyAcceptedMessageModel(tx, plan);
         await tx
           .update(interactiveThreads)
           .set({
-            ...pendingModelUpdate,
-            ...(autoTitle ? { title: autoTitle } : {}),
+            ...(plan.autoTitle
+              ? {
+                  title: sql`case when ${interactiveThreads.title} = ${DEFAULT_IDLE_WORKBENCH_THREAD_TITLE} then ${plan.autoTitle} else ${interactiveThreads.title} end`,
+                }
+              : {}),
             updatedAt: new Date(),
           })
           .where(eq(interactiveThreads.id, thread.id));
@@ -8276,57 +8546,173 @@ export function registerPlatformExtensionRoutes(
           action: "workbench.thread_message_sent",
           targetType: "interactive_thread",
           targetId: thread.id,
-          requestId: request.id,
+          requestId: auditRequestId,
           outcome: "succeeded",
           metadata: {
-            submissionId: result.submissionId,
+            submissionId,
             mode,
-            ...(autoTitle ? { title: autoTitle } : {}),
+            ...(plan.autoTitle ? { title: plan.autoTitle } : {}),
           },
         });
+        await tx
+          .update(workbenchMessageRequests)
+          .set({ submissionId })
+          .where(requestKey);
       });
-      if (autoTitle || pendingModelUpdate) {
-        notifyThreadUpdated(thread.id);
+      await finalizeWorkbenchAttachments(
+        thread.storagePath,
+        attachmentIds,
+        `${ctx.user.id}.${requestId}`,
+      );
+      notifyThreadUpdated(thread.id, plan.autoTitle ? thread : undefined);
+      return { mode, provider: plan.provider, model: plan.model, submissionId };
+    };
+    if (previous) {
+      const accepted = await readInteractiveSubmissionId(
+        thread.storagePath,
+        ctx.user.id,
+        requestId,
+      );
+      if (accepted) return recordAcceptedMessage(previous, accepted);
+    }
+    const resolved = await resolveMutationProfile(
+      ctx,
+      thread,
+      requestedProfileId,
+    );
+    thread = resolved.thread;
+    assertThreadActive(thread);
+
+    const handle = await openMutationSession(ctx, resolved, requestedModel);
+    const openedWithReplacement =
+      !resolved.currentProfile.enabled &&
+      handle.getModel().agentProfileId === resolved.profile.id;
+    let submissionId: string | null = null;
+    try {
+      const { provider, model, nextModel, modelUpdate } = planThreadModel(
+        thread,
+        handle,
+        resolved.profile,
+        requestedProfileId,
+        requestedModel,
+      );
+      if (nextModel) {
+        const snap = await handle.snapshot();
+        if (snap.busy || snap.compacting)
+          throw new ExtensionHttpError(
+            409,
+            "model_switch_busy",
+            "Wait for the current run to finish or stop it before switching models",
+          );
       }
-      return reply.code(202).send({
-        submissionId: result.submissionId,
-        mode,
-        provider: activeProvider,
-        model: activeModel,
-      });
-    },
-  );
+
+      let autoTitle: string | null = null;
+      if (
+        thread.title === DEFAULT_IDLE_WORKBENCH_THREAD_TITLE &&
+        content.length > 0
+      ) {
+        const snap = await handle.snapshot();
+        if (!snap.items.some((item) => item.kind === "user")) {
+          autoTitle = content.split(/\r?\n/)[0]?.trim().slice(0, 120) || null;
+        }
+      }
+
+      const metadata = {
+        provider,
+        model,
+        modelUpdate,
+        autoTitle,
+      };
+      const [plan] = await db
+        .insert(workbenchMessageRequests)
+        .values({
+          threadId: thread.id,
+          actorId: ctx.user.id,
+          requestId,
+          inputHash,
+          ...metadata,
+        })
+        .onConflictDoUpdate({
+          target: [
+            workbenchMessageRequests.threadId,
+            workbenchMessageRequests.actorId,
+            workbenchMessageRequests.requestId,
+          ],
+          set: metadata,
+        })
+        .returning();
+      const claimKey = `${ctx.user.id}.${requestId}`;
+      let claimedAttachments: Awaited<
+        ReturnType<typeof claimPendingWorkbenchAttachments>
+      > = [];
+      try {
+        claimedAttachments = await claimPendingWorkbenchAttachments(
+          thread.storagePath,
+          attachmentIds,
+          claimKey,
+        );
+      } catch (err) {
+        rethrowWorkbenchAttachmentError(err);
+      }
+
+      try {
+        const result = await handle.submit(
+          content,
+          mode,
+          { ...actorFromUser(ctx.user), requestId },
+          images,
+          nextModel,
+          claimedAttachments,
+        );
+        submissionId = result.submissionId;
+      } catch (err) {
+        try {
+          submissionId = await handle.findSubmission(ctx.user.id, requestId);
+        } finally {
+          if (nextModel && !submissionId)
+            await closeInteractiveSession(thread.id);
+        }
+        if (!submissionId) {
+          await rollbackClaimedWorkbenchAttachments(
+            thread.storagePath,
+            attachmentIds,
+            claimKey,
+          );
+          if (err instanceof WorkbenchImageError) {
+            throw new ExtensionHttpError(400, "invalid_image", err.message);
+          }
+          if (err instanceof WorkbenchModelSwitchError) {
+            throw new ExtensionHttpError(
+              400,
+              "model_switch_failed",
+              `Could not switch model: ${err.message}`,
+            );
+          }
+          throw err;
+        }
+      }
+      return recordAcceptedMessage(plan!, submissionId);
+    } finally {
+      if (openedWithReplacement && !submissionId)
+        await closeInteractiveSession(thread.id);
+    }
+  }
 
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply, {
         patScope: "workbench:write",
         requiredAction: "engineering.use",
       });
       if (!ctx) return;
-      const threadId = idSchema.parse(
+      const found = await findWorkspaceThread(
+        ctx.workspaceId,
         (request.params as { threadId: string }).threadId,
       );
-      const [thread] = await db
-        .select()
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.id, threadId),
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!thread)
-        throw new ExtensionHttpError(
-          404,
-          "thread_not_found",
-          "Interactive thread not found",
-        );
 
       const isScheduledThread =
-        thread.scheduleId !== null || thread.scheduleRunId !== null;
+        found.scheduleId !== null || found.scheduleRunId !== null;
       const engineeringAllowed =
         decideWorkspaceAction(
           ctx.access.role,
@@ -8351,6 +8737,7 @@ export function registerPlatformExtensionRoutes(
         );
       }
 
+      const { thread } = await resolveMutationProfile(ctx, found);
       if (thread.status !== "active")
         throw new ExtensionHttpError(
           409,
@@ -8358,12 +8745,6 @@ export function registerPlatformExtensionRoutes(
           "Thread is no longer active",
         );
       const response = questionResponseSchema.parse(request.body);
-      await resolveAuthorizedAgentProfile(
-        ctx.workspaceId,
-        ctx.user.id,
-        thread.agentProfileId,
-        "Selected agent profile is unavailable",
-      );
       const taskId = (request.params as { taskId: string }).taskId;
       const delivered = await withActiveScheduleRun(
         db,
@@ -8433,12 +8814,12 @@ export function registerPlatformExtensionRoutes(
         );
       }
       return { responded: true };
-    },
+    }),
   );
 
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/abort",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
@@ -8446,14 +8827,8 @@ export function registerPlatformExtensionRoutes(
         "workbench:write",
       );
       if (!access) return;
-      const { ctx, thread } = access;
-
-      await resolveAuthorizedAgentProfile(
-        ctx.workspaceId,
-        ctx.user.id,
-        thread.agentProfileId,
-        "Selected agent profile is unavailable",
-      );
+      const { ctx } = access;
+      const { thread } = await resolveMutationProfile(ctx, access.thread);
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
       );
@@ -8470,19 +8845,20 @@ export function registerPlatformExtensionRoutes(
         });
       });
       return { aborted: true };
-    },
+    }),
   );
 
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/compact",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
         "Your workspace role cannot compact interactive threads",
       );
       if (!access) return;
-      const { ctx, thread } = access;
+      const { ctx } = access;
+      const { thread } = await resolveMutationProfile(ctx, access.thread);
       assertThreadActive(thread);
       const body = (request.body ?? {}) as { instructions?: string };
 
@@ -8495,19 +8871,20 @@ export function registerPlatformExtensionRoutes(
           : undefined,
       );
       return reply.code(202).send({ compacted: true, taskId: result.taskId });
-    },
+    }),
   );
 
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/reset",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
         "Your workspace role cannot reset interactive threads",
       );
       if (!access) return;
-      const { ctx, thread } = access;
+      const { ctx } = access;
+      const { thread } = await resolveMutationProfile(ctx, access.thread);
       if (thread.status !== "active") {
         throw new ExtensionHttpError(
           409,
@@ -8548,20 +8925,19 @@ export function registerPlatformExtensionRoutes(
         });
       });
       return reply.code(200).send({ reset: true });
-    },
+    }),
   );
 
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/retry",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
         reply,
         "Your workspace role cannot retry interactive threads",
       );
       if (!access) return;
-      const { ctx, thread } = access;
-      assertThreadActive(thread);
+      const { ctx } = access;
       const parsed = retryWorkbenchThreadSchema.safeParse(request.body ?? {});
       if (!parsed.success) {
         throw new ExtensionHttpError(
@@ -8572,9 +8948,18 @@ export function registerPlatformExtensionRoutes(
       }
       const compact = Boolean(parsed.data.compact);
       const instructions = parsed.data.instructions || undefined;
+      const selection = await resolveMutationProfile(
+        ctx,
+        access.thread,
+        parsed.data.agentProfileId,
+      );
+      const { thread, profile } = selection;
+      assertThreadActive(thread);
 
-      const handle = await getOrOpenInteractiveSession(thread.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      const handle = await openMutationSession(
+        ctx,
+        selection,
+        parsed.data.model ?? null,
       );
       const snap = await handle.snapshot();
       if (snap.busy || snap.compacting) {
@@ -8585,7 +8970,7 @@ export function registerPlatformExtensionRoutes(
         );
       }
       const { provider: activeProvider, model: activeModel } =
-        await maybeSwitchThreadModel(ctx, thread, handle, {
+        await maybeSwitchThreadModel(thread, handle, profile, {
           requestedProfileId: parsed.data.agentProfileId ?? null,
           requestedModel: parsed.data.model ?? null,
         });
@@ -8653,7 +9038,7 @@ export function registerPlatformExtensionRoutes(
           message,
         );
       }
-    },
+    }),
   );
 
   // Continue any existing Analysis session directly into an interactive worktree thread
@@ -10034,12 +10419,16 @@ export function registerPlatformExtensionRoutes(
       name: "send_workbench_message",
       description:
         "Send a follow-up or steering message to an active Workbench thread.",
-      replay: "unsafe",
       inputSchema: {
         type: "object",
         properties: {
           threadId: { type: "string" },
           content: { type: "string" },
+          requestId: {
+            type: "string",
+            format: "uuid",
+            description: "Reuse this ID to retry the same message.",
+          },
           mode: {
             type: "string",
             enum: ["follow-up", "steer"],
@@ -10319,7 +10708,8 @@ export function registerPlatformExtensionRoutes(
     .object({
       threadId: idSchema,
       content: z.string().trim().min(1, "content is required"),
-      mode: z.enum(["follow-up", "steer"]).optional(),
+      mode: postWorkbenchMessageSchema.shape.mode,
+      requestId: postWorkbenchMessageSchema.shape.requestId,
     })
     .strict();
   const waitForWorkbenchThreadArgsSchema = z
@@ -10852,11 +11242,8 @@ export function registerPlatformExtensionRoutes(
           input.threadId,
         );
         if (!thread) return fail(-32004, "Workbench thread not found");
-        const handle = await getOrOpenInteractiveSession(thread.id, () =>
-          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-        );
         const [view, diff] = await Promise.all([
-          handle.snapshot(),
+          readThreadSession(ctx, thread, (handle) => handle.snapshot()),
           readWorktreeDiff(
             thread.worktreePath,
             thread.baseBranch,
@@ -10934,36 +11321,28 @@ export function registerPlatformExtensionRoutes(
           return fail(-32001, "engineering.use permission required");
         }
         const input = sendWorkbenchMessageArgsSchema.parse(args);
-        const mode = input.mode ?? "follow-up";
-        const thread = await loadWorkspaceWorkbenchThread(
-          ctx.workspaceId,
-          input.threadId,
-        );
-        if (!thread) return fail(-32004, "Workbench thread not found");
-        if (thread.status !== "active") {
-          return fail(-32000, `Workbench thread is ${thread.status}`);
-        }
-        const handle = await getOrOpenInteractiveSession(thread.id, () =>
-          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-        );
-        const submitted = await handle.submit(
-          input.content,
-          mode,
-          actorFromUser(ctx.user),
-        );
-        await db
-          .update(interactiveThreads)
-          .set({ updatedAt: new Date() })
-          .where(eq(interactiveThreads.id, thread.id));
-        return respond({
-          threadId: thread.id,
-          number: thread.number,
-          url: formatWorkbenchThreadUrl(
-            await loadWorkspaceSlug(ctx.workspaceId),
-            thread.number,
-          ),
-          submissionId: submitted.submissionId,
-          mode,
+        return await withThreadMutation(input.threadId, async () => {
+          const thread = await loadWorkspaceWorkbenchThread(
+            ctx.workspaceId,
+            input.threadId,
+          );
+          if (!thread) return fail(-32004, "Workbench thread not found");
+          const submitted = await submitWorkbenchMessage(
+            ctx,
+            thread,
+            input,
+            requestId,
+          );
+          return respond({
+            threadId: thread.id,
+            number: thread.number,
+            url: formatWorkbenchThreadUrl(
+              await loadWorkspaceSlug(ctx.workspaceId),
+              thread.number,
+            ),
+            submissionId: submitted.submissionId,
+            mode: submitted.mode,
+          });
         });
       }
 
@@ -10981,9 +11360,7 @@ export function registerPlatformExtensionRoutes(
           input.threadId,
         );
         if (!thread) return fail(-32004, "Workbench thread not found");
-        const handle = await getOrOpenInteractiveSession(thread.id, () =>
-          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-        );
+        const handle = await readThreadSession(ctx, thread, (handle) => handle);
         const waited = await new Promise<{
           view: InteractiveThreadView;
           timedOut: boolean;
@@ -11035,6 +11412,7 @@ export function registerPlatformExtensionRoutes(
               reject(err);
             });
         });
+        await requireReadableThreadProfile(ctx, thread);
         const [latestThread, diff] = await Promise.all([
           loadWorkspaceWorkbenchThread(ctx.workspaceId, thread.id),
           readWorktreeDiff(
@@ -11086,23 +11464,26 @@ export function registerPlatformExtensionRoutes(
         if (source.kind === "workbench" && source.threadId === input.threadId) {
           return fail(-32602, "A Workbench thread cannot abort itself");
         }
-        const thread = await loadWorkspaceWorkbenchThread(
-          ctx.workspaceId,
-          input.threadId,
-        );
-        if (!thread) return fail(-32004, "Workbench thread not found");
-        const handle = await getOrOpenInteractiveSession(thread.id, () =>
-          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-        );
-        await handle.abort(ctx.user.id);
-        return respond({
-          threadId: thread.id,
-          number: thread.number,
-          url: formatWorkbenchThreadUrl(
-            await loadWorkspaceSlug(ctx.workspaceId),
-            thread.number,
-          ),
-          aborted: true,
+        return await withThreadMutation(input.threadId, async () => {
+          const found = await loadWorkspaceWorkbenchThread(
+            ctx.workspaceId,
+            input.threadId,
+          );
+          if (!found) return fail(-32004, "Workbench thread not found");
+          const { thread } = await resolveMutationProfile(ctx, found);
+          const handle = await getOrOpenInteractiveSession(thread.id, () =>
+            resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+          );
+          await handle.abort(ctx.user.id);
+          return respond({
+            threadId: thread.id,
+            number: thread.number,
+            url: formatWorkbenchThreadUrl(
+              await loadWorkspaceSlug(ctx.workspaceId),
+              thread.number,
+            ),
+            aborted: true,
+          });
         });
       }
 
@@ -11347,8 +11728,16 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  const withRunCancellationAccess: ScheduleRouteDependencies["withRunCancellationAccess"] =
+    (ctx, thread, cancel) =>
+      withThreadMutation(thread.id, async () => {
+        const current = await resolveMutationProfile(ctx, thread, null, true);
+        return cancel(current.thread);
+      });
+
   return {
     resolveInteractiveContext,
+    withRunCancellationAccess,
     countPendingWorkbenchApprovals,
     notifyWorkbenchCommandTerminal,
     notifyThreadUpdated,

@@ -15,6 +15,7 @@ test("resets workbench context via thread menu and command palette", async ({
     updatedAt: new Date().toISOString(),
   };
   const resetPayloads: Array<Record<string, unknown>> = [];
+  let profileRestriction: "private" | "disabled" | undefined;
   const items: Array<{
     id: string;
     kind: string;
@@ -39,6 +40,15 @@ test("resets workbench context via thread menu and command palette", async ({
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (
+      request.method() === "PATCH" &&
+      path.endsWith(`/threads/${thread.id}`)
+    ) {
+      expect(profileRestriction).toBe("disabled");
+      expect(request.postDataJSON()).toEqual({ agentProfileId: "replacement" });
+      profileRestriction = undefined;
+      return route.fulfill({ json: thread });
+    }
+    if (
       request.method() === "POST" &&
       path ===
         `/api/workspaces/${workspaceId}/workbench/threads/${thread.id}/reset`
@@ -56,6 +66,17 @@ test("resets workbench context via thread menu and command palette", async ({
       return route.fulfill({ status: 200, json: { reset: true } });
     }
     if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    if (profileRestriction && /\/workbench\/threads\/[^/]+$/.test(path)) {
+      return route.fulfill({
+        status: 400,
+        json: {
+          error: {
+            code: "agent_profile_required",
+            message: "Configured agent profile is unavailable",
+          },
+        },
+      });
+    }
     const threadDetail = {
       thread,
       view: {
@@ -95,7 +116,12 @@ test("resets workbench context via thread menu and command palette", async ({
       [`/api/workspaces/${workspaceId}/repositories`]: [],
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
-      [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
+      [`/api/workspaces/${workspaceId}/agents`]: [
+        { id: "replacement", name: "Team bot", enabled: true },
+      ],
+      [`/api/workspaces/${workspaceId}/workbench/threads`]: [
+        { ...thread, profileRestriction },
+      ],
       [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]:
         threadDetail,
       [`/api/workspaces/${workspaceId}/workbench/threads/${thread.number}`]:
@@ -140,6 +166,69 @@ test("resets workbench context via thread menu and command palette", async ({
     { handoff: "Focus on currency precision tests" },
     {},
   ]);
+
+  profileRestriction = "private";
+  await page.reload();
+  await expect(
+    page.getByText("The agent profile for this thread is unavailable."),
+  ).toBeVisible();
+  await expect(page.getByText("Earlier investigation message")).toHaveCount(0);
+  await page.getByRole("button", { name: "Diff", exact: true }).click();
+  await expect(
+    page.getByText("The diff is unavailable for this agent profile."),
+  ).toBeVisible();
+  await expect(page.getByText("No file edits yet.")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Attach files" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: "Thread actions" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Rename thread" }),
+  ).toBeVisible();
+  for (const name of ["Reset context", "Archive thread", "Delete thread"]) {
+    await expect(page.getByRole("menuitem", { name })).toHaveCount(0);
+  }
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Reset context");
+  await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("concord:workbench-reset-context")),
+  );
+  await expect(resetDialog).toHaveCount(0);
+  profileRestriction = "disabled";
+  await page.reload();
+  await expect(
+    page.getByText("This thread uses a disabled agent profile."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Switch agent profile" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Thread actions" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Archive thread" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("menuitem", { name: "Reset context" }),
+  ).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Reset context");
+  await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Switch agent profile" }).click();
+  await page.getByRole("menuitem", { name: "Team bot" }).click();
+  await expect(page.getByText("Earlier investigation message")).toBeVisible();
+  await page.getByRole("button", { name: "Thread actions" }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Reset context" }),
+  ).toBeVisible();
 });
 
 test("hides Reset context controls for viewers while still rendering the reset divider in multiplayer transcripts", async ({

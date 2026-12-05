@@ -1,5 +1,7 @@
 import { initReporting, flushReporting } from "@concord/reporting/node";
 import { createApp } from "./app.js";
+import { resolveWorktreeRoot } from "./interactive-workbench.js";
+import { startWorkbenchAttachmentSweeper } from "./workbench-attachments.js";
 import { prepareAgentsViewArchive } from "./agentsview-archive.js";
 import { idSchema } from "@concord/contracts";
 import { readOidcOptions } from "./oidc.js";
@@ -61,6 +63,11 @@ const app = await createApp({
   penpotProviderFactory: createPenpotProvider,
 });
 
+const stopUploadSweeper = startWorkbenchAttachmentSweeper(
+  resolveWorktreeRoot(),
+  (err) => app.log.warn({ err }, "Workbench upload cleanup failed"),
+);
+app.addHook("onClose", stopUploadSweeper);
 await app.listen({
   host: "0.0.0.0",
   port: Number(process.env.API_PORT ?? 4100),

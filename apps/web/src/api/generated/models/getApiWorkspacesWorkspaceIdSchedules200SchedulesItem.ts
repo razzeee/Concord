@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemAttentionKind } from './getApiWorkspacesWorkspaceIdSchedules200SchedulesItemAttentionKind';
+import type { GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemAttentionProfileRestriction } from './getApiWorkspacesWorkspaceIdSchedules200SchedulesItemAttentionProfileRestriction';
 import type { GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemLatestRun } from './getApiWorkspacesWorkspaceIdSchedules200SchedulesItemLatestRun';
 import type { GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemStatus } from './getApiWorkspacesWorkspaceIdSchedules200SchedulesItemStatus';
 import type { GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemTriggerKind } from './getApiWorkspacesWorkspaceIdSchedules200SchedulesItemTriggerKind';
@@ -49,6 +50,7 @@ export type GetApiWorkspacesWorkspaceIdSchedules200SchedulesItem = {
   attentionKind: GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemAttentionKind;
   attentionThreadId: string | null;
   attentionThreadNumber?: number | null;
+  attentionProfileRestriction?: GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemAttentionProfileRestriction;
   latestRun: GetApiWorkspacesWorkspaceIdSchedules200SchedulesItemLatestRun;
   createdByUserId: string | null;
   updatedByUserId: string | null;

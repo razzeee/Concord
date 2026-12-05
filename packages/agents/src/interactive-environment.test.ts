@@ -10,7 +10,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import type { ConversationView } from "@earendil-works/pi-durable";
+import {
+  createRegistry,
+  Harness,
+  type ConversationView,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   fauxAssistantMessage,
@@ -23,6 +29,7 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   classifyRunFailure,
+  createConcordMcpExtension,
   MAX_MCP_TOOL_OUTPUT_BYTES,
   normalizeConversationView,
   openInteractivePiSession,
@@ -828,6 +835,102 @@ test("submit primes @file and @symbol mentions alongside $skill references and s
     await session?.close();
     provider.mockRestore();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("replays an interrupted MCP send with the original actor and request ID", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "concord-mcp-replay-"));
+  const name = "send_workbench_message";
+  const actor = { kind: "user" as const, userId: crypto.randomUUID() };
+  const resolveActor = vi.fn(async () => actor);
+  let markAccepted!: () => void;
+  const accepted = new Promise<void>((resolve) => {
+    markAccepted = resolve;
+  });
+  let interrupt!: (error: Error) => void;
+  const interrupted = new Promise<never>((_, reject) => {
+    interrupt = reject;
+  });
+  const callTool = vi
+    .fn()
+    .mockImplementationOnce(() => {
+      markAccepted();
+      return interrupted;
+    })
+    .mockResolvedValue({
+      content: [{ type: "text", text: "Already accepted" }],
+    });
+  const registry = createRegistry();
+  registry.install(createToolSearchExtension());
+  registry.install(
+    createConcordMcpExtension(
+      {
+        tools: [
+          {
+            name,
+            description: "Send a message",
+            inputSchema: { type: "object" },
+          },
+        ],
+        callTool,
+      },
+      resolveActor,
+    ),
+  );
+  const model = { provider: "fixture", modelId: "fixture" };
+  const { models } = await pi.createConfiguredModelsWithStore({
+    provider: model.provider,
+    model: model.modelId,
+  });
+  const faux = fauxProvider({
+    provider: model.provider,
+    models: [{ id: model.modelId }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("tool_search", { query: name }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage(fauxToolCall(name, { content: "Review this" }), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Sent"),
+  ]);
+  models.setProvider(faux.provider);
+  const open = async () =>
+    Harness.open(
+      await openNodeSqliteStorage(join(dir, "source.sqlite")),
+      { models, registry },
+      BACKGROUND_CONTEXT,
+    );
+  let harness = await open();
+  try {
+    const root = await harness.root(BACKGROUND_CONTEXT, { agent: { model } });
+    await root.submit(
+      { type: "input", content: "Send a message" },
+      BACKGROUND_CONTEXT,
+    );
+    await accepted;
+    const closing = harness.close(BACKGROUND_CONTEXT);
+    interrupt(new Error("Connection lost after acceptance"));
+    await closing;
+    resolveActor.mockResolvedValue({ ...actor, userId: crypto.randomUUID() });
+    harness = await open();
+    await (
+      await harness.root(BACKGROUND_CONTEXT)
+    ).waitForIdle(BACKGROUND_CONTEXT);
+    expect(callTool).toHaveBeenCalledTimes(2);
+    expect(callTool.mock.calls[0]).toEqual([
+      name,
+      {
+        content: "Review this",
+        requestId: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      },
+      actor,
+    ]);
+    expect(callTool.mock.calls[1]).toEqual(callTool.mock.calls[0]);
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT);
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

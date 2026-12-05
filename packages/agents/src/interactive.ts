@@ -96,6 +96,7 @@ import {
   workbenchCommandResultSchema,
   workbenchImageMimeTypeSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchSubmissionReceiptSchema,
   workbenchTranscriptAttachmentSchema,
   type Actor,
   type Command,
@@ -114,6 +115,7 @@ import {
   type WorkbenchImageInput,
   type WorkbenchImageMimeType,
   type WorkbenchSkillSummary,
+  type WorkbenchSnapshotCursor,
   type WorkbenchThreadEntriesPage,
   type WorkbenchTranscriptAttachment,
   type WorkbenchTranscriptImage,
@@ -865,7 +867,7 @@ export function classifyRunFailure(
 
 export type { WorkbenchThreadEntriesPage };
 
-export interface InteractiveThreadView {
+export interface InteractiveThreadView extends WorkbenchSnapshotCursor {
   pendingQuestions: PendingQuestion[];
   busy: boolean;
   compacting?: boolean;
@@ -1317,6 +1319,7 @@ export function normalizeConversationView(
 
   return {
     busy: Boolean(run),
+    lastEntryId: view.entries.at(-1)?.id ?? 0,
     compacting,
     streamingText,
     activeTools,
@@ -1359,67 +1362,122 @@ function interactiveSqlitePath(storageDir: string): string {
   return join(storageDir, INTERACTIVE_SQLITE_FILENAME);
 }
 
-export async function readInteractivePendingQuestions(
+export async function readInteractiveSubmissionId(
   storageDir: string,
-): Promise<PendingQuestion[]> {
-  const dbPath = interactiveSqlitePath(storageDir);
-  if (!existsSync(dbPath)) return [];
+  actorId: string,
+  requestId: string,
+) {
+  const db = await openNodeSqliteDatabase(interactiveSqlitePath(storageDir), {
+    mode: "read-only",
+  });
   try {
-    // Open read-only via node:sqlite directly because SqliteStorage.open runs
-    // schema migrations that fail on read-only connections.
-    const db = await openNodeSqliteDatabase(dbPath, { mode: "read-only" });
-    try {
-      const value = await db.transaction(async (tx) => {
-        const docRow = await tx.get<{ id: number }>(
-          `SELECT id FROM documents
+    const row = await db.get<{ id: string }>(
+      `SELECT CAST(id AS TEXT) AS id FROM submissions
+       WHERE conversation_id = ? AND request_id = ?`,
+      ROOT_CONVERSATION_ID,
+      `${actorId}:${requestId}`,
+    );
+    return row?.id ?? null;
+  } finally {
+    await db.close();
+  }
+}
+
+export async function readInteractiveSubmissionReceipt(
+  storageDir: string,
+  actorId: string,
+  requestId: string,
+) {
+  const db = await openNodeSqliteDatabase(interactiveSqlitePath(storageDir), {
+    mode: "read-only",
+  });
+  try {
+    const row = await db.get(
+      `SELECT CAST(s.id AS TEXT) AS submissionId, s.status, json_extract(s.record, '$.reason') AS reason,
+              CAST(json_extract(s.record, '$.answer') AS TEXT) AS answerEntryId
+       FROM submissions s
+       WHERE s.conversation_id = ? AND s.request_id = ? AND json_extract(s.record, '$.type') = 'input'`,
+      ROOT_CONVERSATION_ID,
+      `${actorId}:${requestId}`,
+    );
+    return row ? workbenchSubmissionReceiptSchema.parse(row) : null;
+  } finally {
+    await db.close();
+  }
+}
+
+async function readInteractiveLiveDocument(storageDir: string) {
+  const dbPath = interactiveSqlitePath(storageDir);
+  if (!existsSync(dbPath)) return null;
+  // Open read-only via node:sqlite directly because SqliteStorage.open runs
+  // schema migrations that fail on read-only connections.
+  const db = await openNodeSqliteDatabase(dbPath, { mode: "read-only" });
+  try {
+    const value = await db.transaction(async (tx) => {
+      const docRow = await tx.get<{ id: number }>(
+        `SELECT id FROM documents
            WHERE kind = ? AND scope_kind = ? AND owner_id = ? AND family = ? AND key_value = ?
              AND retired_at IS NULL
            ORDER BY created_at DESC LIMIT 1`,
-          "pi.live",
-          "conversation",
-          ROOT_CONVERSATION_ID,
-          0,
-          "",
-        );
-        if (!docRow) return null;
-        const base = await tx.get<{
-          seq: number;
-          version: number;
-          content: string;
-        }>(
-          `SELECT seq, version, content FROM document_revisions
+        "pi.live",
+        "conversation",
+        ROOT_CONVERSATION_ID,
+        0,
+        "",
+      );
+      if (!docRow) return null;
+      const base = await tx.get<{
+        seq: number;
+        version: number;
+        content: string;
+      }>(
+        `SELECT seq, version, content FROM document_revisions
            WHERE document_id = ? AND kind = 'base'
            ORDER BY seq DESC LIMIT 1`,
-          docRow.id,
-        );
-        if (!base) return null;
-        let current = JSON.parse(base.content) as JsonValue;
-        const deltas = await tx.all<{
-          kind: string;
-          version: number;
-          content: string;
-        }>(
-          `SELECT kind, version, content FROM document_revisions
+        docRow.id,
+      );
+      if (!base) throw new Error("Missing Workbench live document base");
+      let current = JSON.parse(base.content) as JsonValue;
+      const deltas = await tx.all<{
+        kind: string;
+        version: number;
+        content: string;
+      }>(
+        `SELECT kind, version, content FROM document_revisions
            WHERE document_id = ? AND seq > ?
            ORDER BY seq`,
-          docRow.id,
-          base.seq,
-        );
-        for (const revision of deltas) {
-          if (revision.kind !== "delta" || revision.version !== base.version) {
-            return null;
-          }
-          current = applyDelta(current, JSON.parse(revision.content));
+        docRow.id,
+        base.seq,
+      );
+      for (const revision of deltas) {
+        if (revision.kind !== "delta" || revision.version !== base.version) {
+          throw new Error("Cannot reconstruct the Workbench live document");
         }
-        return current;
-      });
-      if (!value || typeof value !== "object" || Array.isArray(value)) {
-        return [];
+        current = applyDelta(current, JSON.parse(revision.content));
       }
-      return extractPendingQuestions(value as Record<string, unknown>);
-    } finally {
-      await db.close();
-    }
+      return current;
+    });
+    if (value !== null && (typeof value !== "object" || Array.isArray(value)))
+      throw new Error("Invalid Workbench live document");
+    return value;
+  } finally {
+    await db.close();
+  }
+}
+
+export async function readInteractiveRunBusy(storageDir: string) {
+  const live = await readInteractiveLiveDocument(storageDir);
+  return Boolean(
+    live?.run || (Array.isArray(live?.compactions) && live.compactions.length),
+  );
+}
+
+export async function readInteractivePendingQuestions(
+  storageDir: string,
+): Promise<PendingQuestion[]> {
+  try {
+    const live = await readInteractiveLiveDocument(storageDir);
+    return live ? extractPendingQuestions(live) : [];
   } catch {
     return [];
   }
@@ -1429,6 +1487,8 @@ export type InteractiveSessionReport = Report;
 export type InteractiveSessionEnd = SessionEnd;
 
 export interface InteractiveSubscribeOptions {
+  /** Skip document-only changes, such as streamed tokens, for transcript observers. */
+  transcriptOnly?: boolean;
   onError?: (error: unknown) => void;
   onEnd?: (end: WatchEnd) => void;
 }
@@ -1523,6 +1583,8 @@ export const commandResultSignal = defineSignal({
   schema: workbenchCommandResultSchema.toJSONSchema(),
 });
 
+type InteractiveModel = ConfiguredModel & { agentProfileId?: string };
+
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
   respond(taskId: string, response: QuestionResponse): Promise<SignalResult>;
@@ -1531,12 +1593,13 @@ export interface InteractiveSessionHandle {
     result: WorkbenchCommandResult,
   ): Promise<SignalResult>;
   conversation: Conversation;
+  findSubmission(actorId: string, requestId: string): Promise<string | null>;
   submit(
     content: string,
     mode?: "steer" | "follow-up",
     actor?: string | Actor | { id: string; requestId: string },
     submittedImages?: readonly WorkbenchImageInput[],
-    nextModel?: ConfiguredModel,
+    nextModel?: InteractiveModel,
     submittedFiles?: readonly WorkbenchSubmittedFile[],
   ): Promise<{ submissionId: string }>;
   getEntryImage(
@@ -1551,8 +1614,8 @@ export interface InteractiveSessionHandle {
     taskId: string;
     done: Promise<{ submissionId: string }>;
   }>;
-  setModel(next: ConfiguredModel): Promise<void>;
-  getModel(): { provider: string; model: string };
+  setModel(next: InteractiveModel): Promise<void>;
+  getModel(): { provider: string; model: string; agentProfileId?: string };
   abort(actorUserId?: string): Promise<void>;
   compact(instructions?: string): Promise<{ taskId: string }>;
   entries(options?: {
@@ -1562,7 +1625,7 @@ export interface InteractiveSessionHandle {
   reset(handoff?: string): Promise<void>;
   snapshot(): Promise<InteractiveThreadView>;
   subscribe(
-    onUpdate: (view: InteractiveThreadView) => void,
+    onUpdate: (view: InteractiveThreadView, journalRevision?: string) => void,
     options?: InteractiveSubscribeOptions,
   ): Promise<() => Promise<void>>;
   close(): Promise<void>;
@@ -1740,19 +1803,41 @@ export function createConcordMcpExtension(
         name: tool.name,
         description: tool.description,
         parameters: tool.inputSchema,
-        replay: tool.replay ?? "unsafe",
+        replay:
+          tool.name === "send_workbench_message"
+            ? "safe"
+            : (tool.replay ?? "unsafe"),
         deferred: true,
-        execute: async (args) => {
+        execute: async (args, api, context) => {
           try {
-            const actor = await resolveActor?.();
-            const result = await mcp.callTool(
-              tool.name,
-              (args && typeof args === "object" ? args : {}) as Record<
-                string,
-                unknown
-              >,
-              actor,
-            );
+            let input = (
+              args && typeof args === "object" ? args : {}
+            ) as Record<string, unknown>;
+            let actor: InteractiveMcpActor | undefined;
+            if (tool.name === "send_workbench_message") {
+              actor =
+                (await api.memo<InteractiveMcpActor>(
+                  "message_actor",
+                  context,
+                )) ??
+                (await api.memo(
+                  "message_actor",
+                  (await resolveActor?.()) ?? { kind: "none" as const },
+                  context,
+                ));
+              if (input.requestId === undefined)
+                input = {
+                  ...input,
+                  requestId: await api.memo(
+                    "message_request_id",
+                    crypto.randomUUID(),
+                    context,
+                  ),
+                };
+            } else {
+              actor = await resolveActor?.();
+            }
+            const result = await mcp.callTool(tool.name, input, actor);
             return {
               output: boundMcpContent(result.content),
               ...(result.isError ? { isError: true } : {}),
@@ -1828,7 +1913,7 @@ function compactionSettingsEqual(
 }
 
 export async function openInteractivePiSession(
-  config: ConfiguredModel & {
+  config: InteractiveModel & {
     storageDir: string;
     openForAbort?: boolean;
     closeEnvironment?: () => void;
@@ -1869,6 +1954,12 @@ export async function openInteractivePiSession(
 ): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore(config);
   let activeModel = { provider: config.provider, model: config.model };
+  let registeredProfileId = config.agentProfileId;
+  const registerInteractiveModel = async (next: InteractiveModel) => {
+    registeredProfileId = undefined;
+    await registerConfiguredModel(models, credentials, next);
+    registeredProfileId = next.agentProfileId;
+  };
 
   const imageProcessor = await getImageProcessor();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
@@ -2244,6 +2335,14 @@ export async function openInteractivePiSession(
   return {
     closed: harness.closed,
     conversation,
+    async findSubmission(actorId, requestId) {
+      const submission = await storage.submissionByRequest(
+        conversation.id,
+        `${actorId}:${requestId}`,
+        BACKGROUND_CONTEXT,
+      );
+      return submission ? String(submission.id) : null;
+    },
     async respond(taskId, response) {
       const owned = await resolveOwnedTaskId(taskId);
       if (!owned) return "not_found";
@@ -2296,13 +2395,11 @@ export async function openInteractivePiSession(
       mode: "steer" | "follow-up" = "follow-up",
       actor?: string | Actor | { id: string; requestId: string },
       submittedImages?: readonly WorkbenchImageInput[],
-      nextModel?: ConfiguredModel,
+      nextModel?: InteractiveModel,
       submittedFiles?: readonly WorkbenchSubmittedFile[],
     ) {
       if (nextModel) {
-        await withModelSwitchError(() =>
-          registerConfiguredModel(models, credentials, nextModel),
-        );
+        await withModelSwitchError(() => registerInteractiveModel(nextModel));
       }
       const targetModelRef = nextModel
         ? { provider: nextModel.provider, model: nextModel.model }
@@ -2498,7 +2595,7 @@ export async function openInteractivePiSession(
     async setModel(next) {
       const provider = next.provider.trim();
       const model = next.model.trim();
-      await registerConfiguredModel(models, credentials, {
+      await registerInteractiveModel({
         ...next,
         provider,
         model,
@@ -2506,7 +2603,7 @@ export async function openInteractivePiSession(
       await configureActiveModel(provider, model);
     },
     getModel() {
-      return activeModel;
+      return { ...activeModel, agentProfileId: registeredProfileId };
     },
     async abort(actorUserId?: string) {
       const attributedTaskIds: TaskId[] = [];
@@ -2602,15 +2699,32 @@ export async function openInteractivePiSession(
     },
     snapshot,
     async subscribe(
-      onUpdate: (view: InteractiveThreadView) => void,
+      onUpdate: (view: InteractiveThreadView, journalRevision?: string) => void,
       options?: InteractiveSubscribeOptions,
     ) {
       const watch = await conversation.watch(BACKGROUND_CONTEXT);
       let stopped = false;
-      onUpdate(normalize(watch.value));
+      let previous: string | undefined;
+      const publish = (view: ConversationView) => {
+        if (!options?.transcriptOnly) {
+          onUpdate(normalize(view));
+          return;
+        }
+        const { id, parent } = view.conversation;
+        const revision = JSON.stringify([
+          id,
+          parent?.conversationId,
+          parent?.at,
+          view.entries.at(-1)?.id,
+        ]);
+        if (previous === revision) return;
+        previous = revision;
+        onUpdate(normalize(view), revision);
+      };
+      publish(watch.value);
       watch.start(async (call) => {
         if (call.kind === "value") {
-          onUpdate(normalize(call.value));
+          publish(call.value);
         } else if (call.kind === "failed") {
           options?.onError?.(call.error);
         }
@@ -2622,7 +2736,11 @@ export async function openInteractivePiSession(
       return async () => {
         if (stopped) return;
         stopped = true;
-        await watch.stop();
+        try {
+          if (options?.transcriptOnly) publish(watch.value);
+        } finally {
+          await watch.stop();
+        }
       };
     },
     async close() {

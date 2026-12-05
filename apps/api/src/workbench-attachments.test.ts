@@ -3,10 +3,11 @@ import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   claimPendingWorkbenchAttachments,
   deletePendingWorkbenchAttachment,
+  finalizeWorkbenchAttachments,
   formatContentDispositionAttachment,
   resolveClaimedWorkbenchAttachment,
   rollbackClaimedWorkbenchAttachments,
@@ -51,35 +52,52 @@ describe("workbench-attachments store", () => {
       await resolveClaimedWorkbenchAttachment(storagePath, uploaded.id),
     ).toBeNull();
 
-    const claimed = await claimPendingWorkbenchAttachments(storagePath, [
-      uploaded.id,
-      uploaded.id,
-    ]);
+    const claimed = await claimPendingWorkbenchAttachments(
+      storagePath,
+      [uploaded.id, uploaded.id],
+      "first",
+    );
+    expect(
+      await claimPendingWorkbenchAttachments(
+        storagePath,
+        [uploaded.id],
+        "first",
+      ),
+    ).toEqual(claimed);
+    await expect(
+      claimPendingWorkbenchAttachments(storagePath, [uploaded.id], "other"),
+    ).rejects.toMatchObject({ code: "attachment_not_found" });
     expect(claimed).toHaveLength(1);
     expect(await readFile(claimed[0]!.diskPath, "utf8")).toBe(
       "col1,col2\n1,2\n",
     );
-
-    const resolved = await resolveClaimedWorkbenchAttachment(
-      storagePath,
-      uploaded.id,
-    );
-    expect(resolved?.name).toBe("vendor-report.csv");
-    expect(resolved?.diskPath).toBe(claimed[0]!.diskPath);
 
     expect(
       await deletePendingWorkbenchAttachment(storagePath, uploaded.id),
     ).toBe(false);
     expect(existsSync(claimed[0]!.diskPath)).toBe(true);
 
-    await rollbackClaimedWorkbenchAttachments(storagePath, claimed);
+    await rollbackClaimedWorkbenchAttachments(
+      storagePath,
+      [uploaded.id],
+      "first",
+    );
     expect(
       await resolveClaimedWorkbenchAttachment(storagePath, uploaded.id),
     ).toBeNull();
-    const reclaimed = await claimPendingWorkbenchAttachments(storagePath, [
-      uploaded.id,
-    ]);
+    const reclaimed = await claimPendingWorkbenchAttachments(
+      storagePath,
+      [uploaded.id],
+      "other",
+    );
     expect(reclaimed).toHaveLength(1);
+    await finalizeWorkbenchAttachments(storagePath, [uploaded.id], "other");
+    const resolved = await resolveClaimedWorkbenchAttachment(
+      storagePath,
+      uploaded.id,
+    );
+    expect(resolved?.name).toBe("vendor-report.csv");
+    expect(resolved?.diskPath).toBe(reclaimed[0]!.diskPath);
   });
 
   it("rejects empty and oversize uploads and cleans up .part files", async () => {
@@ -157,6 +175,65 @@ describe("workbench-attachments store", () => {
       Date.now() + 25 * 60 * 60 * 1000,
     );
     expect(removed).toBe(2);
+  });
+
+  it("rejects expired uploads before the next sweep", async () => {
+    const storagePath = await makeStorageDir();
+    const uploaded = await storePendingWorkbenchAttachment({
+      storagePath,
+      stream: Readable.from(["hello"]),
+      fileName: "note.txt",
+    });
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+      await expect(
+        claimPendingWorkbenchAttachments(storagePath, [uploaded.id], "attempt"),
+      ).rejects.toMatchObject({ code: "attachment_not_found" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("expires an interrupted reservation on retry without sweeping accepted files", async () => {
+    const storagePath = await makeStorageDir();
+    const upload = (name: string) =>
+      storePendingWorkbenchAttachment({
+        storagePath,
+        stream: Readable.from([name]),
+        fileName: `${name}.txt`,
+      });
+    const accepted = await upload("accepted");
+    const interrupted = await upload("interrupted");
+    const [durable] = await claimPendingWorkbenchAttachments(
+      storagePath,
+      [accepted.id],
+      "accepted-request",
+    );
+    await claimPendingWorkbenchAttachments(
+      storagePath,
+      [interrupted.id],
+      "interrupted-request",
+    );
+
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+      await expect(
+        claimPendingWorkbenchAttachments(
+          storagePath,
+          [interrupted.id],
+          "interrupted-request",
+        ),
+      ).rejects.toMatchObject({ code: "attachment_not_found" });
+      expect(await sweepStalePendingWorkbenchAttachments(storagePath)).toBe(2);
+      expect(
+        await resolveClaimedWorkbenchAttachment(storagePath, interrupted.id),
+      ).toBeNull();
+      expect(await readFile(durable!.diskPath, "utf8")).toBe("accepted");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("forces unsafe MIME types to octet-stream and encodes Content-Disposition safely", () => {

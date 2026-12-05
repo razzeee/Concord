@@ -14,6 +14,11 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRetry } 
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View = {
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  lastEntryId?: number;
   busy: boolean;
   compacting?: boolean;
   streamingText: string;

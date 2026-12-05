@@ -429,6 +429,7 @@ export async function createApp(options: AppOptions) {
       encryptionKey: options.repositoryEncryptionKey,
       internalToken: options.runnerVerificationToken,
       resolveInteractiveContext: platformExtensions.resolveInteractiveContext,
+      withRunCancellationAccess: platformExtensions.withRunCancellationAccess,
       countPendingWorkbenchApprovals:
         platformExtensions.countPendingWorkbenchApprovals,
     });
