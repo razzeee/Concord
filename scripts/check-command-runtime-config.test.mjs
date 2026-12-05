@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import {
   checkCommandRuntimeConfig,
-  checkCommandRuntimePrerequisites,
   checkPodmanServiceConfiguration,
   readPodmanProcessIdentity,
 } from "./check-command-runtime-config.mjs";
@@ -248,7 +247,7 @@ function fixture(failure) {
       serviceConfig: async () => {
         if (failure === "defaults") throw Error("untrusted defaults");
       },
-      activation: async () => pool,
+      verifyStore: async () => {},
       tool: (name) => `/usr/bin/${name}`,
       inventory: async () => pool,
       host: () => ({ ok: failure !== "host" }),
@@ -344,20 +343,6 @@ test("preflight checks daemon, image, hard project quotas and inheritance, not j
           ),
         ),
     ),
-  );
-});
-test("pre-activation prerequisites never claim activation and final preflight cannot bypass it", async () => {
-  const f = fixture();
-  f.dependencies.activation = async () => {
-    throw Error("not_activated");
-  };
-  assert.deepEqual(
-    await checkCommandRuntimePrerequisites(env, f.dependencies),
-    { ok: true, activation: "unchecked" },
-  );
-  await assert.rejects(
-    checkCommandRuntimeConfig(env, f.dependencies),
-    /not_activated/,
   );
 });
 test("acceptance checks prerequisites before installing its destructive cleanup trap", async () => {

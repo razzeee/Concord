@@ -158,6 +158,7 @@ export interface InFlightClientRequest {
 
 export interface ActiveSession {
   threadId: string;
+  webUrl: string;
   threadRef: PathSanitizeContext;
   translator: SessionViewTranslator;
   subscription: ThreadStreamSubscription | null;
@@ -339,12 +340,13 @@ export class AcpBridge {
   }
 
   async attachSessionStream(
-    threadId: string,
+    thread: Pick<WorkbenchThreadSummary, "id" | "url">,
     initialView?: InteractiveThreadView,
     initialCommands?: WorkbenchCommandReceipt[],
     canApproveCommands?: boolean,
     previousTranslator?: SessionViewTranslator,
   ): Promise<ActiveSession> {
+    const threadId = thread.id;
     const existing = this.sessions.get(threadId);
     if (existing) {
       this.cancelSessionInFlightRequests(existing);
@@ -362,6 +364,7 @@ export class AcpBridge {
 
     const session: ActiveSession = {
       threadId,
+      webUrl: this.threadWebUrl(thread.url),
       threadRef,
       translator,
       subscription: null,
@@ -583,8 +586,8 @@ export class AcpBridge {
     };
   }
 
-  private threadWebUrl(threadId: string): string {
-    return `${this.config.url}/workspaces/${encodeURIComponent(this.config.workspaceId)}/workbench/${encodeURIComponent(threadId)}`;
+  private threadWebUrl(path: string): string {
+    return `${this.config.url}${path}`;
   }
 
   private emitNotice(sessionId: string, text: string): void {
@@ -662,10 +665,7 @@ export class AcpBridge {
         session.notifiedQuestionTaskIds.add(pending.taskId);
         this.emitNotice(
           session.threadId,
-          formatQuestionFallbackNotice(
-            pending,
-            this.threadWebUrl(session.threadId),
-          ),
+          formatQuestionFallbackNotice(pending, session.webUrl),
         );
       }
     }
@@ -722,7 +722,7 @@ export class AcpBridge {
           session.notifiedQuestionTaskIds.add(taskId);
           this.emitNotice(
             session.threadId,
-            `Unable to submit question response (${error.message}). Answer in Concord: ${this.threadWebUrl(session.threadId)}`,
+            `Unable to submit question response (${error.message}). Answer in Concord: ${session.webUrl}`,
           );
           return;
         }
@@ -818,7 +818,7 @@ export class AcpBridge {
           formatCommandFallbackNotice(
             command,
             session.threadRef,
-            this.threadWebUrl(session.threadId),
+            session.webUrl,
             "token lacks workbench:approve or workspace approval permissions",
           ),
         );
@@ -894,7 +894,7 @@ export class AcpBridge {
                 formatCommandFallbackNotice(
                   command,
                   session.threadRef,
-                  this.threadWebUrl(session.threadId),
+                  session.webUrl,
                   `${error.code}: ${error.message}`,
                 ),
               );
@@ -908,7 +908,7 @@ export class AcpBridge {
                 formatCommandFallbackNotice(
                   command,
                   session.threadRef,
-                  this.threadWebUrl(session.threadId),
+                  session.webUrl,
                   error.message,
                 ),
               );
@@ -951,7 +951,7 @@ export class AcpBridge {
           scheduleName: thread.scheduleName ?? null,
           scheduleRunId: thread.scheduleRunId ?? null,
           createdBy: thread.createdBy ?? null,
-          url: this.threadWebUrl(thread.id),
+          url: this.threadWebUrl(thread.url),
         },
       },
     };
@@ -970,20 +970,17 @@ export class AcpBridge {
     const created = await this.client.createThread({});
     const [agents, detail] = await Promise.all([
       this.client.listAgents(),
-      created.agentProfileId
-        ? Promise.resolve(null)
-        : this.client.getThread(created.id).catch((error) => {
-            if (error instanceof ConcordApiError && error.status === 404) {
-              return null;
-            }
-            throw error;
-          }),
+      this.client.getThread(created.id).catch((error) => {
+        if (error instanceof ConcordApiError && error.status === 404) {
+          return null;
+        }
+        throw error;
+      }),
     ]);
-    const assignedProfileId =
-      created.agentProfileId ?? detail?.thread.agentProfileId ?? null;
+    const assignedProfileId = detail?.thread.agentProfileId ?? null;
     const configOptions = buildModelConfigOptions(agents, assignedProfileId);
     await this.attachSessionStream(
-      created.id,
+      created,
       detail?.view ?? undefined,
       detail?.commands,
       detail?.canApproveCommands,
@@ -1009,7 +1006,7 @@ export class AcpBridge {
       detail.thread.agentProfileId ?? null,
     );
     await this.attachSessionStream(
-      detail.thread.id,
+      detail.thread,
       await this.loadHistory(sessionId, detail.view),
       detail.commands,
       detail.canApproveCommands,
@@ -1043,7 +1040,7 @@ export class AcpBridge {
     if (!session || !session.subscription) {
       const detail = await this.client.getThread(sessionId);
       session = await this.attachSessionStream(
-        detail.thread.id,
+        detail.thread,
         await this.loadHistory(sessionId, detail.view),
         detail.commands,
         detail.canApproveCommands,

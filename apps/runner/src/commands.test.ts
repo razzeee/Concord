@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
 import {
   commandExecutionRequestSchema,
@@ -17,19 +18,26 @@ import {
   createRunnerApp as createProductionRunnerApp,
   type RunnerAppOptions,
 } from "./app.js";
-import { createCommandTestApp as createActualRunnerApp } from "./command-runtime-fixtures.js";
+import {
+  bootstrapCommandPool,
+  finalizeCommandPool,
+} from "./command-bootstrap.js";
+import {
+  createRunnerAppWithStubAdmission,
+  inventory,
+  podmanContainerFixture,
+} from "./command-runtime-fixtures.js";
+import type { CommandPodman, PodmanContainer } from "./command-podman.js";
 import type { CommandRunnerOptions, CommandRuntime } from "./commands.js";
 
-// These existing tests isolate execution authority from source materialization.
-// The source-preparation suites exercise the real store and missing-base path.
-function createRunnerApp(
+function createRunnerAppWithRuntimeStub(
   options: Omit<RunnerAppOptions, "commands"> & {
     commands?: Omit<CommandRunnerOptions, "runtime"> & {
       runtime?: Omit<CommandRuntime, "reconcile">;
     };
   },
 ) {
-  return createActualRunnerApp({
+  return createRunnerAppWithStubAdmission({
     ...options,
     commands: options.commands
       ? {
@@ -67,7 +75,7 @@ function createRunnerApp(
 
 test("runner is unavailable without provisioning and rejects unsigned execution without calling runtime", async () => {
   const root = await mkdtemp(join(tmpdir(), "command-runner-"));
-  const app = await createRunnerApp({
+  const app = await createRunnerAppWithRuntimeStub({
     checkoutRoot: root,
     token: "a".repeat(32),
     logger: false,
@@ -97,11 +105,11 @@ test("runner is unavailable without provisioning and rejects unsigned execution 
   }
 });
 
-test("fresh Podman state cannot replay old deliveries, cancel them or clean cached historical receipts", async () => {
+test("an unbound store refuses signed side effects but can replay a cached receipt", async () => {
   const fixture = await signedExecutionFixture();
-  const root = await mkdtemp(join(tmpdir(), "command-cutover-route-"));
+  const root = await mkdtemp(join(tmpdir(), "command-unbound-route-"));
   const effect = vi.fn(async () => {
-    throw new Error("old engine effect");
+    throw new Error("unexpected unbound store effect");
   });
   const runtime = {
     available: async () => true,
@@ -158,7 +166,6 @@ test("fresh Podman state cannot replay old deliveries, cancel them or clean cach
         })
       ).statusCode,
     ).toBe(409);
-    const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(
       join(root, "command-state", "operations.sqlite"),
     );
@@ -251,21 +258,153 @@ async function signedExecutionFixture() {
     body,
     token,
     key,
-    post: () => ({
+    post: (payload = body, binding = input) => ({
       method: "POST" as const,
       url: "/commands/executions",
-      payload: body,
+      payload,
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
         ...signCommandRequest(
-          { ...input, body, method: "POST", route: "/commands/executions" },
+          {
+            ...binding,
+            body: payload,
+            method: "POST",
+            route: "/commands/executions",
+          },
           { keyId: "v1", key },
         ),
       },
     }),
   };
 }
+
+test("signed HTTP admission retains receipts and rolls back conflicting operations on restart", async () => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-finalized-route-"));
+  let marker: PodmanContainer | null = null;
+  const podman: CommandPodman = {
+    identity: async () => ({
+      engineKind: "rootless-podman",
+      version: "5.8.4",
+      runtime: "crun-1.28",
+    }),
+    image: async () => `sha256:${"b".repeat(64)}`,
+    inspect: async () => marker,
+    list: async () => [],
+    create: async (spec) => {
+      marker = podmanContainerFixture(spec);
+      marker.Config.Cmd = ["identity"];
+      marker.State = { ...marker.State, Running: false, Status: "created" };
+      return marker.Id;
+    },
+    start: async () => {},
+    remove: async () => {},
+    control: async () => Buffer.alloc(0),
+  };
+  const execute = vi.fn(async (): Promise<CommandResult> => {
+    throw new Error("unexpected execution");
+  });
+  const verifyDecision = vi.fn(async () => ({ verified: false }));
+  const options = {
+    checkoutRoot: root,
+    token: fixture.token,
+    logger: false,
+    commands: {
+      signingKeys: { v1: fixture.key },
+      verifyDecision,
+      runtime: {
+        execute,
+        available: async () => true,
+        recover: async () => null,
+        reconcile: async () => ({ state: "safe_to_create" as const }),
+        fenceStart: async () => ({ state: "unknown" as const }),
+        cancel: async () => ({ state: "not_started" as const }),
+      },
+    },
+  };
+  let app: Awaited<ReturnType<typeof createProductionRunnerApp>> | undefined;
+  try {
+    const journal = await bootstrapCommandPool(
+      root,
+      {
+        poolId: inventory.poolId,
+        serviceUid: inventory.serviceUid,
+        serviceGid: inventory.serviceGid,
+        image: `example/image@sha256:${"b".repeat(64)}`,
+      },
+      podman,
+    );
+    await finalizeCommandPool(
+      root,
+      {
+        ...inventory,
+        sourceRoot: join(root, "command-sources"),
+        journalId: journal.journalId,
+        markerId: journal.markerId!,
+      },
+      podman,
+    );
+    app = await createProductionRunnerApp(options);
+    const first = await app.inject(fixture.post());
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({
+      version: "command-not-started-v1",
+      reason: "verification_denied",
+    });
+    await app.close();
+    app = await createProductionRunnerApp(options);
+    expect((await app.inject(fixture.post())).json()).toEqual({
+      ...first.json(),
+      sourceCleanup: "completed",
+    });
+
+    const db = new DatabaseSync(
+      join(root, "command-state", "operations.sqlite"),
+    );
+    try {
+      const nonceCount = () =>
+        db.prepare("SELECT count(*) AS total FROM nonces").get()?.total;
+      const before = nonceCount();
+      expect(
+        (await app.inject(fixture.post(`${fixture.body}\n`))).statusCode,
+      ).toBe(409);
+      expect(nonceCount()).toBe(before);
+      expect((await app.inject(fixture.post())).json()).toMatchObject({
+        version: "command-not-started-v1",
+        signedBodyDigest: commandBodyDigest(fixture.body),
+      });
+      const nextOperationId = crypto.randomUUID();
+      const newDelivery = {
+        ...fixture.input,
+        executionOperationId: nextOperationId,
+        requestOperationId: nextOperationId,
+      };
+      db.exec("DELETE FROM runtime_binding");
+      const beforeUnbound = nonceCount();
+      expect(
+        (
+          await app.inject(
+            fixture.post(JSON.stringify(newDelivery), newDelivery),
+          )
+        ).statusCode,
+      ).toBe(409);
+      expect(nonceCount()).toBe(beforeUnbound);
+      expect(
+        db
+          .prepare("SELECT 1 FROM execution_admissions WHERE execution_id=?")
+          .get(nextOperationId),
+      ).toBeUndefined();
+    } finally {
+      db.close();
+    }
+    expect(verifyDecision).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    await app?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("permanent verification denial fences a never-started execution across restart while transient failure remains retryable", async () => {
   const fixture = await signedExecutionFixture();
@@ -289,7 +428,7 @@ test("permanent verification denial fences a never-started execution across rest
     logger: false,
     commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision },
   };
-  let app = await createRunnerApp(options);
+  let app = await createRunnerAppWithRuntimeStub(options);
   try {
     expect((await app.inject(fixture.post())).statusCode).toBe(503);
     runtime.available.mockResolvedValue(false);
@@ -304,7 +443,7 @@ test("permanent verification denial fences a never-started execution across rest
       sourceCleanup: "pending",
     });
     await app.close();
-    app = await createRunnerApp(options);
+    app = await createRunnerAppWithRuntimeStub(options);
     verifyDecision.mockResolvedValue({
       verified: true,
       verificationDigest: "b".repeat(64),
@@ -342,7 +481,7 @@ test("a permanent denial wins against a concurrent late verification grant on an
     cancel: async () => ({ state: "not_started" as const }),
   };
   const options = { checkoutRoot: root, token: fixture.token, logger: false };
-  const first = await createRunnerApp({
+  const first = await createRunnerAppWithRuntimeStub({
     ...options,
     commands: {
       signingKeys: { v1: fixture.key },
@@ -354,7 +493,7 @@ test("a permanent denial wins against a concurrent late verification grant on an
       },
     },
   });
-  const second = await createRunnerApp({
+  const second = await createRunnerAppWithRuntimeStub({
     ...options,
     commands: {
       signingKeys: { v1: fixture.key },
@@ -404,7 +543,7 @@ test("cancellation after the grant-before-launch crash gap requires authoritativ
     logger: false,
     commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision },
   };
-  let app = await createRunnerApp(options);
+  let app = await createRunnerAppWithRuntimeStub(options);
   const cancellation = {
     version: "command-cancellation-v1",
     requestOperationId: crypto.randomUUID(),
@@ -431,7 +570,7 @@ test("cancellation after the grant-before-launch crash gap requires authoritativ
   try {
     expect((await app.inject(fixture.post())).statusCode).toBe(503);
     await app.close();
-    app = await createRunnerApp(options);
+    app = await createRunnerAppWithRuntimeStub(options);
     runtime.available.mockResolvedValue(false);
     verifyDecision.mockResolvedValue({ verified: false });
     expect((await cancel()).statusCode).toBe(503);
@@ -440,7 +579,7 @@ test("cancellation after the grant-before-launch crash gap requires authoritativ
     cancellationState = "not_started";
     expect((await cancel()).json()).toEqual({ accepted: true, started: false });
     await app.close();
-    app = await createRunnerApp(options);
+    app = await createRunnerAppWithRuntimeStub(options);
     const stopped = await app.inject(fixture.post());
     expect(stopped.statusCode).toBe(200);
     expect(stopped.json()).toMatchObject({
@@ -482,11 +621,11 @@ test.each([false, true])(
       logger: false,
       commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision },
     };
-    let app = await createRunnerApp(options);
+    let app = await createRunnerAppWithRuntimeStub(options);
     try {
       expect((await app.inject(fixture.post())).statusCode).toBe(503);
       await app.close();
-      app = await createRunnerApp(options);
+      app = await createRunnerAppWithRuntimeStub(options);
       runtime.available.mockResolvedValue(false);
       verifyDecision.mockResolvedValue({ verified: false });
       const denied = await app.inject(fixture.post());
@@ -500,7 +639,7 @@ test.each([false, true])(
       expect(runtime.execute).toHaveBeenCalledTimes(1);
       expect(runtime.cancel).not.toHaveBeenCalled();
       await app.close();
-      app = await createRunnerApp(options);
+      app = await createRunnerAppWithRuntimeStub(options);
       // Restoring access cannot resurrect the operation while its durable
       // revocation fence is awaiting authoritative runtime reconciliation.
       verifyDecision.mockResolvedValue({
@@ -519,7 +658,7 @@ test.each([false, true])(
         sourceCleanup: immediate ? "completed" : "pending",
       });
       await app.close();
-      app = await createRunnerApp(options);
+      app = await createRunnerAppWithRuntimeStub(options);
       expect((await app.inject(fixture.post())).json()).toEqual({
         ...stopped.json(),
         sourceCleanup: "completed",
@@ -604,11 +743,11 @@ test.each([false, true])(
       logger: false,
       commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision },
     };
-    let app = await createRunnerApp(options);
+    let app = await createRunnerAppWithRuntimeStub(options);
     try {
       expect((await app.inject(fixture.post())).statusCode).toBe(503);
       await app.close();
-      app = await createRunnerApp(options);
+      app = await createRunnerAppWithRuntimeStub(options);
       runtime.available.mockResolvedValue(false);
       verifyDecision.mockResolvedValue({ verified: false });
       const denied = await app.inject(fixture.post());
@@ -630,7 +769,7 @@ test.each([false, true])(
         collected = receipt;
       }
       await app.close();
-      app = await createRunnerApp(options);
+      app = await createRunnerAppWithRuntimeStub(options);
       expect((await app.inject(fixture.post())).json()).toEqual(receipt);
       expect(runtime.execute).toHaveBeenCalledTimes(1);
       expect(runtime.cancel).not.toHaveBeenCalled();
@@ -673,7 +812,7 @@ test.each(["verification", "launch"])(
         return { state: "not_started" as const };
       },
     };
-    const app = await createRunnerApp({
+    const app = await createRunnerAppWithRuntimeStub({
       checkoutRoot: root,
       token: fixture.token,
       logger: false,
@@ -837,7 +976,7 @@ test("signed retries retain nonce and operation history across restart and never
     logger: false,
     commands: { signingKeys: { v1: key }, runtime, verifyDecision },
   };
-  let app = await createRunnerApp(options);
+  let app = await createRunnerAppWithRuntimeStub(options);
   const body = JSON.stringify(input);
   const headers = {
     authorization: `Bearer ${token}`,
@@ -859,7 +998,7 @@ test("signed retries retain nonce and operation history across restart and never
     expect(runtime.execute).toHaveBeenCalledTimes(1);
     expect(verifyDecision).toHaveBeenCalledTimes(1);
     await app.close();
-    app = await createRunnerApp(options);
+    app = await createRunnerAppWithRuntimeStub(options);
     expect(
       (
         await app.inject({
@@ -972,7 +1111,7 @@ test("signed retries retain nonce and operation history across restart and never
     expect(failed.statusCode).toBe(503);
     expect(failed.body).not.toContain("secret-runtime-error");
     await app.close();
-    app = await createRunnerApp(options);
+    app = await createRunnerAppWithRuntimeStub(options);
     runtime.recover.mockResolvedValueOnce({
       ...result,
       executionOperationId: recoveryId,
@@ -1014,7 +1153,7 @@ test("signed retries retain nonce and operation history across restart and never
     expect(stopped.json()).toEqual({ accepted: true, started: false });
     expect(runtime.cancel).toHaveBeenCalledTimes(1);
     await app.close();
-    app = await createRunnerApp(options);
+    app = await createRunnerAppWithRuntimeStub(options);
     verifyDecision.mockReset().mockResolvedValue({
       verified: true,
       verificationDigest: "b".repeat(64),

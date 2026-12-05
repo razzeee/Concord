@@ -215,11 +215,6 @@ for (const stream of ["stdout", "stderr"] as const)
       await expect(readFile(join(root, orphan))).rejects.toMatchObject({
         code: "ENOENT",
       });
-      await page.goto(`/workspaces/${workspaceId}/sessions/${session.id}`);
-      const link = page.getByRole("link", {
-        name: `Download complete ${stream}`,
-      });
-      await expect(link).toBeVisible();
       const recorded = (
         await (
           await page.request.get(
@@ -228,7 +223,7 @@ for (const stream of ["stdout", "stderr"] as const)
         ).json()
       ).commands[0].execution.result[stream].artifact;
       const download = await page.request.get(
-        (await link.getAttribute("href"))!,
+        `/api/workspaces/${workspaceId}/analysis-sessions/${session.id}/commands/${command.id}/artifacts/${stream}`,
       );
       expect(download.status()).toBe(200);
       const actual = await download.body();

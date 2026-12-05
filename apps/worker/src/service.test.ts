@@ -3106,7 +3106,7 @@ integration("workspace worker durability", () => {
               signal: null,
               limits: commandLimits,
               runtime: {
-                kind: "rootless-docker",
+                kind: "rootless-podman",
                 imageDigest: `sha256:${"a".repeat(64)}`,
               },
               stdout: {

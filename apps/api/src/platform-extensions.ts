@@ -156,7 +156,6 @@ import {
   commitAndPushWorktree,
   createInteractiveReportLogger,
   createSessionWorktree,
-  forkSessionWorktree,
   getOrOpenInteractiveSession,
   getThreadViewers,
   readThreadLiveStatus,
@@ -5529,12 +5528,8 @@ export function registerPlatformExtensionRoutes(
               )
               .limit(1);
             if (existingCommand) {
-              const [[wsRow], terminalResult] = await Promise.all([
-                db
-                  .select({ slug: workspaces.slug })
-                  .from(workspaces)
-                  .where(eq(workspaces.id, workspaceId))
-                  .limit(1),
+              const [workspaceSlug, terminalResult] = await Promise.all([
+                loadWorkspaceSlug(workspaceId),
                 loadWorkbenchCommandResult(db, existingCommand.id),
               ]);
               return {
@@ -5543,8 +5538,7 @@ export function registerPlatformExtensionRoutes(
                 sessionId: existingCommand.analysisSessionId,
                 digest: existingCommand.digest,
                 reviewPath: formatWorkbenchThreadUrl(
-                  wsRow?.slug ?? null,
-                  workspaceId,
+                  workspaceSlug,
                   thread.number,
                 ),
                 ...(terminalResult ? { terminalResult } : {}),
@@ -5675,12 +5669,8 @@ export function registerPlatformExtensionRoutes(
                   countPendingWorkbenchApprovals,
                 );
               }
-              const [[workspaceRow], terminalResult] = await Promise.all([
-                db
-                  .select({ slug: workspaces.slug })
-                  .from(workspaces)
-                  .where(eq(workspaces.id, workspaceId))
-                  .limit(1),
+              const [workspaceSlug, terminalResult] = await Promise.all([
+                loadWorkspaceSlug(workspaceId),
                 isTerminalWorkbenchCommandStatus(recorded.status)
                   ? loadWorkbenchCommandResult(db, recorded.id)
                   : Promise.resolve(null),
@@ -5691,8 +5681,7 @@ export function registerPlatformExtensionRoutes(
                 sessionId: sessionInfo.session.id,
                 digest: recorded.digest,
                 reviewPath: formatWorkbenchThreadUrl(
-                  workspaceRow?.slug ?? null,
-                  workspaceId,
+                  workspaceSlug,
                   thread.number,
                 ),
                 ...(terminalResult ? { terminalResult } : {}),
@@ -6027,38 +6016,41 @@ export function registerPlatformExtensionRoutes(
                 isNull(interactiveThreads.scheduleRunId),
               )
             : null;
-      const [rows, pendingApprovalsByThread] = await Promise.all([
-        db
-          .select({
-            thread: interactiveThreads,
-            creatorName: users.name,
-            creatorEmail: users.email,
-            profileProvider: workspaceAgentProfiles.provider,
-            profileModel: workspaceAgentProfiles.model,
-            scheduleName: workspaceSchedules.name,
-          })
-          .from(interactiveThreads)
-          .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
-          .leftJoin(
-            workspaceAgentProfiles,
-            eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
-          )
-          .leftJoin(
-            workspaceSchedules,
-            eq(interactiveThreads.scheduleId, workspaceSchedules.id),
-          )
-          .where(
-            scheduledFilter
-              ? and(
-                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
-                  scheduledFilter,
-                )
-              : eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          )
-          .orderBy(desc(interactiveThreads.updatedAt))
-          .limit(30),
-        countPendingWorkbenchApprovals(ctx.workspaceId),
-      ]);
+      const [rows, pendingApprovalsByThread, workspaceSlug] = await Promise.all(
+        [
+          db
+            .select({
+              thread: interactiveThreads,
+              creatorName: users.name,
+              creatorEmail: users.email,
+              profileProvider: workspaceAgentProfiles.provider,
+              profileModel: workspaceAgentProfiles.model,
+              scheduleName: workspaceSchedules.name,
+            })
+            .from(interactiveThreads)
+            .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+            .leftJoin(
+              workspaceAgentProfiles,
+              eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
+            )
+            .leftJoin(
+              workspaceSchedules,
+              eq(interactiveThreads.scheduleId, workspaceSchedules.id),
+            )
+            .where(
+              scheduledFilter
+                ? and(
+                    eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                    scheduledFilter,
+                  )
+                : eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            )
+            .orderBy(desc(interactiveThreads.updatedAt))
+            .limit(30),
+          countPendingWorkbenchApprovals(ctx.workspaceId),
+          loadWorkspaceSlug(ctx.workspaceId),
+        ],
+      );
       const liveStatusByThread = new Map(
         await Promise.all(
           rows
@@ -6084,6 +6076,7 @@ export function registerPlatformExtensionRoutes(
           id: r.id,
           number: r.number,
           workspaceId: r.workspaceId,
+          url: formatWorkbenchThreadUrl(workspaceSlug, r.number),
           agentProfileId: r.agentProfileId,
           activeProvider: profileProvider ?? null,
           activeModel: r.modelOverride || profileModel || null,
@@ -6209,25 +6202,26 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
-  async function loadWorkspaceSlug(
-    workspaceId: string,
-  ): Promise<string | null> {
+  async function loadWorkspaceSlug(workspaceId: string): Promise<string> {
     const [workspaceRow] = await db
       .select({ slug: workspaces.slug })
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId))
       .limit(1);
-    return workspaceRow?.slug ?? null;
+    if (!workspaceRow)
+      throw new ExtensionHttpError(
+        404,
+        "workspace_not_found",
+        "Workspace not found",
+      );
+    return workspaceRow.slug;
   }
 
   function formatWorkbenchThreadUrl(
-    workspaceSlug: string | null,
-    workspaceId: string,
+    workspaceSlug: string,
     threadNumber: number,
   ): string {
-    return workspaceSlug
-      ? `/${workspaceSlug}/workbench/${threadNumber}`
-      : `/workspaces/${workspaceId}/workbench/${threadNumber}`;
+    return `/${workspaceSlug}/workbench/${threadNumber}`;
   }
 
   function assertThreadActive(
@@ -6297,7 +6291,6 @@ export function registerPlatformExtensionRoutes(
       permissionMode: row.permissionMode,
       url: formatWorkbenchThreadUrl(
         await loadWorkspaceSlug(workspaceId),
-        workspaceId,
         row.number,
       ),
       deduplicated,
@@ -6576,6 +6569,7 @@ export function registerPlatformExtensionRoutes(
       return reply.code(201).send({
         id: created.id,
         number: created.number,
+        url: created.url,
         title: created.title,
         branch: created.branch,
         baseBranch: created.baseBranch,
@@ -6638,6 +6632,7 @@ export function registerPlatformExtensionRoutes(
         linkedCommandSessions,
         pendingApprovalsByThread,
         commandGrants,
+        workspaceSlug,
       ] = await Promise.all([
         handle.snapshot(),
         readWorktreeDiff(
@@ -6674,6 +6669,7 @@ export function registerPlatformExtensionRoutes(
           .limit(10),
         countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
         listThreadCommandGrants(db, ctx.workspaceId, thread.id),
+        loadWorkspaceSlug(ctx.workspaceId),
       ]);
       const commands: CommandReceipt[] = [];
       for (const s of linkedCommandSessions) {
@@ -6709,6 +6705,7 @@ export function registerPlatformExtensionRoutes(
           id: thread.id,
           number: thread.number,
           workspaceId: thread.workspaceId,
+          url: formatWorkbenchThreadUrl(workspaceSlug, thread.number),
           agentProfileId: thread.agentProfileId,
           activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
           activeModel:
@@ -8157,89 +8154,6 @@ export function registerPlatformExtensionRoutes(
           message,
         );
       }
-    },
-  );
-
-  app.post(
-    "/api/workspaces/:workspaceId/workbench/threads/:threadId/fork",
-    async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
-      if (!ctx) return;
-      requireWritableWorkspace(ctx.access);
-      if (
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome !== "allow"
-      ) {
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Your workspace role cannot fork interactive threads",
-        );
-      }
-      const threadId = idSchema.parse(
-        (request.params as { threadId: string }).threadId,
-      );
-      const [parent] = await db
-        .select()
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.id, threadId),
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!parent)
-        throw new ExtensionHttpError(
-          404,
-          "thread_not_found",
-          "Interactive thread not found",
-        );
-
-      const newThreadId = crypto.randomUUID();
-      const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
-      const { worktreePath, storagePath } = await forkSessionWorktree({
-        workspaceId: ctx.workspaceId,
-        parentThreadId: parent.id,
-        parentWorktreePath: parent.worktreePath,
-        parentStoragePath: parent.storagePath,
-        newThreadId,
-        newBranch,
-      });
-
-      const [created] = await db
-        .insert(interactiveThreads)
-        .values({
-          id: newThreadId,
-          workspaceId: ctx.workspaceId,
-          createdByUserId: ctx.user.id,
-          agentProfileId: parent.agentProfileId,
-          title: `${parent.title} (fork)`.slice(0, 120),
-          storyArtifactId: parent.storyArtifactId,
-          storyPath: parent.storyPath,
-          branch: newBranch,
-          baseBranch: parent.baseBranch,
-          baseRevision: parent.baseRevision,
-          worktreePath,
-          storagePath,
-          status: "active",
-          permissionMode: parent.permissionMode,
-        })
-        .returning();
-
-      return reply.code(201).send({
-        id: created!.id,
-        number: created!.number,
-        title: created!.title,
-        branch: created!.branch,
-        baseBranch: created!.baseBranch,
-        status: created!.status,
-        permissionMode: created!.permissionMode,
-      });
     },
   );
 
@@ -10202,11 +10116,7 @@ export function registerPlatformExtensionRoutes(
               storyPath: t.storyPath,
               pullRequestNumber: t.pullRequestNumber,
               pullRequestUrl: t.pullRequestUrl,
-              url: formatWorkbenchThreadUrl(
-                workspaceSlug,
-                ctx.workspaceId,
-                t.number,
-              ),
+              url: formatWorkbenchThreadUrl(workspaceSlug, t.number),
               busy: live.busy,
               pendingQuestionCount: live.pendingQuestionCount,
               createdAt: t.createdAt.toISOString(),
@@ -10254,7 +10164,6 @@ export function registerPlatformExtensionRoutes(
             pullRequestUrl: thread.pullRequestUrl,
             url: formatWorkbenchThreadUrl(
               await loadWorkspaceSlug(ctx.workspaceId),
-              ctx.workspaceId,
               thread.number,
             ),
             createdAt: thread.createdAt.toISOString(),
@@ -10337,7 +10246,6 @@ export function registerPlatformExtensionRoutes(
           number: thread.number,
           url: formatWorkbenchThreadUrl(
             await loadWorkspaceSlug(ctx.workspaceId),
-            ctx.workspaceId,
             thread.number,
           ),
           submissionId: submitted.submissionId,
@@ -10436,7 +10344,6 @@ export function registerPlatformExtensionRoutes(
             parentThreadId: currentThread.parentThreadId,
             url: formatWorkbenchThreadUrl(
               await loadWorkspaceSlug(ctx.workspaceId),
-              ctx.workspaceId,
               currentThread.number,
             ),
           },
@@ -10479,7 +10386,6 @@ export function registerPlatformExtensionRoutes(
           number: thread.number,
           url: formatWorkbenchThreadUrl(
             await loadWorkspaceSlug(ctx.workspaceId),
-            ctx.workspaceId,
             thread.number,
           ),
           aborted: true,

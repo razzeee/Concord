@@ -1,9 +1,6 @@
-import { PgBoss, getConstructionPlans } from "pg-boss";
+import type { PgBoss } from "pg-boss";
 
 type QueueClient = Pick<PgBoss, "createQueue">;
-type Connection = NonNullable<
-  Exclude<ConstructorParameters<typeof PgBoss>[0], string>["db"]
->;
 export const gitForgeWebhookRetryLimit = 2;
 export const workspaceProvisioningRetryLimit = 2;
 export const contextIndexRetryDelaySeconds = 60;
@@ -79,21 +76,4 @@ export async function createPenpotQueues(boss: QueueClient) {
   });
   await boss.createQueue("penpot-webhook", { retryLimit: 2, retryDelay: 10 });
   await boss.createQueue("penpot-poll", { retryLimit: 2, retryDelay: 10 });
-}
-
-// Fresh installation only. The caller owns the DB connection and creation receipt.
-// PgBoss.start() creates timers even with schedule/supervise disabled.
-export async function initializeWorkerQueues(
-  db: Connection,
-  queues: QueueClient = new PgBoss({
-    db,
-    schedule: false,
-    supervise: false,
-    migrate: false,
-    useListenNotify: false,
-  }),
-) {
-  await db.executeSql(getConstructionPlans());
-  await createWorkerQueues(queues);
-  await createPenpotQueues(queues);
 }

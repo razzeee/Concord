@@ -611,15 +611,13 @@ export function AiUsagePanel({
                       </span>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          {run.kind === "workbench" ? (
+                          {run.kind === "workbench" && run.runNumber ? (
                             <Link
                               className="group inline-flex items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline hover:underline-offset-4"
                               to="/$workspaceSlug/workbench/$threadNumber"
                               params={{
                                 workspaceSlug,
-                                threadNumber: String(
-                                  run.runNumber ?? run.runId,
-                                ),
+                                threadNumber: String(run.runNumber),
                               }}
                             >
                               {label}

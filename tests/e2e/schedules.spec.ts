@@ -54,7 +54,7 @@ test("shows actionable empty state linking to Sources when no primary repo is co
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto(`/acme/schedules`);
   await expect(
     page.getByText("Connect a primary application repository first"),
   ).toBeVisible();
@@ -99,6 +99,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     lastRunAt: runs.length > 0 ? nowIso : null,
     needsAttention,
     attentionKind: needsAttention ? "question" : null,
+    attentionThreadNumber: needsAttention ? 7 : null,
     attentionThreadId: needsAttention ? threadId : null,
     latestRun: runs[0] ?? null,
     createdByUserId: "po-1",
@@ -256,6 +257,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         id: runId,
         scheduleId,
         threadId,
+        threadNumber: 7,
         triggerSource: "manual",
         triggeredByUserId: "po-1",
         triggeredByName: "Product Owner",
@@ -287,6 +289,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         json: [
           {
             id: threadId,
+            number: 7,
             workspaceId,
             agentProfileId: botId,
             activeProvider: "openai-compatible",
@@ -316,6 +319,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
         json: {
           thread: {
             id: threadId,
+            number: 7,
             workspaceId,
             agentProfileId: botId,
             activeProvider: "openai-compatible",
@@ -391,7 +395,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto(`/acme/schedules`);
   await page.getByRole("button", { name: "New schedule" }).first().click();
 
   const botSelect = page.getByLabel("Workspace bot profile");
@@ -416,7 +420,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await page.getByRole("button", { name: "Run now" }).click();
 
   const answerLink = page.getByRole("link", { name: "Answer in Workbench" });
-  await expect(answerLink).toBeVisible();
+  await expect(answerLink).toHaveAttribute("href", "/acme/workbench/7");
 
   if (!isNarrow) {
     await expect(page.getByLabel("1 schedules need attention")).toBeVisible();
@@ -439,7 +443,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
   await questionRegion.getByRole("radio", { name: /Yes/ }).click();
   await expect(questionRegion).toBeHidden();
 
-  await page.goto(`/workspaces/${workspaceId}`);
+  await page.goto(`/acme`);
   const scheduleAttentionLink = page.getByRole("link", {
     name: /Nightly cleanup/,
   });
@@ -546,7 +550,7 @@ test("renders Schedules in read-only mode for workspace viewers", async ({
     return route.fulfill({ json: [] });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/schedules`);
+  await page.goto(`/acme/schedules`);
   await expect(page.getByText("Weekly audit").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "New schedule" })).toHaveCount(
     0,

@@ -3,7 +3,7 @@ name: concord-penpot-acceptance
 x-penpot: &penpot
   PENPOT_PUBLIC_URI: http://penpot-frontend:8080
   PENPOT_SECRET_KEY: disposable-concord-acceptance-not-for-production
-  PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
+  PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-admin-console disable-email-verification disable-secure-session-cookies disable-telemetry
 
 services:
   penpot-postgres:
@@ -17,7 +17,7 @@ services:
       interval: 2s
       retries: 60
     volumes:
-      - penpot-db:/var/lib/postgresql/data
+      - penpot-db:/var/lib/postgresql
   redis:
     image: redis:8-alpine
     healthcheck:
@@ -71,7 +71,7 @@ services:
       interval: 2s
       retries: 60
     volumes:
-      - concord-db:/var/lib/postgresql/data
+      - concord-db:/var/lib/postgresql
   receiver:
     image: node:26-bookworm
     working_dir: /workspace

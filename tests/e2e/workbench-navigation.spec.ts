@@ -8,6 +8,7 @@ for (const theme of ["light", "dark"] as const)
     const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
     const thread = {
       id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
+      number: 1,
       title: "Review tax rounding",
       status: "active",
       branch: "rounding",
@@ -32,12 +33,22 @@ for (const theme of ["light", "dark"] as const)
           {
             id: workspaceId,
             name: "Billing",
+            slug: "billing",
             role: "designer",
             actions: ["product.use"],
             capabilities: ["core", "product"],
           },
         ],
         [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+        [`/api/workspaces/${workspaceId}/drafts`]: { drafts: [] },
+        [`/api/workspaces/${workspaceId}/penpot/sources`]: { sources: [] },
+        [`/api/workspaces/${workspaceId}/agents/models`]: [],
+        [`/api/workspaces/${workspaceId}/code-reviews`]: [],
+        [`/api/workspaces/${workspaceId}/schedules`]: { schedules: [] },
+        [`/api/workspaces/${workspaceId}/repositories`]: [],
+        [`/api/workspaces/${workspaceId}/agents`]: [],
+        [`/api/workspaces/${workspaceId}/pull-requests`]: { pullRequests: [] },
+        [`/api/workspaces/${workspaceId}/analysis-sessions`]: { sessions: [] },
         [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
         [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
           thread,
@@ -46,6 +57,7 @@ for (const theme of ["light", "dark"] as const)
             items: [],
             activeTools: [],
             queuedInputs: 0,
+            pendingQuestions: [],
             streamingText:
               "| Item | Count |\n| --- | --- |\n| Cart | 2 |\n\n```ts\nconst tax = 42;",
           },
@@ -59,21 +71,19 @@ for (const theme of ["light", "dark"] as const)
         },
       };
       if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
-      await route.fulfill({ json: responses[path] ?? { sessions: [] } });
+      await route.fulfill({ json: responses[path] ?? [] });
     });
-    await page.goto(`/workspaces/${workspaceId}/workbench`);
+    await page.goto("/billing");
     await page
       .getByRole("button", { name: "Search or jump to commands" })
       .click();
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Control+k");
     await page.getByRole("combobox").fill("Review tax rounding");
     await expect(
       page.getByRole("option", { name: thread.title }),
     ).toBeVisible();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`thread=${thread.id}`));
+    await expect(page).toHaveURL(/\/billing\/workbench\/1$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();
     await expect(
@@ -110,10 +120,11 @@ for (const theme of ["light", "dark"] as const)
 
 test("workbench rail keeps active sessions open at the top and collapses settled sessions", async ({
   page,
-}) => {
+}, testInfo) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const now = new Date().toISOString();
   const activeThread = {
+    number: 1,
     id: "11111111-1111-4111-8111-111111111111",
     title: "Implement: Show rubix cube",
     status: "active",
@@ -124,6 +135,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     updatedAt: now,
   };
   const mergedThread = {
+    number: 2,
     id: "22222222-2222-4222-8222-222222222222",
     title: "Implement: Show rubix cube",
     status: "merged",
@@ -168,6 +180,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
           {
             id: workspaceId,
             name: "Rubix",
+            slug: "rubix",
             role: "engineer",
             actions: ["engineering.use"],
             capabilities: ["core", "product", "delivery"],
@@ -192,7 +205,13 @@ test("workbench rail keeps active sessions open at the top and collapses settled
         [`/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}`]:
           {
             thread: activeThread,
-            view: { busy: false, items: [], activeTools: [], queuedInputs: 0 },
+            view: {
+              busy: false,
+              items: [],
+              activeTools: [],
+              queuedInputs: 0,
+              pendingQuestions: [],
+            },
             diff: { changedFiles: [], diff: "" },
           },
       };
@@ -201,8 +220,11 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     },
   );
 
-  await page.goto(`/workspaces/${workspaceId}/workbench`);
+  await page.goto(`/rubix/workbench?thread=${mergedThread.id}`);
+  await expect(page).toHaveURL(/\/rubix\/workbench\/1$/);
   const rail = page.getByRole("complementary", { name: "Stories and threads" });
+  if (testInfo.project.name === "narrow")
+    await rail.getByRole("button", { name: "Workbench (2)" }).click();
   await expect(rail.getByRole("button", { name: /Working/ })).toHaveCount(0);
   await expect(rail.getByRole("button", { name: /Settled/ })).toHaveAttribute(
     "aria-expanded",
@@ -231,6 +253,7 @@ test("workbench docks command approvals above the composer and collapses queued 
   const pastExpiry = new Date(now - 15 * 60_000).toISOString();
   const createdAt = new Date(now - 60_000).toISOString();
   const thread = {
+    number: 1,
     id: "11111111-1111-4111-8111-111111111111",
     title: "Implement: Move cube color selection into settings menu",
     status: "active",
@@ -370,6 +393,7 @@ test("workbench docks command approvals above the composer and collapses queued 
           {
             id: workspaceId,
             name: "Rubix",
+            slug: "rubix",
             role: "engineer",
             actions: ["engineering.use"],
             capabilities: ["core", "product", "delivery"],
@@ -391,6 +415,7 @@ test("workbench docks command approvals above the composer and collapses queued 
             ],
             activeTools: [],
             queuedInputs: 0,
+            pendingQuestions: [],
           },
           diff: { changedFiles: [], diff: "" },
           commands,
@@ -400,7 +425,7 @@ test("workbench docks command approvals above the composer and collapses queued 
     },
   );
 
-  await page.goto(`/workspaces/${workspaceId}/workbench`);
+  await page.goto("/rubix/workbench/1");
 
   const dock = page.locator('[data-slot="composer-command-dock"]');
   const approvalBanner = dock.locator('[data-slot="composer-approval-banner"]');

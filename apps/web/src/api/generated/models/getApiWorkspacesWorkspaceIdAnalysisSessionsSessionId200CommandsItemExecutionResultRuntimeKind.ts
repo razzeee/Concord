@@ -9,6 +9,5 @@ export type GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemE
 
 
 export const GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemExecutionResultRuntimeKind = {
-  'rootless-docker': 'rootless-docker',
   'rootless-podman': 'rootless-podman',
 } as const;

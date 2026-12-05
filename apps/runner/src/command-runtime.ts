@@ -21,7 +21,11 @@ import {
   type CommandPodman,
 } from "./command-podman.js";
 import { supervisorResultSchema } from "./command-supervisor.js";
-import { createEngineGuard, type EngineGuard } from "./command-engine-state.js";
+import {
+  createCommandAdmission,
+  verifyCommandStore,
+  type CommandAdmission,
+} from "./command-admission.js";
 import {
   expectedAttestation,
   validateAttestation,
@@ -42,7 +46,8 @@ type RuntimeOptions = {
   store: CommandArtifactStore;
   ready: () => Promise<boolean>;
   now?: () => number;
-  engineGuard?: EngineGuard;
+  admission?: Pick<CommandAdmission, "assert">;
+  verifyStore?: () => Promise<void>;
   checkSocket?: () => Promise<void>;
   captureExpected?: typeof expectedAttestation;
   proveJournal: (identity: string) => Promise<void>;
@@ -78,19 +83,14 @@ export async function createCommandRuntime(options: RuntimeOptions) {
   const root = join(options.root, "command-runtime");
   await mkdir(root, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(options.pool.databasePath);
-  const guard = options.engineGuard ?? createEngineGuard(options.root);
-  const activation = await guard.activation().catch((error) => {
+  const admission = options.admission ?? createCommandAdmission(options.root);
+  const journalId = options.pool.inventory.journalId;
+  const verifyStore =
+    options.verifyStore ?? (() => verifyCommandStore(options.root, journalId));
+  await verifyStore().catch((error) => {
     db.close();
     throw error;
   });
-  if (
-    activation.journalId !== options.pool.inventory.journalId ||
-    activation.markerId !== options.pool.inventory.markerId ||
-    activation.poolId !== options.pool.inventory.poolId
-  ) {
-    db.close();
-    throw new Error("command_engine_activation_conflict");
-  }
   db.exec(
     "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, decision TEXT NOT NULL, digest TEXT NOT NULL, body TEXT, body_digest TEXT, verification TEXT, fenced INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL DEFAULT 'absent', token TEXT, container TEXT, result TEXT, snapshot TEXT, attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0, started TEXT, report TEXT, image TEXT, image_id TEXT, slot TEXT, descriptor TEXT, configuration_digest TEXT)",
   );
@@ -103,7 +103,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
       db.prepare("SELECT value FROM identity WHERE id=1").get() as {
         value: string;
       }
-    ).value !== activation.journalId
+    ).value !== journalId
   ) {
     db.close();
     throw new Error("command_runtime_journal_lost");
@@ -160,8 +160,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
       invalidate: () => {},
     });
   async function daemon() {
-    if (JSON.stringify(await guard.activation()) !== JSON.stringify(activation))
-      throw new Error("command_engine_activation_conflict");
+    await verifyStore();
     await checkSocket();
   }
   const control: CommandPodman["control"] = async (name, request, maxBytes) => {
@@ -266,7 +265,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
               stored.id,
             );
             await daemon();
-            await guard.assert(request);
+            await admission.assert(request);
             const container = await options.podman.inspect(name(stored.id));
             return { stored, container };
           },
@@ -633,7 +632,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
             }).catch(() => {});
         }
         try {
-          await guard.assert(request);
+          await admission.assert(request);
           await daemon();
           if (container) await options.podman.remove(name(stored.id));
           await daemon();
@@ -692,7 +691,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     cancel: boolean,
   ): Promise<{ state: "not_started" | "started" | "unknown" }> {
     return lock(request.executionOperationId, async () => {
-      await guard.assert(request);
+      await admission.assert(request);
       const stored = bind(request);
       db.prepare("UPDATE executions SET fenced=1 WHERE id=?").run(stored.id);
       if (cancel) {
@@ -745,7 +744,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     reconcile: (request) =>
       lock(request.executionOperationId, async () => {
         try {
-          await guard.assert(request);
+          await admission.assert(request);
           const stored = bind(request);
           if (stored.phase !== "absent") return { state: "existing" };
           await daemon();
@@ -759,7 +758,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     fenceStart: (request) => fence(request, false),
     cancel: (request) => fence(request, true),
     recover: async (request, verification) => {
-      await guard.assert(request);
+      await admission.assert(request);
       const stored = row(request.executionOperationId);
       if (!stored || stored.verification !== verification) return null;
       if (
@@ -813,7 +812,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     execute: async (request, verification, sources, launch) => {
       await launch(() =>
         lock(request.executionOperationId, async () => {
-          await guard.assert(request);
+          await admission.assert(request);
           const stored = bind(request);
           if (
             stored.fenced ||

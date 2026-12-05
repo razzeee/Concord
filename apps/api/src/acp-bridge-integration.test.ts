@@ -153,12 +153,14 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
   let app: Awaited<ReturnType<typeof createApp>>;
   let serverUrl = "";
   let workspaceId = "";
+  let workspaceSlug = "";
   let ownerUserId = "";
   let teammateUserId = "";
   let teammateCookie = "";
   let repoConnectionId = "";
   let baseRevision = "";
   let threadId = "";
+  let threadNumber = 0;
   let botProfileId = "";
   let ownerPersonalProfileId = "";
   let teammatePersonalProfileId = "";
@@ -405,6 +407,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       })
       .returning();
     workspaceId = ws!.id;
+    workspaceSlug = ws!.slug;
 
     await database.db.insert(workspaceMemberships).values([
       { workspaceId, userId: owner!.id, role: "admin" },
@@ -559,6 +562,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       })
       .returning();
     threadId = thread!.id;
+    threadNumber = thread!.number;
 
     app = await createApp({
       databaseUrl: url!,
@@ -1353,9 +1357,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       expect(
         (notice.params as { update: { content: { text: string } } }).update
           .content.text,
-      ).toContain(
-        `${serverUrl}/workspaces/${workspaceId}/workbench/${threadId}`,
-      );
+      ).toContain(`${serverUrl}/${workspaceSlug}/workbench/${threadNumber}`);
       expect(
         noApproveDriver.received.some(
           (m) => m.method === "session/request_permission",

@@ -1,3 +1,4 @@
+import { artifactUrl, workspaceUrl } from "./workspace-url";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 
@@ -28,7 +29,7 @@ test("follow every requirement impact citation after the context and application
   await expect(
     page.getByRole("button", { name: "Account menu" }),
   ).toBeVisible();
-  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   await page.getByLabel("Before revision").selectOption(before);
   await page.getByLabel("After revision").selectOption(after);
   await page
@@ -127,7 +128,7 @@ test("explain the change in limit scope with both pinned passages and retain it 
   await expect(
     page.getByRole("button", { name: "Account menu" }),
   ).toBeVisible();
-  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   await page.getByLabel("Before revision").selectOption(before);
   await page.getByLabel("After revision").selectOption(after);
   await page
@@ -200,7 +201,10 @@ test("unavailable application evidence is unknown and code-only access cannot re
         page.getByRole("button", { name: "Account menu" }),
       ).toBeVisible();
       await page.goto(
-        `/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`,
+        artifactUrl(
+          await workspaceUrl(page, workspace!),
+          "context/product/requirements/refunds.md",
+        ),
       );
       await page.getByLabel("Before revision").selectOption(before);
       await page.getByLabel("After revision").selectOption(after);
@@ -321,7 +325,10 @@ test("a deleted feature is cited at the selected revisions when the context inde
     page.getByRole("button", { name: "Account menu" }),
   ).toBeVisible();
   await page.goto(
-    `/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`,
+    artifactUrl(
+      await workspaceUrl(page, workspace!),
+      "context/product/requirements/refunds.md",
+    ),
   );
   await page.getByLabel("Before revision").selectOption(before);
   await page.getByLabel("After revision").selectOption(after);
@@ -374,7 +381,10 @@ test("compare recorded refund limits and follow their pinned feature, symbol and
     page.getByRole("button", { name: "Account menu" }),
   ).toBeVisible();
   await page.goto(
-    `/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`,
+    artifactUrl(
+      await workspaceUrl(page, workspace!),
+      "context/product/requirements/refunds.md",
+    ),
   );
   await page.getByLabel("Before revision").selectOption(before);
   await page.getByLabel("After revision").selectOption(after);
@@ -495,7 +505,10 @@ test("a saved requirement impact report changes main only after human publicatio
     page.getByRole("button", { name: "Account menu" }),
   ).toBeVisible();
   await page.goto(
-    `/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`,
+    artifactUrl(
+      await workspaceUrl(page, workspace!),
+      "context/product/requirements/refunds.md",
+    ),
   );
   await page.getByLabel("Before revision").selectOption(before);
   await page.getByLabel("After revision").selectOption(after);
@@ -513,7 +526,7 @@ test("a saved requirement impact report changes main only after human publicatio
   const response = await created;
   expect(response.status()).toBe(201);
   const draft = await response.json();
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.number}$`));
   await page.reload();
   const body = page.locator('textarea[name="markdown"]');
   await expect(body).toHaveValue(draft.artifact.markdown);

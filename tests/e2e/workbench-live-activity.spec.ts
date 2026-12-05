@@ -6,6 +6,7 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const thread = {
     id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
+    number: 1,
     title: "Investigate nested tools",
     status: "active",
     branch: "live-activity",
@@ -113,7 +114,7 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
     return route.fulfill({ json: fixtures[path] ?? { sessions: [] } });
   });
 
-  await page.goto(`/billing/workbench?thread=${thread.id}`);
+  await page.goto("/billing/workbench/1");
 
   const parentTool = page.getByTestId("active-tool-call_codemode_1");
   await expect(parentTool).toBeVisible();

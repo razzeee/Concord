@@ -1,7 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { selectComboboxOption } from "./combobox";
 import { createHash } from "node:crypto";
 import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
@@ -75,31 +74,33 @@ test("a same-length Penpot document replacement is excluded from the next provid
       )
     ).rows[0].checkpoint;
   async function analyze() {
-    await page.goto(`/workspaces/${workspace}/sessions`);
-    await page
-      .getByLabel("Task reference")
-      .fill(`checksum-${crypto.randomUUID()}`);
-    await page
-      .getByLabel("Instruction", { exact: true })
-      .fill(
-        "Record one limitation of assessing runtime behavior from symbols alone. Return one high-uncertainty finding with an empty evidenceReferences list.",
-      );
-    await selectComboboxOption(page.getByLabel("Agent profile"), {
-      label: /Local review.*Workspace bot.*local\/gemma-4-e4b-it/,
-    });
-    await page
-      .getByRole("checkbox", { name: "delivery", exact: true })
-      .uncheck();
-    const created = page.waitForResponse(
-      (r) =>
-        r.url().endsWith("/analysis-sessions") &&
-        r.request().method() === "POST",
+    const api = `/api/workspaces/${workspace}/analysis-sessions`;
+    const profiles = await (
+      await page.request.get(`/api/workspaces/${workspace}/agents/models`)
+    ).json();
+    const profile = profiles.find(
+      (item: { name: string }) => item.name === "Local review",
     );
-    await page.getByRole("button", { name: "Start analysis" }).click();
-    const { session } = await (await created).json();
-    await expect(
-      page.getByRole("status", { name: "Analysis status" }),
-    ).toContainText("Completed", { timeout: 120_000 });
+    const created = await page.request.post(api, {
+      headers: { origin: new URL(page.url()).origin },
+      data: {
+        origin: { kind: "task", taskId: `checksum-${crypto.randomUUID()}` },
+        instruction:
+          "Record one limitation of assessing runtime behavior from symbols alone. Return one high-uncertainty finding with an empty evidenceReferences list.",
+        capabilities: ["core", "design"],
+        agentProfileId: profile.agentId,
+      },
+    });
+    expect(created.ok()).toBe(true);
+    const { session } = await created.json();
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(`${api}/${session.id}`)).json())
+            .session.status,
+        { timeout: 120_000 },
+      )
+      .toBe("completed");
     return session.id as string;
   }
   try {

@@ -77,7 +77,7 @@ await until("Penpot startup", async () => {
   }
 });
 const email = `acceptance-${randomUUID()}@example.com`;
-const password = `acceptance-${randomUUID()}`;
+const password = `Acceptance!1-${randomUUID()}`;
 const prepared = await rpc("prepare-register-profile", {
   email,
   password,

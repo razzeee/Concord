@@ -6,6 +6,7 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const thread = {
     id: "04fbd4a1-9fd9-46e1-a763-9199692081d7",
+    number: 1,
     title: "Long debugging thread",
     status: "active",
     branch: "fix-paging",
@@ -126,7 +127,7 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
     await route.fulfill({ json: responses[path] ?? { sessions: [] } });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/workbench?thread=${thread.id}`);
+  await page.goto(`/platform/workbench/${thread.number}`);
 
   await expect(page.getByText("Latest assistant reply")).toBeVisible();
   const loadEarlier = page.getByRole("button", { name: "Load earlier" });

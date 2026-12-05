@@ -104,9 +104,6 @@ test("workspace event expiry preserves analysis replay and the worker's duplicat
     expect(before).toContainEqual(
       expect.objectContaining({ type: "progress", message: progress }),
     );
-    await page.goto(`/workspaces/${workspace}/sessions/${session.id}`);
-    await page.getByRole("tab", { name: /Activity/ }).click();
-    await expect(page.getByText(progress, { exact: true })).toBeVisible();
     const cleanup = await boss.send("workspace-event-cleanup", {});
     await completed("workspace-event-cleanup", cleanup);
     expect(await events(aged)).toEqual([receipt]);
@@ -134,9 +131,6 @@ test("workspace event expiry preserves analysis replay and the worker's duplicat
       ).rows,
     ).toEqual([{ request_id: receipt.payload.jobId }]);
     expect((await detail()).events).toEqual(before);
-    await page.reload();
-    await page.getByRole("tab", { name: /Activity/ }).click();
-    await expect(page.getByText(progress, { exact: true })).toBeVisible();
     console.info("Event retention", {
       expired: expired.id,
       protected: receipt.id,

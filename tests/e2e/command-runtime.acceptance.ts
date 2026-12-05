@@ -1,24 +1,163 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer, request as forwardRequest } from "node:http";
 
-import {
-  commandAcceptanceCredentials,
-  parsePilotFixture,
-  readProtectedJson,
-} from "../fixtures/concord-pilot.mjs";
+const contextPath = "context/product/features/payments.md";
+const applicationPath = "src/acceptance.ts";
 
-async function retainedCase(name: string) {
-  const path = process.env.CONCORD_PILOT_FIXTURE;
-  if (!path)
-    throw new Error(
-      "Retained acceptance requires CONCORD_PILOT_FIXTURE; it never creates a disposable workspace",
+test("workspace overview reconnects and applies a missed setup event", async ({
+  browser,
+  baseURL,
+}) => {
+  const databaseUrl = process.env.TEST_DATABASE_URL;
+  if (!databaseUrl)
+    throw new Error("Run this suite through scripts/acceptance.sh");
+  const origin = new URL(baseURL!);
+  const requireWorkspacePackage = createRequire(
+    `${process.cwd()}/apps/api/package.json`,
+  );
+  const { createDatabase, sessionEvents } = (await import(
+    requireWorkspacePackage.resolve("@concord/database")
+  )) as typeof import("../../packages/database/src/index.js");
+  const { db, pool } = createDatabase(databaseUrl);
+  let streamPath: string;
+  let initialId: number;
+  let cursor: string | undefined;
+  const replayedIds: number[] = [];
+  let releaseReplay!: () => void;
+  const replayAllowed = new Promise<void>((resolve) => {
+    releaseReplay = resolve;
+  });
+  const proxy = createServer(async (incoming, outgoing) => {
+    const stream = incoming.url === streamPath;
+    const lastEventId = incoming.headers["last-event-id"];
+    if (stream && typeof lastEventId === "string") {
+      cursor = lastEventId;
+      await replayAllowed;
+    }
+    const upstream = forwardRequest(
+      new URL(incoming.url!, origin),
+      {
+        method: incoming.method,
+        headers: { ...incoming.headers, host: origin.host },
+      },
+      (response) => {
+        outgoing.writeHead(response.statusCode!, response.headers);
+        response.on("error", () => outgoing.destroy());
+        if (!stream) {
+          response.pipe(outgoing);
+          return;
+        }
+        let pending = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          pending += chunk;
+          let end: number;
+          while ((end = pending.indexOf("\n\n")) !== -1) {
+            const event = pending.slice(0, end + 2);
+            pending = pending.slice(end + 2);
+            outgoing.write(event);
+            const id = /^id: (\d+)\n/.exec(event)?.[1];
+            if (lastEventId && id) replayedIds.push(Number(id));
+            if (!lastEventId && id === String(initialId)) {
+              outgoing.end();
+              upstream.destroy();
+              return;
+            }
+          }
+        });
+      },
     );
-  const fixture = parsePilotFixture(await readProtectedJson(path));
-  if (name !== "desktop" && name !== "narrow")
-    throw new Error(`Retained fixture has no ${name} browser scope`);
-  const scope = fixture.scopes?.browser?.[name];
-  if (!scope) throw new Error(`Retained fixture has no ${name} browser scope`);
-  return { fixture, scope, credentials: await commandAcceptanceCredentials() };
+    upstream.on("error", () => outgoing.destroy());
+    outgoing.on("close", () => upstream.destroy());
+    incoming.pipe(upstream);
+  });
+  const context = await browser.newContext({ baseURL: origin.href });
+  try {
+    await post(context.request, origin.origin, "/api/auth/login", {
+      email: process.env.BOOTSTRAP_EMAIL,
+      password: process.env.BOOTSTRAP_PASSWORD,
+    });
+    const workspace = await post(
+      context.request,
+      origin.origin,
+      "/api/workspaces",
+      {
+        name: "Workspace event replay",
+        slug: `workspace-replay-${crypto.randomUUID()}`,
+        capabilities: ["core"],
+      },
+    );
+    await expect
+      .poll(
+        async () => {
+          const activity = await context.request.get(
+            `/api/workspaces/${workspace.id}/activity`,
+          );
+          if (!activity.ok()) return false;
+          return (await activity.json()).some(
+            (event: { action: string }) => event.action === "workspace.ready",
+          );
+        },
+        { timeout: 90_000 },
+      )
+      .toBe(true);
+    const [initial] = await db
+      .insert(sessionEvents)
+      .values({
+        workspaceId: workspace.id,
+        type: "workspace.provisioning_retry_requested",
+        payload: {},
+      })
+      .returning({ id: sessionEvents.id });
+    initialId = initial!.id;
+    streamPath = `/api/workspaces/${workspace.id}/events`;
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const address = proxy.address();
+    if (!address || typeof address === "string")
+      throw new Error("SSE proxy unavailable");
+    const page = await context.newPage();
+    const proxied = new URL(origin);
+    proxied.port = String(address.port);
+    await page.goto(new URL(`/${workspace.slug}`, proxied).href);
+    await expect.poll(() => cursor).toBe(String(initialId));
+    const retry = page.getByRole("button", { name: "Retry setup" });
+    await expect(retry).toHaveCount(0);
+    const [missed] = await db
+      .insert(sessionEvents)
+      .values({
+        workspaceId: workspace.id,
+        type: "workspace.provisioning_failed",
+        payload: {},
+      })
+      .returning({ id: sessionEvents.id });
+    releaseReplay();
+    await expect(retry).toBeVisible();
+    expect(replayedIds).toContain(missed!.id);
+    expect(replayedIds.every((id) => id > initialId)).toBe(true);
+  } finally {
+    releaseReplay();
+    try {
+      await context.close();
+    } finally {
+      proxy.closeAllConnections();
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+      await pool.end();
+    }
+  }
+});
+
+async function post(
+  request: APIRequestContext,
+  origin: string,
+  url: string,
+  data: object,
+) {
+  const response = await request.post(url, { headers: { origin }, data });
+  expect(response.ok(), `${url} returned ${response.status()}`).toBe(true);
+  return response.status() === 204 ? undefined : response.json();
 }
 
 test("a second workspace member reviews a real parked command in Workbench", async ({
@@ -26,9 +165,12 @@ test("a second workspace member reviews a real parked command in Workbench", asy
   browser,
   baseURL,
 }, testInfo) => {
-  const { scope, credentials } = await retainedCase(testInfo.project.name);
+  const requester = process.env.BOOTSTRAP_EMAIL;
+  const reviewerEmail = process.env.MEMBER_EMAIL;
+  const password = process.env.BOOTSTRAP_PASSWORD;
+  if (!requester || !reviewerEmail || !password || requester === reviewerEmail)
+    throw new Error("Run this suite through scripts/acceptance.sh");
   const headers = { origin: baseURL! };
-  const workspace = `/api/workspaces/${scope.workspaceId}`;
   const reviewer = await browser.newContext({
     baseURL,
     viewport: page.viewportSize()!,
@@ -36,8 +178,8 @@ test("a second workspace member reviews a real parked command in Workbench", asy
   let detailUrl: string | undefined;
   try {
     for (const [client, email, password] of [
-      [page.request, credentials.requester, credentials.password],
-      [reviewer.request, credentials.reviewer, credentials.reviewerPassword],
+      [page.request, requester, password],
+      [reviewer.request, reviewerEmail, password],
     ] as const) {
       expect(
         (
@@ -48,12 +190,24 @@ test("a second workspace member reviews a real parked command in Workbench", asy
         ).ok(),
       ).toBe(true);
     }
-    const memberships: Array<{ id: string; slug: string }> = await (
-      await page.request.get("/api/workspaces")
-    ).json();
-    const membership = memberships.find(({ id }) => id === scope.workspaceId);
-    if (!membership)
-      throw new Error("Requester cannot access the retained workspace");
+    const membership = await post(page.request, baseURL!, "/api/workspaces", {
+      name: "Command approval qualification",
+      slug: `approval-${testInfo.project.name}-${crypto.randomUUID()}`,
+      capabilities: ["core", "product", "delivery"],
+    });
+    const workspace = `/api/workspaces/${membership.id}`;
+    await post(page.request, baseURL!, `${workspace}/members`, {
+      email: reviewerEmail,
+      role: "engineer",
+    });
+    await expect
+      .poll(
+        async () =>
+          (await (await page.request.get(`${workspace}/code`)).json())
+            .indexStatus,
+        { timeout: 90000 },
+      )
+      .toBe("current");
     const profileInput = {
       scope: "workspace_bot",
       name: "Command approval qualification",
@@ -135,374 +289,346 @@ test("a second workspace member reviews a real parked command in Workbench", asy
   }
 });
 
-test("reviewer approval executes signed Forgejo sources and retains the complete receipt", async ({
-  page,
-  browser,
-  baseURL,
-}, testInfo) => {
-  const origin = baseURL!;
-  const { fixture, scope, credentials } = await retainedCase(
-    testInfo.project.name,
-  );
-  const requester = credentials.requester;
-  const reviewer = credentials.reviewer;
-  const password = credentials.password;
-  const reviewerPassword = credentials.reviewerPassword;
-  const forgejo = process.env.FORGEJO_REPOSITORY_ORIGIN;
-  if (
-    !requester ||
-    !reviewer ||
-    !password ||
-    !forgejo ||
-    requester === reviewer
-  )
-    throw new Error(
-      "Real runtime acceptance requires Forgejo, a provisioned runtime and distinct requester/reviewer accounts",
-    );
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(requester);
-  await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Workspaces", exact: true }),
-  ).toBeVisible();
-  const workspace = { id: scope.workspaceId };
-  expect(fixture.workspaces).toContain(workspace.id);
-  const repositoriesUrl = `/api/workspaces/${workspace.id}/repositories`;
-  await expect
-    .poll(
-      async () => {
-        const response = await page.request.get(repositoriesUrl);
-        const repos = await response.json();
-        return (
-          Array.isArray(repos) &&
-          repos.length === 2 &&
-          repos.every(
-            (repo) =>
-              repo.status === "current" &&
-              repo.revision &&
-              new URL(repo.url).origin === new URL(forgejo).origin,
-          )
+for (const outcome of ["approve", "deny", "cancel"] as const) {
+  const cancel = outcome === "cancel";
+  test(
+    cancel
+      ? "cancellation fences a signed delivery already in transit"
+      : outcome === "deny"
+        ? "reviewer denial resumes analysis with durable evidence from both pins"
+        : "reviewer approval executes pinned Forgejo sources and retains the receipt",
+    async ({ page, browser, baseURL }, testInfo) => {
+      const origin = new URL(baseURL!).origin;
+      const requesterEmail = process.env.BOOTSTRAP_EMAIL;
+      const reviewerEmail = process.env.MEMBER_EMAIL;
+      const password = process.env.BOOTSTRAP_PASSWORD;
+      const forgejo = process.env.FORGEJO_INTERNAL_URL;
+      const forgejoHost = process.env.FORGEJO_TEST_URL;
+      const forgejoToken = process.env.FORGEJO_TEST_TOKEN;
+      const transport = process.env.COMMAND_PROXY_URL;
+      const token = process.env.ACCEPTANCE_PROXY_TOKEN;
+      if (
+        !requesterEmail ||
+        !reviewerEmail ||
+        requesterEmail === reviewerEmail ||
+        !password ||
+        !forgejo ||
+        !forgejoHost ||
+        !forgejoToken ||
+        !transport ||
+        !token
+      )
+        throw new Error(
+          "Run this suite through scripts/acceptance.sh with the disposable Compose stack",
         );
-      },
-      { timeout: 90000 },
-    )
-    .toBe(true);
-  for (const collection of ["code", "artifacts"])
-    await expect
-      .poll(
-        async () => {
-          const response = await page.request.get(
-            `/api/workspaces/${workspace.id}/${collection}`,
-          );
-          return response.ok()
-            ? (await response.json()).indexStatus
-            : "pending";
-        },
-        { timeout: 90000 },
-      )
-      .toBe("current");
-  const taskId = scope.operationId;
-  const started = await page.request.post(
-    `/api/workspaces/${workspace.id}/analysis-sessions`,
-    {
-      headers: { origin },
-      data: {
-        origin: { kind: "task", taskId },
-        instruction:
-          "Execute the approved fixed command against the managed Forgejo pins",
-        capabilities: ["core"],
-      },
-    },
-  );
-  expect(started.ok()).toBe(true);
-  const { session } = await started.json();
-  const detailUrl = `/api/workspaces/${workspace.id}/analysis-sessions/${session.id}`;
-  await expect
-    .poll(
-      async () =>
-        (await (await page.request.get(detailUrl)).json()).commands[0]?.status,
-      { timeout: 30000 },
-    )
-    .toBe("waiting_for_approval");
-  const before = await (await page.request.get(detailUrl)).json();
-  expect(
-    before.commands[0].request.sources.every(
-      (pin: { availability: string }) => pin.availability === "available",
-    ),
-  ).toBe(true);
-  const reviewerContext = await browser.newContext({
-    baseURL: origin,
-    viewport: page.viewportSize()!,
-  });
-  try {
-    expect(
-      (
-        await reviewerContext.request.post("/api/auth/login", {
-          headers: { origin },
-          data: { email: reviewer, password: reviewerPassword },
-        })
-      ).ok(),
-    ).toBe(true);
-    const approval = await reviewerContext.request.post(
-      `${detailUrl}/commands/${before.commands[0].id}/approve`,
-      {
-        headers: { origin },
-        data: {
-          expectedDigest: before.commands[0].digest,
-          note: "Approve the exact immutable Forgejo pins and fixed limits",
-        },
-      },
-    );
-    expect(approval.ok()).toBe(true);
-    await expect
-      .poll(
-        async () =>
-          (await (await page.request.get(detailUrl)).json()).commands[0]
-            ?.execution?.result?.state,
-        { timeout: 650000 },
-      )
-      .toBe("completed");
-    const detail = await (await reviewerContext.request.get(detailUrl)).json();
-    const receipt = detail.commands[0],
-      result = receipt.execution.result;
-    expect(receipt.digest).toBe(before.commands[0].digest);
-    expect(receipt.review.outcome).toBe("approved");
-    expect(receipt.review.reviewerUserId).not.toBe(receipt.requestedByUserId);
-    expect(receipt.execution.preparation.state).toBe("prepared");
-    expect(result).toMatchObject({
-      state: "completed",
-      reason: "process_exited",
-      exitCode: 0,
-      cleanup: "completed",
-      sourceCleanup: "completed",
-      runtime: { kind: "rootless-podman" },
-    });
-    expect(result.changedFiles).toEqual({
-      complete: true,
-      files: [{ path: "concord-analysis.txt", change: "added" }],
-    });
-    for (const action of [
-      "command.review_approved",
-      "command.started",
-      "command.finished",
-    ])
-      expect(
-        receipt.audit.filter(
-          (event: { action: string }) => event.action === action,
-        ),
-      ).toHaveLength(1);
-    for (const name of ["stdout", "stderr", "diff"] as const) {
-      const artifact = name === "diff" ? result.diff : result[name].artifact;
-      const downloaded = await reviewerContext.request.get(
-        `/api/workspaces/${workspace.id}/analysis-sessions/${session.id}/commands/${receipt.id}/artifacts/${name}`,
-      );
-      expect(downloaded.ok()).toBe(true);
-      const bytes = await downloaded.body();
-      expect(bytes.length).toBe(artifact.bytes);
-      expect(createHash("sha256").update(bytes).digest("hex")).toBe(
-        artifact.checksum,
-      );
-      if (name === "diff")
-        expect(bytes.toString()).toContain("concord-analysis.txt");
-    }
-    const reloaded = await (await page.request.get(detailUrl)).json();
-    expect(reloaded.commands[0].execution.result).toEqual(result);
-    expect(
-      new Set(reloaded.events.map((event: { id: number }) => event.id)).size,
-    ).toBe(reloaded.events.length);
-  } finally {
-    await reviewerContext.close();
-  }
-});
 
-test("cancellation traverses signed runner HTTP and retains the cancelled receipt", async ({
-  page,
-  browser,
-  baseURL,
-}, testInfo) => {
-  const origin = baseURL!;
-  const { fixture, scope, credentials } = await retainedCase(
-    testInfo.project.name,
-  );
-  const requester = credentials.requester,
-    reviewer = credentials.reviewer,
-    password = credentials.password;
-  const reviewerPassword = credentials.reviewerPassword;
-  const transport = process.env.COMMAND_PROXY_URL,
-    token = process.env.ACCEPTANCE_PROXY_TOKEN,
-    forgejo = process.env.FORGEJO_REPOSITORY_ORIGIN;
-  if (!requester || !reviewer || !password || !transport || !token || !forgejo)
-    throw new Error(
-      "Signed cancellation acceptance requires the real deployment and acceptance transport",
-    );
-  expect(
-    (
-      await page.request.post("/api/auth/login", {
-        headers: { origin },
-        data: { email: requester, password },
-      })
-    ).ok(),
-  ).toBe(true);
-  const workspace = { id: scope.workspaceId };
-  expect(fixture.workspaces).toContain(workspace.id);
-  await expect
-    .poll(
-      async () => {
-        const repos = await (
-          await page.request.get(`/api/workspaces/${workspace.id}/repositories`)
+      await page.goto("/login");
+      await page.getByLabel("Email").fill(requesterEmail);
+      await page.getByLabel("Password").fill(password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Workspaces", exact: true }),
+      ).toBeVisible();
+      const workspace = await post(page.request, origin, "/api/workspaces", {
+        name: `Command acceptance (${testInfo.project.name})`,
+        slug: `command-${testInfo.project.name}-${outcome}-${crypto.randomUUID()}`,
+        capabilities: ["core", "product", "delivery"],
+      });
+      const workspaceUrl = `/api/workspaces/${workspace.id}`;
+      await post(page.request, origin, `${workspaceUrl}/members`, {
+        email: reviewerEmail,
+        role: "engineer",
+      });
+      await page.goto(`/${workspace.slug}`);
+      await expect(
+        page.getByRole("heading", { name: workspace.name, exact: true }),
+      ).toBeVisible();
+      await expect
+        .poll(
+          async () => {
+            const response = await page.request.get(
+              `${workspaceUrl}/repositories`,
+            );
+            if (!response.ok()) return false;
+            const repositories = await response.json();
+            return (
+              Array.isArray(repositories) &&
+              repositories.length === 2 &&
+              repositories.every(
+                (repository) =>
+                  repository.status === "current" &&
+                  repository.revision &&
+                  new URL(repository.url).origin === new URL(forgejo).origin,
+              )
+            );
+          },
+          { timeout: 90_000 },
+        )
+        .toBe(true);
+      if (outcome === "deny") {
+        const repositories = await (
+          await page.request.get(`${workspaceUrl}/repositories`)
         ).json();
-        return (
-          Array.isArray(repos) &&
-          repos.length === 2 &&
-          repos.every(
-            (repo) =>
-              repo.status === "current" &&
-              new URL(repo.url).origin === new URL(forgejo).origin,
-          )
-        );
-      },
-      { timeout: 90000 },
-    )
-    .toBe(true);
-  for (const collection of ["code", "artifacts"])
-    await expect
-      .poll(
-        async () => {
-          const response = await page.request.get(
-            `/api/workspaces/${workspace.id}/${collection}`,
+        for (const [kind, path, content] of [
+          [
+            "context",
+            contextPath,
+            await readFile(`tests/fixtures/context-repository/${contextPath}`),
+          ],
+          [
+            "primary_application",
+            applicationPath,
+            Buffer.from("export const acceptance = true;\n"),
+          ],
+        ] as const) {
+          const repository = repositories.find(
+            (repo: { kind: string }) => repo.kind === kind,
           );
-          return response.ok()
-            ? (await response.json()).indexStatus
-            : "pending";
+          const remote = new URL(repository.url);
+          const response = await page.request.post(
+            new URL(
+              `/api/v1/repos${remote.pathname.replace(/\.git$/, "")}/contents/${path}`,
+              forgejoHost,
+            ).href,
+            {
+              headers: { authorization: `token ${forgejoToken}` },
+              data: {
+                content: content.toString("base64"),
+                message: `Seed ${kind} evidence`,
+              },
+            },
+          );
+          expect(response.ok()).toBe(true);
+          const { commit } = await response.json();
+          await post(
+            page.request,
+            origin,
+            `${workspaceUrl}/repositories/${kind}/synchronize`,
+            {},
+          );
+          await expect
+            .poll(
+              async () => {
+                const current = await (
+                  await page.request.get(`${workspaceUrl}/repositories`)
+                ).json();
+                return current.find(
+                  (repo: { kind: string }) => repo.kind === kind,
+                )?.revision;
+              },
+              { timeout: 90_000 },
+            )
+            .toBe(commit.sha);
+        }
+      }
+      for (const collection of ["artifacts", "code"]) {
+        await expect
+          .poll(
+            async () => {
+              const response = await page.request.get(
+                `${workspaceUrl}/${collection}`,
+              );
+              if (response.ok()) return (await response.json()).indexStatus;
+            },
+            { timeout: 90_000 },
+          )
+          .toBe("current");
+      }
+      const { session } = await post(
+        page.request,
+        origin,
+        `${workspaceUrl}/analysis-sessions`,
+        {
+          origin: { kind: "task", taskId: "command-acceptance" },
+          instruction: "Execute the fixed command on the managed Forgejo pins",
+          capabilities: ["core", "product"],
         },
-        { timeout: 90000 },
-      )
-      .toBe("current");
-  const started = await page.request.post(
-    `/api/workspaces/${workspace.id}/analysis-sessions`,
-    {
-      headers: { origin },
-      data: {
-        origin: { kind: "task", taskId: scope.operationId },
-        instruction: "Use the unchanged deterministic command adapter",
-        capabilities: ["core"],
-      },
+      );
+      const detailUrl = `${workspaceUrl}/analysis-sessions/${session.id}`;
+      const read = async (request = page.request) =>
+        (await request.get(detailUrl)).json();
+      await expect
+        .poll(async () => (await read()).session.status, { timeout: 30_000 })
+        .toBe("waiting_for_approval");
+      const before = await read();
+      const [command] = before.commands;
+      expect(
+        command.request.sources.map(
+          (pin: { availability: string }) => pin.availability,
+        ),
+      ).toEqual(["available", "available"]);
+      const reviewer = await browser.newContext({
+        baseURL: origin,
+        viewport: page.viewportSize()!,
+      });
+      const headers = { "x-acceptance-token": token };
+      const control = async (action: string, data?: object) => {
+        const url = `${transport}/_control/${action}`;
+        const response = data
+          ? await page.request.post(url, { headers, data })
+          : await page.request.get(url, { headers });
+        expect(response.ok()).toBe(true);
+        return response.json();
+      };
+      try {
+        await post(reviewer.request, origin, "/api/auth/login", {
+          email: reviewerEmail,
+          password,
+        });
+        const reviewerPage = await reviewer.newPage();
+        await reviewerPage.goto(`/${workspace.slug}`);
+        await expect(
+          reviewerPage.getByRole("heading", {
+            name: workspace.name,
+            exact: true,
+          }),
+        ).toBeVisible();
+        if (cancel) await control("arm", { commandId: command.id });
+        const action = outcome === "deny" ? "deny" : "approve";
+        await post(
+          reviewer.request,
+          origin,
+          `${detailUrl}/commands/${command.id}/${action}`,
+          { expectedDigest: command.digest },
+        );
+        if (cancel) {
+          await expect
+            .poll(async () => (await control("state")).held?.commandId, {
+              timeout: 30_000,
+            })
+            .toBe(command.id);
+          const { held } = await control("state");
+          await post(page.request, origin, `${detailUrl}/cancel`, {});
+          await expect
+            .poll(async () => (await control("state")).cancellations, {
+              timeout: 30_000,
+            })
+            .toContainEqual({
+              operationId: held.operationId,
+              signed: true,
+              status: 200,
+            });
+          await control("release", {});
+          await expect
+            .poll(async () => (await control("state")).released, {
+              timeout: 30_000,
+            })
+            .toMatchObject({
+              ...held,
+              status: 200,
+              version: "command-not-started-v1",
+              reason: "cancelled",
+            });
+          await expect
+            .poll(async () => (await read()).commands[0].execution.state, {
+              timeout: 30_000,
+            })
+            .toBe("cancelled");
+          expect((await read()).commands[0].execution.result).toBeNull();
+        } else if (outcome === "deny") {
+          await expect
+            .poll(async () => (await read()).session.status, {
+              timeout: 30_000,
+            })
+            .toBe("completed");
+          const detail = await read();
+          expect(detail.commands[0].review.outcome).toBe("denied");
+          expect(detail.events).toContainEqual(
+            expect.objectContaining({
+              message: "Command outcome: review_denied.",
+            }),
+          );
+          expect(detail.findings).toContainEqual(
+            expect.objectContaining({
+              evidenceCoverage: expect.objectContaining({ level: "complete" }),
+              uncertainty: "low",
+              evidenceReferences: expect.arrayContaining([
+                {
+                  source: "context",
+                  revision: command.request.sources.find(
+                    (pin: { kind: string }) => pin.kind === "context",
+                  ).revision,
+                  reference: contextPath,
+                },
+                {
+                  source: "code",
+                  revision: command.request.sources.find(
+                    (pin: { kind: string }) => pin.kind === "code",
+                  ).revision,
+                  reference: expect.stringMatching(
+                    /^src\/acceptance\.ts(?::|$)/,
+                  ),
+                },
+              ]),
+            }),
+          );
+          expect((await read(reviewer.request)).events).toEqual(detail.events);
+        } else {
+          await expect
+            .poll(async () => (await read()).session.status, {
+              timeout: 650_000,
+            })
+            .toBe("completed");
+          const detail = await read(reviewer.request);
+          const receipt = detail.commands[0],
+            result = receipt.execution.result;
+          expect(receipt.digest).toBe(before.commands[0].digest);
+          expect(receipt.review.outcome).toBe("approved");
+          expect(receipt.review.reviewerUserId).not.toBe(
+            receipt.requestedByUserId,
+          );
+          expect(receipt.execution.preparation.state).toBe("prepared");
+          expect(result).toMatchObject({
+            state: "completed",
+            reason: "process_exited",
+            exitCode: 0,
+            cleanup: "completed",
+            sourceCleanup: "completed",
+            runtime: { kind: "rootless-podman" },
+          });
+          expect(result.changedFiles).toEqual({
+            complete: true,
+            files: [{ path: "concord-analysis.txt", change: "added" }],
+          });
+          for (const action of [
+            "command.review_approved",
+            "command.started",
+            "command.finished",
+          ])
+            expect(
+              receipt.audit.filter(
+                (event: { action: string }) => event.action === action,
+              ),
+            ).toHaveLength(1);
+          for (const name of ["stdout", "stderr", "diff"] as const) {
+            const artifact =
+              name === "diff" ? result.diff : result[name].artifact;
+            const downloaded = await reviewer.request.get(
+              `${detailUrl}/commands/${receipt.id}/artifacts/${name}`,
+            );
+            expect(downloaded.ok()).toBe(true);
+            const bytes = await downloaded.body();
+            expect(bytes.length).toBe(artifact.bytes);
+            expect(createHash("sha256").update(bytes).digest("hex")).toBe(
+              artifact.checksum,
+            );
+            if (name === "diff")
+              expect(bytes.toString()).toContain("concord-analysis.txt");
+          }
+          expect((await read()).commands[0].execution.result).toEqual(result);
+        }
+        for (const view of [page, reviewerPage]) {
+          expect(
+            await view.evaluate(
+              () => document.documentElement.scrollWidth <= window.innerWidth,
+            ),
+          ).toBe(true);
+        }
+      } finally {
+        if (cancel)
+          await control("release", {}).finally(() => reviewer.close());
+        else await reviewer.close();
+      }
     },
   );
-  expect(started.ok()).toBe(true);
-  const { session } = await started.json(),
-    detailUrl = `/api/workspaces/${workspace.id}/analysis-sessions/${session.id}`;
-  await expect
-    .poll(
-      async () =>
-        (await (await page.request.get(detailUrl)).json()).commands[0]?.status,
-      { timeout: 30000 },
-    )
-    .toBe("waiting_for_approval");
-  const pending = await (await page.request.get(detailUrl)).json(),
-    commandId = pending.commands[0].id;
-  const controlHeaders = { "x-acceptance-token": token };
-  expect(
-    (
-      await page.request.post(`${transport}/_control/arm`, {
-        headers: controlHeaders,
-        data: { fixtureId: fixture.fixtureId, commandId },
-      })
-    ).ok(),
-  ).toBe(true);
-  const context = await browser.newContext({
-    baseURL: origin,
-    viewport: page.viewportSize()!,
-  });
-  try {
-    expect(
-      (
-        await context.request.post("/api/auth/login", {
-          headers: { origin },
-          data: { email: reviewer, password: reviewerPassword },
-        })
-      ).ok(),
-    ).toBe(true);
-    expect(
-      (
-        await context.request.post(
-          `${detailUrl}/commands/${commandId}/approve`,
-          {
-            headers: { origin },
-            data: { expectedDigest: pending.commands[0].digest },
-          },
-        )
-      ).ok(),
-    ).toBe(true);
-    await expect
-      .poll(
-        async () =>
-          (
-            await (
-              await page.request.get(`${transport}/_control/state`, {
-                headers: controlHeaders,
-              })
-            ).json()
-          ).held?.commandId,
-        { timeout: 15000 },
-      )
-      .toBe(commandId);
-    const held = (
-      await (
-        await page.request.get(`${transport}/_control/state`, {
-          headers: controlHeaders,
-        })
-      ).json()
-    ).held;
-    expect(
-      (
-        await page.request.post(`${detailUrl}/cancel`, {
-          headers: { origin },
-          data: { reason: "Cancel held acceptance operation" },
-        })
-      ).ok(),
-    ).toBe(true);
-    await expect
-      .poll(
-        async () => {
-          const state = await (
-            await page.request.get(`${transport}/_control/state`, {
-              headers: controlHeaders,
-            })
-          ).json();
-          return state.cancellations.some(
-            (item: { operationId: string; signed: boolean; status: number }) =>
-              item.operationId === held.operationId &&
-              item.signed &&
-              item.status === 200,
-          );
-        },
-        { timeout: 15000 },
-      )
-      .toBe(true);
-    expect(
-      (
-        await page.request.post(`${transport}/_control/release`, {
-          headers: controlHeaders,
-        })
-      ).ok(),
-    ).toBe(true);
-    await expect
-      .poll(
-        async () =>
-          (await (await page.request.get(detailUrl)).json()).commands[0]
-            .execution.state,
-        { timeout: 30000 },
-      )
-      .toBe("cancelled");
-    const final = await (await page.request.get(detailUrl)).json();
-    expect(final.commands[0].status).toBe("cancelled");
-    expect(final.commands[0].execution.result).toBeNull();
-  } finally {
-    await page.request
-      .post(`${transport}/_control/release`, { headers: controlHeaders })
-      .catch(() => {});
-    await context.close();
-  }
-});
+}

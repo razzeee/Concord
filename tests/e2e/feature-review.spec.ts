@@ -1,3 +1,4 @@
+import { workspaceUrl } from "./workspace-url";
 import { expect, test, type Page } from "@playwright/test";
 import { createServer } from "node:http";
 
@@ -19,7 +20,7 @@ const requirement = "context/product/requirements/refund.md";
 const file = "src/refund.ts";
 
 async function createProposal(page: Page, workspace: string) {
-  await page.goto(`/workspaces/${workspace}/drafts/new`);
+  await page.goto(`${await workspaceUrl(page, workspace!)}/drafts/new`);
   for (const [label, value] of Object.entries({
     "Repository path": path,
     "Stable ID": id,
@@ -150,13 +151,14 @@ test("a code-only contributor cannot open or dispatch a saved Product review", a
   page,
 }) => {
   const workspace = process.env.FEATURE_REVIEW_CODE_WORKSPACE;
-  const draft = process.env.FEATURE_REVIEW_CODE_DRAFT;
+  const draftId = process.env.FEATURE_REVIEW_CODE_DRAFT;
+  const draftNumber = process.env.FEATURE_REVIEW_CODE_DRAFT_NUMBER;
   test.skip(
-    !workspace || !draft,
-    "Requires an existing feature in a code-only workspace",
+    !workspace || !draftId || !draftNumber,
+    "Requires the UUID and number of an existing feature in a code-only workspace",
   );
   await login(page);
-  const url = `/workspaces/${workspace}/drafts/${draft}`;
+  const url = `${await workspaceUrl(page, workspace!)}/drafts/${draftNumber}`;
   await page.goto(url);
   await expect(
     page.getByText("Draft access unavailable", { exact: true }),
@@ -165,9 +167,12 @@ test("a code-only contributor cannot open or dispatch a saved Product review", a
     page.getByRole("button", { name: "Review with AI" }),
   ).toHaveCount(0);
   for (const suffix of ["/preflight", ""]) {
-    const response = await page.request.post(`/api${url}/ai-review${suffix}`, {
-      data: {},
-    });
+    const response = await page.request.post(
+      `/api/workspaces/${workspace}/drafts/${draftId}/ai-review${suffix}`,
+      {
+        data: {},
+      },
+    );
     expect(response.status()).toBe(403);
   }
 });
@@ -271,7 +276,10 @@ test("Product review handles missing code, changed drafts and unsupported citati
     await expect(
       page.getByRole("button", { name: "Add to proposal" }),
     ).toBeDisabled();
-    const url = `/api${new URL(page.url()).pathname}/ai-review`;
+    const draftNumber = new URL(page.url()).pathname.split("/").at(-1);
+    const draftPath = `/api/workspaces/${workspace}/drafts/${draftNumber}`;
+    const { id: draftId } = await (await page.request.get(draftPath)).json();
+    const url = `/api/workspaces/${workspace}/drafts/${draftId}/ai-review`;
     const stale = await page.request.post(url, {
       data: { preflightDigest: pins.digest },
     });

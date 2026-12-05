@@ -93,12 +93,16 @@ test("theme choices and account screens have readable text, controls, and keyboa
     await expectContrast(
       page.getByRole("heading", { name: "Workspaces", exact: true }),
     );
-    await expectContrast(page.getByRole("button", { name: "New workspace" }));
+    const newWorkspace = page.getByRole("button", {
+      name: "New workspace",
+      expanded: false,
+    });
+    await expectContrast(newWorkspace);
     await page.screenshot({
       path: testInfo.outputPath(`account-${theme}.png`),
       fullPage: true,
     });
-    await page.getByRole("button", { name: "New workspace" }).click();
+    await newWorkspace.click();
     await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
     await expectContrast(
       page.getByLabel("Name", { exact: true }),
@@ -115,7 +119,9 @@ test("theme choices and account screens have readable text, controls, and keyboa
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
-    await expectContrast(page.getByText("Use your local Concord account."));
+    await expectContrast(
+      page.getByText("Use your Concord account to open your workspaces."),
+    );
     await expectContrast(page.getByRole("button", { name: "Sign in" }));
     await page.getByLabel("Email").focus();
     await expectContrast(page.getByLabel("Email"), "border-top-color", 3);
@@ -420,9 +426,7 @@ test("programmer presets apply immediately, persist across reload, and can be sw
   await page
     .getByRole("button", { name: "Search or jump to commands" })
     .click();
-  await page
-    .getByPlaceholder("Search pages, stories and threads…")
-    .fill("Dracula");
+  await page.getByRole("combobox").fill("Dracula");
   await page.getByRole("option", { name: /Theme: Dracula/i }).click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-theme-id",

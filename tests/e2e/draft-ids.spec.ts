@@ -23,6 +23,7 @@ test.beforeEach(async ({ page }) => {
       {
         id: workspaceId,
         name: "Product workspace",
+        slug: "product-workspace",
         role: "admin",
         capabilities: ["core", "product", "delivery"],
         actions: ["workspace.view", "product.use", "delivery.use"],
@@ -38,9 +39,9 @@ test.beforeEach(async ({ page }) => {
       [`${base}/stories/drafts`, `${base}/drafts`].includes(path) &&
       route.request().method() === "POST"
     ) {
-      return route.fulfill({ status: 201, json: { id: draftId } });
+      return route.fulfill({ status: 201, json: { id: draftId, number: 1 } });
     }
-    if (path === `${base}/drafts/${draftId}`)
+    if (path === `${base}/drafts/1`)
       return route.fulfill({ status: 404, json: {} });
     return route.fulfill({ json: responses[path] ?? [] });
   });
@@ -49,7 +50,7 @@ test.beforeEach(async ({ page }) => {
 test("creates a story draft when the browser lacks crypto.randomUUID", async ({
   page,
 }) => {
-  await page.goto(`/workspaces/${workspaceId}/modules/product`);
+  await page.goto(`/product-workspace/product`);
   const create = page.locator("#start-story");
   await expect(create).toBeEnabled();
   const [response] = await Promise.all([
@@ -61,7 +62,7 @@ test("creates a story draft when the browser lacks crypto.randomUUID", async ({
     create.click(),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draftId}$`));
+  await expect(page).toHaveURL(/\/drafts\/1$/);
 });
 
 test("saves a requirement impact draft when the browser lacks crypto.randomUUID", async ({
@@ -120,9 +121,7 @@ test("saves a requirement impact draft when the browser lacks crypto.randomUUID"
     }),
   );
 
-  await page.goto(
-    `/workspaces/${workspaceId}/artifact?${new URLSearchParams({ path })}`,
-  );
+  await page.goto(`/product-workspace/artifacts/${path}`);
   await page.getByLabel("Before revision").selectOption(before.revision);
   await page.getByLabel("After revision").selectOption(after.revision);
   await page
@@ -142,5 +141,5 @@ test("saves a requirement impact draft when the browser lacks crypto.randomUUID"
   expect(body.path).toBe(
     `context/delivery/impact-reviews/${body.artifact.id}.md`,
   );
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draftId}$`));
+  await expect(page).toHaveURL(/\/drafts\/1$/);
 });

@@ -72,6 +72,7 @@ for (const theme of ["light", "dark"] as const) {
     const now = "2026-12-03T16:45:00.000Z";
     const thread = {
       id: THREAD_ID,
+      number: 42,
       title: "Implement partial refund cap and receipt dispatch",
       status: "active",
       branch: "feat/refund-cap-receipts",
@@ -198,6 +199,7 @@ for (const theme of ["light", "dark"] as const) {
           {
             id: WORKSPACE_ID,
             name: "Acme Billing",
+            slug: "acme-billing",
             role: "admin",
             actions: [
               "product.use",
@@ -251,6 +253,7 @@ for (const theme of ["light", "dark"] as const) {
             ],
             activeTools: [],
             queuedInputs: 0,
+            pendingQuestions: [],
             streamingText: "",
           },
           diff: {
@@ -317,9 +320,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     // 1. Workbench integrated diff + inline review findings
-    await page.goto(
-      `/workspaces/${WORKSPACE_ID}/workbench?thread=${THREAD_ID}`,
-    );
+    await page.goto(`/acme-billing/workbench/42`);
     await page.getByRole("button", { name: /Review \(2 open\)/ }).click();
 
     await expect(
@@ -364,7 +365,7 @@ for (const theme of ["light", "dark"] as const) {
     ).toBeVisible();
 
     // 2. Delivery Hub PR diff with inline findings
-    await page.goto(`/workspaces/${WORKSPACE_ID}/modules/delivery`);
+    await page.goto(`/acme-billing/delivery`);
     await page.getByRole("button", { name: "Inspect diff & findings" }).click();
     await expect(page.getByText("PR #42 diff (2 files)")).toBeVisible();
     await expect(
@@ -412,6 +413,7 @@ for (const theme of ["light", "dark"] as const) {
 
     const draft = {
       id: DRAFT_ID,
+      number: 12,
       workspaceId: WORKSPACE_ID,
       path: "context/product/stories/refund-receipts.md",
       status: "draft",
@@ -584,6 +586,7 @@ for (const theme of ["light", "dark"] as const) {
           {
             id: WORKSPACE_ID,
             name: "Acme Billing",
+            slug: "acme-billing",
             role: "admin",
             actions: [
               "product.use",
@@ -624,6 +627,7 @@ for (const theme of ["light", "dark"] as const) {
           sourceStatus: "current",
           sourceErrorCode: null,
         },
+        [`/api/workspaces/${WORKSPACE_ID}/drafts/12`]: draft,
         [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`]: draft,
         [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}/ai-review`]: {
           report,
@@ -657,7 +661,7 @@ for (const theme of ["light", "dark"] as const) {
       await route.fulfill({ json: responses[path] ?? [] });
     });
 
-    await page.goto(`/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`);
+    await page.goto("/acme-billing/drafts/12");
 
     // Verify inline highlighted marks and regions inside the annotated story preview
     const gap = page
@@ -703,8 +707,7 @@ for (const theme of ["light", "dark"] as const) {
       "receive an email receipt for each approved refund",
     );
 
-    // Check changes -> Technical details Git diff renders cleanly
-    await page.getByRole("button", { name: "Check changes" }).click();
+    await page.getByRole("button", { name: "Save & preview" }).click();
     await page
       .getByText("Technical details: checks, Git diff and Markdown")
       .click();

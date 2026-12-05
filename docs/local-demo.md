@@ -60,22 +60,14 @@ All published ports bind to loopback:
 Use the [product owner guide](product-owner-guide.md) for creating, resuming,
 finding, revising, and publishing stories.
 
-- [Product stories](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/modules/product)
-  uses direct publication. `po@demo.local` is the product owner.
-- [Unlinked story revision receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/5931b8c9-6ab3-400f-a917-ffe4a3e291be).
-- [Linked story revision receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/aec0b8ad-db21-4d75-a330-82407b1a7c84),
-  linked to the Retained receipts feature.
-- [Continue defining receipt recovery](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/3e5ad8ca-de80-4f4b-884d-90af317fdd88)
-  is a saved, incomplete draft ready for further authoring.
-- [Fresh ticket 03 Forgejo review, PR #9](http://localhost:4180/workspaces/22b0e68e-750e-4bc9-9916-363644da4ebc/drafts/9dd01ce9-7c1a-47ac-8788-b686dbf0389d)
-  belongs to the separate Story review acceptance workspace. The Product browser
-  journey created and revised an owned story; a real Forgejo API merge accepted
-  revision `e8f92c3b6294484e237f257bef6392474d61435f`. Its receipt matched exact Git
-  bytes. This was a fresh merge, not reuse of ticket 02's PR #7.
-- [Latest reviewed revision, PR #10](http://localhost:4180/workspaces/22b0e68e-750e-4bc9-9916-363644da4ebc/drafts/d2bec969-e2d0-47ab-8017-c06ff3711d9a)
-  verifies the subsequent merge-authority corrections on the rebuilt worker.
-  Receipt, source, index, and live Git head agree at
-  `ea65ddb7eebc868d25ba64eab6729ddbe7517e6c`.
+- Open **Stories** in the Concord demo workspace for direct publication.
+  `po@demo.local` is the product owner.
+- The demo retained revision receipts for a standalone story and a story linked to
+  **Retained receipts**, plus the incomplete **Continue defining receipt recovery** draft.
+- In the Story review acceptance workspace, Forgejo recorded the merge at
+  `e8f92c3b6294484e237f257bef6392474d61435f`. The receipt matched the Git bytes.
+- After the worker rebuild, the receipt, source, index, and Git head for the next merge
+  all recorded `ea65ddb7eebc868d25ba64eab6729ddbe7517e6c`.
 
 Manual agent-browser journeys and the opt-in Playwright test passed with real
 API, worker, database, and Forgejo services. Desktop and narrow tests each created

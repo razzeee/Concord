@@ -19,6 +19,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
           {
             id: workspaceId,
             name: "Delivery test",
+            slug: "delivery-test",
             role: "engineer",
             capabilities: ["core", "delivery"],
             actions: ["workspace.view", "delivery.use"],
@@ -58,7 +59,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
       return route.fulfill({ json: responses[path] ?? [] });
     },
   );
-  await page.goto(`/workspaces/${workspaceId}/modules/delivery`);
+  await page.goto(`/delivery-test/delivery`);
   await expect(page.getByText("CI: Passed")).toBeVisible();
   const header = page
     .locator('[data-slot="card-header"]')
@@ -66,7 +67,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
   const actions = [
     header.getByRole("button", { name: "Model: gpt-6.2-sol-us" }),
     header.getByRole("link", { name: "Open workbench" }),
-    header.getByRole("link", { name: "Open in Forgejo" }),
+    header.getByRole("link", { name: "Open pull requests" }),
   ];
   for (const action of actions) await expect(action).toBeVisible();
   const headerBox = (await header.boundingBox())!;

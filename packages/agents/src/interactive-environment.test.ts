@@ -23,7 +23,6 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   classifyRunFailure,
-  cloneInteractiveStorage,
   MAX_MCP_TOOL_OUTPUT_BYTES,
   normalizeConversationView,
   openInteractivePiSession,
@@ -1458,10 +1457,9 @@ test("keeps concord-workspace-context deterministic across turns without appendi
   }
 });
 
-test("replaces effective Workbench context across reopen, fork, and reset", async () => {
+test("replaces effective Workbench context across reopen and reset", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-context-lifecycle-"));
   const parentDir = join(root, "parent");
-  const forkDir = join(root, "fork");
   await mkdir(parentDir);
   const config = { worktreeDir: root, model: "fixture", provider: "fixture" };
   const models = await pi.createConfiguredModelsWithStore(config);
@@ -1474,13 +1472,12 @@ test("replaces effective Workbench context across reopen, fork, and reset", asyn
     prompts.push(getCurrentSystemPrompt(context.messages));
     return fauxAssistantMessage("Reply");
   };
-  faux.setResponses([reply, reply, reply, reply, reply]);
+  faux.setResponses([reply, reply, reply, reply]);
   models.models.setProvider(faux.provider);
   const provider = vi
     .spyOn(pi, "createConfiguredModelsWithStore")
     .mockResolvedValue(models);
   let parentContext = "Workbench parent\nTarget story: revision one";
-  let forkContext = "Workbench child\nTarget story: revision two";
   const openParent = () =>
     openInteractivePiSession({
       ...config,
@@ -1488,7 +1485,6 @@ test("replaces effective Workbench context across reopen, fork, and reset", asyn
       loadSystemContext: async () => parentContext,
     });
   let parent;
-  let fork;
   try {
     parent = await openParent();
     await parent.submit("Start work");
@@ -1503,34 +1499,25 @@ test("replaces effective Workbench context across reopen, fork, and reset", asyn
     await parent.submit("Continue work");
     await parent.conversation.waitForIdle(BACKGROUND_CONTEXT);
 
-    await cloneInteractiveStorage(parentDir, forkDir);
-    fork = await openInteractivePiSession({
-      ...config,
-      storageDir: forkDir,
-      loadSystemContext: async () => forkContext,
-    });
-    await fork.submit("Continue on the fork");
-    await fork.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    parentContext = "Workbench parent\nLinked product story is unavailable";
+    await parent.reset();
+    await parent.submit("Continue after reset");
+    await parent.conversation.waitForIdle(BACKGROUND_CONTEXT);
 
-    forkContext = "Workbench child\nLinked product story is unavailable";
-    await fork.reset();
-    await fork.submit("Continue after reset");
-    await fork.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    expect(prompts).toHaveLength(5);
+    expect(prompts).toHaveLength(4);
     expect(prompts[0]).toContain(
       "Workbench parent\nTarget story: revision one",
     );
-    expect(prompts[1]).toContain(parentContext);
+    expect(prompts[1]).toContain(
+      "Workbench parent\nTarget story: revision two",
+    );
     expect(prompts[1]).not.toContain("revision one");
     expect(prompts[2]).toBe(prompts[1]);
-    expect(prompts[3]).toContain("Workbench child\nTarget story: revision two");
-    expect(prompts[3]).not.toContain("Workbench parent");
-    expect(prompts[4]).toContain(forkContext);
-    expect(prompts[4]).not.toContain("Target story:");
+    expect(prompts[3]).toContain(parentContext);
+    expect(prompts[3]).not.toContain("Target story:");
   } finally {
     try {
-      await Promise.all([fork?.close(), parent?.close()]);
+      await parent?.close();
     } finally {
       provider.mockRestore();
       await rm(root, { recursive: true, force: true });
@@ -1607,93 +1594,6 @@ test("stores interactive threads in SQLite and reads pending questions read-only
     await session?.close();
     provider.mockRestore();
     await rm(storageDir, { recursive: true, force: true });
-  }
-});
-
-test("clones an active WAL-backed SQLite thread into an independent forked session", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-sqlite-fork-"));
-  const parentDir = join(root, "parent");
-  const forkDir = join(root, "fork");
-  const emptyDir = join(root, "empty");
-  const emptyForkDir = join(root, "empty-fork");
-  await mkdir(parentDir, { recursive: true });
-  await mkdir(emptyDir, { recursive: true });
-
-  const baseConfig = {
-    worktreeDir: root,
-    model: "fixture",
-    provider: "fixture",
-  };
-  const models = await pi.createConfiguredModelsWithStore(baseConfig);
-  const faux = fauxProvider({
-    provider: baseConfig.provider,
-    models: [{ id: baseConfig.model }],
-  });
-  faux.setResponses([
-    fauxAssistantMessage("Parent reply"),
-    fauxAssistantMessage("Fork reply"),
-    fauxAssistantMessage("Parent second reply"),
-  ]);
-  models.models.setProvider(faux.provider);
-  const provider = vi
-    .spyOn(pi, "createConfiguredModelsWithStore")
-    .mockResolvedValue(models);
-
-  let parentSession;
-  let forkSession;
-  try {
-    await cloneInteractiveStorage(emptyDir, emptyForkDir);
-    expect(await readdir(emptyForkDir)).toEqual([]);
-
-    parentSession = await openInteractivePiSession({
-      ...baseConfig,
-      storageDir: parentDir,
-    });
-    await parentSession.submit("Hello from parent");
-    await parentSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    await cloneInteractiveStorage(parentDir, forkDir);
-    expect(await readdir(forkDir)).toEqual(["session.sqlite"]);
-
-    forkSession = await openInteractivePiSession({
-      ...baseConfig,
-      storageDir: forkDir,
-    });
-    const forkBefore = await forkSession.snapshot();
-    expect(forkBefore.items).toContainEqual(
-      expect.objectContaining({ kind: "assistant", text: "Parent reply" }),
-    );
-
-    await forkSession.submit("Hello from fork");
-    await forkSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
-    await parentSession.submit("Follow-up on parent");
-    await parentSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    const forkAfter = await forkSession.snapshot();
-    const parentAfter = await parentSession.snapshot();
-    expect(forkAfter.items).toContainEqual(
-      expect.objectContaining({ kind: "assistant", text: "Fork reply" }),
-    );
-    expect(forkAfter.items).not.toContainEqual(
-      expect.objectContaining({
-        kind: "assistant",
-        text: "Parent second reply",
-      }),
-    );
-    expect(parentAfter.items).toContainEqual(
-      expect.objectContaining({
-        kind: "assistant",
-        text: "Parent second reply",
-      }),
-    );
-    expect(parentAfter.items).not.toContainEqual(
-      expect.objectContaining({ kind: "assistant", text: "Fork reply" }),
-    );
-  } finally {
-    await forkSession?.close();
-    await parentSession?.close();
-    provider.mockRestore();
-    await rm(root, { recursive: true, force: true });
   }
 });
 

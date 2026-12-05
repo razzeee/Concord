@@ -9,6 +9,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemEx
 
 
 export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItemExecutionResultRuntimeKind = {
-  'rootless-docker': 'rootless-docker',
   'rootless-podman': 'rootless-podman',
 } as const;

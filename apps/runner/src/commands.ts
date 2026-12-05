@@ -37,10 +37,10 @@ import {
 import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";
 import {
-  createEngineGuard,
-  type EngineGuard,
+  createCommandAdmission,
+  type CommandAdmission,
   type ExecutionIdentity,
-} from "./command-engine-state.js";
+} from "./command-admission.js";
 import {
   workbenchExecutionRequestSchema,
   type WorkbenchExecutionRequest,
@@ -104,7 +104,7 @@ export type CommandRunnerOptions = {
     operationId: string,
     signedBodyDigest: string,
   ) => Promise<unknown>;
-  engineGuard?: EngineGuard;
+  admission?: CommandAdmission;
   verifyDecision?: (
     decisionId: string,
     operationId: string,
@@ -157,7 +157,7 @@ export async function registerCommandRoutes(
     state.close();
   });
   const active = new Map<string, Promise<unknown>>();
-  const engineGuard = options?.engineGuard ?? createEngineGuard(root);
+  const admission = options?.admission ?? createCommandAdmission(root);
   async function admit(
     identity: ExecutionIdentity,
     nonce: string,
@@ -167,14 +167,14 @@ export async function registerCommandRoutes(
       state.prepare("INSERT INTO nonces(nonce) VALUES (?)").run(nonce);
       work();
     };
-    await engineGuard.admit(state, identity, action);
+    await admission.admit(state, identity, action);
   }
   async function collectSourceCleanup(input: CommandResult) {
     const execution = state
       .prepare("SELECT body FROM operations WHERE id=? AND action='execute'")
       .get(input.executionOperationId) as { body: string } | undefined;
-    if (!execution) throw new Error("command_engine_operation_ineligible");
-    await engineGuard.assert(
+    if (!execution) throw new Error("command_operation_not_admitted");
+    await admission.assert(
       commandExecutionRequestSchema.parse(JSON.parse(execution.body)),
     );
     if (input.cleanup !== "completed")
@@ -199,8 +199,6 @@ export async function registerCommandRoutes(
       (body.version === "command-execution-v1" && Boolean(body.secretGrant))
     )
       throw new Error("invalid_command_runtime_receipt");
-    if (receipt.runtime.kind !== "rootless-podman")
-      throw new Error("invalid_result");
     if (
       receipt.executionOperationId !== body.executionOperationId ||
       receipt.commandDigest !== body.commandDigest ||
@@ -355,7 +353,7 @@ export async function registerCommandRoutes(
               root,
               `workbench-launch:${body.executionOperationId}`,
               async () => {
-                await engineGuard.assert(identity);
+                await admission.assert(identity);
                 if (
                   state
                     .prepare(
@@ -786,7 +784,7 @@ export async function registerCommandRoutes(
               terminal.version === "command-not-started-v1"
             ) {
               try {
-                await engineGuard.assert(body);
+                await admission.assert(body);
               } catch {
                 try {
                   state.prepare("INSERT INTO nonces VALUES(?)").run(auth.nonce);

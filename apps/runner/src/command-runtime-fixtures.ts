@@ -3,7 +3,7 @@ import type { CommandPool } from "./command-pool.js";
 import { DatabaseSync } from "node:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { EngineGuard, EngineActivation } from "./command-engine-state.js";
+import type { CommandAdmission } from "./command-admission.js";
 import {
   containerEnvOrigin,
   type AttestationExpected,
@@ -12,13 +12,8 @@ import {
 import type { SandboxSpec, PodmanContainer } from "./command-podman.js";
 import { createRunnerApp, type RunnerAppOptions } from "./app.js";
 
-// These route tests isolate authority/preparation from the separately tested
-// durable engine boundary. No production factory has a guard bypass.
-export function createCommandTestApp(options: RunnerAppOptions) {
-  const engineGuard: EngineGuard = {
-    activation: async () => {
-      throw new Error("activation is outside this test seam");
-    },
+export function createRunnerAppWithStubAdmission(options: RunnerAppOptions) {
+  const admission: CommandAdmission = {
     assert: async () => {},
     admit: async (_db, _identity, action) => action(),
   };
@@ -27,7 +22,7 @@ export function createCommandTestApp(options: RunnerAppOptions) {
     commands: options.commands
       ? {
           ...options.commands,
-          engineGuard: options.commands.engineGuard ?? engineGuard,
+          admission: options.commands.admission ?? admission,
         }
       : undefined,
   });
@@ -121,26 +116,9 @@ export async function runtimeBinding(
     inventory.journalId,
   );
   db.close();
-  const activation: EngineActivation = {
-    version: "command-engine-activation-v1",
-    activationId: crypto.randomUUID(),
-    storeId: crypto.randomUUID(),
-    journalId: inventory.journalId,
-    poolId: inventory.poolId,
-    markerId: inventory.markerId,
-    engineKind: "rootless-podman",
-    serviceUid: inventory.serviceUid,
-    serviceGid: inventory.serviceGid,
-    inventoryDigest: "b".repeat(64),
-    assessmentDigest: "c".repeat(64),
-  };
-  const engineGuard: EngineGuard = {
-    activation: async () => activation,
-    assert: async () => {},
-    admit: async (_db, _identity, action) => action(),
-  };
   return {
-    engineGuard,
+    admission: { assert: async () => {} },
+    verifyStore: async () => {},
     checkSocket: async () => {
       await identity();
     },
