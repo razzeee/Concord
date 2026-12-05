@@ -1,11 +1,17 @@
 import * as concord from "@/api/generated/concord";
+import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  useWorkbenchReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
+import {
   ChangedFilesTree,
   WorkspaceModelPicker,
+  useWorkspaceModels,
   type SelectedModel,
 } from "@/components/ai-elements";
 import {
@@ -1320,11 +1326,21 @@ export function ImplementStoryCard({
   artifactId,
   path,
   title,
+  revision,
+  activeThreadNumber,
+  allowOneShot,
+  relatedPrs,
+  provider,
 }: {
   workspaceId: string;
   artifactId: string;
   path: string;
   title: string;
+  revision: string;
+  activeThreadNumber?: number;
+  allowOneShot: boolean;
+  relatedPrs: WorkspacePullRequest[];
+  provider?: DeliveryPullRequests["provider"];
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -1333,9 +1349,7 @@ export function ImplementStoryCard({
     null,
   );
   const [extraInstruction, setExtraInstruction] = useState("");
-  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
-  const prsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId);
+  const readiness = useWorkbenchReadiness(workspaceId);
   const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
     workspaceId,
     {
@@ -1344,7 +1358,6 @@ export function ImplementStoryCard({
       },
     },
   );
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const startInteractiveMutation =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
       mutation: {
@@ -1368,6 +1381,7 @@ export function ImplementStoryCard({
         title: `Implement: ${title}`,
         storyArtifactId: artifactId,
         storyPath: path,
+        storyRevision: revision,
         prompt: [
           basePrompt,
           ...(extraInstruction.trim()
@@ -1402,6 +1416,7 @@ export function ImplementStoryCard({
       data: {
         artifactId,
         path,
+        storyRevision: revision,
         ...(extraInstruction.trim()
           ? { instruction: extraInstruction.trim() }
           : {}),
@@ -1415,11 +1430,6 @@ export function ImplementStoryCard({
     });
   }
   const result = implementMutation.data;
-  const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter(
-    (pr) =>
-      pr.body.includes(path) ||
-      pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
-  );
 
   return (
     <Card className={surfaceCard}>
@@ -1433,11 +1443,12 @@ export function ImplementStoryCard({
               Implementation &amp; pull requests
             </CardTitle>
             <CardDescription className="text-xs">
-              Start an interactive coding thread in a worktree or open a
-              one-shot pull request.
+              {allowOneShot
+                ? "Start an interactive coding thread in a worktree or open a one-shot pull request."
+                : "Start an interactive coding thread for this published revision."}
             </CardDescription>
           </div>
-          {enabledAgents.length > 0 ? (
+          {readiness.hasModels ? (
             <WorkspaceModelPicker
               workspaceId={workspaceId}
 
@@ -1452,7 +1463,14 @@ export function ImplementStoryCard({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 pt-5">
-        {enabledAgents.length > 0 ? (
+        {readiness.missing ? (
+          <WorkspaceSetupHint
+            workspaceId={workspaceId}
+            missing={readiness.missing}
+            onRetry={readiness.retry}
+            preserveTask
+          />
+        ) : !readiness.checking ? (
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Input
@@ -1462,30 +1480,34 @@ export function ImplementStoryCard({
                 className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="default"
-                  variant="secondary"
-                  disabled={startInteractiveMutation.isPending}
-                  onClick={submitStartInteractiveMutation}
-                >
-                  <TerminalSquareIcon data-icon="inline-start" />
-                  {startInteractiveMutation.isPending
-                    ? "Creating worktree..."
-                    : "Start coding in worktree"}
-                </Button>
-                <Button
-                  type="button"
-                  size="default"
-                  variant="outline"
-                  disabled={implementMutation.isPending}
-                  onClick={submitImplementMutation}
-                >
-                  <GitPullRequestIcon data-icon="inline-start" />
-                  {implementMutation.isPending
-                    ? "Opening PR..."
-                    : "One-shot PR"}
-                </Button>
+                {activeThreadNumber === undefined ? (
+                  <Button
+                    type="button"
+                    size="default"
+                    variant="secondary"
+                    disabled={startInteractiveMutation.isPending}
+                    onClick={submitStartInteractiveMutation}
+                  >
+                    <TerminalSquareIcon data-icon="inline-start" />
+                    {startInteractiveMutation.isPending
+                      ? "Creating worktree..."
+                      : "Start coding"}
+                  </Button>
+                ) : null}
+                {allowOneShot ? (
+                  <Button
+                    type="button"
+                    size="default"
+                    variant="outline"
+                    disabled={implementMutation.isPending}
+                    onClick={submitImplementMutation}
+                  >
+                    <GitPullRequestIcon data-icon="inline-start" />
+                    {implementMutation.isPending
+                      ? "Opening PR..."
+                      : "One-shot PR"}
+                  </Button>
+                ) : null}
               </div>
             </div>
             {startInteractiveMutation.isError ? (
@@ -1494,19 +1516,7 @@ export function ImplementStoryCard({
               </p>
             ) : null}
           </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            Configure an enabled workspace bot or personal agent in{" "}
-            <Link
-              to="/$workspaceSlug/agents"
-              params={{ workspaceSlug }}
-              className="text-primary underline"
-            >
-              Agents &amp; skills
-            </Link>{" "}
-            to generate implementation pull requests.
-          </p>
-        )}
+        ) : null}
 
         {implementMutation.isError ? (
           <Alert variant="destructive">
@@ -1548,10 +1558,7 @@ export function ImplementStoryCard({
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
             >
-              {openInForgeLabel(
-                prsQuery.data?.provider,
-                `PR #${result.pullRequestNumber}`,
-              )}
+              {openInForgeLabel(provider, `PR #${result.pullRequestNumber}`)}
               <ExternalLinkIcon className="size-3" />
             </a>
           </div>
@@ -2614,11 +2621,13 @@ export function DeliveryHubView({
   canEdit,
   canUseEngineering = false,
   initialPrNumber,
+  initialPrUrl,
 }: {
   workspaceId: string;
   canEdit: boolean;
   canUseEngineering?: boolean;
   initialPrNumber?: number;
+  initialPrUrl?: string;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -2648,12 +2657,19 @@ export function DeliveryHubView({
   );
   const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
-    { delivery: "true" },
+    { delivery: "true", include: initialPrNumber },
     {
       query: {
         refetchInterval: 15_000,
       },
     },
+  );
+  const reviewModels = useWorkspaceModels(
+    workspaceId,
+    canEdit && !!prsQuery.data?.repositoryFullName,
+  );
+  const hasReviewModels = reviewModels.data?.some(
+    (agent) => agent.models.length > 0,
   );
   const reviewsQuery =
     concord.useGetApiWorkspacesWorkspaceIdCodeReviews(workspaceId);
@@ -2673,13 +2689,17 @@ export function DeliveryHubView({
         onSettled: () => setReviewingPr(null),
       },
     });
-  function submitReviewPrMutation(pullRequestNumber: number) {
+  function submitReviewPrMutation(
+    pullRequestNumber: number,
+    expectedPullRequestUrl: string,
+  ) {
     setReviewingPr(pullRequestNumber);
     reviewPrMutation.mutate({
       workspaceId,
       data: {
         mode: "human",
         pullRequestNumber,
+        expectedPullRequestUrl,
         ...(selectedModel
           ? {
               agentProfileId: selectedModel.agentProfileId,
@@ -2741,6 +2761,9 @@ export function DeliveryHubView({
                 : deliveryForgeName
                   ? `Merged PR #${res.pullRequestNumber} in ${deliveryForgeName}.`
                   : `Merged PR #${res.pullRequestNumber}.`,
+            description: res.storyUpdateRequiresReview
+              ? "The story was left unchanged because this workspace requires context review."
+              : undefined,
           });
           await Promise.all([
             client.invalidateQueries({
@@ -2762,7 +2785,7 @@ export function DeliveryHubView({
     });
   function submitMergePrMutation(
     pullRequestNumber: number,
-    storyPath?: string,
+    expectedPullRequestUrl: string,
   ) {
     setMergingPr(pullRequestNumber);
     mergePrMutation.mutate({
@@ -2771,11 +2794,14 @@ export function DeliveryHubView({
       data: {
         strategy: "merge",
         deleteBranch: true,
-        ...(storyPath ? { storyPath } : {}),
+        expectedPullRequestUrl,
       },
     });
   }
-  const prs = prsQuery.isError ? [] : (prsQuery.data?.pullRequests ?? []);
+  const prs = (prsQuery.data?.pullRequests ?? []).filter(
+    (pr) =>
+      !initialPrUrl || pr.number !== initialPrNumber || pr.url === initialPrUrl,
+  );
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
 
@@ -2789,17 +2815,14 @@ export function DeliveryHubView({
     }
   }, [initialPrNumber, prs]);
 
-  const reviewsByPr = new Map<number, CodeReview[]>();
+  const reviewsByPr = new Map<string, CodeReview[]>();
   const unattachedReviews: CodeReview[] = [];
-  const knownPrNumbers = new Set(prs.map((p) => p.number));
+  const knownPrUrls = new Set(prs.map((p) => p.url));
   for (const review of reviews) {
-    if (
-      review.pullRequestNumber &&
-      knownPrNumbers.has(review.pullRequestNumber)
-    ) {
-      const list = reviewsByPr.get(review.pullRequestNumber) ?? [];
+    if (review.pullRequestUrl && knownPrUrls.has(review.pullRequestUrl)) {
+      const list = reviewsByPr.get(review.pullRequestUrl) ?? [];
       list.push(review);
-      reviewsByPr.set(review.pullRequestNumber, list);
+      reviewsByPr.set(review.pullRequestUrl, list);
     } else {
       unattachedReviews.push(review);
     }
@@ -2808,15 +2831,7 @@ export function DeliveryHubView({
   const prGroups = stories
     .map((story) => ({
       story,
-      prs: prs.filter(
-        (pr) =>
-          pr.body.includes(story.path) ||
-          (story.id
-            ? pr.headRef
-                .toLowerCase()
-                .includes(story.id.slice(0, 16).toLowerCase())
-            : false),
-      ),
+      prs: prs.filter((pr) => matchesStoryPullRequest(pr, story)),
     }))
     .filter((g) => g.prs.length > 0);
   const groupedPrNumbers = new Set(
@@ -3019,8 +3034,8 @@ export function DeliveryHubView({
     );
   };
 
-  const renderPrRow = (pr: WorkspacePullRequest, storyPath?: string) => {
-    const attached = reviewsByPr.get(pr.number) ?? [];
+  const renderPrRow = (pr: WorkspacePullRequest) => {
+    const attached = reviewsByPr.get(pr.url) ?? [];
     const latestReview = attached[0] ?? null;
     const openCount = latestReview
       ? latestReview.findings.filter((f) => f.decision === "open").length
@@ -3063,6 +3078,18 @@ export function DeliveryHubView({
                   Workbench thread
                 </Link>
               ) : null}
+              {pr.storyPath ? (
+                <Link
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: pr.storyPath }}
+                  search={{ product: true, rev: pr.storyRevision ?? undefined }}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  {pr.storyRevision
+                    ? `Story at ${pr.storyRevision.slice(0, 7)}`
+                    : "Published story"}
+                </Link>
+              ) : null}
               <a
                 href={browserForgeUrl(pr.url)}
                 target="_blank"
@@ -3102,8 +3129,8 @@ export function DeliveryHubView({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={reviewPrMutation.isPending}
-                  onClick={() => submitReviewPrMutation(pr.number)}
+                  disabled={reviewPrMutation.isPending || !hasReviewModels}
+                  onClick={() => submitReviewPrMutation(pr.number, pr.url)}
                 >
                   {reviewingPr === pr.number
                     ? "Reviewing..."
@@ -3114,13 +3141,9 @@ export function DeliveryHubView({
                 <Button
                   size="sm"
                   disabled={mergePrMutation.isPending}
-                  onClick={() => submitMergePrMutation(pr.number, storyPath)}
+                  onClick={() => submitMergePrMutation(pr.number, pr.url)}
                 >
-                  {mergingPr === pr.number
-                    ? "Merging..."
-                    : storyPath
-                      ? "Merge PR and update story"
-                      : "Merge PR"}
+                  {mergingPr === pr.number ? "Merging..." : "Merge PR"}
                 </Button>
               </>
             ) : null}
@@ -3177,6 +3200,20 @@ export function DeliveryHubView({
                 ? `Repository: ${prsQuery.data.repositoryFullName}`
                 : "Pull requests from the application repository, grouped by story."}
             </CardDescription>
+            {prsQuery.isSuccess && !prsQuery.data.repositoryFullName ? (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing="application"
+              />
+            ) : canEdit &&
+              (reviewModels.isError ||
+                (reviewModels.isSuccess && !hasReviewModels)) ? (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing={reviewModels.isError ? "check-failed" : "agent"}
+                onRetry={() => void reviewModels.refetch()}
+              />
+            ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <WorkspaceModelPicker
@@ -3185,13 +3222,15 @@ export function DeliveryHubView({
               onChange={setSelectedModel}
               disabled={reviewPrMutation.isPending}
             />
-            <Link
-              to="/$workspaceSlug/workbench"
-              params={{ workspaceSlug }}
-              className={buttonVariants({ variant: "outline" })}
-            >
-              Open workbench
-            </Link>
+            {prsQuery.data?.repositoryFullName ? (
+              <Link
+                to="/$workspaceSlug/workbench"
+                params={{ workspaceSlug }}
+                className={buttonVariants({ variant: "outline" })}
+              >
+                Open workbench
+              </Link>
+            ) : null}
             {prsQuery.data?.repositoryUrl ? (
               <a
                 href={forgePullRequestsUrl(
@@ -3211,6 +3250,16 @@ export function DeliveryHubView({
             ) : null}
           </div>
         </CardHeader>
+        {initialPrNumber &&
+        prsQuery.isSuccess &&
+        !prsQuery.data.delivery?.unavailable &&
+        !prs.some((pr) => pr.number === initialPrNumber) ? (
+          <CardContent className="pt-4">
+            <p role="status" className="text-sm text-muted-foreground">
+              Pull request #{initialPrNumber} is unavailable.
+            </p>
+          </CardContent>
+        ) : null}
         <CardContent className="flex flex-col gap-6 pt-5">
           {reviewPrMutation.isError ? (
             <Alert variant="destructive">
@@ -3223,9 +3272,14 @@ export function DeliveryHubView({
           {prGroups.map(({ story, prs: storyPrs }) => (
             <div key={story.path} className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 border-b pb-2">
-                <span className="text-sm font-semibold text-foreground">
+                <Link
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: story.path }}
+                  search={{ product: true }}
+                  className="text-sm font-semibold text-foreground hover:underline"
+                >
                   {story.title ?? story.path}
-                </span>
+                </Link>
                 {story.status ? (
                   <Badge variant="secondary" className="capitalize">
                     {story.status}
@@ -3233,7 +3287,7 @@ export function DeliveryHubView({
                 ) : null}
               </div>
               <div className="flex flex-col gap-3">
-                {storyPrs.map((pr) => renderPrRow(pr, story.path))}
+                {storyPrs.map(renderPrRow)}
               </div>
             </div>
           ))}

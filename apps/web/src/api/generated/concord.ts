@@ -203,6 +203,7 @@ import type {
   PostApiWorkspacesWorkspaceIdDraftsDraftIdPublish202,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdPublishBody,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdRebase200,
+  PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolveBody,
   PostApiWorkspacesWorkspaceIdGitForgeRepositories202,
@@ -4626,6 +4627,14 @@ export const getGetApiWorkspacesWorkspaceIdPullRequestsUrl = (workspaceId: strin
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["storyPath"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
 
     if (value !== undefined) {
       normalizedParams.append(key, value === null ? 'null' : String(value))
@@ -13984,14 +13993,15 @@ export const getPostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseUrl = (workspaceI
 }
 
 export const postApiWorkspacesWorkspaceIdDraftsDraftIdRebase = async (workspaceId: string,
-    draftId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdDraftsDraftIdRebase200> => {
+    draftId: string,
+    postApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody: PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdDraftsDraftIdRebase200> => {
 
   return concordFetch<PostApiWorkspacesWorkspaceIdDraftsDraftIdRebase200>(getPostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseUrl(workspaceId,draftId),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody)
   }
 );}
 
@@ -14016,9 +14026,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDraftsDraftIdRebase>>, PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationVariables> = (props) => {
-          const {workspaceId,draftId} = props ?? {};
+          const {workspaceId,draftId,data} = props ?? {};
 
-          return  postApiWorkspacesWorkspaceIdDraftsDraftIdRebase(workspaceId,draftId,requestOptions)
+          return  postApiWorkspacesWorkspaceIdDraftsDraftIdRebase(workspaceId,draftId,data,requestOptions)
         }
 
 
@@ -14029,9 +14039,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDraftsDraftIdRebase>>>
-
+    export type PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationBody = PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody
     export type PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationError = ErrorType<ApiError>
-    export type PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationVariables = {workspaceId: string;draftId: string}
+    export type PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationVariables = {workspaceId: string;draftId: string;data: PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseBody}
 
     export const usePostApiWorkspacesWorkspaceIdDraftsDraftIdRebase = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDraftsDraftIdRebase>>, TError,PostApiWorkspacesWorkspaceIdDraftsDraftIdRebaseMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}

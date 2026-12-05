@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { browserForgeUrl } from "@/lib/git-forge";
+import {
+  useWorkbenchReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -41,7 +45,6 @@ import type {
   GetApiWorkspacesWorkspaceIdSchedulesScheduleId200RunsItem,
   PostApiWorkspacesWorkspaceIdSchedulesPreview200,
 } from "@/api/generated/models";
-import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -457,8 +460,6 @@ export function SchedulesView({
   const [runsLimit, setRunsLimit] = useState(20);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const isDrawerOpen = canManage && (drawerOpen || openNewOnMount);
-
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const listQuery = useGetApiWorkspacesWorkspaceIdSchedules(workspaceId, {
     query: { refetchInterval: 15_000 },
@@ -467,6 +468,16 @@ export function SchedulesView({
   const schedules = listQuery.data?.schedules ?? [];
   const hasPrimaryRepo =
     listQuery.data?.hasPrimaryApplicationRepository ?? true;
+  const readiness = useWorkbenchReadiness(workspaceId, canManage, false);
+  const isDrawerOpen =
+    canManage &&
+    (drawerOpen || openNewOnMount) &&
+    (editingSchedule !== null || (!readiness.checking && !readiness.missing));
+  const canRunSchedule = (schedule: ScheduleItem) =>
+    !readiness.checking &&
+    !readiness.missing &&
+    !!schedule.agentProfileId &&
+    schedule.agentProfileEnabled;
   const primaryDefaultBranch = listQuery.data?.primaryDefaultBranch ?? "main";
 
   const activeSelectedId = useMemo(() => {
@@ -635,7 +646,11 @@ export function SchedulesView({
         </p>
       </div>
       {canManage && hasPrimaryRepo ? (
-        <Button className="shrink-0 sm:mt-1" onClick={openCreateDrawer}>
+        <Button
+          className="shrink-0 sm:mt-1"
+          onClick={openCreateDrawer}
+          disabled={readiness.checking || !!readiness.missing}
+        >
           <PlusIcon data-icon="inline-start" />
           New schedule
         </Button>
@@ -647,10 +662,24 @@ export function SchedulesView({
     return (
       <div className="flex flex-col gap-6">
         {header}
-        <SourcesRequiredEmpty
-          title="Connect a primary application repository first"
-          description="Schedules run inside isolated Workbench threads against the primary application repository."
-        />
+        <Empty variant="outline">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <CalendarClockIcon />
+            </EmptyMedia>
+            <EmptyTitle>
+              Set up the application repository for schedules
+            </EmptyTitle>
+          </EmptyHeader>
+          <EmptyContent>
+            {" "}
+            <WorkspaceSetupHint
+              workspaceId={workspaceId}
+              missing={readiness.missing ?? "application"}
+              onRetry={readiness.retry}
+            />
+          </EmptyContent>
+        </Empty>
       </div>
     );
   }
@@ -658,6 +687,14 @@ export function SchedulesView({
   return (
     <div className="flex flex-col gap-6">
       {header}
+
+      {canManage && readiness.missing ? (
+        <WorkspaceSetupHint
+          workspaceId={workspaceId}
+          missing={readiness.missing}
+          onRetry={readiness.retry}
+        />
+      ) : null}
 
       {actionError && (
         <Alert variant="destructive">
@@ -689,7 +726,11 @@ export function SchedulesView({
           </EmptyHeader>
           {canManage ? (
             <EmptyContent>
-              <Button size="sm" onClick={openCreateDrawer}>
+              <Button
+                size="sm"
+                onClick={openCreateDrawer}
+                disabled={readiness.checking || !!readiness.missing}
+              >
                 <PlusIcon data-icon="inline-start" />
                 New schedule
               </Button>
@@ -714,6 +755,7 @@ export function SchedulesView({
                 canManage={canManage}
                 onSelect={selectSchedule}
                 onRunNow={handleRunNow}
+                canRunSchedule={canRunSchedule}
                 onPause={handlePause}
                 onResume={handleResume}
               />
@@ -728,6 +770,7 @@ export function SchedulesView({
                 canManage={canManage}
                 onSelect={selectSchedule}
                 onRunNow={handleRunNow}
+                canRunSchedule={canRunSchedule}
                 onPause={handlePause}
                 onResume={handleResume}
               />
@@ -742,6 +785,7 @@ export function SchedulesView({
                 canManage={canManage}
                 onSelect={selectSchedule}
                 onRunNow={handleRunNow}
+                canRunSchedule={canRunSchedule}
                 onPause={handlePause}
                 onResume={handleResume}
               />
@@ -756,6 +800,7 @@ export function SchedulesView({
                 canManage={canManage}
                 onSelect={selectSchedule}
                 onRunNow={handleRunNow}
+                canRunSchedule={canRunSchedule}
                 onPause={handlePause}
                 onResume={handleResume}
               />
@@ -832,12 +877,21 @@ export function SchedulesView({
                       </Alert>
                     )}
 
+                  {canManage && !detailSchedule.agentProfileEnabled ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      The configured workspace bot is unavailable. Edit this
+                      schedule to select an enabled bot.
+                    </p>
+                  ) : null}
                   {canManage && (
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         size="sm"
                         onClick={() => handleRunNow(detailSchedule.id)}
-                        disabled={runNowMutation.isPending}
+                        disabled={
+                          runNowMutation.isPending ||
+                          !canRunSchedule(detailSchedule)
+                        }
                       >
                         <PlayIcon className="mr-1.5 size-3.5" />
                         Run now
@@ -1088,7 +1142,10 @@ export function SchedulesView({
                                     onClick={() =>
                                       handleRunNow(detailSchedule.id)
                                     }
-                                    disabled={runNowMutation.isPending}
+                                    disabled={
+                                      runNowMutation.isPending ||
+                                      !canRunSchedule(detailSchedule)
+                                    }
                                   >
                                     Run now
                                   </Button>
@@ -1162,6 +1219,7 @@ function LedgerGroup({
   canManage,
   onSelect,
   onRunNow,
+  canRunSchedule,
   onPause,
   onResume,
 }: {
@@ -1173,6 +1231,7 @@ function LedgerGroup({
   canManage: boolean;
   onSelect: (id: string) => void;
   onRunNow: (id: string) => void;
+  canRunSchedule: (schedule: ScheduleItem) => boolean;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
 }) {
@@ -1291,6 +1350,7 @@ function LedgerGroup({
                   <Button
                     size="xs"
                     variant="outline"
+                    disabled={!canRunSchedule(item)}
                     onClick={(e) => {
                       e.stopPropagation();
                       onRunNow(item.id);
@@ -1304,6 +1364,7 @@ function LedgerGroup({
                       size="icon-xs"
                       variant="ghost"
                       title="Run now"
+                      disabled={!canRunSchedule(item)}
                       aria-label={`Run ${item.name} now`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1366,7 +1427,6 @@ function ScheduleFormDrawer({
   primaryDefaultBranch: string;
   onSaved: (scheduleId: string) => Promise<void>;
 }) {
-  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const browserTz = useMemo(() => getBrowserTimezone(), []);
   const initialTiming = useMemo(
     () => inferPresetFromSchedule(editing, browserTz),
@@ -1416,7 +1476,13 @@ function ScheduleFormDrawer({
       ),
     [agentsQuery.data],
   );
-  const selectedBotProfileId = agentProfileId || botProfiles[0]?.id || "";
+  const selectedBotProfileId = botProfiles.some(
+    (profile) => profile.id === agentProfileId,
+  )
+    ? agentProfileId
+    : editing
+      ? ""
+      : (botProfiles[0]?.id ?? "");
 
   const composerSkills = useMemo<ComposerSkill[]>(
     () =>
@@ -1813,24 +1879,22 @@ function ScheduleFormDrawer({
             <div className="space-y-1.5">
               <Label htmlFor="schedule-bot">Workspace bot profile</Label>
               {botProfiles.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  No enabled workspace bot profiles found. Configure a shared
-                  bot in{" "}
-                  <Link
-                    to="/$workspaceSlug/agents"
-                    params={{ workspaceSlug }}
-                    className="text-primary underline"
-                  >
-                    Agents &amp; skills
-                  </Link>
-                  .
-                </p>
+                <WorkspaceSetupHint
+                  workspaceId={workspaceId}
+                  missing="bot"
+                  preserveTask
+                />
               ) : (
                 <NativeSelect
                   id="schedule-bot"
                   value={selectedBotProfileId}
                   onChange={(e) => setAgentProfileId(e.target.value)}
                 >
+                  {!selectedBotProfileId ? (
+                    <option value="" disabled>
+                      Select a workspace bot
+                    </option>
+                  ) : null}
                   {botProfiles.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name} ({p.model})

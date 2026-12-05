@@ -1113,6 +1113,7 @@ export function registerScheduleRoutes(
             modelOverride: schedule.modelOverride,
             scheduleId: schedule.id,
             scheduleRunId: runId,
+            applicationRepositoryUrl: cloneUrl,
             title,
             branch,
             baseBranch,

@@ -200,6 +200,7 @@ test("approves a parked request_command from Workbench and resumes the paused tu
         capabilities: ["core", "product"],
       },
       [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+      [`/api/workspaces/${workspaceId}/repositories`]: [],
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
       [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],

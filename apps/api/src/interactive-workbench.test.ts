@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
   captureWorktreeArchive,
+  commitAndPushWorktree,
   createSessionWorktree,
   readWorktreeDiff,
   removeExpiredWorktrees,
@@ -142,10 +143,43 @@ test("opens the pinned application commit, preserves existing threads and includ
     );
     expect(diff.diff).toContain("+proposal");
     expect(diff.diff).not.toContain("private fixture");
-    const captured = await captureWorktreeArchive(thread.worktreePath, "main");
+    await rm(join(thread.worktreePath, "attachment"));
+    git(thread.worktreePath, "commit", "-qm", "Implement reviewed story");
+    expect(git(thread.worktreePath, "status", "--porcelain")).toBe("");
+    const captured = await captureWorktreeArchive(
+      thread.worktreePath,
+      "main",
+      pinnedRevision,
+    );
+    expect(
+      execFileSync("tar", ["-xzO", "story"], {
+        input: captured.base,
+        encoding: "utf8",
+      }),
+    ).toBe("reviewed\n");
     expect(captured.base.length).toBeGreaterThan(0);
     expect(captured.worktree.length).toBeGreaterThan(0);
     expect(captured.reviewDiff).toContain("+proposal");
+    const replacement = join(directory, "replacement.git");
+    git(directory, "clone", "--bare", repo, replacement);
+    await createSessionWorktree({
+      ...input,
+      threadId: "replacement",
+      branch: "thread-replacement",
+      repoCloneUrl: replacement,
+    });
+    const pushed = await commitAndPushWorktree({
+      worktreePath: thread.worktreePath,
+      repositoryUrl: repo,
+      branch: input.branch,
+      commitMessage: "Implement reviewed story",
+      username: input.username,
+      token: input.token,
+    });
+    expect(git(repo, "rev-parse", `refs/heads/${input.branch}`)).toBe(
+      pushed.headSha,
+    );
+    expect(git(replacement, "branch", "--list", input.branch)).toBe("");
   } finally {
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });

@@ -3,6 +3,10 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  useWorkbenchReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
+import {
   ArrowLeftIcon,
   FileTextIcon,
   GitBranchIcon,
@@ -479,8 +483,11 @@ export function CodeFilePage({
   const canUseEngineering = Boolean(
     workspace?.actions.includes("engineering.use"),
   );
-
   const [threadDialogOpen, setThreadDialogOpen] = useState(false);
+  const readiness = useWorkbenchReadiness(
+    workspaceId,
+    canUseEngineering && threadDialogOpen,
+  );
   const [threadTitle, setThreadTitle] = useState("");
   const [threadPrompt, setThreadPrompt] = useState("");
 
@@ -604,7 +611,8 @@ export function CodeFilePage({
                     onSubmit={(event) => {
                       event.preventDefault();
                       const prompt = threadPrompt.trim();
-                      if (!prompt) return;
+                      if (!prompt || readiness.checking || readiness.missing)
+                        return;
                       startThread.mutate({
                         workspaceId,
                         data: {
@@ -640,6 +648,14 @@ export function CodeFilePage({
                           maxLength={20_000}
                         />
                       </Field>
+                      {readiness.missing ? (
+                        <WorkspaceSetupHint
+                          workspaceId={workspaceId}
+                          missing={readiness.missing}
+                          onRetry={readiness.retry}
+                          preserveTask
+                        />
+                      ) : null}
                       {startThread.isError ? (
                         <RequestErrorAlert error={startThread.error} />
                       ) : null}
@@ -654,7 +670,10 @@ export function CodeFilePage({
                         <Button
                           type="submit"
                           disabled={
-                            startThread.isPending || !threadPrompt.trim()
+                            startThread.isPending ||
+                            !threadPrompt.trim() ||
+                            readiness.checking ||
+                            Boolean(readiness.missing)
                           }
                         >
                           {startThread.isPending ? (

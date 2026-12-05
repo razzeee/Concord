@@ -61,6 +61,44 @@ const binary = {
   description: "Verified command artifact bytes",
 };
 
+export const reviewRunRequestSchema = object({
+  analysisSessionId: optionalString,
+  mode: z.enum(["human", "agent"]).optional(),
+  agentProfileId: optionalString,
+  model: optionalString,
+  pullRequestNumber: number.optional(),
+  expectedPullRequestUrl: optionalString,
+});
+
+export const mergePullRequestRequestSchema = object({
+  strategy: optionalString,
+  deleteBranch: boolean.optional(),
+  expectedPullRequestUrl: optionalString,
+});
+
+export const pullRequestsQuerySchema = object({
+  delivery: z.literal("true").optional(),
+  include: z.coerce.number().int().positive().optional(),
+  storyPath: z
+    .preprocess(
+      (value) => (typeof value === "string" ? [value] : value),
+      z.array(z.string().min(1)),
+    )
+    .optional(),
+  storyRevision: c.commitShaSchema.optional(),
+  historical: z.literal("true").optional(),
+});
+
+export const createWorkbenchRequestSchema = object({
+  title: optionalString,
+  prompt: optionalString,
+  ...c.workbenchStorySelectionSchema.shape,
+  agentProfileId: optionalString,
+  model: optionalString,
+  branch: optionalString,
+  permissionMode: c.workbenchPermissionModeSchema.optional(),
+});
+
 type HttpContract = {
   consumes?: string[];
   deprecated?: boolean;
@@ -414,7 +452,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.contextDraftSchema,
     c.publishContextDraftSchema,
   ),
-  "POST /drafts/:draftId/rebase": read(c.contextDraftSchema),
+  "POST /drafts/:draftId/rebase": response(
+    200,
+    c.contextDraftSchema,
+    object({ resolution: c.resolveContextDraftSchema.optional() }).optional(),
+  ),
   "POST /drafts/:draftId/resolve": response(
     200,
     c.contextDraftSchema,
@@ -590,6 +632,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
         name: string,
         provider: string,
         defaultModel: string,
+        allowedCapabilities: z.array(c.capabilitySchema).optional(),
         models: z.array(object({ id: string, name: string })),
       }),
     ),
@@ -617,13 +660,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /code-reviews/run": response(
     201,
     c.codeReviewSchema,
-    object({
-      analysisSessionId: optionalString,
-      mode: z.enum(["human", "agent"]).optional(),
-      agentProfileId: optionalString,
-      model: optionalString,
-      pullRequestNumber: number.optional(),
-    }).optional(),
+    reviewRunRequestSchema.optional(),
   ),
   "POST /code-reviews/findings/:findingId/decision": response(
     200,
@@ -712,7 +749,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
   "GET /pull-requests": read(
     c.deliveryPullRequestsSchema,
-    object({ delivery: z.literal("true").optional() }),
+    pullRequestsQuerySchema,
   ),
   "GET /imports": read(c.workspaceImportListResponseSchema),
   "GET /imports/code/preflight": read(c.codeImportPreflightResponseSchema),
@@ -749,12 +786,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
       mergeCommitSha: nullableString,
       contextUpdated: boolean,
       updatedStoryPath: nullableString,
+      storyUpdateRequiresReview: boolean.optional(),
     }),
-    object({
-      strategy: optionalString,
-      deleteBranch: boolean.optional(),
-      storyPath: optionalString,
-    }).optional(),
+    mergePullRequestRequestSchema.optional(),
   ),
   "GET /activity": read(
     z.array(
@@ -772,7 +806,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /workbench/threads": read(
     c.workbenchThreadListSchema,
-    object({ scheduled: z.enum(["true", "false"]).optional() }),
+    object({
+      scheduled: z.enum(["true", "false"]).optional(),
+      storyArtifactId: z.string().min(1).optional(),
+      storyPath: z.string().min(1).optional(),
+    }),
   ),
   "GET /schedules": read(c.scheduleListResponseSchema),
   "POST /schedules/preview": response(
@@ -810,16 +848,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /workbench/threads": response(
     201,
     c.workbenchThreadCreatedSchema,
-    object({
-      title: optionalString,
-      prompt: optionalString,
-      storyArtifactId: optionalString,
-      storyPath: optionalString,
-      agentProfileId: optionalString,
-      model: optionalString,
-      branch: optionalString,
-      permissionMode: c.workbenchPermissionModeSchema.optional(),
-    }),
+    createWorkbenchRequestSchema,
   ),
   "GET /workbench/threads/:threadId": read(
     object({

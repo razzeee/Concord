@@ -12,6 +12,7 @@ import { workbenchTranscriptImageSchema } from "./workbench-images.js";
 export * from "./admin.js";
 export * from "./commands.js";
 import {
+  commitShaSchema,
   gitForgeProviderSchema,
   workbenchPermissionModeSchema,
 } from "./delivery.js";
@@ -199,6 +200,8 @@ export const workbenchThreadSchema = z.object({
   permissionMode: workbenchPermissionModeSchema,
   storyArtifactId: z.string().nullable().optional(),
   storyPath: z.string().nullable().optional(),
+  storyRevision: z.string().nullable().optional(),
+  storyMatchesCurrent: z.boolean().optional(),
 });
 export const workbenchThreadCreatedSchema = workbenchThreadSchema.extend({
   url: workbenchThreadPathSchema,
@@ -459,6 +462,7 @@ export const repositoryConnectionSchema = z
     synchronizedAt: z.string().datetime().nullable(),
     errorCode: z.string().nullable(),
     provider: repositoryProviderSchema.nullable(),
+    activeGitHost: z.boolean().optional(),
   })
   .strict();
 export const repositorySynchronizationJobSchema = z
@@ -875,6 +879,7 @@ export const indexedArtifactRelationshipSchema = artifactRelationshipSchema
 export const artifactDetailSchema = artifactIndexMetadataSchema
   .extend({
     connectionId: idSchema,
+    historical: z.boolean().optional(),
     artifact: indexedContextArtifactSchema,
     backlinks: z.array(artifactBacklinkSchema),
     incomingRelationships: z.array(indexedArtifactRelationshipSchema),
@@ -1324,6 +1329,7 @@ export const analysisSessionFindingSchema = z
 export const createAnalysisSessionRequestSchema = z
   .object({
     origin: analysisSessionOriginSchema,
+    expectedContextRevision: commitShaSchema.optional(),
     instruction: z.string().trim().min(1).max(20_000),
     capabilities: capabilitiesSchema,
     agentProfileId: idSchema.optional(),
@@ -1825,6 +1831,7 @@ export const codeReviewSchema = z
     baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     pullRequestNumber: z.number().int().positive().nullable(),
+    pullRequestUrl: z.string().nullable().optional(),
     mergeAdvice: z.string().trim().min(1).max(500),
     summary: z.string().trim().min(1).max(20_000),
     model: z.string().trim().min(1).max(160),
@@ -2420,6 +2427,7 @@ export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema
 // In-App Story Implementation (Branch + Commits + Forgejo PR)
 export const implementStoryRequestSchema = z
   .object({
+    storyRevision: runnerCheckoutSchema.shape.revision.optional(),
     artifactId: z.string().trim().min(1).max(255).optional(),
     path: z.string().trim().min(1).max(1000).optional(),
     instruction: z.string().trim().max(10_000).optional(),

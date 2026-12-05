@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { workspaceNavigation } from "./workspace-navigation";
 
 const WORKSPACE_ID = "11111111-2222-4333-8444-555555555555";
 const BASE = `/api/workspaces/${WORKSPACE_ID}`;
@@ -109,8 +110,8 @@ test.describe("Workspace Import", () => {
       },
     );
 
-    await page.goto(`/acme-product`);
-    const navigation = page.getByRole("navigation", { name: "Workspace" });
+    await page.goto("/acme-product");
+    const navigation = await workspaceNavigation(page);
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
     ).toBeVisible();
@@ -144,6 +145,7 @@ test.describe("Workspace Import", () => {
     role = "product_owner";
     await page.goto(`/acme-product/import`);
     await expect(page).toHaveTitle(/^Import · /);
+    await workspaceNavigation(page);
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
     ).toBeVisible();
@@ -153,7 +155,8 @@ test.describe("Workspace Import", () => {
     await expect(page.getByText("Import Code", { exact: true })).toHaveCount(0);
 
     role = "viewer";
-    await page.goto(`/acme-product`);
+    await page.goto("/acme-product");
+    await workspaceNavigation(page);
     await expect(
       navigation.getByRole("link", { name: "Import", exact: true }),
     ).toHaveCount(0);

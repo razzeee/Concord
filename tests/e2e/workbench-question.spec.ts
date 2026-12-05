@@ -108,6 +108,7 @@ for (const theme of ["light", "dark"] as const)
           },
         ],
         [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+        [`/api/workspaces/${workspaceId}/repositories`]: [],
         [`/api/workspaces/${workspaceId}/agents/models`]: [],
         [`/api/workspaces/${workspaceId}/code-reviews`]: [],
         [root]: [thread],

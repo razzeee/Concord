@@ -24,4 +24,5 @@ export type GetApiWorkspacesWorkspaceIdRepositories200Item = {
   /** @nullable */
   errorCode: string | null;
   provider: GetApiWorkspacesWorkspaceIdRepositories200ItemProvider;
+  activeGitHost?: boolean;
 };

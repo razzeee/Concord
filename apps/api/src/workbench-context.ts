@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { and, arrayContained, asc, eq, ilike, or, sql } from "drizzle-orm";
+import {
+  and,
+  arrayContained,
+  asc,
+  eq,
+  ilike,
+  inArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   artifactTypeSchema,
   capabilitySchema,
@@ -189,7 +198,7 @@ export async function loadThreadSystemContext(
     .where(
       and(
         ...authoritativeArtifactWhere(ctxRun.id, capabilities),
-        eq(indexedContextArtifacts.type, "story"),
+        inArray(indexedContextArtifacts.type, ["story", "feature"]),
         eq(
           thread.storyArtifactId
             ? indexedContextArtifacts.stableId
@@ -237,6 +246,7 @@ export function createWorkspaceContextLookup(
     ) => Promise<{ id: string; revision: string } | null | undefined>;
     defaultStoryArtifactId?: string | null;
     defaultStoryPath?: string | null;
+    loadStoryContextRun?: typeof options.latestContextRun;
     loadDesignContext?: typeof loadWorkspaceDesignContext;
   },
 ): WorkspaceContextLookup {
@@ -245,6 +255,7 @@ export function createWorkspaceContextLookup(
     latestContextRun,
     defaultStoryArtifactId,
     defaultStoryPath,
+    loadStoryContextRun,
     loadDesignContext = loadWorkspaceDesignContext,
   } = options;
 
@@ -337,7 +348,17 @@ export function createWorkspaceContextLookup(
     if (!capabilities) {
       return { text: "Workspace capabilities are unavailable.", isError: true };
     }
-    const run = await latestContextRun(workspaceId);
+    const requestedArtifact = input.idOrPath?.trim();
+    const readsLinkedStory =
+      input.action === "get" &&
+      (!requestedArtifact ||
+        requestedArtifact === defaultStoryArtifactId ||
+        requestedArtifact === defaultStoryPath);
+    const run = await (
+      readsLinkedStory && loadStoryContextRun
+        ? loadStoryContextRun
+        : latestContextRun
+    )(workspaceId);
     if (!run) {
       return {
         text: "No indexed canonical context repository is currently available for this workspace.",
@@ -367,7 +388,7 @@ export function createWorkspaceContextLookup(
                   eq(indexedContextArtifacts.path, idOrPath),
                 )
               : and(
-                  eq(indexedContextArtifacts.type, "story"),
+                  inArray(indexedContextArtifacts.type, ["story", "feature"]),
                   eq(
                     defaultStoryArtifactId
                       ? indexedContextArtifacts.stableId

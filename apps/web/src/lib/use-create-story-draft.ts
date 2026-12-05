@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { toast } from "@/components/ui/toast";
 import { sessionOptions } from "@/lib/page-primitives";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
+import { createUuid } from "@/lib/uuid";
 
 export function useCreateStoryDraft(workspaceId: string | undefined) {
   const client = useQueryClient();
@@ -40,7 +41,7 @@ export function useCreateStoryDraft(workspaceId: string | undefined) {
     mutation.mutate({
       workspaceId,
       data: {
-        requestId: crypto.randomUUID(),
+        requestId: createUuid(),
         artifact: {
           title: "",
           status: "proposed",

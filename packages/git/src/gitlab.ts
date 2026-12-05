@@ -955,7 +955,13 @@ export function createGitLabProvider(
         typeof json.content === "string" && json.encoding === "base64"
           ? Buffer.from(json.content, "base64").toString("utf8")
           : "";
-      return { sha, content };
+      return {
+        sha,
+        content,
+        ...(typeof json.last_commit_id === "string"
+          ? { lastCommitId: json.last_commit_id }
+          : {}),
+      };
     },
 
     async writeFileContent(fullName, input) {
@@ -967,6 +973,7 @@ export function createGitLabProvider(
           content: Buffer.from(input.content, "utf8").toString("base64"),
           encoding: "base64",
           commit_message: input.message,
+          ...(input.lastCommitId ? { last_commit_id: input.lastCommitId } : {}),
         },
       );
       await assertOk(res);

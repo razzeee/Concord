@@ -4,6 +4,11 @@ export const gitForgeProviderSchema = z.enum(["forgejo", "gitlab"]);
 export const commitShaSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+export const workbenchStorySelectionSchema = z.object({
+  storyArtifactId: z.string().optional(),
+  storyPath: z.string().optional(),
+  storyRevision: commitShaSchema.optional(),
+});
 export const commitStatusSchema = z.enum([
   "success",
   "failure",
@@ -36,6 +41,9 @@ export const deliveryPullRequestsSchema = z.object({
       commitStatus: commitStatusSchema.optional(),
       workbenchThreadId: z.string().nullable().optional(),
       workbenchThreadNumber: z.number().int().positive().nullable().optional(),
+      storyPath: z.string().nullable().optional(),
+      storyRevision: commitShaSchema.nullable().optional(),
+      storyMatchesCurrent: z.boolean().optional(),
     }),
   ),
   delivery: z.object({ unavailable: z.boolean() }).optional(),

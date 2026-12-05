@@ -5,7 +5,18 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdPullRequestsDelivery } from './getApiWorkspacesWorkspaceIdPullRequestsDelivery';
+import type { GetApiWorkspacesWorkspaceIdPullRequestsHistorical } from './getApiWorkspacesWorkspaceIdPullRequestsHistorical';
 
 export type GetApiWorkspacesWorkspaceIdPullRequestsParams = {
   delivery?: GetApiWorkspacesWorkspaceIdPullRequestsDelivery;
+  /**
+   * @maximum 9007199254740991
+   * @exclusiveMinimum 0
+   */
+  include?: number;
+  /** @items.minLength 1 */
+  storyPath?: string[];
+  /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
+  storyRevision?: string;
+  historical?: GetApiWorkspacesWorkspaceIdPullRequestsHistorical;
 };

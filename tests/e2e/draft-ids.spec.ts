@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const workspaceId = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
 const draftId = "2ec2e12b-826b-4eb8-a51b-49912c035be2";
+const draftNumber = 1;
 const base = `/api/workspaces/${workspaceId}`;
 const uuid =
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -32,6 +33,9 @@ test.beforeEach(async ({ page }) => {
     [`${base}/artifacts`]: { artifacts: [] },
     [`${base}/pull-requests`]: { pullRequests: [] },
     [`${base}/stories/drafts`]: { drafts: [] },
+    [`${base}/repositories`]: [
+      { kind: "context", status: "current", revision: "a".repeat(40) },
+    ],
   };
   await page.route("**/api/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -39,10 +43,16 @@ test.beforeEach(async ({ page }) => {
       [`${base}/stories/drafts`, `${base}/drafts`].includes(path) &&
       route.request().method() === "POST"
     ) {
-      return route.fulfill({ status: 201, json: { id: draftId, number: 1 } });
+      return route.fulfill({
+        status: 201,
+        json: { id: draftId, number: draftNumber },
+      });
     }
-    if (path === `${base}/drafts/1`)
-      return route.fulfill({ status: 404, json: {} });
+    if (path === `${base}/drafts/${draftNumber}`)
+      return route.fulfill({
+        status: 404,
+        json: { error: { message: "Draft not found" } },
+      });
     return route.fulfill({ json: responses[path] ?? [] });
   });
 });
@@ -50,7 +60,7 @@ test.beforeEach(async ({ page }) => {
 test("creates a story draft when the browser lacks crypto.randomUUID", async ({
   page,
 }) => {
-  await page.goto(`/product-workspace/product`);
+  await page.goto("/product-workspace/product");
   const create = page.locator("#start-story");
   await expect(create).toBeEnabled();
   const [response] = await Promise.all([
@@ -62,7 +72,7 @@ test("creates a story draft when the browser lacks crypto.randomUUID", async ({
     create.click(),
   ]);
   expect(response.request().postDataJSON().requestId).toMatch(uuid);
-  await expect(page).toHaveURL(/\/drafts\/1$/);
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
 });
 
 test("saves a requirement impact draft when the browser lacks crypto.randomUUID", async ({
@@ -141,5 +151,5 @@ test("saves a requirement impact draft when the browser lacks crypto.randomUUID"
   expect(body.path).toBe(
     `context/delivery/impact-reviews/${body.artifact.id}.md`,
   );
-  await expect(page).toHaveURL(/\/drafts\/1$/);
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
 });

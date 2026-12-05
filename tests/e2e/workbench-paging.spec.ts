@@ -100,6 +100,7 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
         capabilities: ["core", "product", "delivery"],
       },
       [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+      [`/api/workspaces/${workspaceId}/repositories`]: [],
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
       [`${root}/${thread.id}/skills`]: [],

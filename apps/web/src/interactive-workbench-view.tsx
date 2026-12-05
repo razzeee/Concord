@@ -4,6 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { workbenchThreadPresenceEventSchema } from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import {
+  useWorkbenchReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
 import { isUuid, useWorkspaceSlug } from "@/lib/workspace-route";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import {
@@ -769,6 +773,7 @@ export function InteractiveWorkbenchPanel({
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const coding = useWorkbenchReadiness(workspaceId, canEdit);
   const explicitSelection = search.thread ? { id: search.thread } : null;
   const [composer, setComposer] = useState("");
   const [threadDragActive, setThreadDragActive] = useState(false);
@@ -1343,9 +1348,7 @@ export function InteractiveWorkbenchPanel({
     },
   );
   const prReviews = (reviewsQuery.data ?? []).filter(
-    (r) =>
-      thread?.pullRequestNumber &&
-      r.pullRequestNumber === thread.pullRequestNumber,
+    (r) => thread?.pullRequestUrl && r.pullRequestUrl === thread.pullRequestUrl,
   );
   const latestPrReview = prReviews[0] ?? null;
   const allReviewFindings = latestPrReview?.findings ?? [];
@@ -1425,6 +1428,7 @@ export function InteractiveWorkbenchPanel({
       data: {
         mode: "human",
         pullRequestNumber: thread!.pullRequestNumber!,
+        expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
         ...(selectedModel
           ? {
               agentProfileId: selectedModel.agentProfileId,
@@ -1545,6 +1549,7 @@ export function InteractiveWorkbenchPanel({
     path: string;
     title: string;
   }) {
+    if (coding.missing || coding.checking) return;
     setStartingStoryId(story.id);
     startForStory.mutate({
       workspaceId,
@@ -1552,6 +1557,7 @@ export function InteractiveWorkbenchPanel({
         title: `Implement: ${story.title}`,
         storyArtifactId: story.id,
         storyPath: story.path,
+        storyRevision: storiesQuery.data?.indexedRevision,
         prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
         ...(selectedModel
           ? {
@@ -1694,7 +1700,7 @@ export function InteractiveWorkbenchPanel({
     [threads, seenState, activeId],
   );
   const startableStories = stories.filter((s): s is typeof s & { id: string } =>
-    Boolean(s.id),
+    Boolean(s.id && s.authoritative),
   );
 
   const sendMessage =
@@ -1960,7 +1966,7 @@ export function InteractiveWorkbenchPanel({
       data: {
         strategy: "merge",
         deleteBranch: true,
-        ...(thread?.storyPath ? { storyPath: thread.storyPath } : {}),
+        expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
       },
     });
   }
@@ -2137,12 +2143,16 @@ export function InteractiveWorkbenchPanel({
                 {story.title ?? story.path}
               </span>
             </div>
-            {canEdit && story.id ? (
+            {canEdit && story.id && story.authoritative ? (
               <Button
                 size="sm"
                 variant="ghost"
                 className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                disabled={startForStory.isPending}
+                disabled={
+                  startForStory.isPending ||
+                  coding.checking ||
+                  Boolean(coding.missing)
+                }
                 onClick={() =>
                   submitStartForStory({
                     id: story.id!,
@@ -2277,6 +2287,7 @@ export function InteractiveWorkbenchPanel({
                     {startableStories.map((story) => (
                       <DropdownMenuItem
                         key={story.id}
+                        disabled={coding.checking || Boolean(coding.missing)}
                         onClick={() =>
                           submitStartForStory({
                             id: story.id,
@@ -2484,6 +2495,15 @@ export function InteractiveWorkbenchPanel({
               </Empty>
             ) : null}
 
+            {canEdit && coding.missing ? (
+              <div className="px-3 pb-2">
+                <WorkspaceSetupHint
+                  workspaceId={workspaceId}
+                  missing={coding.missing}
+                  onRetry={coding.retry}
+                />
+              </div>
+            ) : null}
             {!hasRailSearch &&
             scheduledOnly &&
             workingCount === 0 &&
@@ -2533,12 +2553,16 @@ export function InteractiveWorkbenchPanel({
                         {story.title ?? story.path}
                       </span>
                     </div>
-                    {canEdit && story.id ? (
+                    {canEdit && story.id && story.authoritative ? (
                       <Button
                         size="sm"
                         variant="ghost"
                         className="h-5 shrink-0 px-1.5 text-[11px]"
-                        disabled={startForStory.isPending}
+                        disabled={
+                          startForStory.isPending ||
+                          coding.checking ||
+                          Boolean(coding.missing)
+                        }
                         onClick={() =>
                           submitStartForStory({
                             id: story.id!,
@@ -2620,6 +2644,21 @@ export function InteractiveWorkbenchPanel({
                     <span>into</span>
                     <span>{thread.baseBranch}</span>
                   </span>
+                  {thread.storyPath ? (
+                    <Link
+                      to="/$workspaceSlug/artifacts/$"
+                      params={{ workspaceSlug, _splat: thread.storyPath }}
+                      search={{
+                        product: true,
+                        rev: thread.storyRevision ?? undefined,
+                      }}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {thread.storyRevision
+                        ? `Story at ${thread.storyRevision.slice(0, 7)}`
+                        : "Published story"}
+                    </Link>
+                  ) : null}
                   {thread.createdBy ? (
                     <span
                       className="inline-flex items-center gap-1 text-muted-foreground"
@@ -2696,6 +2735,23 @@ export function InteractiveWorkbenchPanel({
                         ? "Push to PR"
                         : "Push PR"}
                   </Button>
+                ) : null}
+                {thread.pullRequestNumber &&
+                workspace?.capabilities.includes("delivery") ? (
+                  <Link
+                    to="/$workspaceSlug/delivery"
+                    params={{ workspaceSlug }}
+                    search={{
+                      pr: thread.pullRequestNumber,
+                      prUrl: thread.pullRequestUrl ?? undefined,
+                    }}
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "sm",
+                    })}
+                  >
+                    Review PR #{thread.pullRequestNumber}
+                  </Link>
                 ) : null}
                 {thread.scheduleId ? (
                   <Link

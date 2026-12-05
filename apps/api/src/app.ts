@@ -401,6 +401,7 @@ export async function createApp(options: AppOptions) {
     });
     registerWorkspaceImportRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
+      provisioningEnabled: Boolean(options.provisioningEnabled),
       gitForgeProviderFactory:
         options.gitForgeProviderFactory ?? createGitForgeProvider,
     });
@@ -606,7 +607,7 @@ export async function createApp(options: AppOptions) {
       connection: typeof repositoryConnections.$inferSelect,
       providerTypeByConnectionId?: Map<string, GitForgeProviderType>,
     ) {
-      const activeForgeConnectionId = connection.pendingUrl
+      const displayedForgeConnectionId = connection.pendingUrl
         ? connection.pendingGitForgeConnectionId
         : connection.gitForgeConnectionId;
       return repositoryConnectionSchema.parse({
@@ -620,12 +621,17 @@ export async function createApp(options: AppOptions) {
         sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
         synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
         errorCode: connection.errorCode,
-        provider: activeForgeConnectionId
+        activeGitHost: Boolean(
+          connection.fullName &&
+          connection.gitForgeConnectionId &&
+          providerTypeByConnectionId?.has(connection.gitForgeConnectionId),
+        ),
+        provider: displayedForgeConnectionId
           ? {
               type:
-                providerTypeByConnectionId?.get(activeForgeConnectionId) ??
+                providerTypeByConnectionId?.get(displayedForgeConnectionId) ??
                 "forgejo",
-              connectionId: activeForgeConnectionId,
+              connectionId: displayedForgeConnectionId,
               externalRepositoryId:
                 connection.pendingExternalRepositoryId ??
                 connection.externalRepositoryId,
@@ -1010,7 +1016,11 @@ export async function createApp(options: AppOptions) {
       );
     }
 
-    async function indexedContext(userId: string, workspaceId: string) {
+    async function indexedContext(
+      userId: string,
+      workspaceId: string,
+      revision?: unknown,
+    ) {
       const access = await authorizeWorkspace(
         db,
         userId,
@@ -1024,10 +1034,74 @@ export async function createApp(options: AppOptions) {
           and(
             eq(contextIndexRuns.workspaceId, workspaceId),
             eq(contextIndexRuns.status, "completed"),
-            eq(contextIndexRuns.current, true),
+            revision === undefined
+              ? eq(contextIndexRuns.current, true)
+              : typeof revision === "string"
+                ? eq(contextIndexRuns.revision, revision)
+                : sql`false`,
           ),
         )
+        .orderBy(
+          desc(contextIndexRuns.current),
+          desc(contextIndexRuns.completedAt),
+          desc(contextIndexRuns.id),
+        )
         .limit(1);
+      if (!run && typeof revision === "string") {
+        const [source] = await db
+          .select({ id: repositoryConnections.id })
+          .from(repositoryConnections)
+          .innerJoin(
+            repositoryRevisions,
+            and(
+              eq(repositoryRevisions.connectionId, repositoryConnections.id),
+              eq(
+                repositoryRevisions.sourceGeneration,
+                repositoryConnections.sourceGeneration,
+              ),
+            ),
+          )
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, workspaceId),
+              eq(repositoryConnections.kind, "context"),
+              isNull(repositoryConnections.deletedAt),
+              eq(repositoryRevisions.revision, revision),
+            ),
+          )
+          .limit(1);
+        if (source) {
+          const [attempt] = await db
+            .select({ status: contextIndexRuns.status })
+            .from(contextIndexRuns)
+            .where(
+              and(
+                eq(contextIndexRuns.connectionId, source.id),
+                eq(contextIndexRuns.revision, revision),
+              ),
+            )
+            .orderBy(desc(contextIndexRuns.updatedAt))
+            .limit(1);
+          if (attempt?.status === "failed") {
+            throw new HttpError(
+              409,
+              "indexed_revision_failed",
+              "Indexing this revision failed. Try again after indexing recovers.",
+            );
+          }
+          throw new HttpError(
+            409,
+            "indexed_revision_pending",
+            "This published revision is waiting to be indexed.",
+          );
+        }
+      }
+      if (!run && revision !== undefined)
+        throw new HttpError(
+          409,
+          "indexed_revision_changed",
+          "The requested revision is no longer indexed. Open the current artifact explicitly to continue.",
+        );
       if (!run)
         throw new HttpError(
           409,
@@ -4207,14 +4281,8 @@ export async function createApp(options: AppOptions) {
           "invalid_artifact_path",
           "Artifact path is required",
         );
-      const context = await indexedContext(user.id, workspaceId);
       const revision = (request.query as { revision?: unknown }).revision;
-      if (revision !== undefined && revision !== context.run.revision)
-        throw new HttpError(
-          409,
-          "indexed_revision_changed",
-          "The indexed revision changed. Open the current artifact explicitly to continue.",
-        );
+      const context = await indexedContext(user.id, workspaceId, revision);
       const [artifact] = await db
         .select()
         .from(indexedContextArtifacts)
@@ -4332,6 +4400,7 @@ export async function createApp(options: AppOptions) {
         targetPath: relationship.targetPath,
       });
       return artifactDetailSchema.parse({
+        historical: !context.run.current,
         connectionId: context.run.connectionId,
         ...context.metadata,
         artifact: publicIndexedArtifact(artifact, ownLinks, relationships),
@@ -5510,6 +5579,36 @@ export async function createApp(options: AppOptions) {
           draftId: string;
         };
         const draft = await loadDraft(user.id, workspaceId, draftId);
+        const resolution = resolveContextDraftSchema
+          .optional()
+          .parse(
+            (request.body as { resolution?: unknown } | undefined)?.resolution,
+          );
+        if (
+          resolution &&
+          (draft.status !== "conflicted" ||
+            draft.conflictRevision !== resolution.targetRevision ||
+            resolution.artifact.type !== draft.artifact.type ||
+            resolution.artifact.id !== draft.artifact.id)
+        ) {
+          throw new HttpError(
+            409,
+            "conflict_changed",
+            "This draft changed while you were resolving the conflict.",
+          );
+        }
+        if (
+          resolution &&
+          draft.artifact.type === "story" &&
+          draft.baseContent !== null &&
+          draft.conflictContent === null &&
+          !resolution.restoreDeleted
+        )
+          throw new HttpError(
+            409,
+            "restore_confirmation_required",
+            "This story was deleted upstream. Explicitly choose to restore it or abandon the draft.",
+          );
         if (
           draft.status === "publishing" ||
           draft.status === "published" ||
@@ -5545,11 +5644,12 @@ export async function createApp(options: AppOptions) {
           );
         const merge = mergeContextDraft(
           draft.path,
-          draft.baseContent,
-          draft.artifact,
+          resolution ? draft.conflictContent : draft.baseContent,
+          resolution?.artifact ?? draft.artifact,
           currentContent,
           source.capabilities,
           draft.renderedMarkdown,
+          resolution ? draft.conflicts.map((conflict) => conflict.field) : [],
         );
         // Rebase records a new base for saved work; story publication still requires full validation.
         if (merge.artifact) draftArtifactInputSchema.parse(merge.artifact);
@@ -6340,6 +6440,26 @@ export async function createApp(options: AppOptions) {
               );
             }
           }
+          const contextSource = await pinnedAnalysisSource(
+            workspaceId,
+            "context",
+            tx,
+          );
+          if (
+            input.expectedContextRevision &&
+            (contextSource.availability !== "available" ||
+              contextSource.revision !== input.expectedContextRevision)
+          ) {
+            throw new HttpError(
+              409,
+              "story_revision_changed",
+              "Context changed. Reopen the current story before validating it.",
+            );
+          }
+          const pinnedSources = [
+            contextSource,
+            await pinnedAnalysisSource(workspaceId, "code", tx),
+          ];
           const operationId = crypto.randomUUID();
           const [created] = await tx
             .insert(analysisSessions)
@@ -6355,10 +6475,6 @@ export async function createApp(options: AppOptions) {
             })
             .returning();
           if (!created) throw new Error("Analysis session was not created");
-          const pinnedSources = [
-            await pinnedAnalysisSource(workspaceId, "context", tx),
-            await pinnedAnalysisSource(workspaceId, "code", tx),
-          ];
           await tx.insert(analysisSessionSources).values(
             pinnedSources.map((source) => ({
               ...source,

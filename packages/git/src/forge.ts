@@ -102,6 +102,7 @@ export interface GitForgePullRequestDiff {
 export interface GitForgeFileContent {
   sha: string;
   content: string;
+  lastCommitId?: string;
 }
 
 export interface GitForgeCreateBranchInput {
@@ -115,6 +116,7 @@ export interface GitForgeWriteFileInput {
   content: string;
   message: string;
   sha?: string;
+  lastCommitId?: string;
 }
 
 export interface GitForgeDeleteFileInput {

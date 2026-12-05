@@ -22,8 +22,10 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  contextIndexRuns,
   createDatabase,
   gitForgeConnections,
+  indexedContextArtifacts,
   interactiveThreads,
   migrateDatabase,
   repositoryConnections,
@@ -343,6 +345,7 @@ describe.skipIf(!url)(
       engineerPersonalProfileId = engPersonal!.id;
 
       app = await createApp({
+        rateLimitEnabled: false,
         databaseUrl: url!,
         webOrigin: "http://web.test",
         publicApiUrl: "https://api.test",
@@ -434,6 +437,7 @@ describe.skipIf(!url)(
       const created = createRes.json();
       expect(created.title).toBe("New thread");
       expect(created.status).toBe("active");
+      expect(created.storyRevision).toBeNull();
 
       const [threadRow] = await database.db
         .select()
@@ -466,6 +470,199 @@ describe.skipIf(!url)(
         .orderBy(desc(auditEvents.id))
         .limit(1);
       expect(audit?.actorId).toBe(engineerId);
+    });
+
+    test("creates a Workbench thread from a retained published story revision", async () => {
+      const storyPath = "context/product/stories/receipts.md";
+      const storyArtifactId = "story-receipts";
+      const storyRevision = "a".repeat(40);
+      const [context] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          ref: "main",
+          url: "file:///retained-context",
+        })
+        .returning();
+      const [retained, current] = await database.db
+        .insert(contextIndexRuns)
+        .values([
+          {
+            workspaceId,
+            connectionId: context!.id,
+            revision: storyRevision,
+            jobId: randomUUID(),
+            status: "completed",
+          },
+          {
+            workspaceId,
+            connectionId: context!.id,
+            revision: "b".repeat(40),
+            jobId: randomUUID(),
+            status: "completed",
+            current: true,
+          },
+        ])
+        .returning();
+      await database.db.insert(indexedContextArtifacts).values({
+        runId: retained!.id,
+        path: storyPath,
+        stableId: storyArtifactId,
+        type: "story",
+        title: "Receipt recovery",
+        markdown: "# Receipt recovery",
+        searchDocument: "Receipt recovery",
+        authoritative: true,
+      });
+
+      const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const create = (payload: {
+        storyPath?: string;
+        storyArtifactId?: string;
+        storyRevision?: string;
+      }) =>
+        app.inject({
+          method: "POST",
+          url: threads,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload,
+        });
+      const selection = { storyPath, storyArtifactId, storyRevision };
+      const rejected = await create({
+        ...selection,
+        storyArtifactId: "another-story",
+      });
+      expect(rejected.statusCode, rejected.body).toBe(409);
+      expect(rejected.json().error.code).toBe("story_revision_unavailable");
+      const created = await create(selection);
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json()).toMatchObject(selection);
+      const detail = await app.inject({
+        url: `${threads}/${created.json().id}`,
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(detail.statusCode, detail.body).toBe(200);
+      expect(detail.json().thread).toMatchObject(selection);
+
+      for (const key of [{ storyArtifactId }, { storyPath }]) {
+        const partial = await create({ ...key, storyRevision });
+        expect(partial.statusCode, partial.body).toBe(201);
+        expect(partial.json()).toMatchObject(selection);
+      }
+      expect((await create({ storyRevision })).statusCode).toBe(409);
+
+      const sessionId = randomUUID();
+      await database.db.insert(analysisSessions).values({
+        id: sessionId,
+        workspaceId,
+        requestedByUserId: engineerId,
+        operationId: randomUUID(),
+        origin: { kind: "artifact", artifactId: storyArtifactId },
+        instruction: "Continue receipt recovery",
+        capabilities: ["core"],
+        executionProvenance: {
+          agent: "pi-durable",
+          adapter: "test",
+          provider: "fixture",
+          model: "fixture",
+        },
+      });
+      await database.db.insert(analysisSessionSources).values([
+        {
+          workspaceId,
+          analysisSessionId: sessionId,
+          kind: "context",
+          availability: "available",
+          connectionId: context!.id,
+          sourceGeneration: 1,
+          revision: storyRevision,
+          contextIndexRunId: retained!.id,
+        },
+        {
+          workspaceId,
+          analysisSessionId: sessionId,
+          kind: "code",
+          availability: "available",
+          connectionId: repoId,
+          sourceGeneration: 1,
+          revision: baseRevision,
+          applicationIndexRunId: indexRunId,
+        },
+      ]);
+      const continueSession = async () => {
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`,
+          headers: { cookie: engineerCookie, origin: "http://web.test" },
+          payload: {},
+        });
+        expect(response.statusCode, response.body).toBe(201);
+        const [thread] = await database.db
+          .select()
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, response.json().id));
+        return thread;
+      };
+      expect(await continueSession()).toMatchObject(selection);
+      await database.db
+        .update(analysisSessions)
+        .set({ origin: { kind: "task", taskId: "receipt-investigation" } })
+        .where(eq(analysisSessions.id, sessionId));
+      expect(await continueSession()).toMatchObject({
+        storyPath: null,
+        storyArtifactId: null,
+        storyRevision: null,
+      });
+
+      const currentStory = {
+        runId: current!.id,
+        path: storyPath,
+        stableId: storyArtifactId,
+        type: "story" as const,
+        title: "Receipt recovery",
+        markdown: "# Receipt recovery",
+        searchDocument: "Receipt recovery",
+        authoritative: true,
+      };
+      await database.db.insert(indexedContextArtifacts).values(currentStory);
+      const unpinned = await create({ storyPath, storyArtifactId });
+      expect(unpinned.statusCode, unpinned.body).toBe(201);
+      expect(unpinned.json().storyRevision).toBe(current!.revision);
+      const listThread = async (suffix = "") => {
+        const response = await app.inject({
+          url: threads + suffix,
+          headers: { authorization: `Bearer ${readToken}` },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        return response
+          .json()
+          .find((thread: { id: string }) => thread.id === created.json().id);
+      };
+      expect(await listThread()).toMatchObject({ storyMatchesCurrent: true });
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: { status: "active" } })
+        .where(eq(indexedContextArtifacts.runId, current!.id));
+      expect(await listThread()).toMatchObject({ storyMatchesCurrent: false });
+      await database.db.insert(interactiveThreads).values(
+        Array.from({ length: 30 }, (_, i) => ({
+          workspaceId,
+          createdByUserId: engineerId,
+          agentProfileId: _botProfileId,
+          title: `Unrelated ${i}`,
+          branch: `unrelated-${i}`,
+          status: "archived" as const,
+          worktreePath: "unused",
+          storagePath: "unused",
+        })),
+      );
+      expect(await listThread()).toBeUndefined();
+      expect(
+        await listThread(
+          `?${new URLSearchParams({ storyArtifactId, storyPath })}`,
+        ),
+      ).toMatchObject(selection);
     });
 
     test("bearer messages update default idle title, preserve custom titles, attribute author & audit log, and enforce user_agent ownership", async () => {

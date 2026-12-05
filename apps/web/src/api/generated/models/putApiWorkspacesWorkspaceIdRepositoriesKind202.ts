@@ -24,4 +24,5 @@ export type PutApiWorkspacesWorkspaceIdRepositoriesKind202 = {
   /** @nullable */
   errorCode: string | null;
   provider: PutApiWorkspacesWorkspaceIdRepositoriesKind202Provider;
+  activeGitHost?: boolean;
 };

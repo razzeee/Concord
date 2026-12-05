@@ -292,7 +292,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     expect(preNotReady.statusCode).toBe(200);
     expect(preNotReady.json()).toMatchObject({
       ready: false,
-      reason: "provisioning_not_ready",
+      reason: "provisioning_disabled",
     });
 
     const codeNotReady = await app.inject({

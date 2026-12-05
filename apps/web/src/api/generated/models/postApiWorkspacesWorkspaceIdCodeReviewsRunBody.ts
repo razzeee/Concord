@@ -12,4 +12,5 @@ export type PostApiWorkspacesWorkspaceIdCodeReviewsRunBody = {
   agentProfileId?: string;
   model?: string;
   pullRequestNumber?: number;
+  expectedPullRequestUrl?: string;
 };

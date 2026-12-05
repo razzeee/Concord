@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdAgentsModels200ItemAllowedCapabilitiesItem } from './getApiWorkspacesWorkspaceIdAgentsModels200ItemAllowedCapabilitiesItem';
 import type { GetApiWorkspacesWorkspaceIdAgentsModels200ItemModelsItem } from './getApiWorkspacesWorkspaceIdAgentsModels200ItemModelsItem';
 
 export type GetApiWorkspacesWorkspaceIdAgentsModels200Item = {
@@ -11,5 +12,6 @@ export type GetApiWorkspacesWorkspaceIdAgentsModels200Item = {
   name: string;
   provider: string;
   defaultModel: string;
+  allowedCapabilities?: GetApiWorkspacesWorkspaceIdAgentsModels200ItemAllowedCapabilitiesItem[];
   models: GetApiWorkspacesWorkspaceIdAgentsModels200ItemModelsItem[];
 };

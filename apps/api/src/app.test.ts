@@ -1356,17 +1356,23 @@ integration("walking-skeleton API", () => {
       })
       .returning();
 
-    const response = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
-      headers: { cookie, origin },
-      payload: {
-        origin: { kind: "artifact", artifactId: "feature-checkout" },
-        instruction: "Assess checkout readiness",
-        capabilities: ["core", "product"],
-      },
-    });
+    const validate = (expectedContextRevision: string) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+        headers: { cookie, origin },
+        payload: {
+          origin: { kind: "artifact", artifactId: "feature-checkout" },
+          expectedContextRevision,
+          instruction: "Assess checkout readiness",
+          capabilities: ["core", "product"],
+        },
+      });
 
+    const stale = await validate("b".repeat(40));
+    expect(stale.statusCode, stale.body).toBe(409);
+    expect(stale.json().error.code).toBe("story_revision_changed");
+    const response = await validate(pinnedRevision);
     expect(response.statusCode, response.body).toBe(202);
     expect(response.json()).toMatchObject({
       session: {
@@ -1494,6 +1500,19 @@ integration("walking-skeleton API", () => {
       completedAt: new Date(),
     });
 
+    const checked = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+      headers: { cookie, origin },
+      payload: {
+        origin: { kind: "artifact", artifactId: "story" },
+        instruction: "Validate the displayed story",
+        capabilities: ["core"],
+        expectedContextRevision: pinnedRevision,
+      },
+    });
+    expect(checked.statusCode, checked.body).toBe(409);
+    expect(checked.json().error.code).toBe("story_revision_changed");
     const response = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/analysis-sessions`,
@@ -5536,15 +5555,18 @@ integration("walking-skeleton API", () => {
     expect(detail.json().incomingRelationships).toMatchObject([
       { type: "part-of", sourcePath: linked!.path },
     ]);
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: `/api/workspaces/${workspaceId}/artifact?path=${feature!.path}&revision=${oldRun!.revision}`,
-          headers: { cookie },
-        })
-      ).statusCode,
-    ).toBe(409);
+    const retained = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/artifact?path=context/product/features/old.md&revision=${oldRun!.revision}`,
+      headers: { cookie },
+    });
+    expect(retained.statusCode, retained.body).toBe(200);
+    expect(retained.json()).toMatchObject({
+      indexedRevision: oldRun!.revision,
+      historical: true,
+      artifact: { title: "Old feature" },
+      incomingRelationships: [{ type: "part-of", sourcePath: oldStory!.path }],
+    });
     const outsider = await signIn("story-outsider@example.com");
     expect(
       (

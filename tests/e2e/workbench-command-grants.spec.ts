@@ -127,6 +127,7 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
         },
       ],
       [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+      [`/api/workspaces/${workspaceId}/repositories`]: [],
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
       [root]: [thread],

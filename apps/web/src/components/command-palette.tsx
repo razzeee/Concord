@@ -103,6 +103,18 @@ export function CommandPalette({
     ),
   );
   const createStory = useCreateStoryDraft(workspace?.id);
+  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+    workspaceId ?? "",
+    {
+      query: {
+        enabled: open && Boolean(workspaceId) && canCreateStory,
+        retry: false,
+      },
+    },
+  );
+  const storySourceReady = repositories.data?.some(
+    (repo) => repo.kind === "context" && repo.revision,
+  );
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId ?? "",
     undefined,
@@ -314,13 +326,26 @@ export function CommandPalette({
                 {canCreateStory && (
                   <CommandItem
                     value="New story create draft"
-                    disabled={!createStory.canCreate || createStory.isPending}
+                    disabled={
+                      repositories.isPending ||
+                      !createStory.canCreate ||
+                      createStory.isPending
+                    }
                     onSelect={() => {
                       setOpen(false);
-                      createStory.create();
+                      if (storySourceReady) createStory.create();
+                      else
+                        void navigate({
+                          to: "/$workspaceSlug",
+                          params: { workspaceSlug: workspace.slug },
+                        });
                     }}
                   >
-                    New story
+                    {repositories.isError
+                      ? "New story: check setup"
+                      : repositories.isSuccess && !storySourceReady
+                        ? "New story: set up context"
+                        : "New story"}
                   </CommandItem>
                 )}
                 {canEditDrafts && (

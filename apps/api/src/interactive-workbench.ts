@@ -107,12 +107,7 @@ export async function createSessionWorktree(input: {
       ["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"],
       { cwd: barePath },
     );
-  } else {
-    await runGit(["remote", "set-url", "origin", input.repoCloneUrl], {
-      cwd: barePath,
-    });
   }
-  await runGit(["fetch", "origin", "--prune"], { cwd: barePath, auth });
 
   if (existsSync(worktreePath)) {
     throw new Error("Thread worktree already exists");
@@ -121,18 +116,34 @@ export async function createSessionWorktree(input: {
 
   if (input.pinnedRevision && !/^[a-f0-9]{40}$/.test(input.pinnedRevision))
     throw new Error("Invalid pinned application revision");
-  const startRef =
-    input.pinnedRevision ?? `refs/remotes/origin/${input.baseBranch}`;
-  const baseRevision = (
+  const startRef = `refs/concord/workbench/${input.threadId}`;
+  const revision = input.pinnedRevision ?? `refs/heads/${input.baseBranch}`;
+  let baseRevision: string;
+  try {
     await runGit(
-      ["rev-parse", "--verify", "--end-of-options", `${startRef}^{commit}`],
+      [
+        "fetch",
+        "--no-write-fetch-head",
+        "--",
+        input.repoCloneUrl,
+        `${revision}:${startRef}`,
+      ],
+      { cwd: barePath, auth },
+    );
+    baseRevision = (
+      await runGit(["rev-parse", "--verify", `${startRef}^{commit}`], {
+        cwd: barePath,
+      })
+    ).trim();
+    await runGit(
+      ["worktree", "add", "-b", input.branch, worktreePath, baseRevision],
       { cwd: barePath },
-    )
-  ).trim();
-  await runGit(
-    ["worktree", "add", "-b", input.branch, worktreePath, baseRevision],
-    { cwd: barePath },
-  );
+    );
+  } finally {
+    await runGit(["update-ref", "-d", startRef], { cwd: barePath }).catch(
+      () => {},
+    );
+  }
   await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
   await runGit(["config", "user.email", "agent@concord.local"], {
     cwd: worktreePath,
@@ -246,6 +257,7 @@ export async function readWorktreeDiff(
 
 export async function commitAndPushWorktree(input: {
   worktreePath: string;
+  repositoryUrl: string;
   branch: string;
   commitMessage: string;
   username: string;
@@ -262,10 +274,13 @@ export async function commitAndPushWorktree(input: {
     });
     committed = true;
   }
-  await runGit(["push", "-u", "origin", `HEAD:${input.branch}`], {
-    cwd: input.worktreePath,
-    auth: { username: input.username, token: input.token },
-  });
+  await runGit(
+    ["push", "--", input.repositoryUrl, `HEAD:refs/heads/${input.branch}`],
+    {
+      cwd: input.worktreePath,
+      auth: { username: input.username, token: input.token },
+    },
+  );
   const headSha = (
     await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
   ).trim();
@@ -352,19 +367,14 @@ export async function removeExpiredWorktrees(
 export async function captureWorktreeArchive(
   worktreePath: string,
   baseBranch: string,
+  baseRevision: string,
 ): Promise<{
   base: Buffer;
   worktree: Buffer;
   reviewDiff: string;
 }> {
-  let baseRef = `origin/${baseBranch}`;
-  try {
-    await runGit(["rev-parse", "--verify", baseRef], { cwd: worktreePath });
-  } catch {
-    baseRef = "HEAD";
-  }
   const [baseRes, worktreeRes, diffRes] = await Promise.all([
-    execFileAsync("git", ["archive", "--format=tar.gz", baseRef], {
+    execFileAsync("git", ["archive", "--format=tar.gz", baseRevision], {
       cwd: worktreePath,
       encoding: "buffer",
       maxBuffer: 32 * 1024 * 1024,
@@ -379,7 +389,7 @@ export async function captureWorktreeArchive(
         timeout: 60_000,
       },
     ),
-    readWorktreeDiff(worktreePath, baseBranch),
+    readWorktreeDiff(worktreePath, baseBranch, baseRevision),
   ]);
   return {
     base: Buffer.from(baseRes.stdout),

@@ -410,7 +410,8 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                 remove.isPending && remove.variables?.kind === kind;
               return (
                 <article
-                  className="repository-card flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
+                  id={kind}
+                  className="repository-card flex min-w-0 scroll-mt-16 flex-col overflow-hidden rounded-lg border border-border bg-card"
                   key={kind}
                 >
                   {/* Card Header */}
@@ -726,7 +727,10 @@ function GitForgeSection({
         </StatusPill>
       }
     >
-      <div className="rounded-lg border border-border bg-card p-5">
+      <div
+        id="git-host"
+        className="scroll-mt-16 rounded-lg border border-border bg-card p-5"
+      >
         {usingManaged && !showExternalForm ? (
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex min-w-0 items-start gap-3">

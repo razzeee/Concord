@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   AlertTriangleIcon,
   CheckCircle2Icon,
@@ -414,9 +415,46 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                       Code import isn&apos;t available yet
                     </AlertTitle>
                     <AlertDescription>
-                      {preflight.reason === "provisioning_not_ready"
-                        ? "Workspace provisioning must complete before importing code."
-                        : "Code import requires a managed primary application repository."}
+                      {preflight.reason === "provisioning_disabled"
+                        ? "Automatic provisioning is disabled on this deployment."
+                        : preflight.reason === "provisioning_not_ready"
+                          ? "The managed repository is not ready."
+                          : preflight.reason === "provisioning_not_requested"
+                            ? "Automatic setup was never started for this workspace."
+                            : "Code import requires a managed primary application repository."}{" "}
+                      {preflight.reason === "provisioning_not_ready" ? (
+                        <>
+                          Check workspace setup on{" "}
+                          <Link
+                            to="/$workspaceSlug"
+                            params={{ workspaceSlug: workspace.slug }}
+                            className="underline"
+                          >
+                            Overview
+                          </Link>
+                          .{" "}
+                        </>
+                      ) : null}
+                      {preflight.reason === "provisioning_not_requested" ? (
+                        <>
+                          Open{" "}
+                          <Link to="/" className="underline">
+                            Workspaces
+                          </Link>{" "}
+                          and choose New workspace to create a managed workspace
+                          for Git history import.{" "}
+                        </>
+                      ) : null}
+                      To browse an existing repository, register it in{" "}
+                      <Link
+                        to="/$workspaceSlug/repositories"
+                        params={{ workspaceSlug: workspace.slug }}
+                        hash="primary_application"
+                        className="underline"
+                      >
+                        Sources
+                      </Link>
+                      .
                     </AlertDescription>
                   </Alert>
                 ) : preflight?.state === "has_existing_commits" ? (

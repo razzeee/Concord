@@ -4243,8 +4243,8 @@ export async function processContextDraftPublication(
               updatedAt: new Date(),
             })
             .where(eq(repositoryConnections.id, prepared.connection.id));
-          await enqueueRepositoryReindex(tx, connection!, result.revision);
         }
+        await enqueueRepositoryReindex(tx, connection!, result.revision);
         await tx
           .insert(repositoryRevisions)
           .values({
@@ -4783,6 +4783,20 @@ export async function processContextIndex(
 ) {
   const data = contextReindexJobSchema.parse(input);
   const runLock = `context-index:${data.connectionId}:${data.revision}`;
+  async function hasPublishedReceipt(tx: Transaction) {
+    const [receipt] = await tx
+      .select({ id: contextDrafts.id })
+      .from(contextDrafts)
+      .where(
+        and(
+          eq(contextDrafts.connectionId, data.connectionId),
+          eq(contextDrafts.status, "published"),
+          eq(contextDrafts.publishedRevision, data.revision),
+        ),
+      )
+      .limit(1);
+    return Boolean(receipt);
+  }
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
     const [latestRun] = await tx
@@ -4797,10 +4811,7 @@ export async function processContextIndex(
       .orderBy(desc(contextIndexRuns.attempts))
       .limit(1)
       .for("update");
-    if (
-      latestRun?.status === "completed" ||
-      (latestRun?.status === "pending" && latestRun.jobId !== jobId)
-    )
+    if (latestRun?.status === "pending" && latestRun.jobId !== jobId)
       return null;
     const [workspace] = await tx
       .select()
@@ -4826,15 +4837,39 @@ export async function processContextIndex(
         and(
           eq(repositoryRevisions.connectionId, data.connectionId),
           eq(repositoryRevisions.revision, data.revision),
+          eq(
+            repositoryRevisions.sourceGeneration,
+            connection?.sourceGeneration ?? 0,
+          ),
         ),
       )
       .limit(1);
+    const current =
+      connection?.currentRevision === data.revision &&
+      connection.generation === data.generation;
+    if (latestRun?.status === "completed") {
+      if (current && revision && !latestRun.current) {
+        await tx
+          .update(contextIndexRuns)
+          .set({ current: false })
+          .where(
+            and(
+              eq(contextIndexRuns.workspaceId, data.workspaceId),
+              eq(contextIndexRuns.current, true),
+            ),
+          );
+        await tx
+          .update(contextIndexRuns)
+          .set({ current: true })
+          .where(eq(contextIndexRuns.id, latestRun.id));
+      }
+      return null;
+    }
     const valid =
       workspace &&
       connection?.kind === "context" &&
-      connection.generation === data.generation &&
-      connection.currentRevision === data.revision &&
-      revision;
+      revision &&
+      (current || (await hasPublishedReceipt(tx)));
     if (!valid) return null;
     const startedAt = new Date();
     if (latestRun?.status === "pending") {
@@ -4953,13 +4988,19 @@ export async function processContextIndex(
         !run ||
         !workspace ||
         connection?.kind !== "context" ||
-        connection.generation !== data.generation ||
-        connection.currentRevision !== data.revision ||
-        !revision
+        !revision ||
+        connection.sourceGeneration !== prepared.revision.sourceGeneration
       ) {
         throw new Error("context_index_superseded");
       }
 
+      const current = connection.currentRevision === data.revision;
+      if (
+        (!current || connection.generation !== data.generation) &&
+        !(await hasPublishedReceipt(tx))
+      ) {
+        throw new Error("context_index_superseded");
+      }
       await tx
         .delete(indexedContextRelationships)
         .where(eq(indexedContextRelationships.runId, run.id));
@@ -5037,21 +5078,22 @@ export async function processContextIndex(
           })),
         );
       const completedAt = new Date();
-      await tx
-        .update(contextIndexRuns)
-        .set({ current: false, updatedAt: completedAt })
-        .where(
-          and(
-            eq(contextIndexRuns.workspaceId, data.workspaceId),
-            eq(contextIndexRuns.current, true),
-            ne(contextIndexRuns.id, run.id),
-          ),
-        );
+      if (current)
+        await tx
+          .update(contextIndexRuns)
+          .set({ current: false, updatedAt: completedAt })
+          .where(
+            and(
+              eq(contextIndexRuns.workspaceId, data.workspaceId),
+              eq(contextIndexRuns.current, true),
+              ne(contextIndexRuns.id, run.id),
+            ),
+          );
       await tx
         .update(contextIndexRuns)
         .set({
           status: "completed",
-          current: true,
+          current,
           artifactCount: index.artifacts.length,
           errorCode: null,
           retryAt: null,

@@ -7094,6 +7094,46 @@ integration("workspace worker durability", () => {
       ).toMatchObject([
         { metadata: expect.objectContaining({ revision: publishedRevision }) },
       ]);
+
+      const nextRevision = "f".repeat(40);
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: nextRevision })
+        .where(eq(repositoryConnections.id, connection!.id));
+      await database.db.insert(contextIndexRuns).values({
+        workspaceId,
+        connectionId: connection!.id,
+        revision: nextRevision,
+        jobId: crypto.randomUUID(),
+        status: "completed",
+        current: true,
+      });
+      await processContextIndex(
+        database.db,
+        {
+          workspaceId,
+          connectionId: connection!.id,
+          generation: connection!.generation,
+          revision: publishedRevision,
+          operationId,
+        },
+        "publication-index",
+        async () => ({
+          revision: publishedRevision,
+          files: [{ path, content }],
+        }),
+        encryptionKey,
+      );
+      expect(await database.db.select().from(contextIndexRuns)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ revision: nextRevision, current: true }),
+          expect.objectContaining({
+            revision: publishedRevision,
+            status: "completed",
+            current: false,
+          }),
+        ]),
+      );
     },
   );
 

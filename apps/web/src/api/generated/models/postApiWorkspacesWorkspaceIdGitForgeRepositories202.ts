@@ -24,4 +24,5 @@ export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202 = {
   /** @nullable */
   errorCode: string | null;
   provider: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Provider;
+  activeGitHost?: boolean;
 };

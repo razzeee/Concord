@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
 import { useMemo, useRef, useState } from "react";
+import { useBlocker } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
   FileCode2Icon,
@@ -114,6 +115,7 @@ export function StoryForm({
   workspaceId,
   draft,
   initialArtifact,
+  initialDirty = false,
   features,
   featureError,
   pending,
@@ -140,6 +142,7 @@ export function StoryForm({
   provider?: string | null;
   draft: ContextDraft;
   initialArtifact?: DraftArtifactInput;
+  initialDirty?: boolean;
   features?: ArtifactCollection;
   featureError?: Error | null;
   pending: boolean;
@@ -164,7 +167,16 @@ export function StoryForm({
   const [bodyFields, setBodyFields] = useState(() =>
     projectStoryMarkdown(startingArtifact.markdown),
   );
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(initialDirty);
+  const editVersion = useRef(0);
+  useBlocker({
+    disabled: !dirty,
+    enableBeforeUnload: dirty,
+    shouldBlockFn: ({ current, next }) =>
+      dirty &&
+      current.pathname !== next.pathname &&
+      !window.confirm("Leave this story without saving your changes?"),
+  });
   const [repair, setRepair] = useState(false);
   const [showMeta, setShowMeta] = useState(false);
   const [localError, setLocalError] = useState<string>();
@@ -259,6 +271,7 @@ export function StoryForm({
   const displayedFeature = selectedOption?.id ?? feature;
 
   const change = (patch: Partial<DraftArtifactInput>) => {
+    editVersion.current += 1;
     setArtifact((current) => {
       const next = { ...current, ...patch };
       onDraftChange?.(next);
@@ -281,8 +294,6 @@ export function StoryForm({
     value: string,
   ) => {
     setBodyFields((current) => ({ ...current, [field]: value }));
-    setDirty(true);
-    onChange?.();
     try {
       change({
         markdown: updateStoryMarkdown(artifact.markdown, {
@@ -292,6 +303,9 @@ export function StoryForm({
       });
       setLocalError(undefined);
     } catch (error) {
+      editVersion.current += 1;
+      setDirty(true);
+      onChange?.();
       setLocalError((error as Error).message);
     }
   };
@@ -331,9 +345,10 @@ export function StoryForm({
             return;
           }
           if (!onSave) return;
+          const savingVersion = editVersion.current;
           try {
             await onSave(artifact);
-            setDirty(false);
+            if (savingVersion === editVersion.current) setDirty(false);
           } catch {
             /* The parent displays the request error; keep the buffer. */
           }

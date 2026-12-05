@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PenpotSource, PenpotSnapshotMetadata } from "@concord/contracts";
+import { workspaceNavigation } from "./workspace-navigation";
 
 const workspaceId = "10000000-0000-4000-8000-000000000001";
 const connection = {
@@ -378,7 +379,11 @@ test("owner adds a UUID and retries failed manual synchronization while keeping 
   await page.getByLabel("File UUID").fill(fileId);
   await page.getByRole("button", { name: "Add file", exact: true }).click();
   await expect.poll(() => added).toBe(true);
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Design", exact: true })
+    .click();
   const card = page.getByLabel("Design source Checkout", { exact: true });
   await expect(card.getByText("Failed", { exact: true })).toBeVisible();
   await page
@@ -444,9 +449,14 @@ test("callback generation is explicit, rotates, clears on save and never follows
     `${secret}3`,
   );
   await page.getByLabel("Access token").fill("unsaved-token");
+  await workspaceNavigation(page);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Other workspace/ }).click();
-  await page.getByRole("link", { name: "Sources", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources", exact: true })
+    .click();
   await expect(page.getByLabel("Access token")).toHaveValue("");
   await expect(page.getByLabel("Instance URL")).toHaveValue("");
   await expect(page.getByLabel("One-time callback URL")).toHaveCount(0);
@@ -581,9 +591,14 @@ test("late source and callback responses cannot populate a different workspace",
   await expect(
     page.getByRole("button", { name: "Generating..." }),
   ).toBeDisabled();
+  await workspaceNavigation(page);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Other workspace/ }).click();
-  await page.getByRole("link", { name: "Sources", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources", exact: true })
+    .click();
   await expect(page.getByLabel("Instance URL")).toHaveValue("");
   const callbackResponse = page.waitForResponse((response) =>
     response.url().endsWith(`${base}/webhook`),
@@ -594,9 +609,14 @@ test("late source and callback responses cannot populate a different workspace",
   await expect(
     page.getByLabel("Design source Checkout", { exact: true }),
   ).toHaveCount(0);
+  await workspaceNavigation(page);
   await page.getByRole("link", { name: "All workspaces" }).click();
   await page.getByRole("link", { name: /Design workspace/ }).click();
-  await page.getByRole("link", { name: "Sources", exact: true }).click();
+  await (
+    await workspaceNavigation(page)
+  )
+    .getByRole("link", { name: "Sources", exact: true })
+    .click();
   await expect(
     page.getByRole("button", { name: "Generate new callback URL" }),
   ).toBeEnabled();
@@ -633,7 +653,7 @@ test("connection, source and snapshot reads announce loading and recover through
   );
   await page.goto(`/design-workspace/design`);
   await expect(
-    page.getByText("Loading Penpot workspace...", { exact: true }),
+    page.getByRole("status", { name: "Loading Penpot workspace" }),
   ).toBeVisible();
   release();
   await expect(

@@ -6,6 +6,8 @@
  */
 
 export type PostApiWorkspacesWorkspaceIdStoriesImplementBody = {
+  /** @pattern ^[0-9a-f]{40,64}$ */
+  storyRevision?: string;
   /**
      * @minLength 1
      * @maxLength 255

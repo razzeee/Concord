@@ -6,6 +6,7 @@ export type ProductNavigationContext = {
   owner?: string;
   status?: ArtifactStatus;
   feature?: string;
+  tab?: "drafts";
 };
 
 export function artifactNavigationSearch(

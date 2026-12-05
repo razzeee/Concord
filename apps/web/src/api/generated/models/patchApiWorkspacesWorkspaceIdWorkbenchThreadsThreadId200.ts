@@ -23,4 +23,7 @@ export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200 = {
   storyArtifactId?: string | null;
   /** @nullable */
   storyPath?: string | null;
+  /** @nullable */
+  storyRevision?: string | null;
+  storyMatchesCurrent?: boolean;
 };

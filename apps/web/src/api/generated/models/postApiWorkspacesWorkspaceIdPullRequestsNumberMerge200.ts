@@ -13,4 +13,5 @@ export type PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200 = {
   contextUpdated: boolean;
   /** @nullable */
   updatedStoryPath: string | null;
+  storyUpdateRequiresReview?: boolean;
 };
