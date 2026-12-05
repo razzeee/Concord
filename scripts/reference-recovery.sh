@@ -80,9 +80,14 @@ elif [[ $mode == restore ]]; then
   # Calculate only known filenames, never paths taken from the manifest.
   (cd "$bundle" && LC_ALL=C sha256sum -- "${files[@]}" | LC_ALL=C sort -k2) |
     diff - <(LC_ALL=C sort -k2 "$bundle/SHA256SUMS") || die "Backup integrity check failed"
-  for volume in "${volumes[@]}" "${core[@]}" agentsview-data minio-data "${design[@]}"; do
+  for volume in "${volumes[@]}" "${core[@]}" agentsview-data agentsview-disabled minio-data "${design[@]}"; do
     if volume_exists "$volume"; then die "Refusing to overwrite ${project}_$volume"; fi
   done
+  names=$("$engine" volume ls -q)
+  while IFS= read -r name; do
+    volume=${name#"${project}_"}
+    if [[ $volume != "$name" && $volume =~ $index_pattern ]]; then die "Destination already contains $name"; fi
+  done <<< "$names"
   stage=$(mktemp -d "$(dirname "$envfile")/.concord-restore.XXXXXXXX")
   decrypt "$bundle/deployment.env.gpg" > "$stage/deployment.env"
   for volume in "${volumes[@]}"; do
