@@ -857,17 +857,11 @@ export function InteractiveWorkbenchPanel({
   const { data: workspace } = useWorkspace(workspaceId);
 
   const threads = threadsQuery.data ?? [];
-  const firstActiveThread = threads.find((t) => t.status === "active");
-  const firstMergedThread = threads.find((t) => t.status === "merged");
-  const effectiveSelection =
-    explicitSelection ??
-    (firstActiveThread
-      ? { id: firstActiveThread.id, number: firstActiveThread.number }
-      : firstMergedThread
-        ? { id: firstMergedThread.id, number: firstMergedThread.number }
-        : threads[0]
-          ? { id: threads[0].id, number: threads[0].number }
-          : null);
+  const defaultThread =
+    threads.find((t) => t.status === "active") ??
+    threads.find((t) => t.status === "merged") ??
+    threads[0];
+  const effectiveSelection = explicitSelection ?? defaultThread;
   const rawActiveId = effectiveSelection?.id ?? null;
   const matchedThread = rawActiveId
     ? threads.find(
