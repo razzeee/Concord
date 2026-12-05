@@ -61,7 +61,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { pagePad, pageTitle } from "@/lib/page-primitives";
-import { AiUsagePanel } from "./ai-usage";
+import { isAgentsTab, type AgentsTab } from "@/lib/workspace-route";
+import { AgentsViewSection, AiUsagePanel } from "./ai-usage";
 
 const USE_CASES: readonly { value: AgentSkillUseCase; label: string }[] = [
   { value: "po", label: "PO / Stories" },
@@ -242,9 +243,13 @@ function UseCaseSelector({
 export function WorkspaceAgentsView({
   workspace,
   workspaceId,
+  activeTab,
+  onTabChange,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
+  activeTab: AgentsTab;
+  onTabChange: (tab: AgentsTab) => void;
 }) {
   const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
   const skillsQuery = concord.useGetApiWorkspacesWorkspaceIdSkills(workspaceId);
@@ -282,8 +287,8 @@ export function WorkspaceAgentsView({
         <div className="min-w-0">
           <h1 className={pageTitle}>Agents &amp; skills</h1>
           <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-            Manage AI providers, reusable workspace skills, workflow prompts,
-            and MCP access.
+            Manage AI providers, usage, reusable workspace skills, workflow
+            prompts, and MCP access.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
@@ -304,8 +309,15 @@ export function WorkspaceAgentsView({
         </div>
       </header>
 
-      {/* Main Tabbed Workspace */}
-      <Tabs defaultValue="providers" className="gap-6">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          if (isAgentsTab(value)) {
+            onTabChange(value);
+          }
+        }}
+        className="gap-6"
+      >
         <div className="border-b border-border/80">
           <TabsList
             variant="line"
@@ -379,7 +391,7 @@ export function WorkspaceAgentsView({
           />
         </TabsContent>
 
-        <TabsContent value="usage">
+        <TabsContent value="usage" className="space-y-8">
           <AiUsagePanel
             workspaceId={workspaceId}
             canViewWorkspace={workspace?.actions.includes("workspace.setup")}
@@ -387,6 +399,11 @@ export function WorkspaceAgentsView({
               (action) =>
                 action === "engineering.use" || action === "reviews.manage",
             )}
+          />
+          <AgentsViewSection
+            key={workspaceId}
+            workspaceId={workspaceId}
+            isArchived={isArchived}
           />
         </TabsContent>
 

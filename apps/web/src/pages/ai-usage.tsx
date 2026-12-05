@@ -1,21 +1,34 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { AiUsageKind, AiUsageResponse } from "@concord/contracts";
 import {
   ActivityIcon,
   ArrowUpRightIcon,
   BarChart3Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   Code2Icon,
+  ExternalLinkIcon,
   GitPullRequestIcon,
   PaletteIcon,
+  RefreshCwIcon,
   TerminalSquareIcon,
 } from "lucide-react";
 import {
   useGetApiWorkspacesWorkspaceIdAiUsage,
   useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage,
+  usePostApiWorkspacesWorkspaceIdAgentsviewSync,
 } from "@/api/generated/concord";
 import { RelativeTime } from "@/components/relative-time";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { Spinner } from "@/components/ui/spinner";
+import { toast } from "@/components/ui/toast";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   NativeSelect,
@@ -742,6 +755,230 @@ export function AiUsagePanel({
           </div>
         </div>
       ) : null}
+    </section>
+  );
+}
+
+const AGENTSVIEW_URL = "/agentsview/";
+
+export function AgentsViewSection({
+  workspaceId,
+  isArchived = false,
+}: {
+  workspaceId: string;
+  isArchived?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  const {
+    mutate: syncSessions,
+    isPending: isSyncing,
+    isError: syncFailed,
+    data: syncData,
+  } = usePostApiWorkspacesWorkspaceIdAgentsviewSync({
+    mutation: {
+      onSuccess: (res) => {
+        toast.add({
+          title: `Synced ${res.synced} ${res.synced === 1 ? "session" : "sessions"} to AgentsView`,
+        });
+      },
+      onError: (err) => {
+        toast.add({
+          type: "error",
+          title: "Could not sync sessions",
+          description: err.message,
+        });
+      },
+    },
+  });
+
+  const availabilityQuery = useQuery({
+    queryKey: ["agentsview", "availability", AGENTSVIEW_URL],
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timeout = window.setTimeout(() => controller.abort(), 5_000);
+      try {
+        const res = await fetch(AGENTSVIEW_URL, { signal: controller.signal });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        window.clearTimeout(timeout);
+        signal.removeEventListener("abort", onAbort);
+      }
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  });
+
+  const availability =
+    availabilityQuery.isPending ||
+    (availabilityQuery.isFetching && !availabilityQuery.data)
+      ? "checking"
+      : availabilityQuery.data
+        ? "available"
+        : "unavailable";
+
+  function maybeSyncSessions() {
+    if (!isArchived && !syncData && !isSyncing) {
+      syncSessions({ workspaceId });
+    }
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    setExpanded(nextOpen);
+    if (nextOpen && availability === "available") {
+      maybeSyncSessions();
+    }
+  }
+
+  return (
+    <section aria-label="AgentsView session transcripts">
+      <Collapsible
+        open={expanded}
+        onOpenChange={handleOpenChange}
+        className="overflow-hidden rounded-lg border border-border/80 bg-card/60"
+      >
+        <div className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+              <ActivityIcon className="size-3.5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-foreground">
+                  AgentsView
+                </h3>
+                <span
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[0.7rem] font-medium whitespace-nowrap",
+                    availability === "available"
+                      ? "border-success/25 bg-success/10 text-success"
+                      : "border-border bg-muted/60 text-muted-foreground",
+                  )}
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      availability === "available"
+                        ? "bg-success"
+                        : "bg-muted-foreground/50",
+                    )}
+                  />
+                  {availability === "available"
+                    ? "Connected"
+                    : availability === "checking"
+                      ? "Checking…"
+                      : "Optional · Not configured"}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {availability === "available" && syncData
+                  ? `Synced ${syncData.synced} ${syncData.synced === 1 ? "workspace session" : "workspace sessions"} into AgentsView.`
+                  : availability === "available" && syncFailed
+                    ? "Last session sync failed. Retry syncing to update transcripts."
+                    : "Explore synced Pi session transcripts and tool-call timelines."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {availability === "available" ? (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isArchived || isSyncing}
+                  title={
+                    isArchived
+                      ? "Syncing is disabled while this workspace is archived"
+                      : undefined
+                  }
+                  onClick={() => syncSessions({ workspaceId })}
+                >
+                  {isSyncing ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <RefreshCwIcon className="size-3.5" />
+                  )}
+                  {isSyncing ? "Syncing…" : "Sync sessions"}
+                </Button>
+                <a
+                  href={AGENTSVIEW_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={buttonVariants({ size: "sm", variant: "outline" })}
+                >
+                  <ExternalLinkIcon className="size-3.5" />
+                  Open
+                </a>
+              </>
+            ) : null}
+            {availability !== "checking" ? (
+              <CollapsibleTrigger
+                render={<Button type="button" size="sm" variant="ghost" />}
+              >
+                {expanded ? (
+                  <ChevronDownIcon className="size-3.5" />
+                ) : (
+                  <ChevronRightIcon className="size-3.5" />
+                )}
+                {availability === "available"
+                  ? expanded
+                    ? "Hide preview"
+                    : "Preview"
+                  : expanded
+                    ? "Hide details"
+                    : "Details"}
+              </CollapsibleTrigger>
+            ) : null}
+          </div>
+        </div>
+
+        <CollapsibleContent>
+          {availability === "available" && expanded ? (
+            <div className="border-t border-border/80 bg-background">
+              <iframe
+                title="AgentsView"
+                src={AGENTSVIEW_URL}
+                className="h-[520px] w-full border-0 bg-background sm:h-[680px]"
+              />
+            </div>
+          ) : availability === "unavailable" ? (
+            <div className="flex flex-col items-start justify-between gap-3 border-t border-border/70 bg-muted/20 px-4 py-3 text-xs text-muted-foreground sm:flex-row sm:items-center">
+              <p className="max-w-[64ch] leading-5">
+                AgentsView is an optional companion service for inspecting full
+                agent transcripts. When running and proxied at{" "}
+                <code className="font-mono text-foreground/85">
+                  {AGENTSVIEW_URL}
+                </code>
+                , you can sync and browse workspace sessions here.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={availabilityQuery.isFetching}
+                onClick={() => {
+                  void availabilityQuery.refetch().then((result) => {
+                    if (result.data) {
+                      maybeSyncSessions();
+                    }
+                  });
+                }}
+              >
+                <RefreshCwIcon className="size-3.5" />
+                Check again
+              </Button>
+            </div>
+          ) : null}
+        </CollapsibleContent>
+      </Collapsible>
     </section>
   );
 }

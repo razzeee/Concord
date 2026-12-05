@@ -1,7 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   ChangedFilesTree,
@@ -85,12 +85,6 @@ import {
   CardHeader,
   CardTitle,
 } from "./components/ui/card.js";
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyTitle,
-} from "./components/ui/empty.js";
 import { Field, FieldLabel } from "./components/ui/field.js";
 import { Input } from "./components/ui/input.js";
 import {
@@ -449,7 +443,6 @@ export function RequirementImpactCard({
 type WorkspacePullRequest = DeliveryPullRequests["pullRequests"][number];
 
 const eyebrow = "text-xs font-medium text-muted-foreground";
-const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 
 function severityVariant(severity: CodeReviewFinding["severity"]) {
   if (severity === "critical" || severity === "high")
@@ -496,129 +489,6 @@ export function AgentWorkbenchView({
     </section>
   );
 }
-
-export { WorkspaceAgentsView } from "@/pages/agents-page";
-
-// ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
-
-export function AgentsViewAnalyticsView({
-  workspaceId,
-}: {
-  workspaceId: string;
-}) {
-  const agentsViewUrl = "/agentsview/";
-  const {
-    mutate: syncSessions,
-    isPending: isSyncing,
-    isError: syncFailed,
-    data: syncData,
-  } = concord.usePostApiWorkspacesWorkspaceIdAgentsviewSync();
-
-  const availabilityQuery = useQuery({
-    queryKey: ["agentsview", "availability", agentsViewUrl],
-    queryFn: async ({ signal }) => {
-      const controller = new AbortController();
-      const onAbort = () => controller.abort();
-      signal.addEventListener("abort", onAbort, { once: true });
-      const timeout = window.setTimeout(() => controller.abort(), 5_000);
-      try {
-        const res = await fetch(agentsViewUrl, { signal: controller.signal });
-        return res.ok;
-      } catch {
-        return false;
-      } finally {
-        window.clearTimeout(timeout);
-        signal.removeEventListener("abort", onAbort);
-      }
-    },
-    retry: false,
-    refetchOnWindowFocus: false,
-    staleTime: 0,
-  });
-
-  useEffect(() => {
-    syncSessions({ workspaceId });
-  }, [workspaceId, syncSessions]);
-
-  const availability =
-    availabilityQuery.isPending ||
-    (availabilityQuery.isFetching && !availabilityQuery.data)
-      ? "checking"
-      : availabilityQuery.data
-        ? "available"
-        : "unavailable";
-
-  const syncStatusText = isSyncing
-    ? "Syncing workspace sessions..."
-    : syncFailed
-      ? "Could not sync workspace sessions."
-      : syncData
-        ? `Synced ${syncData.synced} workspace sessions into AgentsView`
-        : "Syncing workspace sessions...";
-
-  return (
-    <section className={`${pagePad} flex flex-col gap-3`}>
-      <h1 className="sr-only">AgentsView</h1>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">{syncStatusText}</p>
-        {availability === "available" ? (
-          <a
-            href={agentsViewUrl}
-            target="_blank"
-            rel="noreferrer"
-            className={buttonVariants({ size: "sm", variant: "outline" })}
-          >
-            <ExternalLinkIcon data-icon="inline-start" />
-            Open in new tab
-          </a>
-        ) : null}
-      </div>
-
-      {availability === "available" ? (
-        <div className="overflow-hidden rounded-lg border bg-background">
-          <iframe
-            title="AgentsView"
-            src={agentsViewUrl}
-            className="h-[calc(100dvh-9.5rem)] min-h-[640px] w-full border-0 bg-background"
-          />
-        </div>
-      ) : availability === "checking" ? (
-        <div
-          role="status"
-          className="flex min-h-[320px] items-center justify-center rounded-lg border bg-card/40 text-sm text-muted-foreground"
-        >
-          Checking AgentsView availability...
-        </div>
-      ) : (
-        <Empty className="border py-14">
-          <EmptyHeader>
-            <EmptyTitle>AgentsView is unavailable</EmptyTitle>
-            <EmptyDescription>
-              The AgentsView analytics service is not running or could not be
-              reached through{" "}
-              <code className="font-mono text-xs">{agentsViewUrl}</code>. Start
-              the AgentsView service and retry.
-            </EmptyDescription>
-          </EmptyHeader>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              syncSessions({ workspaceId });
-              void availabilityQuery.refetch();
-            }}
-          >
-            <RefreshCwIcon data-icon="inline-start" />
-            Retry
-          </Button>
-        </Empty>
-      )}
-    </section>
-  );
-}
-
-// ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
 export function DraftAiReviewCard({
   workspaceId,

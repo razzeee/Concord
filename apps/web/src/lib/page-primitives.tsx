@@ -203,7 +203,6 @@ export function WorkspaceShell({
     code: "Code",
     workbench: "Workbench",
     delivery: "Delivery",
-    agentsview: "AgentsView",
     repositories: "Sources",
     import: "Import",
     agents: "Agents & skills",

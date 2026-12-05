@@ -23,6 +23,7 @@ import { encodeRepoPath } from "@/lib/workspace-route";
 const destinations: Array<{
   label: string;
   path: string;
+  keywords?: string;
   capability?: Capability;
   actions?: WorkspaceAction[];
 }> = [
@@ -34,7 +35,6 @@ const destinations: Array<{
   { label: "Workbench", path: "/workbench" },
   { label: "Schedules", path: "/schedules" },
   { label: "Delivery", path: "/delivery", capability: "delivery" },
-  { label: "AgentsView", path: "/agentsview" },
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
   {
     label: "Import code",
@@ -50,6 +50,12 @@ const destinations: Array<{
   {
     label: "Agents & skills",
     path: "/agents",
+    actions: ["engineering.use", "product.use", "workspace.setup"],
+  },
+  {
+    label: "AI usage",
+    path: "/agents?tab=usage",
+    keywords: "AgentsView usage spend tokens cost analytics",
     actions: ["engineering.use", "product.use", "workspace.setup"],
   },
   { label: "Members", path: "/members", actions: ["members.manage"] },
@@ -144,11 +150,11 @@ export function CommandPalette({
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
-  function item(label: string, href: string) {
+  function item(label: string, href: string, keywords?: string) {
     return (
       <CommandItem
         key={`${label}:${href}`}
-        value={`${label} ${href}`}
+        value={keywords ? `${label} ${keywords} ${href}` : `${label} ${href}`}
         onSelect={() => {
           setOpen(false);
           void navigate({ href });
@@ -279,7 +285,9 @@ export function CommandPalette({
                       (!actions ||
                         actions.some((a) => workspace.actions.includes(a))),
                   )
-                  .map(({ label, path }) => item(label, base + path))}
+                  .map(({ label, path, keywords }) =>
+                    item(label, base + path, keywords),
+                  )}
                 {canCreateStory && (
                   <CommandItem
                     value="New story create draft"
