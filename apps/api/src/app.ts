@@ -1,3 +1,4 @@
+import { piDurableAdapterName } from "@concord/agents";
 import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
@@ -423,7 +424,22 @@ async function createOwnedApp(options: AppOptions) {
       encryptionKey: options.repositoryEncryptionKey,
       pinnedAnalysisSource,
       commandArtifacts: options.commandArtifacts,
+      internalToken: options.runnerVerificationToken,
     });
+    async function notifyWorkbenchCommandTerminalBestEffort(
+      log: FastifyRequest["log"],
+      commandId: string,
+      contextLabel: string,
+    ) {
+      try {
+        await platformExtensions.notifyWorkbenchCommandTerminal(commandId);
+      } catch (notifyError) {
+        log.warn(
+          { err: notifyError, commandId },
+          `Failed to signal parked Workbench task after ${contextLabel}`,
+        );
+      }
+    }
     const scheduleRoutes = registerScheduleRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
       internalToken: options.runnerVerificationToken,
@@ -6267,7 +6283,7 @@ async function createOwnedApp(options: AppOptions) {
             resolvedProfileId = profile.id;
             executionProvenance = {
               agent: "pi-durable",
-              adapter: "pi-durable-1.6.1",
+              adapter: piDurableAdapterName,
               provider: profile.provider,
               model: input.model?.trim() || profile.model,
             };
@@ -6301,7 +6317,7 @@ async function createOwnedApp(options: AppOptions) {
               resolvedProfileId = defaultProfile.id;
               executionProvenance = {
                 agent: "pi-durable",
-                adapter: "pi-durable-1.6.1",
+                adapter: piDurableAdapterName,
                 provider: defaultProfile.provider,
                 model: input.model?.trim() || defaultProfile.model,
               };
@@ -6621,6 +6637,13 @@ async function createOwnedApp(options: AppOptions) {
                 ? originRow.origin.taskId
                 : null;
             if (taskId?.startsWith("workbench:")) {
+              if (action === "deny") {
+                await notifyWorkbenchCommandTerminalBestEffort(
+                  request.log,
+                  commandId,
+                  "command denial",
+                );
+              }
               await scheduleRoutes.syncThreadRun(
                 taskId.slice("workbench:".length),
               );
@@ -6823,8 +6846,9 @@ async function createOwnedApp(options: AppOptions) {
               "analysis_session_state_changed",
               "Analysis session attempt state changed",
             );
-          if (pending)
-            await cancelPendingCommands(
+          let cancelledCommandIds: string[] = [];
+          if (pending) {
+            const cancelledCommands = await cancelPendingCommands(
               tx,
               workspaceId,
               sessionId,
@@ -6832,7 +6856,10 @@ async function createOwnedApp(options: AppOptions) {
               request.id,
               now,
             );
-          else await requestCommandCancellation(tx, workspaceId, sessionId);
+            cancelledCommandIds = cancelledCommands
+              .filter((cmd) => cmd.agentEventIdentity.startsWith("workbench:"))
+              .map((cmd) => cmd.id);
+          } else await requestCommandCancellation(tx, workspaceId, sessionId);
           const sequence = await nextAnalysisEventSequence(
             tx,
             workspaceId,
@@ -6878,9 +6905,16 @@ async function createOwnedApp(options: AppOptions) {
             outcome: "succeeded",
             metadata: { reason: input.reason ?? null },
           });
-          return updated;
+          return { updated, cancelledCommandIds };
         });
-        return { session: await publicAnalysisSession(session) };
+        for (const cancelledCommandId of session.cancelledCommandIds) {
+          await notifyWorkbenchCommandTerminalBestEffort(
+            request.log,
+            cancelledCommandId,
+            "session cancellation",
+          );
+        }
+        return { session: await publicAnalysisSession(session.updated) };
       },
     );
 

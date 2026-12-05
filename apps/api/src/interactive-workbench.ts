@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
-  cpSync,
   existsSync,
   mkdirSync,
   rmSync,
@@ -14,9 +13,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
 import { promisify } from "node:util";
 import {
+  cloneInteractiveStorage,
   openInteractivePiSession,
   readInteractivePendingQuestions,
   type InteractiveSessionHandle,
+  type InteractiveSessionReport,
   type InteractiveThreadView,
 } from "@concord/agents/interactive";
 
@@ -142,6 +143,7 @@ export async function createSessionWorktree(input: {
 
 export async function forkSessionWorktree(input: {
   workspaceId: string;
+  parentThreadId?: string;
   parentWorktreePath: string;
   parentStoragePath: string;
   newThreadId: string;
@@ -171,11 +173,11 @@ export async function forkSessionWorktree(input: {
     cwd: worktreePath,
   });
 
+  if (input.parentThreadId) {
+    await closeInteractiveSession(input.parentThreadId);
+  }
   if (existsSync(input.parentStoragePath)) {
-    cpSync(input.parentStoragePath, storagePath, {
-      recursive: true,
-      force: true,
-    });
+    await cloneInteractiveStorage(input.parentStoragePath, storagePath);
   }
   return { worktreePath, storagePath };
 }
@@ -494,10 +496,15 @@ function wrapManagedHandle(
     entry.useSeq += 1;
   };
   return {
+    closed: raw.closed,
     conversation: raw.conversation,
     respond(taskId, response) {
       touch();
       return raw.respond(taskId, response);
+    },
+    signalCommandResult(taskId, result) {
+      touch();
+      return raw.signalCommandResult(taskId, result);
     },
     submit(content, mode, actor, submittedImages, nextModel) {
       touch();
@@ -523,13 +530,21 @@ function wrapManagedHandle(
       touch();
       return raw.getModel();
     },
-    abort() {
+    abort(actorUserId) {
       touch();
-      return raw.abort();
+      return raw.abort(actorUserId);
     },
     compact(instructions) {
       touch();
       return raw.compact(instructions);
+    },
+    entries(options) {
+      touch();
+      return raw.entries(options);
+    },
+    reset(handoff) {
+      touch();
+      return raw.reset(handoff);
     },
     snapshot() {
       touch();
@@ -583,6 +598,41 @@ function closeEntry(threadId: string, entry: ActiveHandleEntry): Promise<void> {
   return closing;
 }
 
+export function createInteractiveReportLogger(
+  log: { error(obj: Record<string, unknown>, msg: string): void },
+  context: { workspaceId: string; threadId: string },
+): (report: InteractiveSessionReport) => void {
+  return (report) => {
+    const fields: Record<string, unknown> = {
+      workspaceId: context.workspaceId,
+      threadId: context.threadId,
+      reportKind: report.kind,
+      err: report.error,
+    };
+    if ("task" in report && report.task) {
+      fields.taskId = String(report.task.id);
+      fields.taskKind = report.task.kind;
+      fields.conversationId = String(report.task.conversationId);
+    }
+    if ("extension" in report && report.extension) {
+      fields.extension = report.extension;
+    }
+    if ("reason" in report && report.reason) {
+      fields.reason = report.reason;
+    }
+    if ("restarts" in report && typeof report.restarts === "number") {
+      fields.restarts = report.restarts;
+    }
+    if ("conversationId" in report && report.conversationId) {
+      fields.conversationId = String(report.conversationId);
+    }
+    if ("callback" in report && report.callback) {
+      fields.callback = report.callback;
+    }
+    log.error(fields, "Workbench Pi Durable runtime report");
+  };
+}
+
 export async function getOrOpenInteractiveSession(
   threadId: string,
   loader: () => Promise<Parameters<typeof openInteractivePiSession>[0]>,
@@ -602,9 +652,15 @@ export async function getOrOpenInteractiveSession(
     const config = await loader();
     return openInteractivePiSession(config);
   })();
-  const wrappedPromise = rawPromise.then((raw) =>
-    wrapManagedHandle(threadId, entry, raw),
-  );
+  const wrappedPromise = rawPromise.then((raw) => {
+    void raw.closed.then((end) => {
+      if (end.kind === "failed" && activeHandles.get(threadId) === entry) {
+        activeHandles.delete(threadId);
+        maybeStopEvictionTimer();
+      }
+    });
+    return wrapManagedHandle(threadId, entry, raw);
+  });
   entry = {
     rawPromise,
     wrappedPromise,
@@ -810,7 +866,7 @@ export async function readThreadLiveStatus(
 }
 
 /** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/agentsview-pi/<workspaceId>/<threadId>.jsonl. */
-export function syncThreadToAgentsView(input: {
+export async function syncThreadToAgentsView(input: {
   workspaceId: string;
   threadId: string;
   title: string;
@@ -818,8 +874,36 @@ export function syncThreadToAgentsView(input: {
   provider: string;
   model: string;
   view: InteractiveThreadView;
-}): void {
+  handle?: Pick<InteractiveSessionHandle, "entries">;
+}): Promise<void> {
   try {
+    const olderPages: InteractiveThreadView["items"][] = [];
+    let cursor =
+      input.view.hasEarlier && input.view.beforeEntryId
+        ? input.view.beforeEntryId
+        : null;
+    while (cursor && input.handle) {
+      const page = await input.handle.entries({ before: cursor, limit: 200 });
+      olderPages.push(page.items);
+      if (
+        !page.hasEarlier ||
+        !page.beforeEntryId ||
+        page.beforeEntryId === cursor
+      ) {
+        break;
+      }
+      cursor = page.beforeEntryId;
+    }
+    const seenIds = new Set<string>();
+    const allItems: InteractiveThreadView["items"] = [];
+    for (const batch of [...olderPages.reverse(), input.view.items]) {
+      for (const item of batch) {
+        if (seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        allItems.push(item);
+      }
+    }
+
     const root = resolveWorktreeRoot();
     const dir = join(root, "agentsview-pi", input.workspaceId);
     mkdirSync(dir, { recursive: true });
@@ -829,20 +913,20 @@ export function syncThreadToAgentsView(input: {
         type: "session",
         version: 3,
         id: input.threadId,
-        timestamp: input.view.items[0]?.timestamp ?? now,
+        timestamp: allItems[0]?.timestamp ?? now,
         cwd: input.worktreePath,
         name: input.title,
       }),
       JSON.stringify({
         type: "model_change",
         id: `${input.threadId}-model`,
-        timestamp: input.view.items[0]?.timestamp ?? now,
+        timestamp: allItems[0]?.timestamp ?? now,
         provider: input.provider,
         modelId: input.model,
       }),
     ];
     let parentId: string | null = `${input.threadId}-model`;
-    for (const item of input.view.items) {
+    for (const item of allItems) {
       const ts = item.timestamp ?? now;
       if (item.kind === "user") {
         const imageNote =

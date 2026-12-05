@@ -1,0 +1,672 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
+import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import {
+  openInteractivePiSession,
+  type WorkbenchCommandResult,
+} from "./interactive.js";
+import * as pi from "./pi-durable.js";
+
+async function waitUntil(
+  predicate: () => Promise<boolean> | boolean,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error("Timed out waiting for condition");
+}
+
+test("request_command parks durably across close/reopen and resumes when signaled with command output", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-"));
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "git",
+    arguments: ["status", "--short"],
+    workingDirectory: ".",
+  };
+  const commandId = crypto.randomUUID();
+  let capturedTaskId = "";
+  let capturedIdempotencyKey = "";
+
+  const makeModels = async (
+    responses: ReturnType<typeof fauxAssistantMessage>[],
+  ) => {
+    const models = await pi.createConfiguredModelsWithStore(config);
+    const faux = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
+    });
+    faux.setResponses(responses);
+    models.models.setProvider(faux.provider);
+    return models;
+  };
+
+  const models1 = await makeModels([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValueOnce(models1);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const requestCommand = vi
+    .fn()
+    .mockImplementation(
+      async (
+        _cmd,
+        taskId: string,
+        _actorId?: string,
+        idempotencyKey?: string,
+      ) => {
+        capturedTaskId = taskId;
+        capturedIdempotencyKey = idempotencyKey ?? "";
+        return {
+          id: commandId,
+          status: "waiting_for_approval",
+          reviewPath: "/ws/sessions/1",
+        };
+      },
+    );
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+    });
+    const requester = crypto.randomUUID();
+    await session.submit("Check git status", "follow-up", requester);
+
+    await waitUntil(async () => {
+      const view = await session!.snapshot();
+      return view.activeTools.some(
+        (tool) => tool.name === "request_command" && tool.status === "sleeping",
+      );
+    });
+
+    expect(requestCommand).toHaveBeenCalledTimes(1);
+    expect(capturedTaskId).toMatch(/^[1-9]\d*$/);
+    expect(capturedIdempotencyKey).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+
+    await session.close();
+    session = undefined;
+
+    const models2 = await makeModels([
+      fauxAssistantMessage("The working tree has modified README.md."),
+    ]);
+    provider.mockResolvedValueOnce(models2);
+
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+    });
+
+    expect(requestCommand).toHaveBeenCalledTimes(1);
+    const parkedView = await session.snapshot();
+    expect(parkedView.busy).toBe(true);
+
+    const terminalResult: WorkbenchCommandResult = {
+      commandId,
+      status: "completed",
+      exitCode: 0,
+      stdout: " M README.md\n",
+      stderr: "",
+    };
+    const delivered = await session.signalCommandResult(
+      capturedTaskId,
+      terminalResult,
+    );
+    expect(delivered).toBe("delivered");
+
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const finalView = await session.snapshot();
+    expect(finalView.busy).toBe(false);
+    expect(finalView.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        text: expect.stringContaining(" M README.md"),
+      }),
+    );
+    expect(finalView.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "The working tree has modified README.md.",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("aborting a Workbench thread while request_command is parked invokes cancelCommand", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-abort-"));
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "pnpm",
+    arguments: ["test"],
+    workingDirectory: ".",
+  };
+  const commandId = crypto.randomUUID();
+
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const requestCommand = vi.fn().mockResolvedValue({
+    id: commandId,
+    status: "waiting_for_approval",
+  });
+  const cancelCommand = vi.fn().mockResolvedValue(undefined);
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+      cancelCommand,
+    });
+    await session.submit("Run tests");
+
+    await waitUntil(async () => {
+      const view = await session!.snapshot();
+      return view.activeTools.some(
+        (tool) => tool.name === "request_command" && tool.status === "sleeping",
+      );
+    });
+
+    await session.abort();
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(cancelCommand).toHaveBeenCalledWith(commandId);
+    expect((await session.snapshot()).busy).toBe(false);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("aborting a multiplayer Workbench thread attributes cancelCommand to the aborting user", async () => {
+  const storageDir = await mkdtemp(
+    join(tmpdir(), "concord-req-cmd-abort-actor-"),
+  );
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "pnpm",
+    arguments: ["test"],
+    workingDirectory: ".",
+  };
+  const commandId = crypto.randomUUID();
+  const userA = crypto.randomUUID();
+  const userB = crypto.randomUUID();
+
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const requestCommand = vi.fn().mockResolvedValue({
+    id: commandId,
+    status: "waiting_for_approval",
+  });
+  const cancelCommand = vi.fn().mockResolvedValue(undefined);
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+      cancelCommand,
+    });
+    await session.submit("Run tests", undefined, {
+      id: userA,
+      name: "User A",
+      email: "a@example.com",
+    });
+
+    await waitUntil(async () => {
+      const view = await session!.snapshot();
+      return view.activeTools.some(
+        (tool) => tool.name === "request_command" && tool.status === "sleeping",
+      );
+    });
+
+    await session.abort(userB);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(cancelCommand).toHaveBeenCalledWith(commandId, userB);
+    expect((await session.snapshot()).busy).toBe(false);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent reset or submit after abort(userB) does not wipe userB's cancelCommand attribution", async () => {
+  const storageDir = await mkdtemp(
+    join(tmpdir(), "concord-req-cmd-abort-race-"),
+  );
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "pnpm",
+    arguments: ["test"],
+    workingDirectory: ".",
+  };
+  const commandId = crypto.randomUUID();
+  const userA = crypto.randomUUID();
+  const userB = crypto.randomUUID();
+  const userC = crypto.randomUUID();
+
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Handled follow-up."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const requestCommand = vi.fn().mockResolvedValue({
+    id: commandId,
+    status: "waiting_for_approval",
+  });
+  const cancelCommand = vi.fn().mockResolvedValue(undefined);
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+      cancelCommand,
+    });
+    await session.submit("Run tests", undefined, {
+      id: userA,
+      name: "User A",
+      email: "a@example.com",
+    });
+
+    await waitUntil(async () => {
+      const view = await session!.snapshot();
+      return view.activeTools.some(
+        (tool) => tool.name === "request_command" && tool.status === "sleeping",
+      );
+    });
+
+    const abortPromise = session.abort(userB);
+    const resetPromise = session.reset().catch(() => {});
+    const submitPromise = session
+      .submit("Follow-up from C", "follow-up", {
+        id: userC,
+        name: "User C",
+        email: "c@example.com",
+      })
+      .catch(() => {});
+    await Promise.all([abortPromise, resetPromise, submitPromise]);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(cancelCommand).toHaveBeenCalledWith(commandId, userB);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("reopening a parked request_command reconciles against lookupCommandResult when already terminal", async () => {
+  const storageDir = await mkdtemp(
+    join(tmpdir(), "concord-req-cmd-reconcile-"),
+  );
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "git",
+    arguments: ["diff"],
+    workingDirectory: ".",
+  };
+  const commandId = crypto.randomUUID();
+
+  const makeModels = async (
+    responses: ReturnType<typeof fauxAssistantMessage>[],
+  ) => {
+    const models = await pi.createConfiguredModelsWithStore(config);
+    const faux = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
+    });
+    faux.setResponses(responses);
+    models.models.setProvider(faux.provider);
+    return models;
+  };
+
+  const models1 = await makeModels([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValueOnce(models1);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const requestCommand = vi.fn().mockResolvedValue({
+    id: commandId,
+    status: "waiting_for_approval",
+  });
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+      lookupCommandResult: async () => null,
+    });
+    await session.submit("Show diff");
+
+    await waitUntil(async () => {
+      const view = await session!.snapshot();
+      return view.activeTools.some(
+        (tool) => tool.name === "request_command" && tool.status === "sleeping",
+      );
+    });
+
+    await session.close();
+    session = undefined;
+
+    const models2 = await makeModels([
+      fauxAssistantMessage("The reviewer denied the command."),
+    ]);
+    provider.mockResolvedValueOnce(models2);
+
+    const lookupCommandResult = vi.fn().mockResolvedValue({
+      commandId,
+      status: "review_denied",
+      note: "Not needed right now",
+    } satisfies WorkbenchCommandResult);
+
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+      lookupCommandResult,
+    });
+
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(lookupCommandResult).toHaveBeenCalledWith(commandId);
+    expect(requestCommand).toHaveBeenCalledTimes(1);
+    const view = await session.snapshot();
+    expect(view.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        text: expect.stringContaining("review_denied"),
+      }),
+    );
+    expect(view.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "The reviewer denied the command.",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("request_command returns immediately without parking when policy_denied", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-policy-"));
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "rm",
+    arguments: ["-rf", "/"],
+    workingDirectory: ".",
+  };
+  const commandId = crypto.randomUUID();
+
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Command was denied by policy."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const requestCommand = vi.fn().mockResolvedValue({
+    id: commandId,
+    status: "policy_denied",
+    terminalResult: {
+      commandId,
+      status: "policy_denied",
+      reason: "Executable is not permitted",
+    },
+  });
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+    });
+    await session.submit("Delete everything");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const view = await session.snapshot();
+    expect(view.busy).toBe(false);
+    expect(view.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        text: expect.stringContaining("policy_denied"),
+      }),
+    );
+    expect(view.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Command was denied by policy.",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("request_command reuses memoized idempotencyKey when interrupted before parking", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-memo-"));
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const command = {
+    executable: "git",
+    arguments: ["status"],
+    workingDirectory: ".",
+  };
+  const seenKeys: string[] = [];
+  const commandId = crypto.randomUUID();
+
+  const makeModels = async (
+    responses: ReturnType<typeof fauxAssistantMessage>[],
+  ) => {
+    const models = await pi.createConfiguredModelsWithStore(config);
+    const faux = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
+    });
+    faux.setResponses(responses);
+    models.models.setProvider(faux.provider);
+    return models;
+  };
+
+  const models1 = await makeModels([
+    fauxAssistantMessage(fauxToolCall("request_command", command), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValueOnce(models1);
+
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  let releaseFirstCall!: () => void;
+  const firstCallStarted = new Promise<void>((resolve) => {
+    releaseFirstCall = resolve;
+  });
+  let rejectFirstCall!: (error: Error) => void;
+  const firstCallBlocker = new Promise<never>((_resolve, reject) => {
+    rejectFirstCall = reject;
+  });
+
+  const requestCommand1 = vi
+    .fn()
+    .mockImplementation(
+      async (
+        _cmd,
+        _taskId: string,
+        _actorId?: string,
+        idempotencyKey?: string,
+      ) => {
+        if (idempotencyKey) seenKeys.push(idempotencyKey);
+        releaseFirstCall();
+        return firstCallBlocker;
+      },
+    );
+
+  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand: requestCommand1,
+    });
+    await session.submit("Run status");
+    await firstCallStarted;
+
+    const closing = session.close();
+    rejectFirstCall(new Error("simulated crash"));
+    await closing;
+    session = undefined;
+
+    const models2 = await makeModels([
+      fauxAssistantMessage("Recovered cleanly."),
+    ]);
+    provider.mockResolvedValueOnce(models2);
+
+    let replayTaskId = "";
+    const requestCommand2 = vi
+      .fn()
+      .mockImplementation(
+        async (
+          _cmd,
+          taskId: string,
+          _actorId?: string,
+          idempotencyKey?: string,
+        ) => {
+          replayTaskId = taskId;
+          if (idempotencyKey) seenKeys.push(idempotencyKey);
+          return {
+            id: commandId,
+            status: "waiting_for_approval",
+          };
+        },
+      );
+
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand: requestCommand2,
+    });
+
+    await waitUntil(async () => {
+      const view = await session!.snapshot();
+      return view.activeTools.some(
+        (tool) => tool.name === "request_command" && tool.status === "sleeping",
+      );
+    });
+
+    expect(seenKeys).toHaveLength(2);
+    expect(seenKeys[0]).toBe(seenKeys[1]);
+
+    await session.signalCommandResult(replayTaskId, {
+      commandId,
+      status: "completed",
+      exitCode: 0,
+      stdout: "clean\n",
+    });
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect((await session.snapshot()).items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Recovered cleanly.",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});

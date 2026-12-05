@@ -891,4 +891,5 @@ export async function cancelPendingCommands(
       );
     await recordTransition(tx, command, "cancelled", actorId, requestId);
   }
+  return commands;
 }

@@ -15,10 +15,13 @@ import {
 } from "@concord/contracts";
 import { commandExecutions, commandSourceTargets } from "@concord/database";
 import {
+  createHttpWorkbenchCommandNotifier,
+  notifyWorkbenchCommandBestEffort,
   processCommandExecution,
   processCommandCancellation,
   processCommandSourceReconciliation,
   type CommandRunnerClient,
+  type WorkbenchCommandNotifier,
 } from "./commands.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
 import {
@@ -5736,6 +5739,7 @@ async function startOwnedWorker(
       apiBaseUrl: string;
       internalToken: string;
     };
+    workbenchCommandNotifier?: WorkbenchCommandNotifier;
   },
 ) {
   const boss = process.env.CONCORD_INSTALLATION_ID
@@ -5873,6 +5877,14 @@ async function startOwnedWorker(
             createDeterministicCommandAnalysisAdapter(),
         );
     });
+    const workbenchCommandNotifier =
+      repositoryOptions?.workbenchCommandNotifier ??
+      (repositoryOptions?.schedules
+        ? createHttpWorkbenchCommandNotifier(
+            repositoryOptions.schedules.apiBaseUrl,
+            repositoryOptions.schedules.internalToken,
+          )
+        : undefined);
     await work(boss, "command-execute", async (jobs) => {
       if (!repositoryOptions?.commandRunner)
         throw new Error("command_runner_unavailable");
@@ -5882,6 +5894,7 @@ async function startOwnedWorker(
           job.data,
           repositoryOptions.commandRunner,
           repositoryOptions.encryptionKey,
+          workbenchCommandNotifier,
         );
     });
     await work(boss, "command-cancel", async (jobs) => {
@@ -5892,14 +5905,30 @@ async function startOwnedWorker(
           db,
           job.data,
           repositoryOptions.commandRunner,
+          workbenchCommandNotifier,
         );
     });
     await work(boss, "command-review-expire", async (jobs) => {
-      for (const job of jobs)
-        await expireCommandReview(
-          db,
-          commandReviewExpiryJobSchema.parse(job.data),
-        );
+      for (const job of jobs) {
+        const parsed = commandReviewExpiryJobSchema.parse(job.data);
+        const expired = await expireCommandReview(db, parsed);
+        if (expired && workbenchCommandNotifier) {
+          const [cmd] = await db
+            .select({
+              workbench: sql<boolean>`${commandRequests.workbenchCapture} is not null`,
+            })
+            .from(commandRequests)
+            .where(eq(commandRequests.id, parsed.commandId))
+            .limit(1);
+          if (cmd?.workbench) {
+            await notifyWorkbenchCommandBestEffort(
+              workbenchCommandNotifier,
+              parsed.commandId,
+              "expired",
+            );
+          }
+        }
+      }
     });
     await registerPenpotWorkers(boss, db, repositoryOptions?.penpot);
     await work<WorkspaceJob>(boss, "workspace-created", async (jobs) => {

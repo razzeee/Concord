@@ -525,7 +525,7 @@ for (const theme of ["light", "dark"] as const) {
         ],
       },
       evidence: {
-        adapter: "pi-durable-1.6.1",
+        adapter: "pi-durable-1.8.0",
         codeFilesSupplied: 4,
         contextArtifactsSupplied: 3,
         citedExcerpts: [],

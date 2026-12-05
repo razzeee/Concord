@@ -603,7 +603,7 @@ test("a real saved-story provider request uses the scoped endpoint and exposes n
       draftContentHash: createHash("sha256")
         .update(draft.markdown)
         .digest("hex"),
-      evidence: { adapter: "pi-durable-1.6.1", codeFilesSupplied: 0 },
+      evidence: { adapter: "pi-durable-1.8.0", codeFilesSupplied: 0 },
     });
     console.info("Verified provider request", {
       sessionId,
@@ -827,7 +827,7 @@ test("a provider outage survives reload and the contributor retries the original
     draftContentHash: createHash("sha256")
       .update(original.markdown)
       .digest("hex"),
-    evidence: { adapter: "pi-durable-1.6.1" },
+    evidence: { adapter: "pi-durable-1.8.0" },
   });
   await expect(page.getByText(/This draft was saved again/)).toBeVisible();
   await expect(criteria).toHaveValue(revised);
@@ -877,7 +877,7 @@ test("a saved story distinguishes a duplicate refund risk from unknown implement
     codeRevision: null,
     affectedFiles: [],
     model: process.env.STORY_REVIEW_MODEL,
-    evidence: { adapter: "pi-durable-1.6.1", codeFilesSupplied: 0 },
+    evidence: { adapter: "pi-durable-1.8.0", codeFilesSupplied: 0 },
   });
   const risk = page
     .getByRole("region", { name: "Story risks" })
@@ -966,7 +966,7 @@ test("a contributor applies a story review finding and publishes only after prot
     sessionId,
     baseRevision: base,
     model: process.env.STORY_REVIEW_MODEL,
-    evidence: { adapter: "pi-durable-1.6.1" },
+    evidence: { adapter: "pi-durable-1.8.0" },
   });
   const gap = page
     .getByRole("region", { name: "Acceptance criteria gap" })
@@ -1085,7 +1085,7 @@ async function reviewBalanceStory(page: Page, workspace: string) {
   expect(report).toMatchObject({
     codeRevision: process.env.STORY_REVIEW_CODE,
     model: process.env.STORY_REVIEW_MODEL,
-    evidence: { adapter: "pi-durable-1.6.1" },
+    evidence: { adapter: "pi-durable-1.8.0" },
   });
   return { url, report };
 }
@@ -1461,7 +1461,7 @@ test("review a saved Product story against its selected parent feature", async (
     contextRevision: process.env.STORY_REVIEW_CONTEXT,
     codeRevision: process.env.STORY_REVIEW_CODE,
     model: process.env.STORY_REVIEW_MODEL,
-    evidence: { adapter: "pi-durable-1.6.1" },
+    evidence: { adapter: "pi-durable-1.8.0" },
   });
   await page.getByText("Review inputs", { exact: true }).click();
   const parent = page.getByRole("group", { name: "Reviewed parent feature" });
@@ -1556,7 +1556,7 @@ test("a Product-only profile reviews without application code and the contributo
     affectedFiles: [],
     model: process.env.STORY_REVIEW_MODEL,
     evidence: {
-      adapter: "pi-durable-1.6.1",
+      adapter: "pi-durable-1.8.0",
       codeFilesSupplied: 0,
       citedExcerpts: [],
       coverageNotes: expect.arrayContaining([reason]),

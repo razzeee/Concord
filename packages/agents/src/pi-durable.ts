@@ -143,7 +143,7 @@ function findBuiltinModelById(
     if (slashIdx > 0) {
       const vendor = modelId.slice(0, slashIdx).toLowerCase();
       const bareId = modelId.slice(slashIdx + 1);
-      const fromVendor = findModelInList(catalog.get(vendor), bareId);
+      const fromVendor = findBuiltinModelById(vendor, bareId);
       if (fromVendor) return fromVendor;
     }
   }
@@ -383,7 +383,8 @@ export async function createConfiguredModels(
   return models;
 }
 
-export const piDurableVersion = "1.6.1";
+export const piDurableVersion = "1.8.0";
+export const piDurableAdapterName = `pi-durable-${piDurableVersion}`;
 
 export interface PiDurablePermissionRule {
   permission: string;

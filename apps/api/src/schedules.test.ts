@@ -50,6 +50,8 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     activeTools: [],
     queuedInputs: 0,
     runFailure: null,
+    beforeEntryId: null,
+    hasEarlier: false,
     items: [],
     ...initial,
   };
@@ -59,6 +61,7 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     aborted: boolean;
     submitted: string[];
   } = {
+    closed: new Promise(() => {}),
     conversation: {} as InteractiveSessionHandle["conversation"],
     aborted: false,
     submitted: [],
@@ -68,6 +71,9 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     },
     async snapshot() {
       return view;
+    },
+    async entries() {
+      return { items: [], beforeEntryId: null, hasEarlier: false };
     },
     async subscribe(onUpdate) {
       listeners.add(onUpdate);
@@ -104,6 +110,9 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
       for (const l of listeners) l(view);
       return "delivered";
     },
+    async signalCommandResult() {
+      return "delivered";
+    },
     async abort() {
       this.aborted = true;
       view = { ...view, busy: false };
@@ -112,6 +121,7 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     async compact() {
       return { taskId: randomUUID() };
     },
+    async reset() {},
     getModel() {
       return { provider: "openai-compatible", model: "gpt-test" };
     },

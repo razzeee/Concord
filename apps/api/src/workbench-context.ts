@@ -5,6 +5,7 @@ import {
   createDatabase,
   indexedContextArtifacts,
   indexedContextRelationships,
+  workspaces,
 } from "@concord/database";
 import {
   loadWorkspaceDesignContext,
@@ -170,6 +171,112 @@ export async function loadWorkspaceContextSummary(
     artifacts: mergedRows,
     totalCount: countRows[0]?.count ?? mergedRows.length,
   });
+}
+
+export async function loadThreadSystemContext(
+  db: Database,
+  input: {
+    workspaceId: string;
+    thread: {
+      id: string;
+      branch: string;
+      baseBranch: string;
+      storyArtifactId: string | null;
+      storyPath: string | null;
+    };
+    latestContextRun: (
+      workspaceId: string,
+    ) => Promise<{ id: string; revision: string } | null | undefined>;
+    loadDesignContext?: typeof loadWorkspaceDesignContext;
+  },
+): Promise<string> {
+  const { workspaceId, thread } = input;
+  const [workspaceRow, ctxRun] = await Promise.all([
+    db
+      .select({ capabilities: workspaces.capabilities })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1)
+      .then((rows) => rows[0] ?? null),
+    input.latestContextRun(workspaceId),
+  ]);
+  const workspaceCapabilities = (workspaceRow?.capabilities ?? [
+    "core",
+  ]) as Capability[];
+  const designPromptBlock = workspaceCapabilities.includes("design")
+    ? (
+        await loadEffectiveDesignContext(
+          db,
+          workspaceId,
+          thread.storyArtifactId,
+          input.loadDesignContext,
+        )
+      ).promptBlock
+    : "";
+  let storySection = "";
+  let workspaceContextSummary = "";
+  if (ctxRun) {
+    const capabilityFilter = arrayContained(
+      indexedContextArtifacts.capabilities,
+      workspaceCapabilities,
+    );
+    const [linkedStory, summary] = await Promise.all([
+      thread.storyArtifactId || thread.storyPath
+        ? db
+            .select()
+            .from(indexedContextArtifacts)
+            .where(
+              and(
+                eq(indexedContextArtifacts.runId, ctxRun.id),
+                capabilityFilter,
+                or(
+                  ...(thread.storyArtifactId
+                    ? [
+                        eq(
+                          indexedContextArtifacts.stableId,
+                          thread.storyArtifactId,
+                        ),
+                      ]
+                    : []),
+                  ...(thread.storyPath
+                    ? [eq(indexedContextArtifacts.path, thread.storyPath)]
+                    : []),
+                ),
+              ),
+            )
+            .orderBy(
+              ...(thread.storyArtifactId
+                ? [
+                    sql`case when ${indexedContextArtifacts.stableId} = ${thread.storyArtifactId} then 0 else 1 end`,
+                  ]
+                : []),
+              asc(indexedContextArtifacts.path),
+              asc(indexedContextArtifacts.id),
+            )
+            .limit(1)
+            .then((rows) => rows[0] ?? null)
+        : Promise.resolve(null),
+      loadWorkspaceContextSummary(db, {
+        runId: ctxRun.id,
+        revision: ctxRun.revision,
+        capabilities: workspaceCapabilities,
+      }),
+    ]);
+    if (linkedStory) {
+      storySection = `Target Product Story (${linkedStory.path}):\nTitle: ${linkedStory.title}\n\n${linkedStory.markdown}`;
+    }
+    workspaceContextSummary = summary;
+  }
+  return [
+    `Current Workbench thread ID: ${thread.id}`,
+    `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
+    "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
+    storySection,
+    workspaceContextSummary,
+    designPromptBlock,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export function createWorkspaceContextLookup(

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type {
+  InteractiveSessionEnd,
   InteractiveSessionHandle,
   InteractiveSubscribeOptions,
   InteractiveThreadView,
@@ -17,6 +18,7 @@ vi.mock("@concord/agents/interactive", () => ({
 
 import {
   closeInteractiveSession,
+  createInteractiveReportLogger,
   evictIdleInteractiveSessions,
   getActiveInteractiveSessionCount,
   getOrOpenInteractiveSession,
@@ -50,14 +52,24 @@ function createFakeHandle(initialView?: Partial<InteractiveThreadView>) {
     queuedInputs: 0,
     runFailure: null,
     compactionFailure: null,
+    beforeEntryId: null,
+    hasEarlier: false,
     items: [],
     ...initialView,
   };
   let endSubscriber: InteractiveSubscribeOptions["onEnd"];
-  const close = vi.fn(async () => {});
+  let resolveClosed!: (end: InteractiveSessionEnd) => void;
+  const closed = new Promise<InteractiveSessionEnd>((resolve) => {
+    resolveClosed = resolve;
+  });
+  const close = vi.fn(async () => {
+    resolveClosed({ kind: "closed" });
+  });
   const handle: InteractiveSessionHandle = {
+    closed,
     conversation: {} as InteractiveSessionHandle["conversation"],
     respond: vi.fn(async () => "delivered" as const),
+    signalCommandResult: vi.fn(async () => "delivered" as const),
     submit: vi.fn(async () => ({ submissionId: "1" })),
     getEntryImage: vi.fn(async () => null),
     continue: vi.fn(async () => ({ submissionId: "2" })),
@@ -69,6 +81,12 @@ function createFakeHandle(initialView?: Partial<InteractiveThreadView>) {
     getModel: vi.fn(() => ({ provider: "openai", model: "gpt-4o" })),
     abort: vi.fn(async () => {}),
     compact: vi.fn(async () => ({ taskId: "5" })),
+    entries: vi.fn(async () => ({
+      items: [],
+      beforeEntryId: null,
+      hasEarlier: false,
+    })),
+    reset: vi.fn(async () => {}),
     snapshot: vi.fn(async () => view),
     subscribe: vi.fn(async (onUpdate, options) => {
       endSubscriber = options?.onEnd;
@@ -85,6 +103,9 @@ function createFakeHandle(initialView?: Partial<InteractiveThreadView>) {
     },
     triggerEnd() {
       endSubscriber?.({ kind: "ended" });
+    },
+    triggerFailedClose(error: unknown) {
+      resolveClosed({ kind: "failed", error });
     },
   };
 }
@@ -201,6 +222,107 @@ describe("interactive session handle lifecycle and idle eviction", () => {
     await closing;
     await reopening;
     expect(openInteractivePiSessionMock).toHaveBeenCalledTimes(2);
+  });
+
+  test("immediately evicts a handle from activeHandles when harness.closed fails with zero subscribers so the next action reopens cleanly", async () => {
+    const threadId = crypto.randomUUID();
+    openedIds.push(threadId);
+    const first = createFakeHandle();
+    const second = createFakeHandle();
+    openInteractivePiSessionMock
+      .mockResolvedValueOnce(first.handle)
+      .mockResolvedValueOnce(second.handle);
+
+    await getOrOpenInteractiveSession(threadId, testLoader);
+    expect(getActiveInteractiveSessionCount()).toBe(1);
+
+    first.triggerFailedClose(new Error("storage write failed"));
+    await first.handle.closed;
+    await Promise.resolve();
+
+    expect(getActiveInteractiveSessionCount()).toBe(0);
+
+    const reopened = await getOrOpenInteractiveSession(threadId, testLoader);
+    expect(openInteractivePiSessionMock).toHaveBeenCalledTimes(2);
+    expect(getActiveInteractiveSessionCount()).toBe(1);
+    expect(reopened.closed).toBe(second.handle.closed);
+  });
+
+  test("createInteractiveReportLogger logs storage failures, extension errors, and task faults with thread context", () => {
+    const errorLog = vi.fn();
+    const onReport = createInteractiveReportLogger(
+      { error: errorLog },
+      { workspaceId: "ws-1", threadId: "thread-1" },
+    );
+
+    const storageErr = new Error("ENOSPC");
+    onReport({ kind: "storage_failed", error: storageErr });
+    expect(errorLog).toHaveBeenLastCalledWith(
+      {
+        workspaceId: "ws-1",
+        threadId: "thread-1",
+        reportKind: "storage_failed",
+        err: storageErr,
+      },
+      "Workbench Pi Durable runtime report",
+    );
+
+    const extErr = new Error("hook failed");
+    onReport({
+      kind: "extension_error",
+      extension: "concord-context",
+      error: extErr,
+    });
+    expect(errorLog).toHaveBeenLastCalledWith(
+      {
+        workspaceId: "ws-1",
+        threadId: "thread-1",
+        reportKind: "extension_error",
+        extension: "concord-context",
+        err: extErr,
+      },
+      "Workbench Pi Durable runtime report",
+    );
+
+    const taskErr = new Error("restart limit reached");
+    onReport({
+      kind: "task_faulted",
+      reason: "restart_limit",
+      task: {
+        id: 7 as never,
+        kind: "pi.tool",
+        conversationId: 1 as never,
+      },
+      extension: "coding-tools",
+      error: taskErr,
+    });
+    expect(errorLog).toHaveBeenLastCalledWith(
+      {
+        workspaceId: "ws-1",
+        threadId: "thread-1",
+        reportKind: "task_faulted",
+        reason: "restart_limit",
+        taskId: "7",
+        taskKind: "pi.tool",
+        conversationId: "1",
+        extension: "coding-tools",
+        err: taskErr,
+      },
+      "Workbench Pi Durable runtime report",
+    );
+  });
+
+  test("forwards abort actorUserId through the managed session handle", async () => {
+    const fake = createFakeHandle();
+    openInteractivePiSessionMock.mockResolvedValueOnce(fake.handle);
+
+    const managed = await getOrOpenInteractiveSession(
+      "thread-abort-actor",
+      testLoader,
+    );
+    await managed.abort("user-b");
+
+    expect(fake.handle.abort).toHaveBeenCalledWith("user-b");
   });
 });
 

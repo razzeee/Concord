@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -12,6 +12,7 @@ import {
 import { expect, test, vi } from "vitest";
 import {
   classifyRunFailure,
+  cloneInteractiveStorage,
   normalizeConversationView,
   openInteractivePiSession,
   readInteractivePendingQuestions,
@@ -153,10 +154,17 @@ test("a reviewed Workbench session requests exact argv without executing a shell
     .mockResolvedValue(models);
   const env = new NodeExecutionEnv({ cwd: storageDir });
   const exec = vi.spyOn(env, "exec");
-  const requestCommand = vi.fn().mockResolvedValue({
-    id: crypto.randomUUID(),
-    status: "waiting_for_approval",
-  });
+  const commandId = crypto.randomUUID();
+  let capturedTaskId = "";
+  const requestCommand = vi
+    .fn()
+    .mockImplementation(async (_cmd, taskId: string) => {
+      capturedTaskId = taskId;
+      return {
+        id: commandId,
+        status: "waiting_for_approval",
+      };
+    });
   let session;
   try {
     session = await openInteractivePiSession({
@@ -166,17 +174,29 @@ test("a reviewed Workbench session requests exact argv without executing a shell
     });
     const requester = crypto.randomUUID();
     await session.submit("Inspect the diff", "follow-up", requester);
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !capturedTaskId) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(capturedTaskId).toMatch(/^[1-9]\d*$/);
+    await session.signalCommandResult(capturedTaskId, {
+      commandId,
+      status: "completed",
+      exitCode: 0,
+      stdout: "diff --git a/two words.txt b/two words.txt\n",
+    });
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
     expect(exec).not.toHaveBeenCalled();
     expect(requestCommand).toHaveBeenCalledExactlyOnceWith(
       command,
-      expect.any(String),
+      capturedTaskId,
       requester,
+      expect.any(String),
     );
     expect((await session.snapshot()).items).toContainEqual(
       expect.objectContaining({
         kind: "tool_result",
-        text: expect.stringContaining("waiting_for_approval"),
+        text: expect.stringContaining("completed"),
       }),
     );
   } finally {
@@ -398,6 +418,250 @@ test("normalizeConversationView preserves finalized thinking blocks and extracts
   ).toBeNull();
 });
 
+test("normalizeConversationView reads live.tools as ToolSlot[] with stable callId/taskId identifiers", () => {
+  const view = {
+    conversation: { id: "root" },
+    entries: [],
+    docs: {
+      "pi.live": {
+        run: { taskId: 10 },
+        tools: [
+          {
+            callId: "call_read_1",
+            taskId: 11,
+            name: "read",
+            status: "running",
+            output: "line 1\nline 2",
+          },
+          {
+            callId: "",
+            taskId: 12,
+            name: "codemode",
+            status: "running",
+          },
+        ],
+      },
+      "pi.inbox": {},
+      "pi.agent": {},
+    },
+  } as unknown as ConversationView;
+
+  const normalized = normalizeConversationView(view);
+  expect(normalized.activeTools).toEqual([
+    {
+      id: "call_read_1",
+      name: "read",
+      status: "running",
+      output: "line 1\nline 2",
+    },
+    {
+      id: "12",
+      name: "codemode",
+      status: "running",
+      output: undefined,
+    },
+  ]);
+});
+
+test("normalizeConversationView normalizes live.nestedTools with parent link, output tail, and summary", () => {
+  const longOutput = "x".repeat(2500);
+  const view = {
+    conversation: { id: "root" },
+    entries: [],
+    docs: {
+      "pi.live": {
+        run: { taskId: 20 },
+        tools: [
+          {
+            callId: "call_cm_1",
+            taskId: 21,
+            name: "codemode",
+            status: "running",
+          },
+        ],
+        nestedTools: [
+          {
+            callId: "call_cm_1/0",
+            parentCallId: "call_cm_1",
+            parentTaskId: 21,
+            taskId: 22,
+            name: "read",
+            status: "done",
+            arguments: { path: "README.md" },
+            summary: {
+              isError: false,
+              durationMs: 42,
+            },
+          },
+          {
+            callId: "call_cm_1/1",
+            parentCallId: "call_cm_1",
+            parentTaskId: 21,
+            taskId: 23,
+            name: "grep",
+            status: "running",
+            arguments: { pattern: "foo" },
+            output: longOutput,
+          },
+          {
+            callId: "",
+            parentCallId: "call_cm_1",
+            parentTaskId: 21,
+            taskId: 24,
+            name: "bash",
+            status: "done",
+            arguments: {},
+            summary: {
+              isError: true,
+              durationMs: 120,
+              error: "exit status 1",
+            },
+          },
+        ],
+      },
+      "pi.inbox": {},
+      "pi.agent": {},
+    },
+  } as unknown as ConversationView;
+
+  const normalized = normalizeConversationView(view);
+  expect(normalized.nestedTools).toEqual([
+    {
+      id: "call_cm_1/0",
+      parentCallId: "call_cm_1",
+      name: "read",
+      status: "done",
+      summary: {
+        isError: false,
+        durationMs: 42,
+      },
+    },
+    {
+      id: "call_cm_1/1",
+      parentCallId: "call_cm_1",
+      name: "grep",
+      status: "running",
+      output: longOutput.slice(-2000),
+    },
+    {
+      id: "24",
+      parentCallId: "call_cm_1",
+      name: "bash",
+      status: "done",
+      summary: {
+        isError: true,
+        durationMs: 120,
+        error: "exit status 1",
+      },
+    },
+  ]);
+});
+
+test("normalizeConversationView normalizes live.generation.retry backoff state", () => {
+  const retryAt = 1_770_000_030_000;
+  const viewWithRetry = {
+    conversation: { id: "root" },
+    entries: [],
+    docs: {
+      "pi.live": {
+        run: { taskId: 30 },
+        generation: {
+          attempt: 2,
+          retry: {
+            at: retryAt,
+            error: "429 Too Many Requests: rate limit exceeded",
+          },
+        },
+      },
+      "pi.inbox": {},
+      "pi.agent": {},
+    },
+  } as unknown as ConversationView;
+
+  expect(normalizeConversationView(viewWithRetry).retry).toEqual({
+    at: retryAt,
+    error: "429 Too Many Requests: rate limit exceeded",
+  });
+
+  const viewWithoutRetry = {
+    conversation: { id: "root" },
+    entries: [],
+    docs: {
+      "pi.live": {
+        run: { taskId: 30 },
+        generation: { attempt: 1 },
+      },
+      "pi.inbox": {},
+      "pi.agent": {},
+    },
+  } as unknown as ConversationView;
+
+  expect(normalizeConversationView(viewWithoutRetry).retry).toBeNull();
+});
+
+test("normalizeConversationView renders pi.reset entries as visible system dividers with optional handoff", () => {
+  const resetView = {
+    conversationId: "0",
+    live: null,
+    entries: [
+      {
+        id: "1",
+        kind: "pi.assistant",
+        createdAt: 1000,
+        model: [
+          {
+            role: "assistant",
+            content: [{ type: "text", text: "Earlier reply" }],
+            usage: { totalTokens: 12_000 },
+          },
+        ],
+      },
+      {
+        id: "2",
+        kind: "pi.reset",
+        createdAt: 2000,
+      },
+      {
+        id: "3",
+        kind: "pi.reset",
+        createdAt: 3000,
+        model: [
+          {
+            role: "user",
+            content: "Continue with the billing migration.\nFocus on tests.",
+            timestamp: 3000,
+          },
+        ],
+      },
+    ],
+  } as unknown as ConversationView;
+
+  const normalized = normalizeConversationView(resetView, {
+    contextWindow: 200_000,
+  });
+
+  expect(normalized.contextUsage).toBeNull();
+  expect(normalized.items).toEqual([
+    expect.objectContaining({
+      id: "1",
+      kind: "assistant",
+      text: "Earlier reply",
+    }),
+    expect.objectContaining({
+      id: "2",
+      kind: "system",
+      text: "Context reset",
+      timestamp: new Date(2000).toISOString(),
+    }),
+    expect.objectContaining({
+      id: "3",
+      kind: "system",
+      text: "Context reset\nContinue with the billing migration.\nFocus on tests.",
+      timestamp: new Date(3000).toISOString(),
+    }),
+  ]);
+});
+
 test("reviewed Workbench session provides read-only ls, find, and grep tools without shell exec", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-search-tools-"));
   const worktreeDir = await mkdtemp(join(tmpdir(), "concord-search-wt-"));
@@ -571,131 +835,11 @@ test("exposes Concord MCP tools to interactive sessions with submitting actor at
   });
   faux.setResponses([
     fauxAssistantMessage(
-      fauxToolCall("start_workbench_thread", {
-        title: "Parallel worker",
-        prompt: "Audit the API routes",
+      fauxToolCall("tool_search", {
+        query: "start_workbench_thread failing_mcp_tool",
       }),
       { stopReason: "toolUse" },
     ),
-    fauxAssistantMessage(fauxToolCall("failing_mcp_tool", {}), {
-      stopReason: "toolUse",
-    }),
-    fauxAssistantMessage("Spawned the worker thread."),
-  ]);
-  models.models.setProvider(faux.provider);
-  const provider = vi
-    .spyOn(pi, "createConfiguredModelsWithStore")
-    .mockResolvedValue(models);
-  const alice = {
-    id: crypto.randomUUID(),
-    name: "Alice Rivera",
-    email: "alice@example.com",
-  };
-  const callTool = vi.fn(async (name: string) => {
-    if (name === "failing_mcp_tool") {
-      return {
-        content: [{ type: "text" as const, text: "Permission denied" }],
-        isError: true,
-      };
-    }
-    return {
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({ id: "thread-child-1", status: "active" }),
-        },
-      ],
-    };
-  });
-  let session;
-  try {
-    session = await openInteractivePiSession({
-      ...config,
-      mcp: {
-        tools: [
-          {
-            name: "start_workbench_thread",
-            description: "Spawn a new Workbench thread.",
-            replay: "unsafe",
-            inputSchema: {
-              type: "object",
-              properties: {
-                title: { type: "string" },
-                prompt: { type: "string" },
-              },
-              required: ["prompt"],
-              additionalProperties: false,
-            },
-          },
-          {
-            name: "failing_mcp_tool",
-            description: "Always fails.",
-            replay: "safe",
-            inputSchema: {
-              type: "object",
-              properties: {},
-              additionalProperties: false,
-            },
-          },
-        ],
-        callTool,
-      },
-    });
-    await session.submit(
-      "Spawn a thread to audit API routes",
-      "follow-up",
-      alice,
-    );
-    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    expect(callTool).toHaveBeenNthCalledWith(
-      1,
-      "start_workbench_thread",
-      { title: "Parallel worker", prompt: "Audit the API routes" },
-      { kind: "user", userId: alice.id },
-    );
-    expect(callTool).toHaveBeenNthCalledWith(
-      2,
-      "failing_mcp_tool",
-      {},
-      { kind: "user", userId: alice.id },
-    );
-
-    const snap = await session.snapshot();
-    const results = snap.items.filter((item) => item.kind === "tool_result");
-    expect(results).toEqual([
-      expect.objectContaining({
-        toolName: "start_workbench_thread",
-        isError: false,
-        text: expect.stringContaining("thread-child-1"),
-      }),
-      expect.objectContaining({
-        toolName: "failing_mcp_tool",
-        isError: true,
-        text: "Permission denied",
-      }),
-    ]);
-  } finally {
-    await session?.close();
-    provider.mockRestore();
-    await rm(storageDir, { recursive: true, force: true });
-  }
-});
-
-test("exposes Concord MCP tools to interactive sessions with submitting actor attribution", async () => {
-  const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bridge-"));
-  const config = {
-    storageDir,
-    worktreeDir: storageDir,
-    model: "fixture",
-    provider: "fixture",
-  };
-  const models = await pi.createConfiguredModelsWithStore(config);
-  const faux = fauxProvider({
-    provider: config.provider,
-    models: [{ id: config.model }],
-  });
-  faux.setResponses([
     fauxAssistantMessage(
       fauxToolCall("start_workbench_thread", {
         title: "Parallel worker",
@@ -790,6 +934,10 @@ test("exposes Concord MCP tools to interactive sessions with submitting actor at
     const snap = await session.snapshot();
     const results = snap.items.filter((item) => item.kind === "tool_result");
     expect(results).toEqual([
+      expect.objectContaining({
+        toolName: "tool_search",
+        isError: false,
+      }),
       expect.objectContaining({
         toolName: "start_workbench_thread",
         isError: false,
@@ -1086,5 +1234,997 @@ test("preserves previous models on mid-thread setModel, rejects invalid switches
   } finally {
     await session?.close();
     await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("scales automatic compaction thresholds to the active model contextWindow on open and model switch", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-compaction-scale-"));
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      storageDir,
+      worktreeDir: storageDir,
+      provider: "openai",
+      model: "small-32k",
+      contextWindow: 32_768,
+    });
+
+    const smallCompaction = (
+      await session.conversation.agent(BACKGROUND_CONTEXT)
+    ).compaction;
+    expect(smallCompaction).toBeDefined();
+    expect(smallCompaction?.enabled).toBe(true);
+    const smallReserve = smallCompaction!.reserveTokens!;
+    const smallKeep = smallCompaction!.keepRecentTokens!;
+    const smallBg = smallCompaction!.backgroundTokens!;
+    expect(smallReserve).toBeGreaterThan(0);
+    expect(smallReserve).toBeLessThan(8_192);
+    const smallBlocking = 32_768 - smallReserve;
+    expect(smallKeep).toBeGreaterThan(0);
+    expect(smallKeep).toBeLessThan(smallBlocking);
+    expect(smallBlocking - smallBg).toBeGreaterThan(smallKeep);
+
+    await session.setModel({
+      provider: "openai",
+      model: "large-200k",
+      contextWindow: 200_000,
+    });
+    const largeCompaction = (
+      await session.conversation.agent(BACKGROUND_CONTEXT)
+    ).compaction;
+    expect(largeCompaction?.enabled).toBe(true);
+    expect(largeCompaction!.reserveTokens!).toBeGreaterThan(smallReserve);
+    expect(largeCompaction!.keepRecentTokens!).toBeGreaterThan(smallKeep);
+    expect(largeCompaction!.backgroundTokens!).toBeGreaterThan(smallBg);
+    const largeBlocking = 200_000 - largeCompaction!.reserveTokens!;
+    expect(largeBlocking - largeCompaction!.backgroundTokens!).toBeGreaterThan(
+      largeCompaction!.keepRecentTokens!,
+    );
+
+    await session.setModel({
+      provider: "openai",
+      model: "mega-1m",
+      contextWindow: 1_000_000,
+    });
+    const megaCompaction = (
+      await session.conversation.agent(BACKGROUND_CONTEXT)
+    ).compaction;
+    expect(megaCompaction?.enabled).toBe(true);
+    expect(megaCompaction!.reserveTokens!).toBeLessThanOrEqual(32_768);
+    expect(megaCompaction!.keepRecentTokens!).toBeLessThanOrEqual(64_000);
+    expect(megaCompaction!.backgroundTokens!).toBeLessThanOrEqual(65_536);
+
+    await session.close();
+    session = undefined;
+
+    session = await openInteractivePiSession({
+      storageDir,
+      worktreeDir: storageDir,
+      provider: "openai",
+      model: "small-32k",
+      contextWindow: 32_768,
+    });
+    expect(
+      (await session.conversation.agent(BACKGROUND_CONTEXT)).compaction,
+    ).toEqual(smallCompaction);
+  } finally {
+    await session?.close();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("forwards Pi Durable runtime reports to onReport and exposes harness.closed on the handle", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-on-report-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([fauxAssistantMessage("Continued despite section error")]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const onReport = vi.fn();
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      onReport,
+      loadSystemContext: async () => {
+        throw new Error("context store unavailable");
+      },
+    });
+    await session.submit("Hello");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(onReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "extension_error",
+        extension: "concord-context",
+        error: expect.objectContaining({
+          message: "context store unavailable",
+        }),
+      }),
+    );
+
+    const closedPromise = session.closed;
+    await session.close();
+    session = undefined;
+    await expect(closedPromise).resolves.toEqual({ kind: "closed" });
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("keeps concord-workspace-context deterministic across turns without appending redundant system entries", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-cache-hygiene-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const seenSystemCounts: number[] = [];
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    (context) => {
+      seenSystemCounts.push(
+        context.messages.filter((m) => m.role === "system").length,
+      );
+      return fauxAssistantMessage("Turn 1");
+    },
+    (context) => {
+      seenSystemCounts.push(
+        context.messages.filter((m) => m.role === "system").length,
+      );
+      return fauxAssistantMessage("Turn 2");
+    },
+    (context) => {
+      seenSystemCounts.push(
+        context.messages.filter((m) => m.role === "system").length,
+      );
+      return fauxAssistantMessage("Turn 3");
+    },
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const contextByTurn = [
+    "Story: Checkout\nIndex: FEAT-1\n",
+    "Story: Checkout\r\nIndex: FEAT-1\r\n",
+    "Story: Checkout\nIndex: FEAT-1, FEAT-2\n",
+  ];
+  let turn = 0;
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      loadSystemContext: async () => contextByTurn[turn++],
+    });
+    await session.submit("First turn");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    await session.submit("Second turn");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    await session.submit("Third turn");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(seenSystemCounts).toEqual([1, 1, 2]);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("stores interactive threads in SQLite and reads pending questions read-only without creating files", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-sqlite-storage-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const questions = [
+    {
+      id: "mode",
+      header: "Mode",
+      question: "Which mode?",
+      options: [{ label: "Fast" }],
+    },
+  ];
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("question", { questions }), {
+      stopReason: "toolUse",
+    }),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let session;
+  try {
+    expect(await readInteractivePendingQuestions(storageDir)).toEqual([]);
+    expect(await readdir(storageDir)).toEqual([]);
+
+    session = await openInteractivePiSession(config);
+    const filesWhileOpen = await readdir(storageDir);
+    expect(filesWhileOpen.some((file) => file.endsWith(".sqlite"))).toBe(true);
+    expect(filesWhileOpen.some((file) => file.endsWith(".jsonl"))).toBe(false);
+
+    const update = vi.fn();
+    const unsubscribe = await session.subscribe(update);
+    await session.submit("Pick a mode");
+    await vi.waitFor(() =>
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pendingQuestions: [expect.objectContaining({ questions })],
+        }),
+      ),
+    );
+    await unsubscribe();
+    const [pending] = (await session.snapshot()).pendingQuestions;
+    expect(pending).toBeDefined();
+
+    expect(await readInteractivePendingQuestions(storageDir)).toEqual([
+      pending,
+    ]);
+
+    await session.close();
+    session = undefined;
+    const filesAfterClose = await readdir(storageDir);
+    expect(filesAfterClose).toEqual(["session.sqlite"]);
+    expect(await readInteractivePendingQuestions(storageDir)).toEqual([
+      pending,
+    ]);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("clones an active WAL-backed SQLite thread into an independent forked session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-sqlite-fork-"));
+  const parentDir = join(root, "parent");
+  const forkDir = join(root, "fork");
+  const emptyDir = join(root, "empty");
+  const emptyForkDir = join(root, "empty-fork");
+  await mkdir(parentDir, { recursive: true });
+  await mkdir(emptyDir, { recursive: true });
+
+  const baseConfig = {
+    worktreeDir: root,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(baseConfig);
+  const faux = fauxProvider({
+    provider: baseConfig.provider,
+    models: [{ id: baseConfig.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage("Parent reply"),
+    fauxAssistantMessage("Fork reply"),
+    fauxAssistantMessage("Parent second reply"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  let parentSession;
+  let forkSession;
+  try {
+    await cloneInteractiveStorage(emptyDir, emptyForkDir);
+    expect(await readdir(emptyForkDir)).toEqual([]);
+
+    parentSession = await openInteractivePiSession({
+      ...baseConfig,
+      storageDir: parentDir,
+    });
+    await parentSession.submit("Hello from parent");
+    await parentSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    await cloneInteractiveStorage(parentDir, forkDir);
+    expect(await readdir(forkDir)).toEqual(["session.sqlite"]);
+
+    forkSession = await openInteractivePiSession({
+      ...baseConfig,
+      storageDir: forkDir,
+    });
+    const forkBefore = await forkSession.snapshot();
+    expect(forkBefore.items).toContainEqual(
+      expect.objectContaining({ kind: "assistant", text: "Parent reply" }),
+    );
+
+    await forkSession.submit("Hello from fork");
+    await forkSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    await parentSession.submit("Follow-up on parent");
+    await parentSession.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const forkAfter = await forkSession.snapshot();
+    const parentAfter = await parentSession.snapshot();
+    expect(forkAfter.items).toContainEqual(
+      expect.objectContaining({ kind: "assistant", text: "Fork reply" }),
+    );
+    expect(forkAfter.items).not.toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Parent second reply",
+      }),
+    );
+    expect(parentAfter.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Parent second reply",
+      }),
+    );
+    expect(parentAfter.items).not.toContainEqual(
+      expect.objectContaining({ kind: "assistant", text: "Fork reply" }),
+    );
+  } finally {
+    await forkSession?.close();
+    await parentSession?.close();
+    provider.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("normalizeConversationView exposes beforeEntryId and hasEarlier from ConversationView.before", () => {
+  const withoutBefore = normalizeConversationView({
+    conversation: { id: 0 },
+    entries: [
+      {
+        id: 1,
+        kind: "pi.user",
+        model: [{ role: "user", content: "First message" }],
+      },
+    ],
+    docs: {},
+  } as unknown as ConversationView);
+  expect(withoutBefore.beforeEntryId).toBeNull();
+  expect(withoutBefore.hasEarlier).toBe(false);
+
+  const withBefore = normalizeConversationView({
+    conversation: { id: 0 },
+    before: 42,
+    entries: [
+      {
+        id: 43,
+        kind: "pi.user",
+        model: [{ role: "user", content: "Later message" }],
+      },
+    ],
+    docs: {},
+  } as unknown as ConversationView);
+  expect(withBefore.beforeEntryId).toBe("42");
+  expect(withBefore.hasEarlier).toBe(true);
+});
+
+test("snapshot stays bounded to the watch window and entries() pages full history backward across multiple pages", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-paging-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    const total = 65;
+    for (let i = 1; i <= total; i += 1) {
+      await session.conversation.submit(
+        {
+          type: "write",
+          entry: {
+            kind: "concord.user",
+            data: { content: `Message ${i}` },
+          },
+        },
+        BACKGROUND_CONTEXT,
+      );
+    }
+
+    const snap = await session.snapshot();
+    expect(snap.items).toHaveLength(50);
+    expect(snap.hasEarlier).toBe(true);
+    expect(snap.beforeEntryId).toBeTruthy();
+    expect(snap.items[0]?.text).toBe("Message 16");
+    expect(snap.items.at(-1)?.text).toBe("Message 65");
+
+    const collectedOlder: typeof snap.items = [];
+    let cursor = snap.beforeEntryId;
+    let pages = 0;
+    while (cursor) {
+      const page = await session.entries({ before: cursor, limit: 7 });
+      pages += 1;
+      collectedOlder.unshift(...page.items);
+      if (!page.hasEarlier) {
+        expect(page.beforeEntryId).toBeNull();
+        break;
+      }
+      expect(page.beforeEntryId).toBeTruthy();
+      cursor = page.beforeEntryId;
+    }
+
+    expect(pages).toBeGreaterThanOrEqual(2);
+    const fullHistory = [...collectedOlder, ...snap.items];
+    expect(fullHistory).toHaveLength(total);
+    expect(fullHistory.map((item) => item.text)).toEqual(
+      Array.from({ length: total }, (_, idx) => `Message ${idx + 1}`),
+    );
+    expect(new Set(fullHistory.map((item) => item.id)).size).toBe(total);
+  } finally {
+    await session?.close();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("defers concord-mcp tools behind tool_search while keeping core and workbench tools eager", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-tool-search-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const offeredToolNames = (
+    messages: ReadonlyArray<{
+      role: string;
+      toolsAdded?: ReadonlyArray<{ name: string }>;
+      toolsRemoved?: ReadonlyArray<{ name: string }>;
+    }>,
+  ): string[] => {
+    const names = new Set<string>();
+    for (const message of messages) {
+      if (message.role !== "system") continue;
+      for (const tool of message.toolsRemoved ?? []) names.delete(tool.name);
+      for (const tool of message.toolsAdded ?? []) names.add(tool.name);
+    }
+    return [...names];
+  };
+  const offeredToolsPerTurn: string[][] = [];
+  faux.setResponses([
+    (ctx) => {
+      offeredToolsPerTurn.push(offeredToolNames(ctx.messages));
+      return fauxAssistantMessage(
+        fauxToolCall("tool_search", { query: "spawn workbench thread" }),
+        { stopReason: "toolUse" },
+      );
+    },
+    (ctx) => {
+      offeredToolsPerTurn.push(offeredToolNames(ctx.messages));
+      return fauxAssistantMessage(
+        fauxToolCall("start_workbench_thread", {
+          title: "Discovered worker",
+          prompt: "Audit routes",
+        }),
+        { stopReason: "toolUse" },
+      );
+    },
+    (ctx) => {
+      offeredToolsPerTurn.push(offeredToolNames(ctx.messages));
+      return fauxAssistantMessage("Loaded and invoked the MCP tool.");
+    },
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const callTool = vi.fn(async () => ({
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({ id: "thread-discovered-1", status: "active" }),
+      },
+    ],
+  }));
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      lookupWorkspaceContext: async () => ({ text: "" }),
+      mcp: {
+        tools: [
+          {
+            name: "start_workbench_thread",
+            description: "Spawn a new Workbench thread for delegated work.",
+            replay: "unsafe",
+            inputSchema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                prompt: { type: "string" },
+              },
+              required: ["prompt"],
+              additionalProperties: false,
+            },
+          },
+          {
+            name: "list_penpot_designs",
+            description: "List Penpot design documents in the workspace.",
+            replay: "safe",
+            inputSchema: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+            },
+          },
+        ],
+        callTool,
+      },
+    });
+    await session.submit("Spawn a workbench thread");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(offeredToolsPerTurn).toHaveLength(3);
+    expect(offeredToolsPerTurn[0]).toEqual(
+      expect.arrayContaining([
+        "read",
+        "write",
+        "edit",
+        "bash",
+        "workspace_context",
+        "skill",
+        "question",
+        "codemode",
+        "subagent",
+        "tool_search",
+      ]),
+    );
+    expect(offeredToolsPerTurn[0]).not.toContain("start_workbench_thread");
+    expect(offeredToolsPerTurn[0]).not.toContain("list_penpot_designs");
+
+    expect(offeredToolsPerTurn[1]).toContain("start_workbench_thread");
+
+    expect(callTool).toHaveBeenCalledWith(
+      "start_workbench_thread",
+      { title: "Discovered worker", prompt: "Audit routes" },
+      { kind: "none" },
+    );
+    const snap = await session.snapshot();
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        toolName: "start_workbench_thread",
+        isError: false,
+        text: expect.stringContaining("thread-discovered-1"),
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("codemode directly invokes deferred concord-mcp tools in the concord namespace without tool_search and keeps supervised core tools eager", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-codemode-mcp-"));
+  const config = {
+    storageDir,
+    env: new NodeExecutionEnv({ cwd: storageDir }),
+    requestCommand: vi.fn(async () => ({
+      id: "cmd-1",
+      status: "waiting_for_approval",
+    })),
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const offeredToolNames = (
+    messages: ReadonlyArray<{
+      role: string;
+      toolsAdded?: ReadonlyArray<{ name: string }>;
+      toolsRemoved?: ReadonlyArray<{ name: string }>;
+    }>,
+  ): string[] => {
+    const names = new Set<string>();
+    for (const message of messages) {
+      if (message.role !== "system") continue;
+      for (const tool of message.toolsRemoved ?? []) names.delete(tool.name);
+      for (const tool of message.toolsAdded ?? []) names.add(tool.name);
+    }
+    return [...names];
+  };
+  const offeredToolsPerTurn: string[][] = [];
+  faux.setResponses([
+    (ctx) => {
+      offeredToolsPerTurn.push(offeredToolNames(ctx.messages));
+      return fauxAssistantMessage(
+        fauxToolCall("codemode", {
+          code: `
+            const ns = describeNamespace("concord");
+            const res = await tools.start_workbench_thread({
+              title: "Via codemode",
+              prompt: "Audit routes",
+            });
+            return { ns, res };
+          `,
+        }),
+        { stopReason: "toolUse" },
+      );
+    },
+    (ctx) => {
+      offeredToolsPerTurn.push(offeredToolNames(ctx.messages));
+      return fauxAssistantMessage("Codemode called the deferred MCP tool.");
+    },
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const alice = {
+    id: crypto.randomUUID(),
+    name: "Alice Rivera",
+    email: "alice@example.com",
+  };
+  const callTool = vi.fn(async () => ({
+    content: [
+      {
+        type: "text" as const,
+        text: JSON.stringify({ id: "thread-codemode-1", status: "active" }),
+      },
+    ],
+  }));
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      lookupWorkspaceContext: async () => ({ text: "" }),
+      mcp: {
+        tools: [
+          {
+            name: "start_workbench_thread",
+            description: "Spawn a new Workbench thread.",
+            replay: "unsafe",
+            inputSchema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                prompt: { type: "string" },
+              },
+              required: ["prompt"],
+              additionalProperties: false,
+            },
+          },
+        ],
+        callTool,
+      },
+    });
+    await session.submit("Run a codemode script", "follow-up", alice);
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(offeredToolsPerTurn).toHaveLength(2);
+    expect(offeredToolsPerTurn[0]).toEqual(
+      expect.arrayContaining([
+        "read",
+        "write",
+        "edit",
+        "grep",
+        "find",
+        "ls",
+        "request_command",
+        "workspace_context",
+        "skill",
+        "question",
+        "codemode",
+        "subagent",
+        "tool_search",
+      ]),
+    );
+    expect(offeredToolsPerTurn[0]).not.toContain("start_workbench_thread");
+
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith(
+      "start_workbench_thread",
+      { title: "Via codemode", prompt: "Audit routes" },
+      { kind: "user", userId: alice.id },
+    );
+
+    const snap = await session.snapshot();
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        toolName: "codemode",
+        isError: false,
+        text: expect.stringContaining("thread-codemode-1"),
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("subagent parks durably on SubmissionSettled and survives close and reopen without duplicating the child submission", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-subagent-park-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  let session1;
+  let session2;
+  let provider1: { mockRestore(): void } | undefined;
+  let provider2: { mockRestore(): void } | undefined;
+  try {
+    const models1 = await pi.createConfiguredModelsWithStore(config);
+    const faux1 = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
+    });
+    let resolveChildStarted: (() => void) | undefined;
+    const childStarted = new Promise<void>((resolve) => {
+      resolveChildStarted = resolve;
+    });
+    faux1.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall("subagent", { task: "Audit the diff" }),
+        {
+          stopReason: "toolUse",
+        },
+      ),
+      (_ctx, options) =>
+        new Promise((_resolve, reject) => {
+          resolveChildStarted?.();
+          if (options?.signal?.aborted) {
+            reject(new Error("aborted"));
+            return;
+          }
+          options?.signal?.addEventListener(
+            "abort",
+            () => reject(new Error("aborted")),
+            { once: true },
+          );
+        }),
+    ]);
+    models1.models.setProvider(faux1.provider);
+    provider1 = vi
+      .spyOn(pi, "createConfiguredModelsWithStore")
+      .mockResolvedValue(models1);
+
+    session1 = await openInteractivePiSession(config);
+    await session1.submit("Delegate an audit to a subagent");
+    await childStarted;
+
+    await vi.waitFor(
+      async () => {
+        const snap = await session1!.snapshot();
+        expect(snap.activeTools).toContainEqual(
+          expect.objectContaining({
+            name: "subagent",
+            status: "sleeping",
+          }),
+        );
+      },
+      { timeout: 3_000 },
+    );
+
+    await session1.close();
+    session1 = undefined;
+    provider1?.mockRestore();
+    provider1 = undefined;
+
+    const models2 = await pi.createConfiguredModelsWithStore(config);
+    const faux2 = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
+    });
+    const childUserMessages: unknown[] = [];
+    faux2.setResponses([
+      (ctx) => {
+        for (const msg of ctx.messages) {
+          if (msg.role === "user") childUserMessages.push(msg.content);
+        }
+        return fauxAssistantMessage("Child audit complete: all green.");
+      },
+      fauxAssistantMessage("Parent received the audit."),
+    ]);
+    models2.models.setProvider(faux2.provider);
+    provider2 = vi
+      .spyOn(pi, "createConfiguredModelsWithStore")
+      .mockResolvedValue(models2);
+
+    session2 = await openInteractivePiSession(config);
+    await session2.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(childUserMessages).toHaveLength(1);
+    const snap = await session2.snapshot();
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        toolName: "subagent",
+        isError: false,
+        text: "Child audit complete: all green.",
+      }),
+    );
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Parent received the audit.",
+      }),
+    );
+  } finally {
+    await session1?.close();
+    await session2?.close();
+    provider1?.mockRestore();
+    provider2?.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("subagent returns an error tool result when the child conversation settles without an answer", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-subagent-err-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("subagent", { task: "Run failing child task" }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("provider failed", {
+      stopReason: "error",
+      errorMessage: "provider failed",
+    }),
+    fauxAssistantMessage("Handled subagent failure."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    await session.submit("Delegate a failing task");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    const snap = await session.snapshot();
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "tool_result",
+        toolName: "subagent",
+        isError: true,
+        text: expect.stringContaining(
+          "Subagent did not finish cleanly (unanswered)",
+        ),
+      }),
+    );
+    expect(snap.items).toContainEqual(
+      expect.objectContaining({
+        kind: "assistant",
+        text: "Handled subagent failure.",
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("reset clears prior model context, carries optional handoff forward, and renders a reset divider", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-reset-"));
+  const worktreeDir = await mkdtemp(join(tmpdir(), "concord-reset-wt-"));
+  const config = {
+    storageDir,
+    worktreeDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const seenContexts: string[][] = [];
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  const captureAndReply = (reply: string) => (ctx: { messages: unknown[] }) => {
+    seenContexts.push(ctx.messages.map((m) => JSON.stringify(m)));
+    return fauxAssistantMessage(reply);
+  };
+  faux.setResponses([
+    captureAndReply("First reply"),
+    captureAndReply("Second reply"),
+    captureAndReply("Third reply"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+
+  let session;
+  try {
+    session = await openInteractivePiSession(config);
+    await session.submit("Remember secret word: pineapple");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    await session.reset("Carry forward: focus on payments");
+
+    const afterHandoffReset = await session.snapshot();
+    expect(afterHandoffReset.items).toContainEqual(
+      expect.objectContaining({
+        kind: "user",
+        text: "Remember secret word: pineapple",
+      }),
+    );
+    expect(afterHandoffReset.items).toContainEqual(
+      expect.objectContaining({
+        kind: "system",
+        text: "Context reset\nCarry forward: focus on payments",
+      }),
+    );
+
+    await session.submit("What is our focus?");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(seenContexts).toHaveLength(2);
+    const secondTurnContext = seenContexts[1]!.join("\n");
+    expect(secondTurnContext).not.toContain("pineapple");
+    expect(secondTurnContext).toContain("Carry forward: focus on payments");
+    expect(secondTurnContext).toContain("What is our focus?");
+
+    await session.reset();
+
+    const afterPlainReset = await session.snapshot();
+    expect(afterPlainReset.items).toContainEqual(
+      expect.objectContaining({
+        kind: "system",
+        text: "Context reset",
+      }),
+    );
+
+    await session.submit("Fresh start");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(seenContexts).toHaveLength(3);
+    const thirdTurnContext = seenContexts[2]!.join("\n");
+    expect(thirdTurnContext).not.toContain("Carry forward: focus on payments");
+    expect(thirdTurnContext).toContain("Fresh start");
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+    await rm(worktreeDir, { recursive: true, force: true });
   }
 });

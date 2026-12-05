@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   and,
@@ -48,6 +48,7 @@ import {
   importAgentSkillSchema,
   mcpTokenSchema,
   patchWorkbenchThreadSchema,
+  resetWorkbenchThreadSchema,
   retryWorkbenchThreadSchema,
   sessionAnalyticsSchema,
   sessionAnalyticsSearchHitSchema,
@@ -58,6 +59,7 @@ import {
   WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
   workbenchImagesInputSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
   workspacePromptKeySchema,
@@ -75,6 +77,7 @@ import {
   auditEvents,
   codeReviewFindings,
   codeReviews,
+  commandExecutions,
   commandPolicyDecisions,
   commandRequests,
   commandReviews,
@@ -125,6 +128,7 @@ import {
   captureWorktreeArchive,
   closeInteractiveSession,
   commitAndPushWorktree,
+  createInteractiveReportLogger,
   createSessionWorktree,
   forkSessionWorktree,
   getOrOpenInteractiveSession,
@@ -139,8 +143,10 @@ import {
 } from "./interactive-workbench.js";
 import {
   approvePendingWorkbenchCommands,
+  cancelPendingCommands,
   recordCommandRequest,
 } from "@concord/commands";
+import { requestCommandCancellation } from "@concord/commands/execution";
 import {
   retainWorkbenchCapture,
   type CommandArtifactStore,
@@ -149,7 +155,9 @@ import { readCommandReceipts } from "@concord/commands/receipts";
 import {
   commandLimits,
   commandRequestSchema,
+  isTerminalWorkbenchCommandStatus,
   type CommandReceipt,
+  type WorkbenchCommandResult,
 } from "@concord/contracts";
 import { z, ZodError } from "zod";
 import {
@@ -165,6 +173,7 @@ import {
 import {
   createConfiguredModels,
   createPiDurableDriver,
+  piDurableAdapterName,
   piDurableVersion,
   type PiDurableJournal,
   type PiDurableTurn,
@@ -189,8 +198,7 @@ import {
 import { DeliveryError, forgeDelivery } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
-  loadEffectiveDesignContext,
-  loadWorkspaceContextSummary,
+  loadThreadSystemContext,
 } from "./workbench-context.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
@@ -204,7 +212,107 @@ export type PlatformExtensionOptions = {
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore;
+  internalToken?: string;
 };
+
+export function parseWorkbenchCommandLink(
+  agentEventIdentity: string,
+  workbenchCapture?: { threadId?: string } | null,
+): { threadId: string; taskId: string } | null {
+  if (!agentEventIdentity.startsWith("workbench:")) return null;
+  const parts = agentEventIdentity.split(":");
+  if (parts.length !== 3) return null;
+  const [, identityThreadId, taskId] = parts;
+  if (!identityThreadId || !taskId) return null;
+  if (!idSchema.safeParse(identityThreadId).success) return null;
+  if (!/^[1-9]\d*$/.test(taskId) || !Number.isSafeInteger(Number(taskId))) {
+    return null;
+  }
+  if (
+    workbenchCapture?.threadId &&
+    workbenchCapture.threadId !== identityThreadId
+  ) {
+    return null;
+  }
+  return { threadId: identityThreadId, taskId };
+}
+
+function formatCommandOutputPreview(output: {
+  head: string;
+  tail: string;
+  omittedBytes: number;
+}): string {
+  if (output.omittedBytes > 0 && output.head && output.tail) {
+    return `${output.head}\n...[${output.omittedBytes} bytes omitted]...\n${output.tail}`;
+  }
+  return output.head || output.tail || "";
+}
+
+export async function loadWorkbenchCommandResult(
+  db: Database,
+  commandId: string,
+): Promise<WorkbenchCommandResult | null> {
+  const [command] = await db
+    .select()
+    .from(commandRequests)
+    .where(eq(commandRequests.id, commandId))
+    .limit(1);
+  if (!command || !isTerminalWorkbenchCommandStatus(command.status)) {
+    return null;
+  }
+  const [[execution], [review], [decision]] = await Promise.all([
+    db
+      .select()
+      .from(commandExecutions)
+      .where(eq(commandExecutions.commandId, command.id))
+      .orderBy(desc(commandExecutions.createdAt))
+      .limit(1),
+    db
+      .select()
+      .from(commandReviews)
+      .where(eq(commandReviews.commandId, command.id))
+      .orderBy(desc(commandReviews.decidedAt))
+      .limit(1),
+    db
+      .select()
+      .from(commandPolicyDecisions)
+      .where(eq(commandPolicyDecisions.commandId, command.id))
+      .limit(1),
+  ]);
+  const execResult = execution?.result ?? null;
+  const outputWithheld = execResult?.outputWithheld === "secret";
+  const stdout =
+    execResult && !outputWithheld
+      ? formatCommandOutputPreview(execResult.stdout)
+      : undefined;
+  const stderr =
+    execResult && !outputWithheld
+      ? formatCommandOutputPreview(execResult.stderr)
+      : undefined;
+  return {
+    commandId: command.id,
+    status: command.status,
+    ...(execResult
+      ? {
+          exitCode: execResult.exitCode,
+          signal: execResult.signal,
+          reason: execResult.reason,
+          ...(outputWithheld ? { outputWithheld: true } : {}),
+          ...(stdout ? { stdout } : {}),
+          ...(stderr ? { stderr } : {}),
+          ...(execResult.stdout.omittedBytes > 0 && !outputWithheld
+            ? { stdoutOmittedBytes: execResult.stdout.omittedBytes }
+            : {}),
+          ...(execResult.stderr.omittedBytes > 0 && !outputWithheld
+            ? { stderrOmittedBytes: execResult.stderr.omittedBytes }
+            : {}),
+        }
+      : command.status === "policy_denied" && decision?.reason
+        ? { reason: decision.reason }
+        : {}),
+    ...(review?.note ? { note: review.note } : {}),
+  };
+}
 
 async function runForgeOp<T>(
   code: string,
@@ -3641,7 +3749,7 @@ export function registerPlatformExtensionRoutes(
         ),
         executionProvenance: {
           agent: feature ? "feature-reviewer" : "story-reviewer",
-          adapter: `pi-durable-${piDurableVersion}`,
+          adapter: piDurableAdapterName,
           provider: profile.provider,
           model: effectiveReviewModel,
         },
@@ -5298,97 +5406,12 @@ export function registerPlatformExtensionRoutes(
           eq(workspaceAgentSkills.enabled, true),
         ),
       )
-      .orderBy(asc(workspaceAgentSkills.name));
+      .orderBy(asc(workspaceAgentSkills.name), asc(workspaceAgentSkills.id));
     return rows.map((s) => ({
       name: s.name,
       description: s.description,
       instructions: s.instructions,
     }));
-  }
-
-  async function loadThreadSystemContext(
-    workspaceId: string,
-    thread: Pick<
-      typeof interactiveThreads.$inferSelect,
-      "id" | "branch" | "baseBranch" | "storyArtifactId" | "storyPath"
-    >,
-  ): Promise<string> {
-    const [workspaceRow, ctxRun] = await Promise.all([
-      db
-        .select({ capabilities: workspaces.capabilities })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId))
-        .limit(1)
-        .then((rows) => rows[0] ?? null),
-      latestContextRun(workspaceId),
-    ]);
-    const workspaceCapabilities = (workspaceRow?.capabilities ?? [
-      "core",
-    ]) as Capability[];
-    const designPromptBlock = workspaceCapabilities.includes("design")
-      ? (
-          await loadEffectiveDesignContext(
-            db,
-            workspaceId,
-            thread.storyArtifactId,
-          )
-        ).promptBlock
-      : "";
-    let storySection = "";
-    let workspaceContextSummary = "";
-    if (ctxRun) {
-      const capabilityFilter = arrayContained(
-        indexedContextArtifacts.capabilities,
-        workspaceCapabilities,
-      );
-      const [linkedStory, summary] = await Promise.all([
-        thread.storyArtifactId || thread.storyPath
-          ? db
-              .select()
-              .from(indexedContextArtifacts)
-              .where(
-                and(
-                  eq(indexedContextArtifacts.runId, ctxRun.id),
-                  capabilityFilter,
-                  or(
-                    ...(thread.storyArtifactId
-                      ? [
-                          eq(
-                            indexedContextArtifacts.stableId,
-                            thread.storyArtifactId,
-                          ),
-                        ]
-                      : []),
-                    ...(thread.storyPath
-                      ? [eq(indexedContextArtifacts.path, thread.storyPath)]
-                      : []),
-                  ),
-                ),
-              )
-              .limit(1)
-              .then((rows) => rows[0] ?? null)
-          : Promise.resolve(null),
-        loadWorkspaceContextSummary(db, {
-          runId: ctxRun.id,
-          revision: ctxRun.revision,
-          capabilities: workspaceCapabilities,
-        }),
-      ]);
-      if (linkedStory) {
-        storySection = `Target Product Story (${linkedStory.path}):\nTitle: ${linkedStory.title}\n\n${linkedStory.markdown}`;
-      }
-      workspaceContextSummary = summary;
-    }
-    return [
-      `Current Workbench thread ID: ${thread.id}`,
-      `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
-      "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
-      storySection,
-      workspaceContextSummary,
-      designPromptBlock,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
   }
 
   async function resolveAuthorizedAgentProfile(
@@ -5461,7 +5484,57 @@ export function registerPlatformExtensionRoutes(
             },
             taskId: string,
             actorId?: string,
+            idempotencyKey?: string,
           ) => {
+            const commandRequestId =
+              idempotencyKey && idSchema.safeParse(idempotencyKey).success
+                ? idempotencyKey
+                : crypto.randomUUID();
+            const [existingCommand] = await db
+              .select()
+              .from(commandRequests)
+              .where(
+                and(
+                  eq(commandRequests.id, commandRequestId),
+                  eq(commandRequests.workspaceId, workspaceId),
+                ),
+              )
+              .limit(1);
+            if (existingCommand) {
+              const [[existingSession], [wsRow], terminalResult] =
+                await Promise.all([
+                  db
+                    .select({
+                      id: analysisSessions.id,
+                      number: analysisSessions.number,
+                    })
+                    .from(analysisSessions)
+                    .where(
+                      eq(
+                        analysisSessions.id,
+                        existingCommand.analysisSessionId,
+                      ),
+                    )
+                    .limit(1),
+                  db
+                    .select({ slug: workspaces.slug })
+                    .from(workspaces)
+                    .where(eq(workspaces.id, workspaceId))
+                    .limit(1),
+                  loadWorkbenchCommandResult(db, existingCommand.id),
+                ]);
+              return {
+                id: existingCommand.id,
+                status: existingCommand.status,
+                sessionId: existingCommand.analysisSessionId,
+                digest: existingCommand.digest,
+                reviewPath:
+                  wsRow?.slug && existingSession?.number
+                    ? `/${wsRow.slug}/sessions/${existingSession.number}`
+                    : `/workspaces/${workspaceId}/sessions/${existingCommand.analysisSessionId}`,
+                ...(terminalResult ? { terminalResult } : {}),
+              };
+            }
             const requesterId =
               actorId && idSchema.safeParse(actorId).success
                 ? actorId
@@ -5555,7 +5628,7 @@ export function registerPlatformExtensionRoutes(
               workspaceId,
               analysisSessionId: sessionInfo.session.id,
               attemptId: sessionInfo.attempt.id,
-              commandRequestId: crypto.randomUUID(),
+              commandRequestId,
               generation: 1,
               command: cmd,
               sources: sessionInfo.sources,
@@ -5586,11 +5659,16 @@ export function registerPlatformExtensionRoutes(
                   countPendingWorkbenchApprovals,
                 );
               }
-              const [workspaceRow] = await db
-                .select({ slug: workspaces.slug })
-                .from(workspaces)
-                .where(eq(workspaces.id, workspaceId))
-                .limit(1);
+              const [[workspaceRow], terminalResult] = await Promise.all([
+                db
+                  .select({ slug: workspaces.slug })
+                  .from(workspaces)
+                  .where(eq(workspaces.id, workspaceId))
+                  .limit(1),
+                isTerminalWorkbenchCommandStatus(recorded.status)
+                  ? loadWorkbenchCommandResult(db, recorded.id)
+                  : Promise.resolve(null),
+              ]);
               return {
                 id: recorded.id,
                 status: recorded.status,
@@ -5599,6 +5677,7 @@ export function registerPlatformExtensionRoutes(
                 reviewPath: workspaceRow?.slug
                   ? `/${workspaceRow.slug}/sessions/${sessionInfo.session.number}`
                   : `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+                ...(terminalResult ? { terminalResult } : {}),
               };
             } catch (error) {
               const failedAt = new Date();
@@ -5641,12 +5720,21 @@ export function registerPlatformExtensionRoutes(
 
     const baseConfig = {
       storageDir: thread.storagePath,
+      onReport: createInteractiveReportLogger(app.log, {
+        workspaceId,
+        threadId: thread.id,
+      }),
       recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
       provider: profile.provider,
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
       apiKey,
-      loadSystemContext: () => loadThreadSystemContext(workspaceId, thread),
+      loadSystemContext: () =>
+        loadThreadSystemContext(db, {
+          workspaceId,
+          thread,
+          latestContextRun,
+        }),
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
@@ -5718,10 +5806,87 @@ export function registerPlatformExtensionRoutes(
     };
 
     if (requestCommand) {
+      const cancelCommand = async (commandId: string, actorUserId?: string) => {
+        if (!idSchema.safeParse(commandId).success) return;
+        const [initial] = await db
+          .select({
+            id: commandRequests.id,
+            analysisSessionId: commandRequests.analysisSessionId,
+            attemptId: commandRequests.attemptId,
+            status: commandRequests.status,
+          })
+          .from(commandRequests)
+          .where(
+            and(
+              eq(commandRequests.id, commandId),
+              eq(commandRequests.workspaceId, workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!initial || isTerminalWorkbenchCommandStatus(initial.status))
+          return;
+        await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${initial.analysisSessionId}`}))`,
+          );
+          const [current] = await tx
+            .select()
+            .from(commandRequests)
+            .where(eq(commandRequests.id, initial.id))
+            .for("update");
+          if (!current || isTerminalWorkbenchCommandStatus(current.status))
+            return;
+          const now = new Date();
+          const pending =
+            current.status === "waiting_for_approval" ||
+            current.status === "execution_queued";
+          await tx
+            .update(analysisSessions)
+            .set({
+              cancellationRequestedAt: now,
+              updatedAt: now,
+              ...(pending ? { status: "cancelled", completedAt: now } : {}),
+            })
+            .where(eq(analysisSessions.id, current.analysisSessionId));
+          if (pending) {
+            await tx
+              .update(analysisSessionAttempts)
+              .set({ status: "cancelled", completedAt: now, updatedAt: now })
+              .where(eq(analysisSessionAttempts.id, current.attemptId));
+            await cancelPendingCommands(
+              tx,
+              workspaceId,
+              current.analysisSessionId,
+              actorUserId ?? userId,
+              `workbench-abort:${thread.id}:${current.id}`,
+              now,
+            );
+          } else if (current.status === "running") {
+            await requestCommandCancellation(
+              tx,
+              workspaceId,
+              current.analysisSessionId,
+            );
+          }
+        });
+        if (thread.scheduleRunId) {
+          await syncScheduledRunStatusForThread(
+            db,
+            thread.id,
+            countPendingWorkbenchApprovals,
+          );
+        }
+      };
+
+      const lookupCommandResult = (commandId: string) =>
+        loadWorkbenchCommandResult(db, commandId);
+
       return {
         ...baseConfig,
         env: createWorktreeExecutionEnv(thread.worktreePath),
         requestCommand,
+        cancelCommand,
+        lookupCommandResult,
       };
     }
     return {
@@ -6423,7 +6588,7 @@ export function registerPlatformExtensionRoutes(
         const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
         commands.push(...receipts);
       }
-      syncThreadToAgentsView({
+      await syncThreadToAgentsView({
         workspaceId: ctx.workspaceId,
         threadId: thread.id,
         title: thread.title,
@@ -6431,6 +6596,7 @@ export function registerPlatformExtensionRoutes(
         provider: profileRow?.provider ?? "openai-compatible",
         model: profileRow?.model ?? "default",
         view,
+        handle,
       });
 
       const activeModel = handle.getModel();
@@ -6765,7 +6931,7 @@ export function registerPlatformExtensionRoutes(
             sendEvent("update", view);
             if (!view.busy) {
               const activeModel = handle.getModel();
-              syncThreadToAgentsView({
+              void syncThreadToAgentsView({
                 workspaceId: ctx.workspaceId,
                 threadId: thread.id,
                 title: thread.title,
@@ -6776,6 +6942,7 @@ export function registerPlatformExtensionRoutes(
                   "openai-compatible",
                 model: activeModel.model || profileRow?.model || "default",
                 view,
+                handle,
               });
             }
           },
@@ -6904,6 +7071,41 @@ export function registerPlatformExtensionRoutes(
     );
     return { ctx, thread };
   }
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const params = request.params as { threadId: string };
+      const parsedQuery = workbenchThreadEntriesQuerySchema.safeParse(
+        request.query ?? {},
+      );
+      if (
+        !parsedQuery.success ||
+        (parsedQuery.data.before !== undefined &&
+          !workbenchNonNegativeIntParamSchema.safeParse(parsedQuery.data.before)
+            .success)
+      ) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Invalid transcript pagination parameters",
+        );
+      }
+      const thread = await findWorkspaceThread(
+        ctx.workspaceId,
+        params.threadId,
+      );
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      return handle.entries({
+        before: parsedQuery.data.before,
+        limit: parsedQuery.data.limit,
+      });
+    },
+  );
 
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries/:entryId/images/:imageIndex",
@@ -7274,7 +7476,7 @@ export function registerPlatformExtensionRoutes(
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
       );
-      await handle.abort();
+      await handle.abort(ctx.user.id);
       return { aborted: true };
     },
   );
@@ -7300,6 +7502,59 @@ export function registerPlatformExtensionRoutes(
           : undefined,
       );
       return reply.code(202).send({ compacted: true, taskId: result.taskId });
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/reset",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot reset interactive threads",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      if (thread.status !== "active") {
+        throw new ExtensionHttpError(
+          409,
+          "thread_closed",
+          "Thread is no longer active",
+        );
+      }
+      const parsed = resetWorkbenchThreadSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          parsed.error.issues[0]?.message ?? "Invalid reset request",
+        );
+      }
+      const handoff = parsed.data.handoff || undefined;
+
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      await handle.reset(handoff);
+      await db.transaction(async (tx) => {
+        await tx
+          .update(interactiveThreads)
+          .set({ updatedAt: new Date() })
+          .where(eq(interactiveThreads.id, thread.id));
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "workbench.thread_reset",
+          targetType: "interactive_thread",
+          targetId: thread.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            hasHandoff: Boolean(handoff),
+          },
+        });
+      });
+      return reply.code(200).send({ reset: true });
     },
   );
 
@@ -7454,6 +7709,7 @@ export function registerPlatformExtensionRoutes(
       const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
       const { worktreePath, storagePath } = await forkSessionWorktree({
         workspaceId: ctx.workspaceId,
+        parentThreadId: parent.id,
         parentWorktreePath: parent.worktreePath,
         parentStoragePath: parent.storagePath,
         newThreadId,
@@ -8701,6 +8957,7 @@ export function registerPlatformExtensionRoutes(
       .orderBy(
         desc(contextIndexRuns.completedAt),
         desc(contextIndexRuns.updatedAt),
+        desc(contextIndexRuns.id),
       )
       .limit(1);
     return fallback;
@@ -9520,7 +9777,7 @@ export function registerPlatformExtensionRoutes(
         const handle = await getOrOpenInteractiveSession(thread.id, () =>
           resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
         );
-        await handle.abort();
+        await handle.abort(ctx.user.id);
         return respond({
           threadId: thread.id,
           number: thread.number,
@@ -9639,8 +9896,125 @@ export function registerPlatformExtensionRoutes(
     };
   });
 
+  async function notifyWorkbenchCommandTerminal(commandId: string): Promise<{
+    delivered: boolean;
+    status: string;
+  }> {
+    if (!idSchema.safeParse(commandId).success) {
+      return { delivered: false, status: "invalid_command_id" };
+    }
+    const [command] = await db
+      .select({
+        id: commandRequests.id,
+        workspaceId: commandRequests.workspaceId,
+        requestedByUserId: commandRequests.requestedByUserId,
+        agentEventIdentity: commandRequests.agentEventIdentity,
+        workbenchCapture: commandRequests.workbenchCapture,
+        status: commandRequests.status,
+      })
+      .from(commandRequests)
+      .where(eq(commandRequests.id, commandId))
+      .limit(1);
+    if (!command) {
+      return { delivered: false, status: "command_not_found" };
+    }
+    const link = parseWorkbenchCommandLink(
+      command.agentEventIdentity,
+      command.workbenchCapture,
+    );
+    if (!link) {
+      return { delivered: false, status: "not_workbench" };
+    }
+    const terminalResult = await loadWorkbenchCommandResult(db, command.id);
+    if (!terminalResult) {
+      return { delivered: false, status: "not_terminal" };
+    }
+    const [thread] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.id, link.threadId),
+          eq(interactiveThreads.workspaceId, command.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!thread) {
+      return { delivered: false, status: "thread_not_found" };
+    }
+    const handle = await getOrOpenInteractiveSession(thread.id, () =>
+      resolveInteractiveContext(
+        thread.workspaceId,
+        command.requestedByUserId,
+        thread,
+      ),
+    );
+    const signalResult = await handle.signalCommandResult(
+      link.taskId,
+      terminalResult,
+    );
+    if (thread.scheduleRunId) {
+      await syncScheduledRunStatusForThread(
+        db,
+        thread.id,
+        countPendingWorkbenchApprovals,
+      );
+    }
+    return {
+      delivered: signalResult === "delivered",
+      status: signalResult,
+    };
+  }
+
+  app.post(
+    "/api/internal/workbench/commands/:commandId/notify",
+    async (request, reply) => {
+      const supplied = Buffer.from(
+        request.headers.authorization?.replace(/^Bearer /, "") ?? "",
+      );
+      const expected = Buffer.from(options.internalToken ?? "");
+      const deny = () =>
+        reply.code(403).send({ notified: false, delivered: false });
+      if (
+        expected.length < 32 ||
+        request.headers.origin ||
+        request.headers.cookie ||
+        !request.headers.authorization?.startsWith("Bearer ") ||
+        expected.length !== supplied.length ||
+        !timingSafeEqual(expected, supplied)
+      ) {
+        return deny();
+      }
+
+      const parsedCommandId = idSchema.safeParse(
+        (request.params as { commandId?: string }).commandId,
+      );
+      if (!parsedCommandId.success) return deny();
+
+      try {
+        const result = await notifyWorkbenchCommandTerminal(
+          parsedCommandId.data,
+        );
+        return {
+          notified: true,
+          delivered: result.delivered,
+          status: result.status,
+        };
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Failed to notify Workbench command";
+        return reply
+          .code(500)
+          .send({ notified: false, delivered: false, error: message });
+      }
+    },
+  );
+
   return {
     resolveInteractiveContext,
     countPendingWorkbenchApprovals,
+    notifyWorkbenchCommandTerminal,
   };
 }

@@ -6,6 +6,7 @@ import {
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
+import { workbenchTranscriptImageSchema } from "./workbench-images.js";
 
 export * from "./admin.js";
 export * from "./commands.js";
@@ -2505,6 +2506,38 @@ export const interactiveTranscriptItemKindSchema = z.enum([
 export type InteractiveTranscriptItemKind = z.infer<
   typeof interactiveTranscriptItemKindSchema
 >;
+export const interactiveTranscriptItemSchema = z.object({
+  id: z.string(),
+  kind: interactiveTranscriptItemKindSchema,
+  text: z.string(),
+  author: actorSchema.optional(),
+  images: z.array(workbenchTranscriptImageSchema).optional(),
+  toolName: z.string().optional(),
+  toolCallId: z.string().optional(),
+  isError: z.boolean().optional(),
+  timestamp: z.string().optional(),
+});
+export type InteractiveTranscriptItem = z.infer<
+  typeof interactiveTranscriptItemSchema
+>;
+export const workbenchThreadEntriesQuerySchema = z.object({
+  before: z
+    .string()
+    .regex(/^\d+$/, "Expected a non-negative integer")
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+export type WorkbenchThreadEntriesQuery = z.infer<
+  typeof workbenchThreadEntriesQuerySchema
+>;
+export const workbenchThreadEntriesPageSchema = z.object({
+  items: z.array(interactiveTranscriptItemSchema),
+  beforeEntryId: z.string().nullable(),
+  hasEarlier: z.boolean(),
+});
+export type WorkbenchThreadEntriesPage = z.infer<
+  typeof workbenchThreadEntriesPageSchema
+>;
 export const interactiveContextUsageSchema = z
   .object({
     tokens: z.number().int().nonnegative(),
@@ -2544,6 +2577,41 @@ export type InteractiveCompactionFailure = z.infer<
   typeof interactiveCompactionFailureSchema
 >;
 
+export const interactiveActiveToolSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.string(),
+  output: z.string().optional(),
+});
+export type InteractiveActiveTool = z.infer<typeof interactiveActiveToolSchema>;
+
+export const interactiveNestedToolSummarySchema = z.object({
+  isError: z.boolean(),
+  durationMs: z.number().nonnegative().optional(),
+  error: z.string().optional(),
+});
+export type InteractiveNestedToolSummary = z.infer<
+  typeof interactiveNestedToolSummarySchema
+>;
+
+export const interactiveNestedToolSchema = z.object({
+  id: z.string(),
+  parentCallId: z.string(),
+  name: z.string(),
+  status: z.string(),
+  output: z.string().optional(),
+  summary: interactiveNestedToolSummarySchema.optional(),
+});
+export type InteractiveNestedTool = z.infer<typeof interactiveNestedToolSchema>;
+
+export const interactiveGenerationRetrySchema = z.object({
+  at: z.number(),
+  error: z.string(),
+});
+export type InteractiveGenerationRetry = z.infer<
+  typeof interactiveGenerationRetrySchema
+>;
+
 export const retryWorkbenchThreadSchema = z.object({
   compact: z.boolean().optional(),
   instructions: z.string().trim().max(2_000).optional(),
@@ -2552,6 +2620,49 @@ export const retryWorkbenchThreadSchema = z.object({
 });
 export type RetryWorkbenchThreadInput = z.infer<
   typeof retryWorkbenchThreadSchema
+>;
+export const TERMINAL_WORKBENCH_COMMAND_STATUSES = [
+  "policy_denied",
+  "review_denied",
+  "review_expired",
+  "stale",
+  "completed",
+  "failed",
+  "timed_out",
+  "cancelled",
+] as const;
+
+export const workbenchCommandResultSchema = z.object({
+  commandId: z.string(),
+  status: z.enum(TERMINAL_WORKBENCH_COMMAND_STATUSES),
+  exitCode: z.number().int().nullable().optional(),
+  signal: z.string().nullable().optional(),
+  reason: z.string().optional(),
+  stdout: z.string().optional(),
+  stderr: z.string().optional(),
+  stdoutOmittedBytes: z.number().int().nonnegative().optional(),
+  stderrOmittedBytes: z.number().int().nonnegative().optional(),
+  outputWithheld: z.boolean().optional(),
+  note: z.string().nullable().optional(),
+});
+
+export type WorkbenchCommandResult = z.infer<
+  typeof workbenchCommandResultSchema
+>;
+
+export function isTerminalWorkbenchCommandStatus(
+  status: string,
+): status is WorkbenchCommandResult["status"] {
+  return (TERMINAL_WORKBENCH_COMMAND_STATUSES as readonly string[]).includes(
+    status,
+  );
+}
+
+export const resetWorkbenchThreadSchema = z.object({
+  handoff: z.string().trim().max(4_000).optional(),
+});
+export type ResetWorkbenchThreadInput = z.infer<
+  typeof resetWorkbenchThreadSchema
 >;
 export * from "./prompts.js";
 export * from "./workbench-images.js";
