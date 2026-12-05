@@ -888,6 +888,24 @@ export const workspaceContracts: Record<string, HttpContract> = {
       },
     },
   },
+  "POST /workbench/threads/:threadId/attachments": {
+    querystring: object({
+      name: optionalString,
+      mimeType: optionalString,
+    }),
+    response: {
+      201: c.workbenchUploadedAttachmentSchema,
+    },
+  },
+  "DELETE /workbench/threads/:threadId/attachments/:attachmentId": noContent,
+  "GET /workbench/threads/:threadId/attachments/:attachmentId": {
+    response: {
+      200: {
+        content: { "application/octet-stream": { schema: string } },
+        description: "Workbench message file attachment bytes",
+      },
+    },
+  },
   "POST /workbench/threads/:threadId/messages": response(
     202,
     object({
@@ -899,6 +917,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({
       content: optionalString,
       images: c.workbenchImagesInputSchema.optional(),
+      attachmentIds: c.workbenchMessageAttachmentIdsSchema.optional(),
       mode: z.enum(["steer", "follow-up"]).optional(),
       agentProfileId: optionalString,
       model: optionalString,

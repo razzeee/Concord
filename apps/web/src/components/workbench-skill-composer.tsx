@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  AlertCircleIcon,
   ArrowUpIcon,
   BookOpenIcon,
-  ImagePlusIcon,
+  FileIcon,
   Minimize2Icon,
+  PaperclipIcon,
+  RotateCcwIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -30,10 +33,12 @@ import {
   type ComposerSkill,
 } from "@/lib/composer-skills";
 import {
-  extractClipboardImageFiles,
-  WORKBENCH_IMAGE_ACCEPT,
-  type StagedWorkbenchImage,
-} from "@/lib/workbench-images";
+  extractClipboardFiles,
+  formatWorkbenchAttachmentSize,
+  maybeCreateLargePasteFile,
+  type StagedWorkbenchFile,
+} from "@/lib/workbench-files";
+import { type StagedWorkbenchImage } from "@/lib/workbench-images";
 import { cn } from "@/lib/utils";
 
 export function ComposerSkillMenu({
@@ -143,9 +148,12 @@ export function WorkbenchSkillComposer({
   value,
   onChange,
   images,
-  onAddImages,
+  files = [],
+  onAddFiles,
   onRemoveImage,
-  imageError,
+  onRemoveFile,
+  onRetryFile,
+  attachmentError,
   dragActive = false,
   skills,
   busy,
@@ -164,9 +172,12 @@ export function WorkbenchSkillComposer({
   value: string;
   onChange: (next: string) => void;
   images: readonly StagedWorkbenchImage[];
-  onAddImages: (files: File[]) => void;
+  files?: readonly StagedWorkbenchFile[];
+  onAddFiles: (files: File[]) => void;
   onRemoveImage: (id: string) => void;
-  imageError?: string | null;
+  onRemoveFile?: (id: string) => void;
+  onRetryFile?: (id: string) => void;
+  attachmentError?: string | null;
   dragActive?: boolean;
   skills: readonly ComposerSkill[];
   busy: boolean;
@@ -189,7 +200,17 @@ export function WorkbenchSkillComposer({
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const hasDraft = Boolean(value.trim() || images.length > 0);
+  const hasUploadingFiles = files.some((f) => f.status === "uploading");
+  const hasFailedFiles = files.some((f) => f.status === "error");
+  const hasReadyFiles = files.some((f) => f.status === "ready");
+  const hasAttachments = images.length > 0 || files.length > 0;
+  const hasDraft = Boolean(
+    value.trim() || images.length > 0 || files.length > 0,
+  );
+  const canSubmit =
+    Boolean(value.trim() || images.length > 0 || hasReadyFiles) &&
+    !hasUploadingFiles &&
+    !hasFailedFiles;
 
   const rawTrigger = detectComposerTrigger(value, cursor);
   const triggerKey = rawTrigger
@@ -208,7 +229,7 @@ export function WorkbenchSkillComposer({
   const clampedHighlight =
     menuItems.length > 0 ? Math.min(menuHighlight, menuItems.length - 1) : 0;
   const isCompactDraft = Boolean(
-    onCompact && images.length === 0 && parseCompactCommand(value),
+    onCompact && !hasAttachments && parseCompactCommand(value),
   );
   const isSubmitting = isSending || isCompacting;
 
@@ -258,14 +279,14 @@ export function WorkbenchSkillComposer({
   };
 
   const submit = (mode: "steer" | "follow-up") => {
-    if (isSubmitting) return;
+    if (isSubmitting || !canSubmit) return;
     const trimmed = value.trim();
-    if (!trimmed && images.length === 0) return;
+    if (!trimmed && images.length === 0 && !hasReadyFiles) return;
     setDismissedTriggerKey(null);
     setCursor(0);
     setMenuHighlight(0);
     const compact =
-      onCompact && images.length === 0 ? parseCompactCommand(trimmed) : null;
+      onCompact && !hasAttachments ? parseCompactCommand(trimmed) : null;
     if (compact && onCompact) {
       onCompact(compact.instructions);
       return;
@@ -278,15 +299,14 @@ export function WorkbenchSkillComposer({
       <input
         ref={fileInputRef}
         type="file"
-        accept={WORKBENCH_IMAGE_ACCEPT}
         multiple
         className="hidden"
-        aria-label="Attach images"
+        aria-label="Attach files"
         onChange={(e) => {
-          const files = e.currentTarget.files
+          const picked = e.currentTarget.files
             ? Array.from(e.currentTarget.files)
             : [];
-          if (files.length > 0) onAddImages(files);
+          if (picked.length > 0) onAddFiles(picked);
           e.currentTarget.value = "";
         }}
       />
@@ -313,7 +333,7 @@ export function WorkbenchSkillComposer({
           dragActive && "ring-2 ring-primary/60",
         )}
       >
-        {images.length > 0 ? (
+        {hasAttachments ? (
           <InputGroupAddon
             align="block-start"
             className="flex flex-wrap gap-2 px-3 pt-2.5 pb-1"
@@ -346,6 +366,62 @@ export function WorkbenchSkillComposer({
                 </button>
               </div>
             ))}
+            {files.map((file) => (
+              <div
+                key={file.id}
+                title={file.error ? `${file.name}: ${file.error}` : file.name}
+                className={cn(
+                  "flex max-w-64 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs",
+                  file.status === "error"
+                    ? "border-destructive/50 bg-destructive/10 text-destructive"
+                    : "bg-muted/40 text-foreground",
+                )}
+              >
+                <span className="shrink-0 text-muted-foreground">
+                  {file.status === "uploading" ? (
+                    <Spinner className="size-3.5" />
+                  ) : file.status === "error" ? (
+                    <AlertCircleIcon className="size-3.5 text-destructive" />
+                  ) : (
+                    <FileIcon className="size-3.5" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">
+                    {file.name}
+                  </span>
+                  <span className="block font-mono text-[10px] text-muted-foreground">
+                    {file.status === "uploading"
+                      ? `Uploading ${file.progress}%`
+                      : file.status === "error"
+                        ? file.error || "Upload failed"
+                        : formatWorkbenchAttachmentSize(file.sizeBytes)}
+                  </span>
+                </span>
+                {file.status === "error" && onRetryFile ? (
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => onRetryFile(file.id)}
+                    aria-label={`Retry uploading ${file.name}`}
+                    className="flex size-5 shrink-0 items-center justify-center rounded-full text-foreground/80 hover:bg-background/80 hover:text-foreground"
+                  >
+                    <RotateCcwIcon className="size-3" />
+                  </button>
+                ) : null}
+                {onRemoveFile ? (
+                  <button
+                    type="button"
+                    disabled={isSending}
+                    onClick={() => onRemoveFile(file.id)}
+                    aria-label={`Remove ${file.name}`}
+                    className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background/80 hover:text-foreground"
+                  >
+                    <XIcon className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+            ))}
           </InputGroupAddon>
         ) : null}
         <InputGroupTextarea
@@ -355,17 +431,27 @@ export function WorkbenchSkillComposer({
             hasPendingApproval
               ? "Resolve this approval request to continue"
               : busy
-                ? "Steer the agent, paste/drop images, type / or $ for skills, @ for files..."
-                : "Ask a follow-up, paste or drop images, type / or $ for skills, or @ for files..."
+                ? "Steer the agent, paste/drop files, type / or $ for skills, @ for repo files..."
+                : "Ask a follow-up, paste or drop files, type / or $ for skills, or @ for repo files..."
           }
           value={value}
           onPaste={(e) => {
             if (isSending) return;
-            const pastedImages = extractClipboardImageFiles(e.clipboardData);
-            if (pastedImages.length === 0) return;
-            const hasText = Boolean(e.clipboardData?.getData("text/plain"));
-            if (!hasText) e.preventDefault();
-            onAddImages(pastedImages);
+            const pastedFiles = extractClipboardFiles(e.clipboardData);
+            if (pastedFiles.length > 0) {
+              const hasText = Boolean(e.clipboardData?.getData("text/plain"));
+              if (!hasText) e.preventDefault();
+              onAddFiles(pastedFiles);
+              return;
+            }
+            const pastedText = e.clipboardData?.getData("text/plain");
+            if (pastedText) {
+              const largeFile = maybeCreateLargePasteFile(pastedText);
+              if (largeFile) {
+                e.preventDefault();
+                onAddFiles([largeFile]);
+              }
+            }
           }}
           onChange={(e) => {
             const nextValue = e.target.value;
@@ -437,7 +523,7 @@ export function WorkbenchSkillComposer({
             } else if (mentions.handleKeyDown(e)) {
               return;
             }
-            if (e.key === "Enter" && !e.shiftKey && hasDraft && !isSending) {
+            if (e.key === "Enter" && !e.shiftKey && canSubmit && !isSending) {
               e.preventDefault();
               submit(busy ? "steer" : "follow-up");
             }
@@ -456,15 +542,15 @@ export function WorkbenchSkillComposer({
               variant="ghost"
               disabled={isSending}
               onClick={() => fileInputRef.current?.click()}
-              aria-label="Attach image"
-              title="Attach images (PNG, JPEG, WebP, GIF)"
+              aria-label="Attach files"
+              title="Attach files or images (up to 50 MB per file)"
               className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
-              <ImagePlusIcon className="size-3.5" />
-              <span className="hidden sm:inline">Image</span>
-              {images.length > 0 ? (
+              <PaperclipIcon className="size-3.5" />
+              <span className="hidden sm:inline">Attach</span>
+              {images.length + files.length > 0 ? (
                 <span className="font-mono text-[10px] opacity-70">
-                  {images.length}
+                  {images.length + files.length}
                 </span>
               ) : null}
             </InputGroupButton>
@@ -488,22 +574,26 @@ export function WorkbenchSkillComposer({
             ) : null}
             <InputGroupText className="font-mono text-[.68rem]">
               {dragActive
-                ? "Drop images to attach"
-                : isCompactDraft
-                  ? "Enter to compact"
-                  : queuedInputs
-                    ? `${queuedInputs} queued`
-                    : hasPendingApproval && !hasDraft
-                      ? "Approval needed"
-                      : busy
-                        ? hasDraft
-                          ? "Enter to steer"
-                          : "Running"
-                        : "Enter to send"}
+                ? "Drop files to attach"
+                : hasUploadingFiles
+                  ? "Uploading files..."
+                  : hasFailedFiles
+                    ? "Retry or remove failed uploads"
+                    : isCompactDraft
+                      ? "Enter to compact"
+                      : queuedInputs
+                        ? `${queuedInputs} queued`
+                        : hasPendingApproval && !hasDraft
+                          ? "Approval needed"
+                          : busy
+                            ? canSubmit
+                              ? "Enter to steer"
+                              : "Running"
+                            : "Enter to send"}
             </InputGroupText>
           </div>
           <div className="flex items-center gap-1.5">
-            {busy && hasDraft && !isCompactDraft ? (
+            {busy && canSubmit && !isCompactDraft ? (
               <InputGroupButton
                 variant="ghost"
                 size="sm"
@@ -536,7 +626,7 @@ export function WorkbenchSkillComposer({
                       ? "Steer agent"
                       : "Send message"
                 }
-                disabled={!hasDraft || isSubmitting}
+                disabled={!canSubmit || isSubmitting}
                 onClick={() => submit(busy ? "steer" : "follow-up")}
               >
                 {isSubmitting ? (
@@ -549,9 +639,9 @@ export function WorkbenchSkillComposer({
           </div>
         </InputGroupAddon>
       </InputGroup>
-      {imageError ? (
+      {attachmentError ? (
         <p className="mt-1.5 text-xs text-destructive" role="alert">
-          {imageError}
+          {attachmentError}
         </p>
       ) : null}
       <WorkbenchImageLightbox

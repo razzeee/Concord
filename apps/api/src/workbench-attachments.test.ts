@@ -1,0 +1,176 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  claimPendingWorkbenchAttachments,
+  deletePendingWorkbenchAttachment,
+  formatContentDispositionAttachment,
+  resolveClaimedWorkbenchAttachment,
+  rollbackClaimedWorkbenchAttachments,
+  safeDownloadContentType,
+  storePendingWorkbenchAttachment,
+  sweepAllStalePendingWorkbenchAttachments,
+  sweepStalePendingWorkbenchAttachments,
+  WorkbenchAttachmentError,
+} from "./workbench-attachments.js";
+
+describe("workbench-attachments store", () => {
+  const tempDirs: string[] = [];
+
+  async function makeStorageDir(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), "concord-attachments-"));
+    tempDirs.push(dir);
+    return dir;
+  }
+
+  afterEach(async () => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("streams, claims, resolves, and rolls back attachments cleanly", async () => {
+    const storagePath = await makeStorageDir();
+    const uploaded = await storePendingWorkbenchAttachment({
+      storagePath,
+      stream: Readable.from([Buffer.from("col1,col2\n1,2\n")]),
+      fileName: "vendor-report.csv",
+      mimeType: "text/csv",
+    });
+
+    expect(uploaded.id).toMatch(/-csv$/);
+    expect(uploaded.name).toBe("vendor-report.csv");
+    expect(uploaded.mimeType).toBe("text/csv");
+    expect(uploaded.sizeBytes).toBe(14);
+
+    expect(
+      await resolveClaimedWorkbenchAttachment(storagePath, uploaded.id),
+    ).toBeNull();
+
+    const claimed = await claimPendingWorkbenchAttachments(storagePath, [
+      uploaded.id,
+      uploaded.id,
+    ]);
+    expect(claimed).toHaveLength(1);
+    expect(await readFile(claimed[0]!.diskPath, "utf8")).toBe(
+      "col1,col2\n1,2\n",
+    );
+
+    const resolved = await resolveClaimedWorkbenchAttachment(
+      storagePath,
+      uploaded.id,
+    );
+    expect(resolved?.name).toBe("vendor-report.csv");
+    expect(resolved?.diskPath).toBe(claimed[0]!.diskPath);
+
+    expect(
+      await deletePendingWorkbenchAttachment(storagePath, uploaded.id),
+    ).toBe(false);
+    expect(existsSync(claimed[0]!.diskPath)).toBe(true);
+
+    await rollbackClaimedWorkbenchAttachments(storagePath, claimed);
+    expect(
+      await resolveClaimedWorkbenchAttachment(storagePath, uploaded.id),
+    ).toBeNull();
+    const reclaimed = await claimPendingWorkbenchAttachments(storagePath, [
+      uploaded.id,
+    ]);
+    expect(reclaimed).toHaveLength(1);
+  });
+
+  it("rejects empty and oversize uploads and cleans up .part files", async () => {
+    const storagePath = await makeStorageDir();
+    await expect(
+      storePendingWorkbenchAttachment({
+        storagePath,
+        stream: Readable.from([]),
+        fileName: "empty.txt",
+        mimeType: "text/plain",
+      }),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: "empty_file",
+    });
+
+    await expect(
+      storePendingWorkbenchAttachment({
+        storagePath,
+        stream: Readable.from([Buffer.alloc(2048, 0x61)]),
+        fileName: "big.bin",
+        mimeType: "application/octet-stream",
+        maxBytes: 1024,
+      }),
+    ).rejects.toBeInstanceOf(WorkbenchAttachmentError);
+
+    const pendingDir = join(storagePath, "attachments", "pending");
+    expect(existsSync(pendingDir)).toBe(true);
+    const { readdir } = await import("node:fs/promises");
+    expect(await readdir(pendingDir)).toEqual([]);
+  });
+
+  it("sweeps stale .part and pending files", async () => {
+    const storagePath = await makeStorageDir();
+    const uploaded = await storePendingWorkbenchAttachment({
+      storagePath,
+      stream: Readable.from([Buffer.from("hello")]),
+      fileName: "note.txt",
+      mimeType: "text/plain",
+    });
+    const pendingDir = join(storagePath, "attachments", "pending");
+    const stalePart = join(pendingDir, "stale.part");
+    await writeFile(stalePart, "partial");
+
+    const now = Date.now();
+    const twoHoursAgo = new Date(now - 2 * 60 * 60 * 1000);
+    await utimes(stalePart, twoHoursAgo, twoHoursAgo);
+
+    const removedPart = await sweepStalePendingWorkbenchAttachments(
+      storagePath,
+      now,
+    );
+    expect(removedPart).toBe(1);
+    expect(existsSync(stalePart)).toBe(false);
+    expect(existsSync(join(pendingDir, `${uploaded.id}.txt`))).toBe(true);
+
+    const removedPending = await sweepStalePendingWorkbenchAttachments(
+      storagePath,
+      now + 25 * 60 * 60 * 1000,
+    );
+    expect(removedPending).toBe(2);
+  });
+
+  it("sweeps stale pending uploads across workspaces and threads", async () => {
+    const root = await makeStorageDir();
+    const storagePath = join(root, "ws-1", "sessions", "thread-1");
+    await storePendingWorkbenchAttachment({
+      storagePath,
+      stream: Readable.from([Buffer.from("stale")]),
+      fileName: "old.txt",
+      mimeType: "text/plain",
+    });
+    const removed = await sweepAllStalePendingWorkbenchAttachments(
+      root,
+      Date.now() + 25 * 60 * 60 * 1000,
+    );
+    expect(removed).toBe(2);
+  });
+
+  it("forces unsafe MIME types to octet-stream and encodes Content-Disposition safely", () => {
+    expect(safeDownloadContentType("text/html")).toBe(
+      "application/octet-stream",
+    );
+    expect(safeDownloadContentType("image/svg+xml")).toBe(
+      "application/octet-stream",
+    );
+    expect(safeDownloadContentType("application/pdf")).toBe("application/pdf");
+    expect(safeDownloadContentType("text/csv")).toBe("text/csv");
+
+    expect(formatContentDispositionAttachment('résumé "2026".pdf')).toBe(
+      `attachment; filename="r_sum_ _2026_.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%222026%22.pdf`,
+    );
+  });
+});

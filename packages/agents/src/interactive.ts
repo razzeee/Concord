@@ -79,12 +79,16 @@ import {
   matchesQuestions,
   pendingQuestionSchema,
   questionParametersSchema,
+  formatWorkbenchAttachmentSize,
   questionResponseSchema,
   TERMINAL_WORKBENCH_COMMAND_STATUSES,
+  sanitizeWorkbenchAttachmentMimeType,
+  sanitizeWorkbenchAttachmentName,
   WORKBENCH_MAX_IMAGE_BYTES,
   workbenchCommandResultSchema,
   workbenchImageMimeTypeSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchTranscriptAttachmentSchema,
   type Actor,
   type Command,
   type InteractiveActiveTool,
@@ -103,7 +107,9 @@ import {
   type WorkbenchImageMimeType,
   type WorkbenchSkillSummary,
   type WorkbenchThreadEntriesPage,
+  type WorkbenchTranscriptAttachment,
   type WorkbenchTranscriptImage,
+  type WorkbenchUploadedAttachment,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -764,12 +770,37 @@ export class WorkbenchModelSwitchError extends Error {
   }
 }
 
+export type WorkbenchSubmittedFile = WorkbenchUploadedAttachment & {
+  diskPath: string;
+};
+
+export function formatAttachedFilePromptLine(
+  file: WorkbenchSubmittedFile,
+): string {
+  const safeName = sanitizeWorkbenchAttachmentName(file.name);
+  const safeMime = sanitizeWorkbenchAttachmentMimeType(file.mimeType);
+  const formattedSize = formatWorkbenchAttachmentSize(file.sizeBytes);
+  return `[Attached file: ${file.diskPath} (${safeName}, ${safeMime}, ${formattedSize}). Read it from disk when needed.]`;
+}
+
+const ATTACHED_FILE_PROMPT_LINE_RE =
+  /^\[Attached file: [^\n]+ \(.+\)\. Read it from disk when needed\.\]$/;
+
+function stripAttachedFilePromptLines(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !ATTACHED_FILE_PROMPT_LINE_RE.test(line.trim()))
+    .join("\n")
+    .trim();
+}
+
 export interface NormalizedTranscriptItem {
   id: string;
   kind: InteractiveTranscriptItemKind;
   text: string;
   author?: Actor;
   images?: WorkbenchTranscriptImage[];
+  attachments?: WorkbenchTranscriptAttachment[];
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -961,17 +992,30 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
       }
       const parsedAuthor = actorSchema.safeParse(entryData?.author);
       const author = parsedAuthor.success ? parsedAuthor.data : undefined;
-      const text = textParts.join("\n\n").trim();
+      const attachments: WorkbenchTranscriptAttachment[] = Array.isArray(
+        entryData?.attachments,
+      )
+        ? entryData.attachments
+            .map((raw) => workbenchTranscriptAttachmentSchema.safeParse(raw))
+            .filter((parsed) => parsed.success)
+            .map((parsed) => parsed.data)
+        : [];
+      const rawText = textParts.join("\n\n").trim();
+      const text =
+        attachments.length > 0
+          ? stripAttachedFilePromptLines(rawText)
+          : rawText;
       const images: WorkbenchTranscriptImage[] = extractEntryImages(entry).map(
         (img, index) => ({ index, mimeType: img.mimeType }),
       );
-      if (text || images.length > 0) {
+      if (text || images.length > 0 || attachments.length > 0) {
         items.push({
           id,
           kind: "user",
           text,
           ...(author ? { author } : {}),
           ...(images.length > 0 ? { images } : {}),
+          ...(attachments.length > 0 ? { attachments } : {}),
           timestamp,
         });
       }
@@ -1515,6 +1559,7 @@ export interface InteractiveSessionHandle {
     actor?: string | Actor,
     submittedImages?: readonly WorkbenchImageInput[],
     nextModel?: ConfiguredModel,
+    submittedFiles?: readonly WorkbenchSubmittedFile[],
   ): Promise<{ submissionId: string }>;
   getEntryImage(
     entryId: string,
@@ -2258,6 +2303,7 @@ export async function openInteractivePiSession(
       actor?: string | Actor,
       submittedImages?: readonly WorkbenchImageInput[],
       nextModel?: ConfiguredModel,
+      submittedFiles?: readonly WorkbenchSubmittedFile[],
     ) {
       if (nextModel) {
         await withModelSwitchError(() =>
@@ -2291,6 +2337,14 @@ export async function openInteractivePiSession(
           primedBlocks.length > 0
             ? `${trimmedContent}\n\n${primedBlocks.join("\n\n")}`
             : trimmedContent;
+      }
+      const filePromptLines = (submittedFiles ?? []).map(
+        formatAttachedFilePromptLine,
+      );
+      if (filePromptLines.length > 0) {
+        expanded = expanded
+          ? `${expanded}\n\n${filePromptLines.join("\n")}`
+          : filePromptLines.join("\n");
       }
       const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
@@ -2367,6 +2421,22 @@ export async function openInteractivePiSession(
         );
       }
 
+      const transcriptAttachments: WorkbenchTranscriptAttachment[] = (
+        submittedFiles ?? []
+      ).map((file) => ({
+        id: file.id,
+        name: sanitizeWorkbenchAttachmentName(file.name),
+        mimeType: sanitizeWorkbenchAttachmentMimeType(file.mimeType),
+        sizeBytes: file.sizeBytes,
+      }));
+      const entryData = {
+        ...(author ? { author } : {}),
+        ...(transcriptAttachments.length > 0
+          ? { attachments: transcriptAttachments }
+          : {}),
+      };
+      const hasEntryData = Boolean(author) || transcriptAttachments.length > 0;
+
       const sub = await conversation.submit(
         {
           type: "input",
@@ -2375,8 +2445,8 @@ export async function openInteractivePiSession(
           ...(actorId
             ? { requestId: `${actorId}:${crypto.randomUUID()}` }
             : {}),
-          ...(author
-            ? { entry: { kind: "concord.user", data: { author } } }
+          ...(hasEntryData
+            ? { entry: { kind: "concord.user", data: entryData } }
             : {}),
         },
         BACKGROUND_CONTEXT,
