@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -36,9 +40,11 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        id: install
+      - name: Check formatting with Prettier
+        run: pnpm format:check
+      - name: Lint with Oxlint
+        run: pnpm lint "$CHECK_BASE"
       - run: pnpm build
-        id: build
       - run: pnpm check
       - name: Check generated API spec and client
         run: |
@@ -49,21 +55,12 @@ jobs:
             exit 1
           fi
       - run: pnpm test:runner-host
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       - run: pnpm test:scripts
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-      - run: pnpm -r test
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+      - name: Test packages, web, and runner
+        run: pnpm --filter '!.' --filter '!@concord/api' --filter '!@concord/worker' -r test
       - name: Test API and worker with PostgreSQL
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           DATABASE_URL: postgres://concord:concord@localhost:${{ job.services.postgres.ports['5432'] }}/concord_test
         run: |
           pnpm db:migrate
           TEST_DATABASE_URL="$DATABASE_URL" pnpm test:integration
-      - name: Check formatting with Prettier
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm format:check
-      - name: Lint with Oxlint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm lint "$CHECK_BASE"
