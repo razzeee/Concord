@@ -49,6 +49,22 @@ export type WorkbenchPermissionMode = z.infer<
   typeof workbenchPermissionModeSchema
 >;
 
+export const workbenchThreadViewerSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  email: z.string(),
+  connectedAt: z.string(),
+});
+export type WorkbenchThreadViewer = z.infer<typeof workbenchThreadViewerSchema>;
+
+export const workbenchThreadPresenceEventSchema = z.object({
+  threadId: z.string(),
+  viewers: z.array(workbenchThreadViewerSchema),
+});
+export type WorkbenchThreadPresenceEvent = z.infer<
+  typeof workbenchThreadPresenceEventSchema
+>;
+
 export const patchWorkbenchThreadSchema = z
   .object({
     title: z

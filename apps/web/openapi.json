@@ -18813,13 +18813,41 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "viewers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "email": {
+                            "type": "string"
+                          },
+                          "connectedAt": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "email",
+                          "connectedAt"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
                     "thread",
                     "view",
                     "diff",
-                    "commands"
+                    "commands",
+                    "viewers"
                   ],
                   "additionalProperties": false
                 }

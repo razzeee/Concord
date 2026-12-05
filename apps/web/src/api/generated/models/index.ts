@@ -567,6 +567,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewersItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';

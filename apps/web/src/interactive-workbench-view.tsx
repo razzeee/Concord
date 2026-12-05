@@ -1,6 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { workbenchThreadPresenceEventSchema } from "@concord/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { isUuid, useWorkspaceSlug } from "@/lib/workspace-route";
@@ -50,9 +51,16 @@ import {
   Trash2Icon,
   WifiOffIcon,
   WrenchIcon,
+  XIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarGroup,
+  AvatarGroupCount,
+  AvatarImage,
+} from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -79,6 +87,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -162,12 +176,23 @@ import {
   type StagedWorkbenchImage,
 } from "@/lib/workbench-images";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
+import {
+  getWorkbenchThreadUnreadState,
+  markWorkbenchThreadSeen,
+  matchesWorkbenchAnalysisSearch,
+  matchesWorkbenchThreadSearch,
+  readWorkbenchSeenState,
+  writeWorkbenchSeenState,
+  type ThreadSeenState,
+} from "@/lib/workbench-rail";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { cn } from "@/lib/utils";
 
-type InteractiveThreadView = Awaited<
+type InteractiveThreadResponse = Awaited<
   ReturnType<typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId>
->["view"];
+>;
+type InteractiveThreadView = InteractiveThreadResponse["view"];
+type WorkbenchThreadViewer = InteractiveThreadResponse["viewers"][number];
 type NormalizedTranscriptItem = InteractiveThreadView["items"][number];
 
 type PairedToolStep = {
@@ -225,6 +250,110 @@ function UserAvatar({
         {initialsFor(user.name, user.email)}
       </AvatarFallback>
     </Avatar>
+  );
+}
+
+function CoViewerPresenceStack({
+  viewers,
+  currentUserId,
+  currentAvatarUrl,
+}: {
+  viewers: readonly WorkbenchThreadViewer[];
+  currentUserId: string;
+  currentAvatarUrl?: string | null;
+}) {
+  if (!currentUserId) return null;
+  const coViewers = viewers.filter((v) => v.id !== currentUserId);
+  if (coViewers.length === 0) return null;
+  const selfViewer = viewers.find((v) => v.id === currentUserId) ?? null;
+  const visible = coViewers.slice(0, 3);
+  const overflow = coViewers.length - visible.length;
+  const summaryNames = coViewers.map((v) => v.name).join(", ");
+  const label =
+    coViewers.length === 1
+      ? `${coViewers[0]!.name} is also viewing this thread`
+      : `${coViewers.length} teammates also viewing: ${summaryNames}`;
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <button
+            type="button"
+            title={label}
+            aria-label={label}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border bg-background/80 px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+          />
+        }
+      >
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+          aria-hidden="true"
+        />
+        <AvatarGroup>
+          {visible.map((viewer) => (
+            <Avatar key={viewer.id} size="sm">
+              <AvatarFallback>
+                {initialsFor(viewer.name, viewer.email)}
+              </AvatarFallback>
+            </Avatar>
+          ))}
+          {overflow > 0 ? (
+            <AvatarGroupCount>+{overflow}</AvatarGroupCount>
+          ) : null}
+        </AvatarGroup>
+        <span className="hidden pr-0.5 text-[11px] font-medium tabular-nums sm:inline">
+          {coViewers.length} viewing
+        </span>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-60">
+        <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
+          Viewing this thread ({viewers.length})
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {coViewers.map((viewer) => (
+          <div
+            key={viewer.id}
+            className="flex items-center gap-2 px-2 py-1.5 text-xs"
+          >
+            <Avatar size="sm">
+              <AvatarFallback>
+                {initialsFor(viewer.name, viewer.email)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium text-foreground">
+                {viewer.name}
+              </div>
+              {viewer.email ? (
+                <div className="truncate text-[11px] text-muted-foreground">
+                  {viewer.email}
+                </div>
+              ) : null}
+            </div>
+            <span
+              className="size-1.5 shrink-0 rounded-full bg-emerald-500"
+              aria-hidden="true"
+            />
+          </div>
+        ))}
+        {selfViewer ? (
+          <>
+            <DropdownMenuSeparator />
+            <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+              <UserAvatar
+                user={selfViewer}
+                currentUserId={currentUserId}
+                currentAvatarUrl={currentAvatarUrl}
+              />
+              <span className="min-w-0 flex-1 truncate">
+                {selfViewer.name} (you)
+              </span>
+            </div>
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -635,6 +764,10 @@ export function InteractiveWorkbenchPanel({
     view: InteractiveThreadView;
     receivedAt: number;
   } | null>(null);
+  const [livePresence, setLivePresence] = useState<{
+    threadId: string;
+    viewers: WorkbenchThreadViewer[];
+  } | null>(null);
   const [streamState, setStreamState] = useState<
     "connecting" | "connected" | "reconnecting" | "error"
   >("connecting");
@@ -667,6 +800,7 @@ export function InteractiveWorkbenchPanel({
     setNewThreadDialogOpen(true);
   };
   const [scheduledOnly, setScheduledOnly] = useState(false);
+  const [railSearch, setRailSearch] = useState("");
 
   const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
@@ -872,6 +1006,7 @@ export function InteractiveWorkbenchPanel({
   const { refetch: refetchThread } = detailQuery;
   useEffect(() => {
     setLiveView(null);
+    setLivePresence(null);
     setStreamError(null);
     setStreamState(activeId ? "connecting" : "connected");
     if (!activeId) return;
@@ -910,6 +1045,19 @@ export function InteractiveWorkbenchPanel({
         client.invalidateQueries({ queryKey: sessionsKey }),
       ]);
     };
+    const handlePresence = (event: MessageEvent<string>) => {
+      try {
+        const parsed = workbenchThreadPresenceEventSchema.safeParse(
+          JSON.parse(event.data),
+        );
+        if (parsed.success && parsed.data.threadId === activeId) {
+          setLivePresence({
+            threadId: activeId,
+            viewers: parsed.data.viewers,
+          });
+        }
+      } catch {}
+    };
     const handleStreamError = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as {
@@ -947,6 +1095,7 @@ export function InteractiveWorkbenchPanel({
     };
     source.addEventListener("update", handleUpdate as EventListener);
     source.addEventListener("thread_updated", handleThreadUpdated);
+    source.addEventListener("presence", handlePresence as EventListener);
     source.addEventListener("stream_error", handleStreamError as EventListener);
     source.onerror = () => {
       if (closedForError) return;
@@ -962,6 +1111,7 @@ export function InteractiveWorkbenchPanel({
     return () => {
       source.removeEventListener("update", handleUpdate as EventListener);
       source.removeEventListener("thread_updated", handleThreadUpdated);
+      source.removeEventListener("presence", handlePresence as EventListener);
       source.removeEventListener(
         "stream_error",
         handleStreamError as EventListener,
@@ -978,6 +1128,10 @@ export function InteractiveWorkbenchPanel({
       : (detailQuery.data?.view ?? currentLiveView?.view ?? null);
   const thread =
     detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
+  const threadViewers =
+    livePresence && livePresence.threadId === activeId
+      ? livePresence.viewers
+      : (detailQuery.data?.viewers ?? []);
   const diff = detailQuery.data?.diff ?? null;
   const threadCommands = detailQuery.data?.commands ?? [];
   const approvalNow = useCommandExpiryClock(threadCommands);
@@ -988,6 +1142,96 @@ export function InteractiveWorkbenchPanel({
     [threadCommands, approvalNow],
   );
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
+
+  const seenKey = currentUserId ? `${currentUserId}:${workspaceId}` : "";
+  const [seenStore, setSeenStore] = useState<{
+    key: string;
+    state: ThreadSeenState;
+  }>(() => ({
+    key: "",
+    state: readWorkbenchSeenState(null, "", ""),
+  }));
+  const seenState = useMemo(() => {
+    if (!seenKey) return readWorkbenchSeenState(null, "", "");
+    if (seenStore.key === seenKey) return seenStore.state;
+    return readWorkbenchSeenState(
+      typeof window !== "undefined" ? window.localStorage : null,
+      currentUserId,
+      workspaceId,
+    );
+  }, [seenKey, seenStore, currentUserId, workspaceId]);
+
+  useEffect(() => {
+    if (!seenKey || typeof window === "undefined") return;
+    const loaded = readWorkbenchSeenState(
+      window.localStorage,
+      currentUserId,
+      workspaceId,
+    );
+    writeWorkbenchSeenState(
+      window.localStorage,
+      currentUserId,
+      workspaceId,
+      loaded,
+    );
+    setSeenStore({ key: seenKey, state: loaded });
+  }, [seenKey, currentUserId, workspaceId]);
+
+  const activeThreadUpdatedAt = thread?.updatedAt ?? null;
+  const activePendingQuestionCount =
+    view?.pendingQuestions.length ?? thread?.pendingQuestionCount ?? 0;
+  const activeApprovalCountForSeen = detailQuery.data
+    ? activePendingApprovalCount
+    : (thread?.pendingApprovalCount ?? 0);
+
+  const markThreadSeenNow = useCallback(
+    (target: {
+      id: string;
+      updatedAt: string;
+      pendingQuestionCount: number;
+      pendingApprovalCount: number;
+    }) => {
+      if (!seenKey) return;
+      setSeenStore((prev) => {
+        const base =
+          prev.key === seenKey
+            ? prev.state
+            : readWorkbenchSeenState(
+                typeof window !== "undefined" ? window.localStorage : null,
+                currentUserId,
+                workspaceId,
+              );
+        const next = markWorkbenchThreadSeen(base, target);
+        if (next === base && prev.key === seenKey) return prev;
+        if (typeof window !== "undefined") {
+          writeWorkbenchSeenState(
+            window.localStorage,
+            currentUserId,
+            workspaceId,
+            next,
+          );
+        }
+        return { key: seenKey, state: next };
+      });
+    },
+    [seenKey, currentUserId, workspaceId],
+  );
+
+  useEffect(() => {
+    if (!activeId || !activeThreadUpdatedAt) return;
+    markThreadSeenNow({
+      id: activeId,
+      updatedAt: activeThreadUpdatedAt,
+      pendingQuestionCount: activePendingQuestionCount,
+      pendingApprovalCount: activeApprovalCountForSeen,
+    });
+  }, [
+    markThreadSeenNow,
+    activeId,
+    activeThreadUpdatedAt,
+    activePendingQuestionCount,
+    activeApprovalCountForSeen,
+  ]);
 
   useEffect(() => {
     if (explicitSelection || search.newThread === "1" || !effectiveSelection) {
@@ -1386,30 +1630,55 @@ export function InteractiveWorkbenchPanel({
     };
   };
 
-  const filteredThreads = scheduledOnly
+  const hasRailSearch = railSearch.trim().length > 0;
+  const scheduledThreads = scheduledOnly
     ? threads.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
     : threads;
-  const workingThreads = filteredThreads.filter(isWorkingThread);
-  const workingSessions = scheduledOnly
+  const filteredThreads = hasRailSearch
+    ? scheduledThreads.filter((t) =>
+        matchesWorkbenchThreadSearch(t, railSearch, stories),
+      )
+    : scheduledThreads;
+  const filteredRailSessions = scheduledOnly
     ? []
-    : railSessions.filter(isWorkingSession);
+    : hasRailSearch
+      ? railSessions.filter((s) =>
+          matchesWorkbenchAnalysisSearch(s, railSearch, stories),
+        )
+      : railSessions;
+  const workingThreads = filteredThreads.filter(isWorkingThread);
+  const workingSessions = filteredRailSessions.filter(isWorkingSession);
   const archivedThreads = filteredThreads.filter(isArchivedThread);
   const settledThreads = filteredThreads.filter(
     (t) => !isWorkingThread(t) && !isArchivedThread(t),
   );
-  const settledSessions = scheduledOnly
-    ? []
-    : railSessions.filter((s) => !isWorkingSession(s));
+  const settledSessions = filteredRailSessions.filter(
+    (s) => !isWorkingSession(s),
+  );
   const workingBucket = bucketByStory(workingThreads, workingSessions);
   const settledBucket = bucketByStory(settledThreads, settledSessions);
   const archivedBucket = bucketByStory(archivedThreads, []);
   const workingCount = workingThreads.length + workingSessions.length;
   const settledCount = settledThreads.length + settledSessions.length;
   const archivedCount = archivedThreads.length;
-  const archivedSectionOpen =
-    archivedOpenOverride && archivedOpenOverride.threadId === activeId
+  const settledSectionOpen = hasRailSearch ? true : settledOpen;
+  const archivedSectionOpen = hasRailSearch
+    ? true
+    : archivedOpenOverride && archivedOpenOverride.threadId === activeId
       ? archivedOpenOverride.open
       : archivedOpen || Boolean(thread && thread.status === "archived");
+  const unreadThreadCount = useMemo(
+    () =>
+      threads.reduce(
+        (count, t) =>
+          count +
+          (getWorkbenchThreadUnreadState(t, seenState, activeId === t.id).unread
+            ? 1
+            : 0),
+        0,
+      ),
+    [threads, seenState, activeId],
+  );
   const startableStories = stories.filter((s): s is typeof s & { id: string } =>
     Boolean(s.id),
   );
@@ -1719,8 +1988,14 @@ export function InteractiveWorkbenchPanel({
         ? activePendingApprovalCount
         : t.pendingApprovalCount
       : t.pendingApprovalCount;
+    const unreadStatus = getWorkbenchThreadUnreadState(t, seenState, selected);
     const label = showTitle ? t.title : formatBranchLabel(t.branch);
     const statusHints = [
+      unreadStatus.unread
+        ? unreadStatus.reason === "blocked"
+          ? "Needs attention"
+          : "New activity"
+        : null,
       isBusy ? "Running" : null,
       pendingApprovals > 0
         ? `${pendingApprovals} pending ${pendingApprovals === 1 ? "approval" : "approvals"}`
@@ -1734,6 +2009,12 @@ export function InteractiveWorkbenchPanel({
         key={t.id}
         type="button"
         onClick={() => {
+          markThreadSeenNow({
+            id: t.id,
+            updatedAt: t.updatedAt,
+            pendingQuestionCount: t.pendingQuestionCount,
+            pendingApprovalCount: t.pendingApprovalCount,
+          });
           onSelect({ kind: "thread", id: t.id });
           setMobileRailOpen(false);
         }}
@@ -1742,7 +2023,9 @@ export function InteractiveWorkbenchPanel({
           "flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
           selected
             ? "bg-accent font-medium text-accent-foreground"
-            : "text-foreground/85 hover:bg-muted/70",
+            : unreadStatus.unread
+              ? "font-medium text-foreground hover:bg-muted/70"
+              : "text-foreground/85 hover:bg-muted/70",
         )}
       >
         {isBusy ? (
@@ -1765,6 +2048,26 @@ export function InteractiveWorkbenchPanel({
         >
           {label}
         </span>
+        {unreadStatus.unread ? (
+          <span
+            className={cn(
+              "size-1.5 shrink-0 rounded-full ring-2",
+              unreadStatus.reason === "blocked"
+                ? "bg-warning ring-warning/25"
+                : "bg-primary ring-primary/20",
+            )}
+            title={
+              unreadStatus.reason === "blocked"
+                ? "New question or approval"
+                : "New activity"
+            }
+            aria-label={
+              unreadStatus.reason === "blocked"
+                ? "Needs attention"
+                : "Unread activity"
+            }
+          />
+        ) : null}
         {t.scheduleId || t.scheduleRunId ? (
           <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]">
             Scheduled
@@ -1948,6 +2251,14 @@ export function InteractiveWorkbenchPanel({
                   ({totalRailItems})
                 </span>
               ) : null}
+              {unreadThreadCount > 0 ? (
+                <span
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 font-mono text-[10px] font-medium text-primary-foreground tabular-nums"
+                  aria-label={`${unreadThreadCount} unread ${unreadThreadCount === 1 ? "thread" : "threads"}`}
+                >
+                  {unreadThreadCount}
+                </span>
+              ) : null}
             </button>
             <button
               type="button"
@@ -2064,166 +2375,269 @@ export function InteractiveWorkbenchPanel({
             showMobileRailBody
               ? "flex max-h-[40dvh] lg:max-h-none"
               : "hidden lg:flex",
-            "flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5",
+            "min-h-0 flex-1 flex-col overflow-hidden",
           )}
         >
-          {startForStory.isError ? (
-            <Alert variant="destructive" className="mb-1">
-              <AlertDescription>{startForStory.error.message}</AlertDescription>
-            </Alert>
-          ) : null}
-
-          {workingCount > 0 ? renderBucket(workingBucket) : null}
-
-          {settledCount > 0 ? (
-            <Collapsible
-              open={settledOpen}
-              onOpenChange={setSettledOpen}
-              className={cn(workingCount > 0 && "mt-1 border-t pt-1.5")}
-            >
-              <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                <ChevronRightIcon
-                  className={cn(
-                    "size-3.5 shrink-0 transition-transform",
-                    settledOpen && "rotate-90",
-                  )}
-                />
-                <span className="flex-1 text-left">Settled</span>
-                <span className="font-mono text-[11px] tabular-nums">
-                  {settledCount}
-                </span>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                {renderBucket(settledBucket)}
-              </CollapsibleContent>
-            </Collapsible>
-          ) : null}
-
-          {archivedCount > 0 ? (
-            <Collapsible
-              open={archivedSectionOpen}
-              onOpenChange={(open) => {
-                setArchivedOpen(open);
-                setArchivedOpenOverride({ threadId: activeId, open });
-              }}
-              className={cn(
-                (workingCount > 0 || settledCount > 0) &&
-                  "mt-1 border-t pt-1.5",
-              )}
-            >
-              <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
-                <ChevronRightIcon
-                  className={cn(
-                    "size-3.5 shrink-0 transition-transform",
-                    archivedSectionOpen && "rotate-90",
-                  )}
-                />
-                <ArchiveIcon className="size-3 shrink-0" />
-                <span className="flex-1 text-left">Archived</span>
-                <span className="font-mono text-[11px] tabular-nums">
-                  {archivedCount}
-                </span>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                {renderBucket(archivedBucket)}
-              </CollapsibleContent>
-            </Collapsible>
-          ) : null}
-
-          {workingCount === 0 &&
-          settledCount === 0 &&
-          archivedCount === 0 &&
-          stories.length > 0 ? (
-            <div className="flex flex-col gap-0.5 pt-1">
-              <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
-                Stories
-              </span>
-              {stories.map((story) => (
-                <div
-                  key={story.path}
-                  className="flex items-center justify-between gap-1 rounded-md px-2 py-1 hover:bg-muted/60"
-                >
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <BookOpenIcon className="size-3 shrink-0 text-muted-foreground" />
-                    <span
-                      className="truncate text-xs text-foreground"
-                      title={story.title ?? story.path}
-                    >
-                      {story.title ?? story.path}
-                    </span>
-                  </div>
-                  {canEdit && story.id ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="h-5 shrink-0 px-1.5 text-[11px]"
-                      disabled={startForStory.isPending}
-                      onClick={() =>
-                        submitStartForStory({
-                          id: story.id!,
-                          path: story.path,
-                          title: story.title ?? story.path,
-                        })
-                      }
-                    >
-                      {startingStoryId === story.id ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <PlayIcon className="size-2.5" />
-                      )}
-                      Code
-                    </Button>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          {stories.length === 0 &&
-          workingCount === 0 &&
-          settledCount === 0 &&
-          archivedCount === 0 ? (
-            <Empty className="px-3 py-8">
-              <EmptyHeader>
-                <EmptyTitle>No threads yet</EmptyTitle>
-                <EmptyDescription>
-                  Start a coding thread in a Git worktree, run a standalone
-                  analysis, or write a story first.
-                </EmptyDescription>
-              </EmptyHeader>
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {canEdit ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => openNewThreadDialog()}
+          <div className="shrink-0 border-b px-2 py-1.5">
+            <InputGroup>
+              <InputGroupAddon align="inline-start">
+                <SearchIcon className="size-3.5" aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="text"
+                value={railSearch}
+                onChange={(e) => setRailSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && railSearch) {
+                    e.preventDefault();
+                    setRailSearch("");
+                  }
+                }}
+                placeholder="Filter threads…"
+                aria-label="Filter threads by title, branch, or story"
+              />
+              {railSearch ? (
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label="Clear filter"
+                    title="Clear filter"
+                    onClick={() => setRailSearch("")}
                   >
-                    <MessageSquarePlusIcon data-icon="inline-start" />
-                    New thread
-                  </Button>
-                ) : null}
-                {canEdit ? (
+                    <XIcon className="size-3" />
+                  </InputGroupButton>
+                </InputGroupAddon>
+              ) : null}
+            </InputGroup>
+          </div>
+
+          <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5">
+            {startForStory.isError ? (
+              <Alert variant="destructive" className="mb-1">
+                <AlertDescription>
+                  {startForStory.error.message}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {workingCount > 0 ? renderBucket(workingBucket) : null}
+
+            {settledCount > 0 ? (
+              <Collapsible
+                open={settledSectionOpen}
+                onOpenChange={setSettledOpen}
+                className={cn(workingCount > 0 && "mt-1 border-t pt-1.5")}
+              >
+                <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform",
+                      settledSectionOpen && "rotate-90",
+                    )}
+                  />
+                  <span className="flex-1 text-left">Settled</span>
+                  <span className="font-mono text-[11px] tabular-nums">
+                    {settledCount}
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  {renderBucket(settledBucket)}
+                </CollapsibleContent>
+              </Collapsible>
+            ) : null}
+
+            {archivedCount > 0 ? (
+              <Collapsible
+                open={archivedSectionOpen}
+                onOpenChange={(open) => {
+                  setArchivedOpen(open);
+                  setArchivedOpenOverride({ threadId: activeId, open });
+                }}
+                className={cn(
+                  (workingCount > 0 || settledCount > 0) &&
+                    "mt-1 border-t pt-1.5",
+                )}
+              >
+                <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-3.5 shrink-0 transition-transform",
+                      archivedSectionOpen && "rotate-90",
+                    )}
+                  />
+                  <ArchiveIcon className="size-3 shrink-0" />
+                  <span className="flex-1 text-left">Archived</span>
+                  <span className="font-mono text-[11px] tabular-nums">
+                    {archivedCount}
+                  </span>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  {renderBucket(archivedBucket)}
+                </CollapsibleContent>
+              </Collapsible>
+            ) : null}
+
+            {hasRailSearch &&
+            workingCount === 0 &&
+            settledCount === 0 &&
+            archivedCount === 0 ? (
+              <Empty className="px-3 py-6">
+                <EmptyHeader>
+                  <EmptyTitle className="text-xs">
+                    No matching threads
+                  </EmptyTitle>
+                  <EmptyDescription className="text-xs">
+                    No threads match &ldquo;{railSearch.trim()}&rdquo;
+                    {scheduledOnly ? " in scheduled runs" : ""}.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setAnalysisDialogOpen(true)}
+                    onClick={() => setRailSearch("")}
                   >
-                    <PlayIcon data-icon="inline-start" />
-                    New analysis
+                    Clear filter
                   </Button>
-                ) : null}
-                <Link
-                  to="/$workspaceSlug/product"
-                  params={{ workspaceSlug }}
-                  search={{}}
-                  className={buttonVariants({ size: "sm", variant: "ghost" })}
+                  {scheduledOnly ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setScheduledOnly(false)}
+                    >
+                      Show all
+                    </Button>
+                  ) : null}
+                </div>
+              </Empty>
+            ) : null}
+
+            {!hasRailSearch &&
+            scheduledOnly &&
+            workingCount === 0 &&
+            settledCount === 0 &&
+            archivedCount === 0 ? (
+              <Empty className="px-3 py-6">
+                <EmptyHeader>
+                  <EmptyTitle className="text-xs">
+                    No scheduled threads
+                  </EmptyTitle>
+                  <EmptyDescription className="text-xs">
+                    Scheduled agent runs will appear here once they start.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setScheduledOnly(false)}
                 >
-                  Go to Stories
-                </Link>
+                  Show all threads
+                </Button>
+              </Empty>
+            ) : null}
+
+            {!hasRailSearch &&
+            !scheduledOnly &&
+            workingCount === 0 &&
+            settledCount === 0 &&
+            archivedCount === 0 &&
+            stories.length > 0 ? (
+              <div className="flex flex-col gap-0.5 pt-1">
+                <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">
+                  Stories
+                </span>
+                {stories.map((story) => (
+                  <div
+                    key={story.path}
+                    className="flex items-center justify-between gap-1 rounded-md px-2 py-1 hover:bg-muted/60"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <BookOpenIcon className="size-3 shrink-0 text-muted-foreground" />
+                      <span
+                        className="truncate text-xs text-foreground"
+                        title={story.title ?? story.path}
+                      >
+                        {story.title ?? story.path}
+                      </span>
+                    </div>
+                    {canEdit && story.id ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-5 shrink-0 px-1.5 text-[11px]"
+                        disabled={startForStory.isPending}
+                        onClick={() =>
+                          submitStartForStory({
+                            id: story.id!,
+                            path: story.path,
+                            title: story.title ?? story.path,
+                          })
+                        }
+                      >
+                        {startingStoryId === story.id ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PlayIcon className="size-2.5" />
+                        )}
+                        Code
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
               </div>
-            </Empty>
-          ) : null}
+            ) : null}
+
+            {!hasRailSearch &&
+            !scheduledOnly &&
+            stories.length === 0 &&
+            workingCount === 0 &&
+            settledCount === 0 &&
+            archivedCount === 0 ? (
+              <Empty className="px-3 py-8">
+                <EmptyHeader>
+                  <EmptyTitle>No threads yet</EmptyTitle>
+                  <EmptyDescription>
+                    Start a coding thread in a Git worktree, run a standalone
+                    analysis, or write a story first.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {canEdit ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => openNewThreadDialog()}
+                    >
+                      <MessageSquarePlusIcon data-icon="inline-start" />
+                      New thread
+                    </Button>
+                  ) : null}
+                  {canEdit ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setAnalysisDialogOpen(true)}
+                    >
+                      <PlayIcon data-icon="inline-start" />
+                      New analysis
+                    </Button>
+                  ) : null}
+                  <Link
+                    to="/$workspaceSlug/product"
+                    params={{ workspaceSlug }}
+                    search={{}}
+                    className={buttonVariants({ size: "sm", variant: "ghost" })}
+                  >
+                    Go to Stories
+                  </Link>
+                </div>
+              </Empty>
+            ) : null}
+          </div>
         </div>
         {canEdit ? (
           <>
@@ -2344,6 +2758,11 @@ export function InteractiveWorkbenchPanel({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <CoViewerPresenceStack
+                  viewers={threadViewers}
+                  currentUserId={currentUserId}
+                  currentAvatarUrl={account.data?.user.avatarUrl}
+                />
                 <Button
                   size="sm"
                   variant={diffOpen ? "secondary" : "ghost"}

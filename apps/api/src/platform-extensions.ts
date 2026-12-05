@@ -29,6 +29,7 @@ import {
   agentSkillSchema,
   agentSkillUseCaseSchema,
   codeReviewFindingSchema,
+  workbenchThreadPresenceEventSchema,
   codeReviewSchema,
   createAgentProfileSchema,
   createAgentSkillSchema,
@@ -127,8 +128,10 @@ import {
   createSessionWorktree,
   forkSessionWorktree,
   getOrOpenInteractiveSession,
+  getThreadViewers,
   readThreadLiveStatus,
   readWorktreeDiff,
+  registerThreadViewer,
   removeSessionStorage,
   removeSessionWorktree,
   syncAnalysisSessionToAgentsView,
@@ -6471,6 +6474,7 @@ export function registerPlatformExtensionRoutes(
         view,
         diff,
         commands,
+        viewers: getThreadViewers(thread.id),
       };
     },
   );
@@ -6704,6 +6708,7 @@ export function registerPlatformExtensionRoutes(
 
       let closed = false;
       let unsubscribe: (() => Promise<void>) | null = null;
+      let unregisterViewer: (() => void) | null = null;
       let heartbeat: ReturnType<typeof setInterval> | null = null;
 
       let listeners = threadUpdateListeners.get(thread.id);
@@ -6721,6 +6726,9 @@ export function registerPlatformExtensionRoutes(
         }
         listeners.delete(onThreadUpdated);
         if (listeners.size === 0) threadUpdateListeners.delete(thread.id);
+        const stopViewer = unregisterViewer;
+        unregisterViewer = null;
+        if (stopViewer) stopViewer();
         const stop = unsubscribe;
         unsubscribe = null;
         if (stop) void stop().catch(() => {});
@@ -6807,6 +6815,29 @@ export function registerPlatformExtensionRoutes(
         cleanup();
         return reply;
       }
+
+      const stopViewer = registerThreadViewer({
+        threadId: thread.id,
+        user: {
+          id: ctx.user.id,
+          name: ctx.user.name,
+          email: ctx.user.email,
+        },
+        onPresence: (viewers) => {
+          sendEvent(
+            "presence",
+            workbenchThreadPresenceEventSchema.parse({
+              threadId: thread.id,
+              viewers,
+            }),
+          );
+        },
+      });
+      if (closed) {
+        stopViewer();
+        return reply;
+      }
+      unregisterViewer = stopViewer;
 
       heartbeat = setInterval(() => {
         if (closed || reply.raw.writableEnded || reply.raw.destroyed) {
