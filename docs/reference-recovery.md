@@ -36,6 +36,8 @@ optional Penpot profile, without removing volumes (`docker compose --profile
 penpot stop`). Keep the project stopped until backup exits. The script checks
 for running containers before and after copying; it cannot fence other
 operators or direct host writes. Supply the actual deployment environment file.
+Stop AgentsView if enabled. Backup includes every workspace index for the
+project and the legacy shared index if present.
 Confirm custom Compose overrides do not add unlisted volumes or bind mounts.
 
 ```sh

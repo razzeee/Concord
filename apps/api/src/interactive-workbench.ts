@@ -885,7 +885,7 @@ export async function readThreadLiveStatus(
   };
 }
 
-/** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/agentsview-pi/<workspaceId>/<threadId>.jsonl. */
+/** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/scoped-agentsview/<workspaceId>/<threadId>.jsonl. */
 export async function syncThreadToAgentsView(input: {
   workspaceId: string;
   threadId: string;
@@ -925,7 +925,7 @@ export async function syncThreadToAgentsView(input: {
     }
 
     const root = resolveWorktreeRoot();
-    const dir = join(root, "agentsview-pi", input.workspaceId);
+    const dir = join(root, "scoped-agentsview", input.workspaceId);
     mkdirSync(dir, { recursive: true });
     const now = new Date().toISOString();
     const lines: string[] = [
@@ -1063,11 +1063,7 @@ export function syncAnalysisSessionToAgentsView(input: {
 }): void {
   try {
     const root = resolveWorktreeRoot();
-    const dir = join(
-      root,
-      "agentsview-pi",
-      input.workspaceSlug || input.workspaceId,
-    );
+    const dir = join(root, "scoped-agentsview", input.workspaceId);
     mkdirSync(dir, { recursive: true });
     const lines: string[] = [
       JSON.stringify({

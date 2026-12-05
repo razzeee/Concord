@@ -111,7 +111,17 @@ export class SessionViewTranslator {
           sessionUpdate: "user_message_chunk",
           content: {
             type: "text",
-            text: item.text,
+            text: [
+              item.text,
+              ...(item.images ?? []).map(
+                (image) => `Image ${image.index + 1}: ${image.mimeType}`,
+              ),
+              ...(item.attachments ?? []).map(
+                (file) => `Attachment: ${file.name}`,
+              ),
+            ]
+              .filter(Boolean)
+              .join("\n"),
           },
         };
         if (item.author) {

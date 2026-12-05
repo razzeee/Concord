@@ -318,7 +318,7 @@ test("syncThreadToAgentsView pages full conversation history beyond the watch wi
     expect(entries).toHaveBeenCalledTimes(2);
     const exportedPath = join(
       root,
-      "agentsview-pi",
+      "scoped-agentsview",
       workspaceId,
       `${threadId}.jsonl`,
     );

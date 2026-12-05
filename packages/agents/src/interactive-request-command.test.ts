@@ -76,7 +76,7 @@ test("request_command parks durably across close/reopen and resumes when signale
         return {
           id: commandId,
           status: "waiting_for_approval",
-          reviewPath: "/ws/sessions/1",
+          reviewPath: "/ws/workbench/1",
         };
       },
     );
@@ -89,7 +89,12 @@ test("request_command parks durably across close/reopen and resumes when signale
       requestCommand,
     });
     const requester = crypto.randomUUID();
-    await session.submit("Check git status", "follow-up", requester);
+    const submissionActor = { id: requester, requestId: crypto.randomUUID() };
+    const submitted = await session.submit(
+      "Check git status",
+      "follow-up",
+      submissionActor,
+    );
 
     await waitUntil(async () => {
       const view = await session!.snapshot();
@@ -119,6 +124,9 @@ test("request_command parks durably across close/reopen and resumes when signale
     });
 
     expect(requestCommand).toHaveBeenCalledTimes(1);
+    expect(
+      await session.submit("Check git status", "follow-up", submissionActor),
+    ).toEqual(submitted);
     const parkedView = await session.snapshot();
     expect(parkedView.busy).toBe(true);
 
@@ -367,107 +375,119 @@ test("concurrent reset or submit after abort(userB) does not wipe userB's cancel
   }
 });
 
-test("reopening a parked request_command reconciles against lookupCommandResult when already terminal", async () => {
-  const storageDir = await mkdtemp(
-    join(tmpdir(), "concord-req-cmd-reconcile-"),
-  );
-  const config = { storageDir, model: "fixture", provider: "fixture" };
-  const command = {
-    executable: "git",
-    arguments: ["diff"],
-    workingDirectory: ".",
-  };
-  const commandId = crypto.randomUUID();
+test.each([false, true])(
+  "reopening a parked request_command with openForAbort=%s",
+  async (openForAbort) => {
+    const storageDir = await mkdtemp(
+      join(tmpdir(), "concord-req-cmd-reconcile-"),
+    );
+    const config = { storageDir, model: "fixture", provider: "fixture" };
+    const command = {
+      executable: "git",
+      arguments: ["diff"],
+      workingDirectory: ".",
+    };
+    const commandId = crypto.randomUUID();
 
-  const makeModels = async (
-    responses: ReturnType<typeof fauxAssistantMessage>[],
-  ) => {
-    const models = await pi.createConfiguredModelsWithStore(config);
-    const faux = fauxProvider({
-      provider: config.provider,
-      models: [{ id: config.model }],
-    });
-    faux.setResponses(responses);
-    models.models.setProvider(faux.provider);
-    return models;
-  };
+    const makeModels = async (
+      responses: ReturnType<typeof fauxAssistantMessage>[],
+    ) => {
+      const models = await pi.createConfiguredModelsWithStore(config);
+      const faux = fauxProvider({
+        provider: config.provider,
+        models: [{ id: config.model }],
+      });
+      faux.setResponses(responses);
+      models.models.setProvider(faux.provider);
+      return models;
+    };
 
-  const models1 = await makeModels([
-    fauxAssistantMessage(fauxToolCall("request_command", command), {
-      stopReason: "toolUse",
-    }),
-  ]);
-  const provider = vi
-    .spyOn(pi, "createConfiguredModelsWithStore")
-    .mockResolvedValueOnce(models1);
-
-  const env = new NodeExecutionEnv({ cwd: storageDir });
-  const requestCommand = vi.fn().mockResolvedValue({
-    id: commandId,
-    status: "waiting_for_approval",
-  });
-
-  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
-  try {
-    session = await openInteractivePiSession({
-      ...config,
-      env,
-      requestCommand,
-      lookupCommandResult: async () => null,
-    });
-    await session.submit("Show diff");
-
-    await waitUntil(async () => {
-      const view = await session!.snapshot();
-      return view.activeTools.some(
-        (tool) => tool.name === "request_command" && tool.status === "sleeping",
-      );
-    });
-
-    await session.close();
-    session = undefined;
-
-    const models2 = await makeModels([
-      fauxAssistantMessage("The reviewer denied the command."),
+    const models1 = await makeModels([
+      fauxAssistantMessage(fauxToolCall("request_command", command), {
+        stopReason: "toolUse",
+      }),
     ]);
-    provider.mockResolvedValueOnce(models2);
+    const provider = vi
+      .spyOn(pi, "createConfiguredModelsWithStore")
+      .mockResolvedValueOnce(models1);
 
-    const lookupCommandResult = vi.fn().mockResolvedValue({
-      commandId,
-      status: "review_denied",
-      note: "Not needed right now",
-    } satisfies WorkbenchCommandResult);
-
-    session = await openInteractivePiSession({
-      ...config,
-      env,
-      requestCommand,
-      lookupCommandResult,
+    const env = new NodeExecutionEnv({ cwd: storageDir });
+    const requestCommand = vi.fn().mockResolvedValue({
+      id: commandId,
+      status: "waiting_for_approval",
     });
 
-    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    let session:
+      Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
+    try {
+      session = await openInteractivePiSession({
+        ...config,
+        env,
+        requestCommand,
+        lookupCommandResult: async () => null,
+      });
+      await session.submit("Show diff");
 
-    expect(lookupCommandResult).toHaveBeenCalledWith(commandId);
-    expect(requestCommand).toHaveBeenCalledTimes(1);
-    const view = await session.snapshot();
-    expect(view.items).toContainEqual(
-      expect.objectContaining({
-        kind: "tool_result",
-        text: expect.stringContaining("review_denied"),
-      }),
-    );
-    expect(view.items).toContainEqual(
-      expect.objectContaining({
-        kind: "assistant",
-        text: "The reviewer denied the command.",
-      }),
-    );
-  } finally {
-    await session?.close();
-    provider.mockRestore();
-    await rm(storageDir, { recursive: true, force: true });
-  }
-});
+      await waitUntil(async () => {
+        const view = await session!.snapshot();
+        return view.activeTools.some(
+          (tool) =>
+            tool.name === "request_command" && tool.status === "sleeping",
+        );
+      });
+
+      await session.close();
+      session = undefined;
+
+      const models2 = await makeModels([
+        fauxAssistantMessage("The reviewer denied the command."),
+      ]);
+      provider.mockResolvedValueOnce(models2);
+
+      const lookupCommandResult = vi.fn().mockResolvedValue({
+        commandId,
+        status: "review_denied",
+        note: "Not needed right now",
+      } satisfies WorkbenchCommandResult);
+
+      session = await openInteractivePiSession({
+        ...config,
+        env,
+        requestCommand,
+        lookupCommandResult,
+        openForAbort,
+      });
+
+      if (openForAbort) {
+        await session.abort(crypto.randomUUID());
+        expect(lookupCommandResult).not.toHaveBeenCalled();
+        expect((await session.snapshot()).busy).toBe(false);
+        return;
+      }
+      await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+      expect(lookupCommandResult).toHaveBeenCalledWith(commandId);
+      expect(requestCommand).toHaveBeenCalledTimes(1);
+      const view = await session.snapshot();
+      expect(view.items).toContainEqual(
+        expect.objectContaining({
+          kind: "tool_result",
+          text: expect.stringContaining("review_denied"),
+        }),
+      );
+      expect(view.items).toContainEqual(
+        expect.objectContaining({
+          kind: "assistant",
+          text: "The reviewer denied the command.",
+        }),
+      );
+    } finally {
+      await session?.close();
+      provider.mockRestore();
+      await rm(storageDir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("request_command returns immediately without parking when policy_denied", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-policy-"));
