@@ -14,7 +14,7 @@ Concord owns the worktree and Pi Durable journal for each Workbench thread. It d
 
 The [Workbench primer](../../apps/api/src/workbench-context.ts) includes the thread and branch, the indexed revision, and a bounded excerpt of the linked authoritative story. The stable ID survives a path rename. Older links without an ID resolve by path. Pi uses `workspace_context` to browse the index and retrieve artifacts, glossary entries, and Penpot briefs. Large results include a continuation. If the index or access scope changes, Pi must restart the lookup. The tool checks the acting user's permission before loading Penpot briefs and labels workspace-wide fallback results.
 
-Pi Durable 1.8.0 records system changes as section patches. Pi AI replays patches by section name and collapses them for providers that cannot accept system messages mid-conversation. [Runtime tests](../../packages/agents/src/interactive-environment.test.ts) check effective context after a revision change, reopen, fork, and reset. The [ACP integration test](../../apps/api/src/acp-bridge-integration.test.ts) checks the provider request and verifies thread history and authorship after reconnecting.
+Pi Durable 1.8.0 records system changes as section patches. Pi AI replays patches by section name and collapses them for providers that cannot accept system messages mid-conversation. [Runtime tests](../../packages/agents/src/interactive-environment.test.ts) check effective context after a revision change, reopen, and reset. The [ACP integration test](../../apps/api/src/acp-bridge-integration.test.ts) checks the provider request and verifies thread history and authorship after reconnecting.
 
 ## T3 Code as an ACP client
 

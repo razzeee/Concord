@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import {
   basename,
   dirname,
@@ -7,7 +7,6 @@ import {
   relative,
   resolve,
 } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
   BACKGROUND_CONTEXT,
   type Context,
@@ -1358,32 +1357,6 @@ export const INTERACTIVE_SQLITE_FILENAME = "session.sqlite";
 
 function interactiveSqlitePath(storageDir: string): string {
   return join(storageDir, INTERACTIVE_SQLITE_FILENAME);
-}
-
-/**
- * Copies an interactive thread's SQLite journal into a standalone target database
- * using `VACUUM INTO`, producing a consistent snapshot even if the source is open in WAL mode.
- */
-export async function cloneInteractiveStorage(
-  sourceStorageDir: string,
-  targetStorageDir: string,
-): Promise<void> {
-  mkdirSync(targetStorageDir, { recursive: true });
-  const sourceDbPath = interactiveSqlitePath(sourceStorageDir);
-  if (!existsSync(sourceDbPath)) return;
-  const targetDbPath = interactiveSqlitePath(targetStorageDir);
-  for (const suffix of ["", "-wal", "-shm"]) {
-    rmSync(`${targetDbPath}${suffix}`, { force: true });
-  }
-  const reader = new DatabaseSync(sourceDbPath, {
-    timeout: 5_000,
-    readOnly: true,
-  });
-  try {
-    reader.prepare("VACUUM INTO ?").run(targetDbPath);
-  } finally {
-    reader.close();
-  }
 }
 
 export async function readInteractivePendingQuestions(

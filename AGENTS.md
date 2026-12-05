@@ -66,13 +66,12 @@ See [README.md](README.md) for local setup, ports, and Compose profiles.
 
 Read the matching document before changing code in that area:
 
-| Area                                           | Read first                                                                                                       |
-| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Penpot integration and live acceptance         | [docs/penpot.md](docs/penpot.md)                                                                                 |
-| Rootless command runner host setup             | [docs/runner-host.md](docs/runner-host.md)                                                                       |
-| Automatic workspace provisioning qualification | [docs/automatic-setup-qualification.md](docs/automatic-setup-qualification.md)                                   |
-| Backup and recovery                            | [docs/reference-recovery.md](docs/reference-recovery.md)                                                         |
-| Product workflows and V1 boundaries            | [docs/product-owner-guide.md](docs/product-owner-guide.md), [docs/v1-release-notes.md](docs/v1-release-notes.md) |
+| Area                                   | Read first                                                                                                       |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Penpot integration and live acceptance | [docs/penpot.md](docs/penpot.md)                                                                                 |
+| Rootless command runner host setup     | [docs/runner-host.md](docs/runner-host.md)                                                                       |
+| Backup and recovery                    | [docs/reference-recovery.md](docs/reference-recovery.md)                                                         |
+| Product workflows and V1 boundaries    | [docs/product-owner-guide.md](docs/product-owner-guide.md), [docs/v1-release-notes.md](docs/v1-release-notes.md) |
 
 ## Agent skills
 

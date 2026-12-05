@@ -13,7 +13,7 @@ services:
       timeout: 3s
       retries: 20
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-data:/var/lib/postgresql
 
   forgejo:
     image: codeberg.org/forgejo/forgejo:17.0.2
@@ -228,7 +228,7 @@ services:
       timeout: 3s
       retries: 40
     volumes:
-      - penpot-db:/var/lib/postgresql/data
+      - penpot-db:/var/lib/postgresql
 
   penpot-redis:
     image: redis:8-alpine

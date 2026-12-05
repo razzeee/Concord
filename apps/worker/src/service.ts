@@ -49,14 +49,6 @@ import {
   workspaceProvisioningRetryLimit,
   contextIndexRetryDelaySeconds,
 } from "./queue-bootstrap.js";
-import {
-  assertPilotRecovery,
-  lockPilotState,
-} from "@concord/commands/maintenance";
-import {
-  acquireMaintenanceOwnership,
-  pilotMaintenanceOptions,
-} from "@concord/commands/runtime-maintenance";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -5628,52 +5620,7 @@ export async function dispatchOutbox(
   commandExecutionAvailable = false,
   workbenchAvailable = false,
 ) {
-  if (process.env.CONCORD_INSTALLATION_ID) {
-    await db.transaction(async (tx) => {
-      const state = await lockPilotState(tx);
-      await assertPilotRecovery(tx);
-      await dispatchOwnedOutbox(
-        tx,
-        sender,
-        commandExecutionAvailable,
-        workbenchAvailable,
-        state?.phase === "draining" ? state.drainOperations : undefined,
-      );
-    });
-    return;
-  }
-  await dispatchOwnedOutbox(
-    db,
-    sender,
-    commandExecutionAvailable,
-    workbenchAvailable,
-  );
-}
-
-async function dispatchOwnedOutbox(
-  db: Database | Transaction,
-  sender: JobSender,
-  commandExecutionAvailable: boolean,
-  workbenchAvailable: boolean,
-  draining?: string[],
-) {
   await reconcileStaleCommands(db);
-  const drainPredicate =
-    draining === undefined
-      ? undefined
-      : draining.length === 0
-        ? sql`false`
-        : and(
-            inArray(jobOutbox.queue, [
-              "command-execute",
-              "command-cancel",
-              "command-source-reconcile",
-            ]),
-            inArray(
-              sql<string>`coalesce(${jobOutbox.payload}->>'executionOperationId', ${jobOutbox.payload}->>'operationId', '')`,
-              draining,
-            ),
-          );
   const pending = await db
     .select()
     .from(jobOutbox)
@@ -5681,7 +5628,6 @@ async function dispatchOwnedOutbox(
       and(
         isNull(jobOutbox.dispatchedAt),
         sql`${jobOutbox.availableAt} <= now()`,
-        drainPredicate,
         commandExecutionAvailable && workbenchAvailable
           ? undefined
           : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
@@ -5735,29 +5681,6 @@ async function createHealthServer(
 }
 
 export async function startWorker(
-  ...args: Parameters<typeof startOwnedWorker>
-) {
-  const maintenance = pilotMaintenanceOptions(
-    process.env.CONCORD_POOL_ID ?? "",
-  );
-  if (!maintenance) return startOwnedWorker(...args);
-  const ownership = await acquireMaintenanceOwnership(maintenance, "normal");
-  try {
-    const stop = await startOwnedWorker(...args);
-    return async () => {
-      try {
-        await stop();
-      } finally {
-        await ownership.close();
-      }
-    };
-  } catch (error) {
-    await ownership.close();
-    throw error;
-  }
-}
-
-async function startOwnedWorker(
   databaseUrl: string,
   port: number,
   repositoryOptions?: {
@@ -5784,9 +5707,7 @@ async function startOwnedWorker(
     workbenchCommandNotifier?: WorkbenchCommandNotifier;
   },
 ) {
-  const boss = process.env.CONCORD_INSTALLATION_ID
-    ? new PgBoss({ connectionString: databaseUrl, migrate: false })
-    : new PgBoss(databaseUrl);
+  const boss = new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
   let healthServer: Awaited<ReturnType<typeof createHealthServer>> | undefined;
   let outboxInterval: ReturnType<typeof setInterval> | undefined;

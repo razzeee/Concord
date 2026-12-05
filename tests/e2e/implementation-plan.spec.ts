@@ -1,3 +1,4 @@
+import { artifactUrl, workspaceUrl } from "./workspace-url";
 import { expect, test, type Page } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 import { createServer, request as forward } from "node:http";
@@ -28,12 +29,12 @@ test("start an editable plan from an approved requirement and a selected design"
     process.env.FEATURE_REVIEW_EMAIL!,
     process.env.FEATURE_REVIEW_PASSWORD!,
   );
-  const root = `/workspaces/${workspace}`;
+  const root = await workspaceUrl(page, workspace!);
   const revision = process.env.IMPACT_AFTER!;
-  const endpoint = `/api${root}/implementation-plans`;
+  const endpoint = `/api/workspaces/${workspace}/implementation-plans`;
   const designPath = "context/design/screens/refund-confirmation.md";
   const proposed = "context/product/requirements/proposed-refund.md";
-  await page.goto(`${root}/artifact?path=${proposed}`);
+  await page.goto(artifactUrl(root, proposed));
   await expect(
     page.getByRole("heading", { name: "Proposed refund rule" }),
   ).toBeVisible();
@@ -61,7 +62,7 @@ test("start an editable plan from an approved requirement and a selected design"
   expect(await outdated.json()).toMatchObject({
     error: { code: "stale_base" },
   });
-  await page.goto(`${root}/artifact?path=${approved}`);
+  await page.goto(artifactUrl(root, approved));
   await selectComboboxOption(
     page.getByLabel("Design context", { exact: true }),
     designPath,
@@ -85,7 +86,7 @@ test("start an editable plan from an approved requirement and a selected design"
       ]),
     },
   });
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.id}$`));
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.number}$`));
   await page.reload();
   const body = page.locator('textarea[name="markdown"]');
   await expect(body).toBeEditable();
@@ -188,7 +189,7 @@ test("a plan retains pinned implementation and tests when Design is disabled", a
   expect(capabilities).toEqual(expect.arrayContaining(["core", "delivery"]));
   expect(capabilities).not.toContain("design");
   const path = "context/product/requirements/refunds.md";
-  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   const start = page.getByRole("button", { name: "Start implementation plan" });
   await expect(start).toBeEnabled();
   await expect(page.getByLabel("Design context", { exact: true })).toHaveCount(
@@ -227,7 +228,7 @@ test("a stale plan preserves its citations and rejects the obsolete preview", as
     process.env.FEATURE_REVIEW_EMAIL!,
     process.env.FEATURE_REVIEW_PASSWORD!,
   );
-  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.goto(artifactUrl(await workspaceUrl(page, workspace!), path));
   await selectComboboxOption(
     page.getByLabel("Design context", { exact: true }),
     "context/design/screens/refund-confirmation.md",
@@ -408,7 +409,10 @@ test("recover the existing plan pull request when its creation response is lost"
       process.env.IMPACT_PUBLISHER_PASSWORD!,
     );
     await page.goto(
-      `/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`,
+      artifactUrl(
+        await workspaceUrl(page, workspace!),
+        "context/product/requirements/refunds.md",
+      ),
     );
     const created = page.waitForResponse(
       (r) =>
@@ -502,7 +506,11 @@ test("publish the previewed implementation plan only after protected review and 
     process.env.IMPACT_PUBLISHER_PASSWORD!,
   );
   await page.goto(
-    `/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md&revision=${base}`,
+    artifactUrl(
+      await workspaceUrl(page, workspace!),
+      "context/product/requirements/refunds.md",
+      base,
+    ),
   );
   await selectComboboxOption(
     page.getByLabel("Design context", { exact: true }),

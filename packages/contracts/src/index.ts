@@ -20,7 +20,6 @@ export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
 export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
-export * from "./pilot.js";
 export * from "./theme.js";
 export * from "./schedules.js";
 export * from "./workspace-access-tokens.js";
@@ -187,6 +186,55 @@ export const workspaceSlugSchema = z
   .refine((slug) => !reservedWorkspaceSlugSet.has(slug), {
     message: "Workspace slug is reserved",
   });
+export const workbenchThreadPathSchema = z
+  .string()
+  .regex(/^\/[a-z0-9]+(?:-[a-z0-9]+)*\/workbench\/[1-9]\d*$/);
+export const workbenchThreadSchema = z.object({
+  id: idSchema,
+  number: z.number().int().positive(),
+  title: z.string(),
+  branch: z.string(),
+  baseBranch: z.string(),
+  status: z.string(),
+  permissionMode: workbenchPermissionModeSchema,
+  storyArtifactId: z.string().nullable().optional(),
+  storyPath: z.string().nullable().optional(),
+  storyRevision: z.string().nullable().optional(),
+  storyMatchesCurrent: z.boolean().optional(),
+});
+export const workbenchThreadCreatedSchema = workbenchThreadSchema.extend({
+  url: workbenchThreadPathSchema,
+});
+export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
+  {
+    workspaceId: idSchema,
+    agentProfileId: idSchema,
+    activeProvider: z.string().nullable(),
+    activeModel: z.string().nullable(),
+    modelOverride: z.string().nullable(),
+    scheduleId: idSchema.nullable().optional(),
+    scheduleName: z.string().nullable().optional(),
+    scheduleRunId: idSchema.nullable().optional(),
+    parentThreadId: idSchema.nullable().optional(),
+    createdBy: actorSchema.optional(),
+    pullRequestNumber: z.number().nullable(),
+    pullRequestUrl: z.string().nullable(),
+    busy: z.boolean(),
+    pendingQuestionCount: z.number().int().nonnegative(),
+    pendingApprovalCount: z.number().int().nonnegative(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  },
+);
+export const workbenchThreadListSchema = z.array(workbenchThreadSummarySchema);
+export type WorkbenchThread = z.infer<typeof workbenchThreadSchema>;
+export type WorkbenchThreadCreated = z.infer<
+  typeof workbenchThreadCreatedSchema
+>;
+export type WorkbenchThreadSummary = z.infer<
+  typeof workbenchThreadSummarySchema
+>;
+
 export const workspaceSchema = z.object({
   id: idSchema,
   name: z.string().min(2).max(100),
@@ -194,9 +242,9 @@ export const workspaceSchema = z.object({
   capabilities: capabilitiesSchema,
   role: workspaceRoleSchema,
   actions: z.array(workspaceActionSchema),
-  contextPublicationMode: contextPublicationModeSchema.default("direct"),
-  workbenchPermissionMode: workbenchPermissionModeSchema.default("supervised"),
-  archivedAt: z.string().datetime().nullable().default(null),
+  contextPublicationMode: contextPublicationModeSchema,
+  workbenchPermissionMode: workbenchPermissionModeSchema,
+  archivedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
 export const createWorkspaceSchema = workspaceSchema
@@ -1006,7 +1054,7 @@ export const contextDraftSchema = z
     branch: z.string().nullable(),
     publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
     publishedMarkdown: z.string().nullable(),
-    review: contextReviewSchema.nullable().default(null),
+    review: contextReviewSchema.nullable(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
   })

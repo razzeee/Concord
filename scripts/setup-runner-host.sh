@@ -195,7 +195,7 @@ usage() {
     'Only the read-only doctor is run with sudo, after explicit confirmation.' \
     'No automatic package, filesystem, account, or service changes; no .env writes.' \
     'A successful check proves prerequisites only, not workload enforcement.' \
-    'Pool provisioning, runtime cutover, and enforcement tests are separate steps.'
+    'Pool provisioning, runtime initialization, and enforcement tests are separate steps.'
 }
 
 die() { printf '%sError: %s%s\n' "$RED" "$1" "$RESET" >&2; exit 1; }
@@ -229,7 +229,7 @@ say 'No packages, accounts, services, formats, images, mounts, ownership, or fil
 say 'Only public account/path values are captured in memory. Nothing is saved for a later run; do not enter secrets.'
 say 'Use the qualified Podman 5.8.4 and crun 1.28 packages and rootless service documentation:'
 say 'https://docs.podman.io/en/latest/markdown/podman-system-service.1.html'
-say 'See docs/runner-host.md for controlled defaults, explicit bootstrap and quiesced activation.'
+say 'See docs/runner-host.md for pool bootstrap and inventory finalization.'
 say 'Retain the existing rootful Docker daemon and socket. Do NOT follow the optional stop/disable/remove-socket steps in the docs.'
 say 'Install Podman 5.8.4, crun 1.28, newuidmap/newgidmap, and xfs_quota without changing application Docker.'
 say 'Also require systemd/logind, cgroup v2 with cpu/memory/pids delegation, id, getent, realpath, findmnt, sudo/runuser, and Node.js.'
@@ -304,5 +304,5 @@ fi
 
 printf '\nHost prerequisites passed only. Workload enforcement is NOT verified.\n'
 printf 'Service account: %s (UID %s)\nWorkspace mount root: %s\n' "$runner_user" "$runner_uid" "$workspace_root"
-say 'Next: explicit marker-only bootstrap, root-owned command-pool-v2 inventory, quiesced cross-store activation and real enforcement acceptance.'
-say 'Use scripts/command-runtime-cutover.mjs only after the separately reviewed operator procedure. No .env or Compose environment was emitted; no values were persisted by this wizard.'
+say 'Next: initialize the pool marker, finalize the root-owned command-pool-v2 inventory and run enforcement acceptance.'
+say 'Use scripts/command-runtime-setup.mjs as described in docs/runner-host.md. No .env or Compose environment was emitted; no values were persisted by this wizard.'

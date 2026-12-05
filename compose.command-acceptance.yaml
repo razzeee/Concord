@@ -40,8 +40,12 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  api:
+    environment:
+      CONCORD_ALLOW_DETERMINISTIC_ADAPTER: "true"
   worker:
     environment:
+      CONCORD_ALLOW_DETERMINISTIC_ADAPTER: "true"
       RUNNER_URL: http://command-transport:4103
     depends_on:
       command-transport:

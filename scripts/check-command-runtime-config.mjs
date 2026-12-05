@@ -199,27 +199,6 @@ export async function checkPodmanServiceConfiguration(
 export async function checkCommandRuntimeConfig(env, dependencies = {}) {
   const { readCommandPoolInventory } =
     await import("../apps/runner/dist/command-pool.js");
-  const { readEngineCheckpoint } =
-    await import("../apps/runner/dist/command-engine-state.js");
-  await checkCommandRuntimePrerequisites(env, dependencies);
-  const pool = await (dependencies.inventory ?? readCommandPoolInventory)(
-    env.RUNNER_POOL_CONFIG,
-  );
-  const activation = await (dependencies.activation ?? readEngineCheckpoint)(
-    env.RUNNER_CHECKOUT_ROOT,
-  );
-  if (
-    activation.poolId !== pool.poolId ||
-    activation.markerId !== pool.markerId ||
-    activation.journalId !== pool.journalId
-  )
-    throw new Error("pool_marker_invalid");
-  return { ok: true };
-}
-
-export async function checkCommandRuntimePrerequisites(env, dependencies = {}) {
-  const { readCommandPoolInventory } =
-    await import("../apps/runner/dist/command-pool.js");
   const { imagePattern, createCommandPodman } =
     await import("../apps/runner/dist/command-podman.js");
   const { verifyCommandPoolMarker } =
@@ -440,7 +419,13 @@ export async function checkCommandRuntimePrerequisites(env, dependencies = {}) {
       throw new Error("slot_inheritance_invalid");
   }
   await (dependencies.readonly ?? readOnlyProbeSources)(pool.sourceRoot);
-  return { ok: true, activation: "unchecked" };
+  const { verifyCommandStore } =
+    await import("../apps/runner/dist/command-admission.js");
+  await (dependencies.verifyStore ?? verifyCommandStore)(
+    env.RUNNER_CHECKOUT_ROOT,
+    pool.journalId,
+  );
+  return { ok: true };
 }
 
 if (

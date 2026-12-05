@@ -1213,8 +1213,6 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachments
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAttachmentsParams';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody';
-export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201';
-export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201PermissionMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem';

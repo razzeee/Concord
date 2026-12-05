@@ -1,3 +1,4 @@
+import { artifactUrl, workspaceUrl } from "./workspace-url";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
@@ -24,7 +25,7 @@ async function login(page: Page) {
 }
 async function newStory(page: Page, workspace: string) {
   await login(page);
-  await page.goto(`/workspaces/${workspace}`);
+  await page.goto(await workspaceUrl(page, workspace!));
   await page.getByRole("button", { name: "New story", exact: true }).click();
 }
 
@@ -102,7 +103,7 @@ test("revoking workspace membership denies both AI validation and a stale Produc
       await db.query("select id from users where email=$1", [contributor])
     ).rows[0];
     const admin = await owner.newPage();
-    await admin.goto(`/workspaces/${workspace}/members`);
+    await admin.goto(`${await workspaceUrl(admin, workspace!)}/members`);
     const permission = admin.getByRole("checkbox", {
       name: `AI validation for ${contributor}`,
     });
@@ -944,7 +945,7 @@ test("a contributor applies a story review finding and publishes only after prot
   };
   await login(page);
   await page.goto(
-    `/workspaces/${workspace}/artifact?${new URLSearchParams({ path, revision: base })}`,
+    artifactUrl(await workspaceUrl(page, workspace!), path, base),
   );
   await page.getByRole("button", { name: "Edit draft" }).click();
   const queued = page.waitForResponse(
@@ -1202,27 +1203,6 @@ test("reindexing after story review disables stale findings but preserves histor
   await followBalanceCitation(page, before);
 });
 
-test("a retained session displays the origin of each finding relationship", async ({
-  page,
-}) => {
-  const sessionPath = process.env.STORY_RELATIONSHIP_SESSION_PATH;
-  test.skip(
-    !sessionPath,
-    "Requires a seeded session with both relationship origins; verifies presentation only",
-  );
-  await login(page);
-  await page.goto(sessionPath!);
-  const rows = page
-    .getByRole("region", { name: "Finding relationships" })
-    .getByRole("listitem");
-  await expect(rows.filter({ hasText: "confirmed-target" })).toContainText(
-    "Human-confirmed",
-  );
-  await expect(rows.filter({ hasText: "suggested-target" })).toContainText(
-    "Agent-discovered",
-  );
-});
-
 test("a reloaded story design conflict opens the human-confirmed object at its accepted snapshot", async ({
   page,
 }) => {
@@ -1238,7 +1218,11 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   const revision = process.env.STORY_REVIEW_CONTEXT!;
   await login(page);
   await page.goto(
-    `/workspaces/${workspace}/artifact?path=context/product/stories/refund-approval.md&revision=${revision}`,
+    artifactUrl(
+      await workspaceUrl(page, workspace!),
+      "context/product/stories/refund-approval.md",
+      revision,
+    ),
   );
   await selectComboboxOption(
     page.getByLabel("Attach Penpot board or component"),

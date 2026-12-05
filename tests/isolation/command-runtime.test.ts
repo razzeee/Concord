@@ -1,5 +1,5 @@
 import { beforeAll, afterAll, expect, test } from "vitest";
-import { mkdir, writeFile, readFile, lstat } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { join } from "node:path";
@@ -22,22 +22,12 @@ import {
   createCommandPodman,
   podmanRequest,
 } from "../../apps/runner/src/command-podman.js";
-import {
-  createEngineGuard,
-  admitEngineAction,
-} from "../../apps/runner/src/command-engine-state.js";
+import { createCommandAdmission } from "../../apps/runner/src/command-admission.js";
 import { DatabaseSync } from "node:sqlite";
 import {
   protectionWorkload,
   protectionRelease,
 } from "./protection-fixture.mjs";
-import {
-  parsePilotFixture,
-  verifyFixtureCleanup,
-  physicalObjectPrefix,
-  type PilotFixture,
-} from "../fixtures/concord-pilot.mjs";
-
 // This suite is a separate, mandatory acceptance gate. Missing prerequisites
 // throw in setup; there is deliberately no environment-controlled skip.
 let sources: Awaited<ReturnType<typeof createCommandSources>>;
@@ -45,9 +35,7 @@ let runtime: NonNullable<Awaited<ReturnType<typeof createHostCommandRuntime>>>;
 let fixtureRoot: string,
   repository: string,
   revision: string,
-  privateCanary: string,
-  fixture: PilotFixture;
-let fixtureOperations: string[] = [];
+  privateCanary: string;
 const requests: CommandExecutionRequest[] = [];
 const root = process.env.RUNNER_CHECKOUT_ROOT;
 
@@ -123,47 +111,20 @@ function controlIdentity(request: CommandExecutionRequest) {
 }
 
 beforeAll(async () => {
-  const fixturePath = process.env.CONCORD_PILOT_FIXTURE;
   if (
     !root ||
     !process.env.RUNNER_POOL_CONFIG ||
-    !process.env.RUNNER_ISOLATION_POOL_ID ||
-    !fixturePath ||
-    !process.env.CONCORD_PHYSICAL_FIXTURE_ROOT
+    !process.env.RUNNER_ISOLATION_POOL_ID
   )
     throw new Error(
-      "Isolation requires the administrator-provisioned dedicated rootless/XFS test pool, retained pilot fixture and precreated fixture directory. No fallback or skip is permitted.",
+      "Isolation requires an administrator-designated rootless XFS test pool",
     );
-  fixture = parsePilotFixture(JSON.parse(await readFile(fixturePath, "utf8")));
-  if (fixture.poolId !== process.env.RUNNER_ISOLATION_POOL_ID)
-    throw new Error("Retained fixture pool does not match the runtime pool");
-  fixtureRoot = process.env.CONCORD_PHYSICAL_FIXTURE_ROOT;
-  if (
-    fixtureRoot !== `/var/lib/concord/acceptance/${fixture.fixtureId}/work` ||
-    (await lstat(fixtureRoot)).isDirectory() !== true
-  )
-    throw new Error("Retained fixture directory is not an owned directory");
-  const marker = JSON.parse(
-    await readFile(join(fixtureRoot, ".concord-pilot-fixture.json"), "utf8"),
-  );
-  if (
-    marker.fixtureId !== fixture.fixtureId ||
-    marker.installationId !== fixture.installationId
-  )
-    throw new Error("Retained fixture directory identity changed");
   const inventory = await readCommandPoolInventory(
     process.env.RUNNER_POOL_CONFIG,
   );
   if (inventory.poolId !== process.env.RUNNER_ISOLATION_POOL_ID)
     throw new Error("Isolation pool confirmation does not match inventory");
-  fixtureOperations = [...(fixture.scopes?.physical.operationIds ?? [])];
-  if (
-    fixtureOperations.length < 32 ||
-    fixtureOperations.some((id) => !fixture.operations.includes(id))
-  )
-    throw new Error(
-      "Retained fixture does not predeclare enough physical operation identities",
-    );
+  fixtureRoot = await mkdtemp(join(root, "isolation-"));
   repository = join(fixtureRoot, "repository");
   await mkdir(repository);
   const git = (...args: string[]) =>
@@ -188,76 +149,24 @@ beforeAll(async () => {
 }, 650000);
 
 afterAll(async () => {
-  const results: CommandResult[] = [];
-  if (runtime) {
-    for (const request of requests) {
-      const result = await finish(request);
-      expect(
-        result.cleanup,
-        "test-owned lease must be cleaned, never erased by test teardown",
-      ).toBe("completed");
-      expect(result.sourceCleanup).toBe("completed");
-      results.push(result);
+  try {
+    if (runtime) {
+      for (const request of requests) {
+        const result = await finish(request);
+        expect(result.cleanup).toBe("completed");
+        expect(result.sourceCleanup).toBe("completed");
+      }
     }
-    await runtime.close();
-  }
-  await sources?.close();
-  if (
-    fixtureRoot &&
-    fixtureRoot === `/var/lib/concord/acceptance/${fixture.fixtureId}/work`
-  ) {
-    try {
-      if (!sources || !requests.length || results.length !== requests.length)
-        throw new Error("retained fixture cleanup was not observed");
-      const cleanup = {
-        fixtureId: fixture.fixtureId,
-        state: "verified",
-        sourceCleanup: results.every(
-          (result) => result.sourceCleanup === "completed",
-        )
-          ? "completed"
-          : "failed",
-        workspaceCleanup: results.every(
-          (result) => result.cleanup === "completed",
-        )
-          ? "completed"
-          : "failed",
-        operations: requests.map((request) => request.executionOperationId),
-      };
-      verifyFixtureCleanup(fixture, cleanup);
-      if (!process.env.CONCORD_PHYSICAL_CLEANUP_RECEIPT)
-        throw new Error("retained fixture cleanup publication is unavailable");
-      await writeFile(
-        process.env.CONCORD_PHYSICAL_CLEANUP_RECEIPT,
-        JSON.stringify(cleanup),
-        { mode: 0o600 },
-      );
-    } catch (error) {
-      if (process.env.CONCORD_PHYSICAL_CLEANUP_RECEIPT)
-        await writeFile(
-          process.env.CONCORD_PHYSICAL_CLEANUP_RECEIPT,
-          JSON.stringify({
-            fixtureId: fixture?.fixtureId,
-            state: "quarantined",
-            operations: requests.map((request) => request.executionOperationId),
-          }),
-          { mode: 0o600 },
-        ).catch(() => {});
-      throw error;
-    }
+  } finally {
+    await runtime?.close();
+    await sources?.close();
+    if (fixtureRoot) await rm(fixtureRoot, { recursive: true });
   }
 }, 650000);
 
 async function start(script: string, workingDirectory = ".") {
-  const id = fixtureOperations.shift();
-  const preparationId = fixtureOperations.shift();
-  if (!id || !preparationId)
-    throw new Error("retained fixture operation scope exhausted");
-  if (
-    !fixture.operations.includes(id) ||
-    !fixture.operations.includes(preparationId)
-  )
-    throw new Error("retained fixture operation was not predeclared");
+  const id = crypto.randomUUID();
+  const preparationId = crypto.randomUUID();
   const command = commandRequestSchema.parse({
     version: "command-request-v1",
     workspaceId: id,
@@ -309,7 +218,7 @@ async function start(script: string, workingDirectory = ".") {
       limits: commandLimits,
     },
     reviewId: id,
-    objectPrefix: physicalObjectPrefix(id).slice(0, -1),
+    objectPrefix: `workspaces/${id}/sessions/${id}/commands/${id}/executions/${id}`,
   });
   const descriptor = {
     version: "command-source-descriptor-v1" as const,
@@ -325,23 +234,29 @@ async function start(script: string, workingDirectory = ".") {
         : pin,
     ),
   };
-  const activation = await createEngineGuard(root!).activation();
   const signed = new DatabaseSync(
     join(root!, "command-state", "operations.sqlite"),
   );
   try {
-    admitEngineAction(signed, activation, request, () => {
-      signed
-        .prepare(
-          "INSERT INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'execute',?,?)",
-        )
-        .run(
-          id,
-          id,
-          commandBodyDigest(JSON.stringify(request)),
-          JSON.stringify(request),
-        );
-    });
+    await createCommandAdmission(root!).admit(
+      signed,
+      {
+        ...request,
+        executionBodyDigest: commandBodyDigest(JSON.stringify(request)),
+      },
+      () => {
+        signed
+          .prepare(
+            "INSERT INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'execute',?,?)",
+          )
+          .run(
+            id,
+            id,
+            commandBodyDigest(JSON.stringify(request)),
+            JSON.stringify(request),
+          );
+      },
+    );
   } finally {
     signed.close();
   }

@@ -30,7 +30,6 @@ import {
   workspaces,
 } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
-import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import { recordedRequestDigest } from "./workbench-capture.js";
 import { hasOtherCommandReviewer } from "./review-access.js";
 import { deriveCommandGrantPattern, matchesCommandGrant } from "./grants.js";
@@ -153,7 +152,6 @@ export async function recordCommandRequest(
   if (!digest) throw new CommandConflict("command_digest_mismatch");
   const policy = decideCommand(request);
   return db.transaction(async (tx) => {
-    await assertPilotAdmission(tx);
     const { session, attempt } = await lockSession(
       tx,
       request.workspaceId,
@@ -505,8 +503,6 @@ export async function reviewCommand(
   )
     throw new CommandConflict("command_review_invalid");
   const result = await db.transaction(async (tx) => {
-    if (input.outcome === "approved") await assertPilotAdmission(tx);
-    else await assertPilotRecovery(tx);
     // The workspace lock follows membership mutation's lock order. Keep the
     // membership row locked until the authority and outbox transaction commits.
     await tx.execute(
@@ -985,7 +981,6 @@ export async function expireCommandReview(
   },
 ) {
   return db.transaction(async (tx) => {
-    await assertPilotRecovery(tx);
     const { session, attempt } = await lockSession(
       tx,
       job.workspaceId,

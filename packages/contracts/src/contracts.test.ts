@@ -221,16 +221,15 @@ describe("workspace contract", () => {
       createdAt: "2026-09-03T12:00:00.000Z",
     };
     expect(workspaceSchema.parse(workspace)).toEqual(workspace);
-    const {
-      contextPublicationMode: _,
-      workbenchPermissionMode: _permissionMode,
-      archivedAt: _archivedAt,
-      ...legacyWorkspace
-    } = workspace;
-    const parsedLegacy = workspaceSchema.parse(legacyWorkspace);
-    expect(parsedLegacy.contextPublicationMode).toBe("direct");
-    expect(parsedLegacy.workbenchPermissionMode).toBe("supervised");
-    expect(parsedLegacy.archivedAt).toBeNull();
+    for (const field of [
+      "contextPublicationMode",
+      "workbenchPermissionMode",
+      "archivedAt",
+    ] as const) {
+      expect(
+        workspaceSchema.safeParse({ ...workspace, [field]: undefined }).success,
+      ).toBe(false);
+    }
   });
 
   it("validates workbench permission modes on workspace and thread updates", () => {

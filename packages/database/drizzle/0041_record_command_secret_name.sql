@@ -1,1 +1,0 @@
-ALTER TABLE "command_requests" ADD COLUMN "requested_secret_name" text;

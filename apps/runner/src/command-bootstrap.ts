@@ -1,8 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, open, readFile, link, unlink } from "node:fs/promises";
+import { lstat, mkdtemp, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { constants } from "node:fs";
 import { z } from "zod";
 import { withCommandLock } from "./command-source-lock.js";
 import {
@@ -11,11 +10,12 @@ import {
 } from "./command-pool.js";
 import { imagePattern, type CommandPodman } from "./command-podman.js";
 import {
-  engineCheckpointDigest,
-  installEngineActivation,
-  type EngineActivation,
-  type EngineEligibility,
-} from "./command-engine-state.js";
+  readJournalIdentity,
+  requireCommandStoreBinding,
+  requireJournalIdentity,
+  verifyCommandStore,
+} from "./command-admission.js";
+import { openCommandStore } from "./command-store.js";
 
 const bootstrapSchema = z
   .object({
@@ -43,51 +43,76 @@ const bootstrapSchema = z
   })
   .strict();
 type Bootstrap = z.infer<typeof bootstrapSchema>;
-export type BootstrapRequest = Pick<
-  Bootstrap,
-  "poolId" | "serviceUid" | "serviceGid" | "image"
->;
+const bootstrapRequestSchema = bootstrapSchema.pick({
+  poolId: true,
+  serviceUid: true,
+  serviceGid: true,
+  image: true,
+});
+export type BootstrapRequest = z.infer<typeof bootstrapRequestSchema>;
+export const parseBootstrapRequest = (input: unknown) =>
+  bootstrapRequestSchema.parse(input);
 const hash = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-async function exclusiveFile(directory: string, name: string, value: string) {
-  const temporary = join(directory, `.${name}-${randomUUID()}`);
-  const file = await open(temporary, "wx", 0o600);
+async function syncPath(path: string) {
+  const file = await open(path, "r");
   try {
-    await file.writeFile(value);
     await file.sync();
   } finally {
     await file.close();
   }
-  // link publishes a complete inode atomically without replacing existing identity.
+}
+
+async function initializeJournal(
+  root: string,
+  directory: string,
+  input: BootstrapRequest,
+) {
   try {
-    await link(temporary, join(directory, name));
+    await lstat(directory);
+    return;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    const existing = await open(
-      join(directory, name),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    );
-    try {
-      if (
-        (await existing.stat()).size !== Buffer.byteLength(value) ||
-        (await existing.readFile("utf8")) !== value
-      )
-        throw new Error("command_engine_identity_conflict");
-      await existing.sync();
-    } finally {
-      await existing.close();
-    }
-  } finally {
-    await unlink(temporary);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const parent = await open(directory, "r");
+  const state = bootstrapSchema.parse({
+    version: "command-bootstrap-v1",
+    engineKind: "rootless-podman",
+    ...input,
+    journalId: randomUUID(),
+    state: "identity_persisted",
+    markerId: null,
+    inventoryDigest: null,
+  });
+  const staging = await mkdtemp(join(root, ".command-runtime-"));
   try {
-    await parent.sync();
+    const db = new DatabaseSync(join(staging, "runtime.sqlite"));
+    try {
+      db.exec(
+        "PRAGMA synchronous=FULL; BEGIN IMMEDIATE; CREATE TABLE bootstrap(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL); CREATE TABLE identity(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL)",
+      );
+      db.prepare("INSERT INTO bootstrap VALUES(1,?)").run(
+        JSON.stringify(state),
+      );
+      db.prepare("INSERT INTO identity VALUES(1,?)").run(state.journalId);
+      db.exec("COMMIT");
+    } finally {
+      db.close();
+    }
+    const identity = await open(join(staging, "identity"), "wx", 0o600);
+    try {
+      await identity.writeFile(state.journalId);
+      await identity.sync();
+    } finally {
+      await identity.close();
+    }
+    await syncPath(staging);
+    await rename(staging, directory);
   } finally {
-    await parent.close();
+    await rm(staging, { recursive: true, force: true });
   }
 }
+
 async function marker(client: CommandPodman, state: Bootstrap) {
   const found = await client.inspect(
     state.markerId ?? `concord-pool-${state.poolId}`,
@@ -117,15 +142,7 @@ export async function verifyCommandPoolMarker(
     readOnly: true,
   });
   try {
-    const state = bootstrapSchema.parse(
-      JSON.parse(
-        (
-          db.prepare("SELECT value FROM bootstrap WHERE id=1").get() as {
-            value: string;
-          }
-        ).value,
-      ),
-    );
+    const state = readBootstrap(db);
     if (
       state.state !== "inventory_finalized" ||
       state.poolId !== inventory.poolId ||
@@ -142,68 +159,30 @@ export async function verifyCommandPoolMarker(
   }
 }
 
-// Explicit operator action only. A pre-existing directory without bootstrap state
-// is legacy/unknown, never a request to initialize it as an empty Podman journal.
 export async function bootstrapCommandPool(
   root: string,
   input: BootstrapRequest,
   client: CommandPodman,
 ) {
   const directory = join(root, "command-runtime");
-  let fresh = false;
-  try {
-    await mkdir(directory, { mode: 0o700 });
-    fresh = true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-  }
-  return withCommandLock(directory, "bootstrap", async () => {
-    const db = new DatabaseSync(join(directory, "runtime.sqlite"));
+  return withCommandLock(root, "command-pool-bootstrap", async () => {
+    await initializeJournal(root, directory, input);
+    const journalPath = join(directory, "runtime.sqlite");
+    requireExistingJournal(journalPath);
+    await syncPath(root);
+    const db = new DatabaseSync(journalPath);
     try {
       db.exec(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000",
       );
-      if (fresh) {
-        const state = bootstrapSchema.parse({
-          version: "command-bootstrap-v1",
-          engineKind: "rootless-podman",
-          ...input,
-          journalId: randomUUID(),
-          state: "identity_persisted",
-          markerId: null,
-          inventoryDigest: null,
-        });
-        db.exec(
-          "BEGIN IMMEDIATE; CREATE TABLE bootstrap(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL); CREATE TABLE identity(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL)",
-        );
-        db.prepare("INSERT INTO bootstrap VALUES(1,?)").run(
-          JSON.stringify(state),
-        );
-        db.prepare("INSERT INTO identity VALUES(1,?)").run(state.journalId);
-        db.exec("COMMIT");
-        await exclusiveFile(directory, "identity", state.journalId);
-      }
-      const row = db.prepare("SELECT value FROM bootstrap WHERE id=1").get() as
-        { value: string } | undefined;
-      if (!row) throw new Error("command_bootstrap_state_missing");
-      const state = bootstrapSchema.parse(JSON.parse(row.value));
-      try {
-        await readFile(join(directory, "identity"), "utf8");
-      } catch (error) {
-        if (
-          (error as NodeJS.ErrnoException).code !== "ENOENT" ||
-          state.state !== "identity_persisted"
-        )
-          throw error;
-        await exclusiveFile(directory, "identity", state.journalId);
-      }
+      const state = readBootstrap(db);
+      requireJournalIdentity(db, state.journalId);
       if (
         state.poolId !== input.poolId ||
         state.serviceUid !== input.serviceUid ||
         state.serviceGid !== input.serviceGid ||
         state.image !== input.image ||
-        (await readFile(join(directory, "identity"), "utf8")) !==
-          state.journalId
+        (await readJournalIdentity(root)) !== state.journalId
       )
         throw new Error("command_bootstrap_identity_conflict");
       await client.identity();
@@ -244,74 +223,25 @@ export async function bootstrapCommandPool(
   });
 }
 
-export async function verifyCommandBootstrap(
-  root: string,
-  input: BootstrapRequest,
-  client: CommandPodman,
-) {
-  const database = new DatabaseSync(
-    join(root, "command-runtime/runtime.sqlite"),
-    { readOnly: true },
-  );
-  try {
-    const row = database
-      .prepare("SELECT value FROM bootstrap WHERE id=1")
-      .get() as { value: string } | undefined;
-    const state = bootstrapSchema.parse(
-      row ? JSON.parse(row.value) : undefined,
-    );
-    if (
-      !["marker_recorded", "inventory_finalized"].includes(state.state) ||
-      state.poolId !== input.poolId ||
-      state.serviceUid !== input.serviceUid ||
-      state.serviceGid !== input.serviceGid ||
-      state.image !== input.image ||
-      !(await marker(client, state))
-    )
-      throw Error("command_bootstrap_identity_conflict");
-    const identity = await open(
-      join(root, "command-runtime/identity"),
-      constants.O_RDONLY | constants.O_NOFOLLOW,
-    );
-    try {
-      const info = await identity.stat();
-      if (
-        !info.isFile() ||
-        info.nlink !== 1 ||
-        info.uid !== process.getuid!() ||
-        info.mode & 0o077 ||
-        (await identity.readFile("utf8")) !== state.journalId
-      )
-        throw Error("command_bootstrap_identity_conflict");
-    } finally {
-      await identity.close();
-    }
-    return state;
-  } finally {
-    database.close();
-  }
-}
-
 export async function finalizeCommandPool(
   root: string,
   input: CommandPoolInventory,
   client: CommandPodman,
 ) {
   const inventory = commandPoolInventorySchema.parse(input);
+  if (inventory.sourceRoot !== join(root, "command-sources"))
+    throw new Error("command_bootstrap_inventory_conflict");
   const directory = join(root, "command-runtime");
-  return withCommandLock(directory, "bootstrap", async () => {
-    const db = new DatabaseSync(join(directory, "runtime.sqlite"));
+  return withCommandLock(root, "command-pool-bootstrap", async () => {
+    const journalPath = join(directory, "runtime.sqlite");
+    requireExistingJournal(journalPath);
+    const db = new DatabaseSync(journalPath);
     try {
       db.exec("PRAGMA synchronous=FULL");
-      const state = bootstrapSchema.parse(
-        JSON.parse(
-          (
-            db.prepare("SELECT value FROM bootstrap WHERE id=1").get() as {
-              value: string;
-            }
-          ).value,
-        ),
-      );
+      const state = readBootstrap(db);
+      requireJournalIdentity(db, state.journalId);
+      if ((await readJournalIdentity(root)) !== state.journalId)
+        throw new Error("command_bootstrap_identity_conflict");
       if (
         !["marker_recorded", "inventory_finalized"].includes(state.state) ||
         state.markerId !== inventory.markerId ||
@@ -323,6 +253,13 @@ export async function finalizeCommandPool(
         !(await marker(client, state))
       )
         throw new Error("command_bootstrap_inventory_conflict");
+      if (state.state === "inventory_finalized") {
+        await verifyCommandStore(root, state.journalId);
+        return state;
+      }
+      await bindCommandStore(root, state.journalId);
+      await syncPath(join(root, "command-state"));
+      await syncPath(root);
       state.inventoryDigest = hash(inventory);
       state.state = "inventory_finalized";
       db.exec(
@@ -352,105 +289,46 @@ export async function finalizeCommandPool(
   });
 }
 
-// Caller must hold operator quiescence and re-assess all stores immediately
-// before this boundary. No route or startup calls this finalization function.
-export async function activateCommandEngine(
-  root: string,
-  activation: EngineActivation,
-  reassess: () => Promise<{ digest: string; history: EngineEligibility[] }>,
-) {
-  return withCommandLock(
-    join(root, "command-runtime"),
-    "bootstrap",
-    async () => {
-      const assessment = await reassess();
-      if (assessment.digest !== activation.assessmentDigest)
-        throw new Error("command_cutover_assessment_changed");
-      const runtime = new DatabaseSync(
-        join(root, "command-runtime", "runtime.sqlite"),
-      );
-      const signed = new DatabaseSync(
-        join(root, "command-state", "operations.sqlite"),
-      );
-      try {
-        runtime.exec("PRAGMA synchronous=FULL");
-        signed.exec("PRAGMA synchronous=FULL");
-        const bootstrap = bootstrapSchema.parse(
-          JSON.parse(
-            (
-              runtime
-                .prepare("SELECT value FROM bootstrap WHERE id=1")
-                .get() as { value: string }
-            ).value,
-          ),
-        );
-        if (
-          bootstrap.state !== "inventory_finalized" ||
-          bootstrap.journalId !== activation.journalId ||
-          bootstrap.poolId !== activation.poolId ||
-          bootstrap.markerId !== activation.markerId ||
-          bootstrap.inventoryDigest !== activation.inventoryDigest ||
-          bootstrap.serviceUid !== activation.serviceUid ||
-          bootstrap.serviceGid !== activation.serviceGid
-        )
-          throw new Error("command_engine_activation_conflict");
-        try {
-          await exclusiveFile(
-            join(root, "command-state"),
-            "identity",
-            activation.storeId,
-          );
-        } catch (error) {
-          if (
-            (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-            (await readFile(
-              join(root, "command-state", "identity"),
-              "utf8",
-            )) !== activation.storeId
-          )
-            throw error;
-        }
-        installEngineActivation(signed, activation, assessment.history);
-        const checkpoint = engineCheckpointDigest(activation);
-        runtime.exec(
-          "CREATE TABLE IF NOT EXISTS engine_checkpoint(id INTEGER PRIMARY KEY CHECK(id=1),checkpoint TEXT NOT NULL)",
-        );
-        runtime
-          .prepare("INSERT OR IGNORE INTO engine_checkpoint VALUES(1,?)")
-          .run(checkpoint);
-        if (
-          (
-            runtime
-              .prepare("SELECT checkpoint FROM engine_checkpoint WHERE id=1")
-              .get() as { checkpoint: string }
-          ).checkpoint !== checkpoint
-        )
-          throw new Error("command_engine_activation_conflict");
-        try {
-          await exclusiveFile(
-            join(root, "command-runtime"),
-            "activation.json",
-            JSON.stringify(activation),
-          );
-        } catch (error) {
-          if (
-            (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-            (await readFile(
-              join(root, "command-runtime", "activation.json"),
-              "utf8",
-            )) !== JSON.stringify(activation)
-          )
-            throw error;
-        }
-        signed
-          .prepare(
-            "UPDATE engine_activations SET state='finalized' WHERE id=1 AND checkpoint=?",
-          )
-          .run(checkpoint);
-      } finally {
-        runtime.close();
-        signed.close();
+async function bindCommandStore(root: string, journalId: string) {
+  const db = await openCommandStore(root);
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const existing = db
+      .prepare("SELECT journal_id FROM runtime_binding WHERE id=1")
+      .get();
+    if (!existing) {
+      for (const table of [
+        "operations",
+        "nonces",
+        "preparation_actions",
+        "preparation_fences",
+        "execution_admissions",
+      ]) {
+        if (db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get())
+          throw new Error("command_store_not_empty");
       }
-    },
-  );
+      db.prepare("INSERT INTO runtime_binding VALUES(1,?)").run(journalId);
+    }
+    requireCommandStoreBinding(db, journalId);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+}
+
+function readBootstrap(db: DatabaseSync) {
+  const row = db.prepare("SELECT value FROM bootstrap WHERE id=1").get();
+  if (typeof row?.value !== "string")
+    throw new Error("command_bootstrap_state_missing");
+  return bootstrapSchema.parse(JSON.parse(row.value));
+}
+
+function requireExistingJournal(path: string) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    if (!db.prepare("SELECT 1 FROM bootstrap WHERE id=1").get())
+      throw new Error("command_bootstrap_state_missing");
+  } finally {
+    db.close();
+  }
 }

@@ -1,5 +1,4 @@
 import { and, asc, eq, sql } from "drizzle-orm";
-import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import {
   applicationIndexRuns,
   contextIndexRuns,
@@ -314,7 +313,6 @@ export async function recordCommandSourceDelivery(
   selected: SelectedCommandCredential[] = [],
 ) {
   return db.transaction(async (tx) => {
-    await assertPilotAdmission(tx, job.operationId);
     const row = await loadTarget(tx, job, true);
     if (
       !row ||
@@ -619,7 +617,6 @@ export async function queueCommandSourceRetry(db: Database, job: CommandJob) {
 
 export async function sweepCommandSourceReconciliation(db: Database) {
   return db.transaction(async (tx) => {
-    await assertPilotRecovery(tx);
     const due = await tx
       .select({ target: commandSourceTargets, execution: commandExecutions })
       .from(commandSourceTargets)
@@ -674,7 +671,6 @@ export async function recordCommandSourceReconciliation(
   },
 ) {
   await db.transaction(async (tx) => {
-    await assertPilotRecovery(tx);
     const row = await loadTarget(tx, job, true);
     if (!row || row.target.reconciliation === "completed") return;
     const attempts = row.target.reconciliationAttempts + 1;

@@ -2855,12 +2855,14 @@ export function DeliveryHubView({
     >,
   ) => {
     const prompt = formatFindingFixPrompt(finding);
-    if (pr.workbenchThreadId) {
+    if (pr.workbenchThreadNumber) {
       void navigate({
-        to: "/$workspaceSlug/workbench",
-        params: { workspaceSlug },
+        to: "/$workspaceSlug/workbench/$threadNumber",
+        params: {
+          workspaceSlug,
+          threadNumber: String(pr.workbenchThreadNumber),
+        },
         search: {
-          thread: pr.workbenchThreadId,
           draft: prompt,
         },
       });
@@ -3071,14 +3073,12 @@ export function DeliveryHubView({
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
-              {pr.workbenchThreadId ? (
+              {pr.workbenchThreadNumber ? (
                 <Link
                   to="/$workspaceSlug/workbench/$threadNumber"
                   params={{
                     workspaceSlug,
-                    threadNumber: String(
-                      pr.workbenchThreadNumber ?? pr.workbenchThreadId,
-                    ),
+                    threadNumber: String(pr.workbenchThreadNumber),
                   }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >

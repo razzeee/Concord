@@ -1090,7 +1090,7 @@ export function SchedulesView({
                               </div>
 
                               <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                                {run.threadId &&
+                                {run.threadNumber &&
                                   canManage &&
                                   run.status === "waiting_for_attention" && (
                                     <Button
@@ -1101,7 +1101,7 @@ export function SchedulesView({
                                           params={{
                                             workspaceSlug,
                                             threadNumber: String(
-                                              run.threadNumber ?? run.threadId,
+                                              run.threadNumber,
                                             ),
                                           }}
                                         />
@@ -1115,7 +1115,7 @@ export function SchedulesView({
                                         : "Answer in Workbench"}
                                     </Button>
                                   )}
-                                {run.threadId &&
+                                {run.threadNumber &&
                                   (!canManage ||
                                     run.status !== "waiting_for_attention") && (
                                     <Button
@@ -1127,7 +1127,7 @@ export function SchedulesView({
                                           params={{
                                             workspaceSlug,
                                             threadNumber: String(
-                                              run.threadNumber ?? run.threadId,
+                                              run.threadNumber,
                                             ),
                                           }}
                                         />
@@ -1307,7 +1307,7 @@ function LedgerGroup({
               <div className="flex shrink-0 items-center gap-1">
                 {canManage &&
                 item.needsAttention &&
-                (item.attentionThreadId ?? item.latestRun?.threadId) &&
+                (item.attentionThreadNumber ?? item.latestRun?.threadNumber) &&
                 (item.attentionKind === "question" ||
                   item.attentionKind === "approval") ? (
                   <Button
@@ -1320,10 +1320,7 @@ function LedgerGroup({
                           workspaceSlug,
                           threadNumber: String(
                             item.attentionThreadNumber ??
-                              item.latestRun?.threadNumber ??
-                              item.attentionThreadId ??
-                              item.latestRun?.threadId ??
-                              "",
+                              item.latestRun?.threadNumber,
                           ),
                         }}
                       />

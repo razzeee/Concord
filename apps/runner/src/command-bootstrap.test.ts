@@ -1,17 +1,18 @@
-import { mkdtemp, mkdir, rm, readFile, unlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
   bootstrapCommandPool,
   finalizeCommandPool,
-  activateCommandEngine,
 } from "./command-bootstrap.js";
 import {
-  readEngineCheckpoint,
-  type EngineActivation,
-} from "./command-engine-state.js";
+  createCommandAdmission,
+  verifyCommandStore,
+} from "./command-admission.js";
+import { openCommandStore } from "./command-store.js";
 import {
   inventory,
   podmanContainerFixture,
@@ -67,63 +68,88 @@ test("interrupted marker creation reconciles one mount-free marker without start
     expect(client.start).not.toHaveBeenCalled();
     expect(client.list).not.toHaveBeenCalled();
     expect(client.control).not.toHaveBeenCalled();
-    await expect(readEngineCheckpoint(root)).rejects.toThrow();
-    const finalized = await finalizeCommandPool(
-      root,
-      { ...inventory, journalId: state.journalId, markerId: state.markerId! },
-      client,
-    );
-    await mkdir(join(root, "command-state"));
-    const activation: EngineActivation = {
-      version: "command-engine-activation-v1",
-      activationId: crypto.randomUUID(),
-      storeId: crypto.randomUUID(),
+    await expect(verifyCommandStore(root, state.journalId)).rejects.toThrow();
+    const configuredPool = {
+      ...inventory,
+      sourceRoot: join(root, "command-sources"),
       journalId: state.journalId,
-      poolId: state.poolId,
       markerId: state.markerId!,
-      engineKind: "rootless-podman",
-      serviceUid: state.serviceUid,
-      serviceGid: state.serviceGid,
-      inventoryDigest: finalized.inventoryDigest!,
-      assessmentDigest: "d".repeat(64),
     };
-    const reassess = async () => ({
-      digest: activation.assessmentDigest,
-      history: [],
-    });
-    await activateCommandEngine(root, activation, reassess);
-    expect(await readEngineCheckpoint(root)).toEqual(activation);
-    for (const boundary of [
-      "signed-prepared",
-      "runtime-checkpoint-missing",
-      "checkpoint-file-missing",
-    ]) {
-      const signed = new DatabaseSync(
-        join(root, "command-state", "operations.sqlite"),
-      );
-      signed.exec("UPDATE engine_activations SET state='prepared'");
-      signed.close();
-      if (boundary === "runtime-checkpoint-missing") {
-        const runtime = new DatabaseSync(
-          join(root, "command-runtime", "runtime.sqlite"),
-        );
-        runtime.exec("DELETE FROM engine_checkpoint");
-        runtime.close();
-      }
-      if (boundary === "checkpoint-file-missing")
-        await unlink(join(root, "command-runtime", "activation.json"));
-      await expect(readEngineCheckpoint(root)).rejects.toThrow();
-      await activateCommandEngine(root, activation, reassess);
-      expect(await readEngineCheckpoint(root)).toEqual(activation);
-      expect(client.create).toHaveBeenCalledTimes(1);
-    }
-    await activateCommandEngine(root, activation, reassess);
     await expect(
-      activateCommandEngine(
+      finalizeCommandPool(
         root,
-        { ...activation, storeId: crypto.randomUUID() },
-        reassess,
+        { ...configuredPool, sourceRoot: inventory.sourceRoot },
+        client,
       ),
+    ).rejects.toThrow("command_bootstrap_inventory_conflict");
+    await finalizeCommandPool(root, configuredPool, client);
+    await verifyCommandStore(root, state.journalId);
+    const journal = new DatabaseSync(
+      join(root, "command-runtime", "runtime.sqlite"),
+    );
+    journal
+      .prepare("UPDATE bootstrap SET value=? WHERE id=1")
+      .run(JSON.stringify(state));
+    journal.close();
+    await expect(verifyCommandStore(root, state.journalId)).rejects.toThrow(
+      "command_runtime_journal_lost",
+    );
+    await finalizeCommandPool(root, configuredPool, client);
+    await verifyCommandStore(root, state.journalId);
+    expect(client.create).toHaveBeenCalledTimes(1);
+    const signedPath = join(root, "command-state", "operations.sqlite");
+    const operation = {
+      executionOperationId: randomUUID(),
+      policyDecisionId: randomUUID(),
+      commandDigest: "a".repeat(64),
+      executionBodyDigest: "b".repeat(64),
+      descriptorDigest: "c".repeat(64),
+    };
+    const store = await openCommandStore(root);
+    const admission = createCommandAdmission(root);
+    try {
+      await expect(
+        admission.admit(store, operation, () => {
+          throw new Error("action rejected");
+        }),
+      ).rejects.toThrow("action rejected");
+      await expect(admission.assert(operation)).rejects.toThrow(
+        "command_operation_not_admitted",
+      );
+      await admission.admit(store, operation, () => {});
+    } finally {
+      store.close();
+    }
+    const reopened = await openCommandStore(root);
+    const recoveredAdmission = createCommandAdmission(root);
+    try {
+      await recoveredAdmission.assert(operation);
+      for (const changed of [
+        "executionBodyDigest",
+        "descriptorDigest",
+      ] as const) {
+        const action = vi.fn();
+        await expect(
+          recoveredAdmission.admit(
+            reopened,
+            {
+              ...operation,
+              [changed]: "d".repeat(64),
+            },
+            action,
+          ),
+        ).rejects.toThrow("command_operation_conflict");
+        expect(action).not.toHaveBeenCalled();
+      }
+    } finally {
+      reopened.close();
+    }
+    const signed = new DatabaseSync(signedPath);
+    signed.exec("DELETE FROM runtime_binding");
+    signed.close();
+    await expect(verifyCommandStore(root, state.journalId)).rejects.toThrow();
+    await expect(
+      finalizeCommandPool(root, configuredPool, client),
     ).rejects.toThrow();
     expect(
       await readFile(join(root, "command-runtime", "identity"), "utf8"),
@@ -134,7 +160,7 @@ test("interrupted marker creation reconciles one mount-free marker without start
 });
 
 test("bootstrap refuses an existing untagged journal directory before any engine effects", async () => {
-  const root = await mkdtemp(join(tmpdir(), "command-bootstrap-legacy-"));
+  const root = await mkdtemp(join(tmpdir(), "command-bootstrap-untagged-"));
   await mkdir(join(root, "command-runtime"));
   const effect = vi.fn(async (): Promise<never> => {
     throw new Error("unexpected engine effect");
@@ -163,6 +189,7 @@ test("bootstrap refuses an existing untagged journal directory before any engine
       ),
     ).rejects.toThrow();
     expect(effect).not.toHaveBeenCalled();
+    expect(await readdir(join(root, "command-runtime"))).toEqual([]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

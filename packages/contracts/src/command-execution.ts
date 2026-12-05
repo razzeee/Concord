@@ -233,7 +233,7 @@ export const commandResultSchema = z
     limits: commandLimitsSchema,
     runtime: z
       .object({
-        kind: z.enum(["rootless-docker", "rootless-podman"]),
+        kind: z.literal("rootless-podman"),
         imageDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
       })
       .strict(),

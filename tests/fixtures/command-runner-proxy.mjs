@@ -1,7 +1,5 @@
 import { createServer, request } from "node:http";
-import { timingSafeEqual, createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { open, readFile } from "node:fs/promises";
+import { timingSafeEqual } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
@@ -10,36 +8,17 @@ const UUID =
 
 // Acceptance-only transport coordination. No adapter, signature, request body or
 // runner response is replaced. Preparation credentials are streamed, not logged.
-export function createRunnerTransport({
-  target,
-  token,
-  operationIds,
-  fixtureId,
-  workspaceIds = [],
-  recordAdmission,
-}) {
+export function createRunnerTransport({ target, token }) {
   const destination = new URL(target);
   if (
     destination.protocol !== "http:" ||
     !["127.0.0.1", "localhost", "runner"].includes(destination.hostname) ||
-    !token ||
-    !fixtureId ||
-    !UUID.test(fixtureId) ||
-    !Array.isArray(operationIds) ||
-    !operationIds.length ||
-    operationIds.some((id) => typeof id !== "string" || !UUID.test(id))
+    !token
   )
     throw Error("private test transport required");
-  const allowedOperations = new Set(operationIds);
-  if (
-    !Array.isArray(workspaceIds) ||
-    workspaceIds.some((id) => !UUID.test(id)) ||
-    (workspaceIds.length && typeof recordAdmission !== "function")
-  )
-    throw Error("private fixture admission journal required");
-  const allowedWorkspaces = new Set(workspaceIds);
   let armed = null,
-    held = null;
+    held = null,
+    released = null;
   const cancellations = [];
   const server = createServer(async (req, res) => {
     const fail = (status) => {
@@ -116,7 +95,7 @@ export function createRunnerTransport({
       )
         return fail(403);
       if (req.method === "GET" && req.url === "/_control/state")
-        return json({ fixtureId, held: held?.identity ?? null, cancellations });
+        return json({ held: held?.identity ?? null, cancellations, released });
       if (req.method === "POST" && req.url === "/_control/release") {
         const pending = held;
         held = null;
@@ -136,32 +115,22 @@ export function createRunnerTransport({
             if (raw.length > 1024) return fail(413);
           }
           const body = JSON.parse(raw);
-          if (
-            Object.keys(body).length !== 2 ||
-            body.fixtureId !== fixtureId ||
-            !UUID.test(body.commandId) ||
-            (!allowedOperations.has(body.commandId) && !allowedWorkspaces.size)
-          )
+          if (Object.keys(body).length !== 1 || !UUID.test(body.commandId))
             return fail(400);
           armed = body.commandId;
           cancellations.length = 0;
-          return json({ armed: true, fixtureId });
+          released = null;
+          return json({ armed: true });
         } catch {
           return fail(400);
         }
       }
       return fail(404);
     }
-    const forward = (body) => {
+    const forward = (body, identity) => {
       const cancel = /^\/commands\/executions\/([0-9a-f-]{36})\/cancel$/.exec(
         req.url ?? "",
       );
-      if (
-        cancel &&
-        !allowedWorkspaces.size &&
-        !allowedOperations.has(cancel[1])
-      )
-        return fail(403);
       const upstream = request(
         new URL(req.url, destination),
         {
@@ -171,7 +140,7 @@ export function createRunnerTransport({
         (response) => {
           if (
             cancel &&
-            allowedOperations.has(cancel[1]) &&
+            held?.identity.operationId === cancel[1] &&
             cancellations.length < 128
           )
             cancellations.push({
@@ -182,6 +151,27 @@ export function createRunnerTransport({
               status: response.statusCode,
             });
           res.writeHead(response.statusCode, response.headers);
+          if (identity) {
+            const chunks = [];
+            let bytes = 0;
+            response.on("data", (chunk) => {
+              bytes += chunk.length;
+              if (bytes <= 8192) chunks.push(chunk);
+            });
+            response.on("end", () => {
+              try {
+                const { version, reason } = JSON.parse(Buffer.concat(chunks));
+                released = {
+                  ...identity,
+                  status: response.statusCode,
+                  version,
+                  reason,
+                };
+              } catch {
+                released = { ...identity, status: response.statusCode };
+              }
+            });
+          }
           response.pipe(res);
           response.on("error", () => res.destroy());
         },
@@ -194,11 +184,7 @@ export function createRunnerTransport({
       if (body) upstream.end(body);
       else req.pipe(upstream);
     };
-    if (
-      req.method === "POST" &&
-      req.url === "/commands/executions" &&
-      (armed || allowedWorkspaces.size)
-    ) {
+    if (req.method === "POST" && req.url === "/commands/executions" && armed) {
       try {
         const chunks = [];
         let size = 0;
@@ -209,32 +195,10 @@ export function createRunnerTransport({
         }
         const raw = Buffer.concat(chunks),
           body = JSON.parse(raw.toString());
-        if (allowedWorkspaces.size) {
-          if (!allowedWorkspaces.has(body.command?.workspaceId))
-            return forward(raw);
-          if (
-            !UUID.test(body.executionOperationId) ||
-            !UUID.test(body.command?.commandRequestId)
-          )
-            return fail(400);
-          await recordAdmission({
-            fixtureId,
-            workspaceId: body.command.workspaceId,
-            commandId: body.command.commandRequestId,
-            operationId: body.executionOperationId,
-            bodyDigest: createHash("sha256").update(raw).digest("hex"),
-          });
-          allowedOperations.add(body.executionOperationId);
-          allowedOperations.add(body.command.commandRequestId);
-        } else if (
-          !allowedOperations.has(body.executionOperationId) ||
-          !allowedOperations.has(body.command?.commandRequestId)
-        )
-          return fail(403);
         if (body.command?.commandRequestId !== armed) return forward(raw);
+        if (!UUID.test(body.executionOperationId)) return fail(400);
         if (held) return fail(503);
         const identity = {
-          fixtureId,
           commandId: armed,
           operationId: body.executionOperationId,
         };
@@ -242,7 +206,7 @@ export function createRunnerTransport({
           if (held?.identity === identity) held = null;
           fail(503);
         }, 45000);
-        held = { identity, timer, forward: () => forward(raw) };
+        held = { identity, timer, forward: () => forward(raw, identity) };
         server.emit("held", identity);
       } catch {
         fail(400);
@@ -259,57 +223,11 @@ export async function startRunnerTransport(
   environment = process.env,
   port = 4103,
 ) {
-  let operationIds;
-  try {
-    operationIds = JSON.parse(
-      environment.CONCORD_ACCEPTANCE_OPERATION_IDS ?? "null",
-    );
-  } catch {
-    operationIds = null;
-  }
   const target = new URL(environment.TARGET_RUNNER_URL);
-  const fixture = environment.CONCORD_PILOT_FIXTURE
-    ? JSON.parse(await readFile(environment.CONCORD_PILOT_FIXTURE, "utf8"))
-    : undefined;
-  const { parsePilotFixture } = await import("./concord-pilot.mjs");
-  if (fixture) parsePilotFixture(fixture);
-  const recordAdmission = fixture
-    ? async (record) => {
-        const path = `/var/lib/concord/acceptance/${fixture.fixtureId}/transport/admissions.jsonl`;
-        const file = await open(
-          path,
-          constants.O_WRONLY |
-            constants.O_APPEND |
-            constants.O_CREAT |
-            constants.O_NOFOLLOW,
-          0o600,
-        );
-        try {
-          const info = await file.stat();
-          if (
-            !info.isFile() ||
-            info.uid !== process.getuid() ||
-            info.nlink !== 1 ||
-            info.mode & 0o077
-          )
-            throw Error("transport_journal_untrusted");
-          await file.writeFile(`${JSON.stringify(record)}\n`);
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-      }
-    : undefined;
-  const listenHost =
-    environment.CONCORD_ACCEPTANCE_LISTEN_HOST ??
-    (target.hostname === "runner" ? "0.0.0.0" : "127.0.0.1");
+  const listenHost = target.hostname === "runner" ? "0.0.0.0" : "127.0.0.1";
   const server = createRunnerTransport({
     target: target.href,
     token: environment.ACCEPTANCE_PROXY_TOKEN,
-    fixtureId: fixture?.fixtureId ?? environment.CONCORD_ACCEPTANCE_FIXTURE_ID,
-    operationIds: fixture?.operations ?? operationIds,
-    workspaceIds: fixture?.workspaces ?? [],
-    recordAdmission,
   });
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -325,7 +243,7 @@ if (
   try {
     await startRunnerTransport();
   } catch {
-    console.error("pilot_acceptance_transport_refused");
+    console.error("command_acceptance_transport_refused");
     process.exitCode = 3;
   }
 }

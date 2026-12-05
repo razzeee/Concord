@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
-  cpSync,
   existsSync,
   mkdirSync,
   rmSync,
@@ -15,7 +14,6 @@ import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
 import { sweepAllStalePendingWorkbenchAttachments } from "./workbench-attachments.js";
 import { promisify } from "node:util";
 import {
-  cloneInteractiveStorage,
   openInteractivePiSession,
   readInteractivePendingQuestions,
   type InteractiveSessionHandle,
@@ -152,57 +150,6 @@ export async function createSessionWorktree(input: {
   });
 
   return { barePath, worktreePath, storagePath, baseRevision };
-}
-
-export async function forkSessionWorktree(input: {
-  workspaceId: string;
-  parentThreadId?: string;
-  parentWorktreePath: string;
-  parentStoragePath: string;
-  newThreadId: string;
-  newBranch: string;
-}): Promise<{ worktreePath: string; storagePath: string }> {
-  const root = resolveWorktreeRoot();
-  const wsDir = join(root, input.workspaceId);
-  const barePath = join(wsDir, "bare.git");
-  const worktreePath = join(wsDir, "worktrees", input.newThreadId);
-  const storagePath = join(wsDir, "sessions", input.newThreadId);
-
-  mkdirSync(join(wsDir, "worktrees"), { recursive: true });
-  mkdirSync(storagePath, { recursive: true });
-
-  const startRef = (
-    await runGit(["rev-parse", "--verify", "HEAD^{commit}"], {
-      cwd: input.parentWorktreePath,
-    })
-  ).trim();
-
-  await runGit(
-    ["worktree", "add", "-b", input.newBranch, worktreePath, startRef],
-    { cwd: barePath },
-  );
-  await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
-  await runGit(["config", "user.email", "agent@concord.local"], {
-    cwd: worktreePath,
-  });
-
-  if (input.parentThreadId) {
-    await closeInteractiveSession(input.parentThreadId);
-  }
-  if (existsSync(input.parentStoragePath)) {
-    await cloneInteractiveStorage(input.parentStoragePath, storagePath);
-    const parentClaimed = join(
-      input.parentStoragePath,
-      "attachments",
-      "claimed",
-    );
-    if (existsSync(parentClaimed)) {
-      const childClaimed = join(storagePath, "attachments", "claimed");
-      mkdirSync(dirname(childClaimed), { recursive: true });
-      cpSync(parentClaimed, childClaimed, { recursive: true });
-    }
-  }
-  return { worktreePath, storagePath };
 }
 
 export async function readWorktreeDiff(

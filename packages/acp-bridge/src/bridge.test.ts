@@ -12,10 +12,40 @@ import { afterEach, describe, expect, test } from "vitest";
 import { createAcpBridge } from "./bridge.js";
 import { parseBridgeConfig } from "./config.js";
 
+const workspaceOneId = "10000000-0000-4000-8000-000000000001";
+const acmeWorkspaceId = "10000000-0000-4000-8000-000000000002";
+const cliWorkspaceId = "10000000-0000-4000-8000-000000000003";
+const personalProfileId = "10000000-0000-4000-8000-000000000013";
+const botProfileId = "10000000-0000-4000-8000-000000000004";
+const scheduleId = "10000000-0000-4000-8000-000000000005";
+const scheduleRunId = "10000000-0000-4000-8000-000000000006";
+const collaborativeThreadId = "10000000-0000-4000-8000-000000000007";
+const scheduledThreadId = "10000000-0000-4000-8000-000000000008";
+const configThreadId = "10000000-0000-4000-8000-000000000009";
+const newThreadId = "10000000-0000-4000-8000-000000000010";
+const promptThreadId = "10000000-0000-4000-8000-000000000011";
+const cliThreadId = "10000000-0000-4000-8000-000000000012";
+
+const threadDefaults = {
+  agentProfileId: botProfileId,
+  activeProvider: null,
+  activeModel: null,
+  modelOverride: null,
+  branch: "main",
+  baseBranch: "main",
+  permissionMode: "supervised",
+  pullRequestNumber: null,
+  pullRequestUrl: null,
+  busy: false,
+  pendingQuestionCount: 0,
+  pendingApprovalCount: 0,
+  createdAt: "2026-12-01T00:00:00.000Z",
+} as const;
+
 function createStdioHarness(
   config = {
     url: "http://127.0.0.1:1",
-    workspaceId: "ws-1",
+    workspaceId: workspaceOneId,
     token: "concord_pat_test",
   },
 ) {
@@ -292,6 +322,7 @@ interface FakeRouteResult {
 }
 
 async function startFakeConcordServer(handlers: {
+  basePath?: string;
   threads?: unknown[];
   threadDetails?: Record<string, unknown>;
   earlierPages?: Record<string, unknown>;
@@ -374,6 +405,12 @@ async function startFakeConcordServer(handlers: {
       }
 
       const parsedUrl = new URL(reqUrl, "http://127.0.0.1");
+      if (
+        handlers.basePath &&
+        parsedUrl.pathname.startsWith(`${handlers.basePath}/`)
+      ) {
+        parsedUrl.pathname = parsedUrl.pathname.slice(handlers.basePath.length);
+      }
       if (parsedUrl.pathname.endsWith("/entries") && handlers.earlierPages) {
         const page =
           handlers.earlierPages[parsedUrl.searchParams.get("before") ?? ""];
@@ -573,11 +610,14 @@ describe("ACP session/list", () => {
 
   test("lists collaborative threads and scheduled Runs with bearer auth and ignores client cwd", async () => {
     const fake = await startFakeConcordServer({
+      basePath: "/concord",
       threads: [
         {
-          id: "thread-collab-1",
+          ...threadDefaults,
+          id: collaborativeThreadId,
           number: 7,
-          workspaceId: "ws-1",
+          url: "/workspace-one/workbench/7",
+          workspaceId: workspaceOneId,
           title: "Fix checkout race condition",
           status: "active",
           branch: "workbench/fix-checkout",
@@ -591,17 +631,19 @@ describe("ACP session/list", () => {
           updatedAt: "2026-12-01T12:00:00.000Z",
         },
         {
-          id: "thread-run-2",
+          ...threadDefaults,
+          id: scheduledThreadId,
           number: 8,
-          workspaceId: "ws-1",
+          url: "/workspace-one/workbench/8",
+          workspaceId: workspaceOneId,
           title: "Nightly Spec Drift Check",
           status: "active",
           branch: "workbench/nightly-drift",
           baseBranch: "main",
           busy: true,
-          scheduleId: "sched-1",
+          scheduleId: scheduleId,
           scheduleName: "Nightly Drift",
-          scheduleRunId: "run-9",
+          scheduleRunId: scheduleRunId,
           createdBy: { id: "u-2", name: "Bob", email: "bob@example.test" },
           createdAt: "2026-12-01T02:00:00.000Z",
           updatedAt: "2026-12-01T02:15:00.000Z",
@@ -611,8 +653,8 @@ describe("ACP session/list", () => {
     servers.push(fake);
 
     const h = createStdioHarness({
-      url: fake.url,
-      workspaceId: "ws-1",
+      url: `${fake.url}/concord`,
+      workspaceId: workspaceOneId,
       token: "concord_pat_list_token",
     });
 
@@ -631,13 +673,18 @@ describe("ACP session/list", () => {
         result: {
           sessions: [
             expect.objectContaining({
-              sessionId: "thread-collab-1",
+              sessionId: collaborativeThreadId,
+              _meta: {
+                concord: expect.objectContaining({
+                  url: `${fake.url}/concord/workspace-one/workbench/7`,
+                }),
+              },
               cwd: "/",
               title: "Fix checkout race condition",
               updatedAt: "2026-12-01T12:00:00.000Z",
             }),
             expect.objectContaining({
-              sessionId: "thread-run-2",
+              sessionId: scheduledThreadId,
               cwd: "/",
               title: "Nightly Spec Drift Check",
               updatedAt: "2026-12-01T02:15:00.000Z",
@@ -649,10 +696,40 @@ describe("ACP session/list", () => {
       expect(fake.requests).toEqual([
         {
           method: "GET",
-          url: "/api/workspaces/ws-1/workbench/threads",
+          url: `/concord/api/workspaces/${workspaceOneId}/workbench/threads`,
           authorization: "Bearer concord_pat_list_token",
         },
       ]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  test("rejects a noncanonical Workbench browser path", async () => {
+    const fake = await startFakeConcordServer({
+      threads: [
+        {
+          ...threadDefaults,
+          id: "10000000-0000-4000-8000-000000000049",
+          number: 1,
+          workspaceId: workspaceOneId,
+          url: `/workspaces/${workspaceOneId}/workbench/thread-1`,
+          title: "Thread",
+          status: "active",
+          updatedAt: "2026-12-01T12:00:00.000Z",
+        },
+      ],
+    });
+    servers.push(fake);
+    const h = createStdioHarness({
+      url: fake.url,
+      workspaceId: workspaceOneId,
+      token: "concord_pat_list_token",
+    });
+    try {
+      h.send({ jsonrpc: "2.0", id: 10, method: "session/list", params: {} });
+      const response = await h.waitForMessage((m) => m.id === 10);
+      expect(response).toHaveProperty("error");
     } finally {
       await h.close();
     }
@@ -670,7 +747,7 @@ describe("ACP session/list", () => {
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_expired",
     });
 
@@ -704,9 +781,9 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
   });
 
   test("replays history with stripped server worktree paths and streams live multiplayer updates", async () => {
-    const workspaceId = "ws-acme";
-    const threadId = "thread-42";
-    const worktreeRoot = `/var/lib/concord-worktrees/${workspaceId}/worktrees/${threadId}`;
+    const workspaceId = acmeWorkspaceId;
+    const threadId = "10000000-0000-4000-8000-000000000050";
+    const worktreeRoot = `/var/lib/concord-worktrees/${workspaceId}/threads/${threadId}/worktree`;
 
     const initialItems = [
       {
@@ -754,8 +831,10 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 42,
+            url: "/workspace-one/workbench/42",
             workspaceId,
             title: "Checkout fix",
             status: "active",
@@ -961,7 +1040,7 @@ describe("ACP session/load replay, live SSE streaming, and path stripping", () =
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_read",
     });
 
@@ -1005,8 +1084,8 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
   const sampleAgents = [
     {
-      id: "profile-bot-1",
-      workspaceId: "ws-1",
+      id: botProfileId,
+      workspaceId: workspaceOneId,
       scope: "workspace_bot",
       ownerUserId: null,
       name: "Alpha Bot",
@@ -1021,7 +1100,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     },
     {
       id: "profile-disabled",
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       scope: "workspace_bot",
       ownerUserId: null,
       name: "Disabled Bot",
@@ -1035,8 +1114,8 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       updatedAt: "2026-12-01T00:00:00.000Z",
     },
     {
-      id: "profile-user-1",
-      workspaceId: "ws-1",
+      id: personalProfileId,
+      workspaceId: workspaceOneId,
       scope: "user_agent",
       ownerUserId: "u-1",
       name: "My Personal Agent",
@@ -1069,8 +1148,9 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         return {
           status: 201,
           body: {
-            id: "thread-new-1",
+            id: newThreadId,
             number: 99,
+            url: "/workspace-one/workbench/99",
             title: "New thread",
             branch: "concord/impl-new-thread-thread",
             baseBranch: "main",
@@ -1084,7 +1164,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const readOnly = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_readonly",
     });
     try {
@@ -1109,7 +1189,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
     try {
@@ -1124,7 +1204,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         jsonrpc: "2.0",
         id: 2,
         result: {
-          sessionId: "thread-new-1",
+          sessionId: newThreadId,
           configOptions: [
             {
               id: "model",
@@ -1132,15 +1212,15 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
               description: "Authorized Concord agent profile and model",
               category: "model",
               type: "select",
-              currentValue: "profile-bot-1",
+              currentValue: botProfileId,
               options: [
                 {
-                  value: "profile-bot-1",
+                  value: botProfileId,
                   name: "Alpha Bot (gpt-4o-mini)",
                   description: "openai-completions · Workspace bot",
                 },
                 {
-                  value: "profile-user-1",
+                  value: personalProfileId,
                   name: "My Personal Agent (claude-sonnet-4-5)",
                   description: "anthropic · Personal agent",
                 },
@@ -1150,8 +1230,8 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         },
       });
 
-      expect(h.bridge.getSession("thread-new-1")?.subscription).not.toBeNull();
-      expect(fake.sseClients.get("thread-new-1")?.size).toBe(1);
+      expect(h.bridge.getSession(newThreadId)?.subscription).not.toBeNull();
+      expect(fake.sseClients.get(newThreadId)?.size).toBe(1);
     } finally {
       await h.close();
     }
@@ -1162,12 +1242,14 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const fake = await startFakeConcordServer({
       agents: sampleAgents,
       threadDetails: {
-        "thread-cfg-1": {
+        [configThreadId]: {
           thread: {
-            id: "thread-cfg-1",
+            ...threadDefaults,
+            id: configThreadId,
             number: 5,
-            workspaceId: "ws-1",
-            agentProfileId: "profile-bot-1",
+            url: "/workspace-one/workbench/5",
+            workspaceId: workspaceOneId,
+            agentProfileId: botProfileId,
             title: "Config test thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -1214,7 +1296,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const readOnly = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_readonly",
     });
     try {
@@ -1222,7 +1304,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         jsonrpc: "2.0",
         id: 1,
         method: "session/load",
-        params: { sessionId: "thread-cfg-1", cwd: "/tmp", mcpServers: [] },
+        params: { sessionId: configThreadId, cwd: "/tmp", mcpServers: [] },
       });
       const loadRes = await readOnly.waitForMessage((m) => m.id === 1);
       expect(loadRes).toMatchObject({
@@ -1234,7 +1316,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
               id: "model",
               category: "model",
               type: "select",
-              currentValue: "profile-bot-1",
+              currentValue: botProfileId,
             },
           ],
         },
@@ -1245,9 +1327,9 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         id: 2,
         method: "session/set_config_option",
         params: {
-          sessionId: "thread-cfg-1",
+          sessionId: configThreadId,
           configId: "model",
-          value: "profile-user-1",
+          value: personalProfileId,
         },
       });
       const errRes = await readOnly.waitForMessage((m) => m.id === 2);
@@ -1265,7 +1347,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
     try {
@@ -1273,7 +1355,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         jsonrpc: "2.0",
         id: 3,
         method: "session/load",
-        params: { sessionId: "thread-cfg-1", cwd: "/tmp", mcpServers: [] },
+        params: { sessionId: configThreadId, cwd: "/tmp", mcpServers: [] },
       });
       await h.waitForMessage((m) => m.id === 3);
 
@@ -1282,9 +1364,9 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         id: 4,
         method: "session/set_config_option",
         params: {
-          sessionId: "thread-cfg-1",
+          sessionId: configThreadId,
           configId: "model",
-          value: "profile-user-1",
+          value: personalProfileId,
         },
       });
       const setRes = await h.waitForMessage((m) => m.id === 4);
@@ -1297,15 +1379,15 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
               id: "model",
               category: "model",
               type: "select",
-              currentValue: "profile-user-1",
+              currentValue: personalProfileId,
             },
           ],
         },
       });
       expect(patchedBodies).toEqual([
         {
-          threadId: "thread-cfg-1",
-          body: { agentProfileId: "profile-user-1" },
+          threadId: configThreadId,
+          body: { agentProfileId: personalProfileId },
         },
       ]);
     } finally {
@@ -1318,12 +1400,14 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
     const fake = await startFakeConcordServer({
       agents: sampleAgents,
       threadDetails: {
-        "thread-prompt-1": {
+        [promptThreadId]: {
           thread: {
-            id: "thread-prompt-1",
+            ...threadDefaults,
+            id: promptThreadId,
             number: 10,
-            workspaceId: "ws-1",
-            agentProfileId: "profile-bot-1",
+            url: "/workspace-one/workbench/10",
+            workspaceId: workspaceOneId,
+            agentProfileId: botProfileId,
             title: "New thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -1389,7 +1473,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
                 toolName: "read",
                 toolCallId: "call-1",
                 text: JSON.stringify({
-                  path: "/var/lib/concord-worktrees/ws-1/threads/thread-prompt-1/worktree/src/app.ts",
+                  path: `/var/lib/concord-worktrees/${workspaceOneId}/threads/${promptThreadId}/worktree/src/app.ts`,
                 }),
               },
             ],
@@ -1420,7 +1504,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
                 toolName: "read",
                 toolCallId: "call-1",
                 text: JSON.stringify({
-                  path: "/var/lib/concord-worktrees/ws-1/threads/thread-prompt-1/worktree/src/app.ts",
+                  path: `/var/lib/concord-worktrees/${workspaceOneId}/threads/${promptThreadId}/worktree/src/app.ts`,
                 }),
               },
               {
@@ -1459,7 +1543,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
                 toolName: "read",
                 toolCallId: "call-1",
                 text: JSON.stringify({
-                  path: "/var/lib/concord-worktrees/ws-1/threads/thread-prompt-1/worktree/src/app.ts",
+                  path: `/var/lib/concord-worktrees/${workspaceOneId}/threads/${promptThreadId}/worktree/src/app.ts`,
                 }),
               },
               {
@@ -1494,7 +1578,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const readOnly = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_readonly",
     });
     try {
@@ -1502,7 +1586,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         jsonrpc: "2.0",
         id: 1,
         method: "session/load",
-        params: { sessionId: "thread-prompt-1", cwd: "/tmp", mcpServers: [] },
+        params: { sessionId: promptThreadId, cwd: "/tmp", mcpServers: [] },
       });
       await readOnly.waitForMessage((m) => m.id === 1);
 
@@ -1511,7 +1595,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         id: 2,
         method: "session/prompt",
         params: {
-          sessionId: "thread-prompt-1",
+          sessionId: promptThreadId,
           prompt: [{ type: "text", text: "Should fail" }],
         },
       });
@@ -1530,7 +1614,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
     try {
@@ -1538,7 +1622,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         jsonrpc: "2.0",
         id: 3,
         method: "session/load",
-        params: { sessionId: "thread-prompt-1", cwd: "/tmp", mcpServers: [] },
+        params: { sessionId: promptThreadId, cwd: "/tmp", mcpServers: [] },
       });
       await h.waitForMessage((m) => m.id === 3);
 
@@ -1547,25 +1631,23 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         id: 4,
         method: "session/set_config_option",
         params: {
-          sessionId: "thread-prompt-1",
+          sessionId: promptThreadId,
           configId: "model",
-          value: "profile-user-1",
+          value: personalProfileId,
         },
       });
       await h.waitForMessage((m) => m.id === 4);
 
-      const currentStream =
-        h.bridge.getSession("thread-prompt-1")!.subscription!;
-      for (const stream of fake.sseClients.get("thread-prompt-1")!)
-        stream.end();
+      const currentStream = h.bridge.getSession(promptThreadId)!.subscription!;
+      for (const stream of fake.sseClients.get(promptThreadId)!) stream.end();
       await currentStream.done;
-      expect(h.bridge.getSession("thread-prompt-1")!.subscription).toBeNull();
+      expect(h.bridge.getSession(promptThreadId)!.subscription).toBeNull();
       h.send({
         jsonrpc: "2.0",
         id: 5,
         method: "session/prompt",
         params: {
-          sessionId: "thread-prompt-1",
+          sessionId: promptThreadId,
           prompt: [{ type: "text", text: "Explain src/app.ts" }],
         },
       });
@@ -1579,7 +1661,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
       expect(postedMessages).toEqual([
         {
-          threadId: "thread-prompt-1",
+          threadId: promptThreadId,
           body: {
             content: "Explain src/app.ts",
             mode: "follow-up",
@@ -1625,7 +1707,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
   test("session/prompt while thread is already busy queues with mode: follow-up and resolves once idle with queuedInputs === 0", async () => {
     const postedBodies: unknown[] = [];
-    const threadId = "thread-busy-1";
+    const threadId = "10000000-0000-4000-8000-000000000051";
     const initialItems = [
       {
         id: "item-mate-1",
@@ -1640,10 +1722,12 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 11,
-            workspaceId: "ws-1",
-            agentProfileId: "profile-bot-1",
+            url: "/workspace-one/workbench/11",
+            workspaceId: workspaceOneId,
+            agentProfileId: botProfileId,
             title: "Busy thread",
             status: "active",
             busy: true,
@@ -1678,7 +1762,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
 
@@ -1789,17 +1873,19 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
   test("session/cancel invokes Concord abort, resolves in-flight session/prompt with cancelled, and rejects read-only tokens", async () => {
     const abortedThreads: string[] = [];
-    const threadId = "thread-cancel-1";
+    const threadId = "10000000-0000-4000-8000-000000000052";
 
     const fake = await startFakeConcordServer({
       agents: sampleAgents,
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 12,
-            workspaceId: "ws-1",
-            agentProfileId: "profile-bot-1",
+            url: "/workspace-one/workbench/12",
+            workspaceId: workspaceOneId,
+            agentProfileId: botProfileId,
             title: "Cancel test",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -1876,7 +1962,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const readOnly = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_readonly",
     });
     try {
@@ -1901,7 +1987,7 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
     try {
@@ -1958,7 +2044,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
   });
 
   test("sends elicitation/create (mode: form) when client advertises elicitation.form and forwards accepted answers and decline/cancel dismissals", async () => {
-    const threadId = "thread-q-elicit";
+    const threadId = "10000000-0000-4000-8000-000000000053";
     const questionResponses: Array<{
       threadId: string;
       taskId: string;
@@ -1969,9 +2055,11 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 21,
-            workspaceId: "ws-1",
+            url: "/workspace-one/workbench/21",
+            workspaceId: workspaceOneId,
             title: "Question elicitation thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -1997,7 +2085,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
 
@@ -2150,7 +2238,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
   });
 
   test("falls back to session/request_permission for single-choice questions and emits a web-link notice for multi-question or free-text questions when elicitation.form is not advertised", async () => {
-    const threadId = "thread-q-fallback";
+    const threadId = "10000000-0000-4000-8000-000000000054";
     const questionResponses: Array<{
       threadId: string;
       taskId: string;
@@ -2158,12 +2246,15 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     }> = [];
 
     const fake = await startFakeConcordServer({
+      basePath: "/concord",
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 22,
-            workspaceId: "ws-1",
+            url: "/workspace-one/workbench/22",
+            workspaceId: workspaceOneId,
             title: "Question fallback thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -2188,8 +2279,8 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     servers.push(fake);
 
     const h = createStdioHarness({
-      url: fake.url,
-      workspaceId: "ws-1",
+      url: `${fake.url}/concord`,
+      workspaceId: workspaceOneId,
       token: "concord_pat_write",
     });
 
@@ -2316,16 +2407,15 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
           m.method === "session/update" &&
           (
             m.params as { update: { content?: { text?: string } } }
-          ).update.content?.text?.includes(
-            `/workspaces/ws-1/workbench/${threadId}`,
-          ) === true,
+          ).update.content?.text?.includes(`/workspace-one/workbench/22`) ===
+            true,
       );
       const noticeText = (
         noticeMsg.params as { update: { content: { text: string } } }
       ).update.content.text;
       expect(noticeText).toContain("Enter the release summary text:");
       expect(noticeText).toContain(
-        `${fake.url}/workspaces/ws-1/workbench/${threadId}`,
+        `${fake.url}/concord/workspace-one/workbench/22`,
       );
       expect(h.received.some((m) => m.method === "elicitation/create")).toBe(
         false,
@@ -2336,7 +2426,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
   });
 
   test("sends session/request_permission with allow_once, allow_always, and reject_once for waiting_for_approval commands and forwards decisions to Concord", async () => {
-    const threadId = "thread-cmd-approve";
+    const threadId = "10000000-0000-4000-8000-000000000055";
     const reviewCalls: Array<{
       sessionId: string;
       commandId: string;
@@ -2376,9 +2466,11 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
     const threadDetails: Record<string, Record<string, unknown>> = {
       [threadId]: {
         thread: {
+          ...threadDefaults,
           id: threadId,
           number: 23,
-          workspaceId: "ws-1",
+          url: "/workspace-one/workbench/23",
+          workspaceId: workspaceOneId,
           title: "Command approval thread",
           status: "active",
           updatedAt: "2026-12-01T12:00:00.000Z",
@@ -2416,7 +2508,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_approve",
     });
 
@@ -2533,7 +2625,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
   });
 
   test("degrades pending command approvals to a web-link notice when token lacks workbench:approve or approval returns 403", async () => {
-    const threadId = "thread-cmd-no-approve";
+    const threadId = "10000000-0000-4000-8000-000000000056";
     const pendingCmd = {
       id: "cmd-no-approve-1",
       status: "waiting_for_approval",
@@ -2552,9 +2644,11 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 24,
-            workspaceId: "ws-1",
+            url: "/workspace-one/workbench/24",
+            workspaceId: workspaceOneId,
             title: "No approve thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -2576,7 +2670,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
     const h1 = createStdioHarness({
       url: fake1.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write_only",
     });
     try {
@@ -2598,9 +2692,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       const noticeText = (
         notice.params as { update: { content: { text: string } } }
       ).update.content.text;
-      expect(noticeText).toContain(
-        `${fake1.url}/workspaces/ws-1/workbench/${threadId}`,
-      );
+      expect(noticeText).toContain(`${fake1.url}/workspace-one/workbench/24`);
       expect(
         h1.received.some((m) => m.method === "session/request_permission"),
       ).toBe(false);
@@ -2612,9 +2704,11 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 24,
-            workspaceId: "ws-1",
+            url: "/workspace-one/workbench/24",
+            workspaceId: workspaceOneId,
             title: "Reactive 403 thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -2644,7 +2738,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
     const h2 = createStdioHarness({
       url: fake2.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_write_only",
     });
     try {
@@ -2675,20 +2769,22 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       expect(
         (notice.params as { update: { content: { text: string } } }).update
           .content.text,
-      ).toContain(`${fake2.url}/workspaces/ws-1/workbench/${threadId}`);
+      ).toContain(`${fake2.url}/workspace-one/workbench/24`);
     } finally {
       await h2.close();
     }
   });
 
   test("sends $/cancel_request when a teammate resolves a parked question or pending command externally in the web Workbench", async () => {
-    const threadId = "thread-multiplayer-cancel";
+    const threadId = "10000000-0000-4000-8000-000000000057";
     const threadDetails: Record<string, Record<string, unknown>> = {
       [threadId]: {
         thread: {
+          ...threadDefaults,
           id: threadId,
           number: 25,
-          workspaceId: "ws-1",
+          url: "/workspace-one/workbench/25",
+          workspaceId: workspaceOneId,
           title: "Multiplayer sync thread",
           status: "active",
           updatedAt: "2026-12-01T12:00:00.000Z",
@@ -2741,7 +2837,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_approve",
     });
 
@@ -2851,7 +2947,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
   });
 
   test("omits allow_always on destination- and secret-scoped commands and surfaces non-resolved 409 review errors", async () => {
-    const threadId = "thread-cmd-scoped-409";
+    const threadId = "10000000-0000-4000-8000-000000000058";
     const destCmd = {
       id: "cmd-dest-1",
       status: "waiting_for_approval",
@@ -2885,9 +2981,11 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       threadDetails: {
         [threadId]: {
           thread: {
+            ...threadDefaults,
             id: threadId,
             number: 26,
-            workspaceId: "ws-1",
+            url: "/workspace-one/workbench/26",
+            workspaceId: workspaceOneId,
             title: "Scoped commands thread",
             status: "active",
             updatedAt: "2026-12-01T12:00:00.000Z",
@@ -2931,7 +3029,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
 
     const h = createStdioHarness({
       url: fake.url,
-      workspaceId: "ws-1",
+      workspaceId: workspaceOneId,
       token: "concord_pat_approve",
     });
 
@@ -2981,7 +3079,7 @@ describe("ACP parked questions, command approvals, and multiplayer cancellation"
       expect(
         (invalidNotice.params as { update: { content: { text: string } } })
           .update.content.text,
-      ).toContain(`${fake.url}/workspaces/ws-1/workbench/${threadId}`);
+      ).toContain(`${fake.url}/workspace-one/workbench/26`);
 
       h.send({
         jsonrpc: "2.0",
@@ -3050,9 +3148,11 @@ describe.skipIf(!existsSync(cliPath))("concord-acp CLI binary", () => {
     const fake = await startFakeConcordServer({
       threads: [
         {
-          id: "thread-cli-1",
+          ...threadDefaults,
+          id: cliThreadId,
           number: 1,
-          workspaceId: "ws-cli",
+          url: "/workspace-one/workbench/1",
+          workspaceId: cliWorkspaceId,
           title: "CLI Thread",
           status: "active",
           updatedAt: "2026-12-01T12:00:00.000Z",
@@ -3068,7 +3168,7 @@ describe.skipIf(!existsSync(cliPath))("concord-acp CLI binary", () => {
         "--url",
         fake.url,
         "--workspace-id",
-        "ws-cli",
+        cliWorkspaceId,
         "--token",
         "concord_pat_cli_test",
       ],
@@ -3126,7 +3226,7 @@ describe.skipIf(!existsSync(cliPath))("concord-acp CLI binary", () => {
       result: {
         sessions: [
           expect.objectContaining({
-            sessionId: "thread-cli-1",
+            sessionId: cliThreadId,
             title: "CLI Thread",
           }),
         ],

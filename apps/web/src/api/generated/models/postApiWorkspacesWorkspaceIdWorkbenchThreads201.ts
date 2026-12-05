@@ -26,4 +26,6 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreads201 = {
   /** @nullable */
   storyRevision?: string | null;
   storyMatchesCurrent?: boolean;
+  /** @pattern ^\/[a-z0-9]+(?:-[a-z0-9]+)*\/workbench\/[1-9]\d*$ */
+  url: string;
 };

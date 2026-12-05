@@ -32,6 +32,7 @@ import {
   createRouter,
   Link,
   Outlet,
+  notFound,
   redirect,
   RouterProvider,
   useNavigate,
@@ -129,8 +130,6 @@ import {
 import { createUuid } from "@/lib/uuid";
 import {
   isAgentsTab,
-  isUuid,
-  mapLegacyWorkspaceRedirect,
   type AgentsTab,
   useWorkspaceRoute,
   useWorkspaceSlug,
@@ -473,51 +472,6 @@ const adminAuthRoute = createRoute({
   path: "/admin/auth",
   component: AdminAuthPage,
 });
-async function redirectLegacyWorkspace(
-  workspaceId: string,
-  splat: string,
-  location: { searchStr: string; hash: string },
-) {
-  const workspaces = await queryClient.ensureQueryData(
-    concord.getGetApiWorkspacesQueryOptions(),
-  );
-  const workspace = workspaces.find((item) => item.id === workspaceId);
-  if (!workspace) return;
-  throw redirect({
-    href: mapLegacyWorkspaceRedirect(
-      workspace.slug,
-      splat,
-      location.searchStr,
-      location.hash,
-    ),
-    replace: true,
-  });
-}
-
-function LegacyWorkspaceNotFound() {
-  return (
-    <div className={pagePad}>
-      <ErrorAlert message="Workspace was not found." />
-    </div>
-  );
-}
-
-const legacyWorkspaceRedirectRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId",
-  beforeLoad: ({ params: { workspaceId }, location }) =>
-    redirectLegacyWorkspace(workspaceId, "", location),
-  component: LegacyWorkspaceNotFound,
-});
-
-const legacyWorkspaceSplatRedirectRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/$",
-  beforeLoad: ({ params: { workspaceId, _splat }, location }) =>
-    redirectLegacyWorkspace(workspaceId, _splat ?? "", location),
-  component: LegacyWorkspaceNotFound,
-});
-
 const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/$workspaceSlug",
@@ -723,29 +677,8 @@ const draftRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/drafts/$draftNumber",
   validateSearch: productNavigation,
-  beforeLoad: async ({
-    params: { workspaceSlug, draftNumber },
-    search,
-    context: { workspaceId },
-  }) => {
-    if (!workspaceId || !isUuid(draftNumber)) return;
-    let draft: ContextDraft;
-    try {
-      draft = await queryClient.ensureQueryData(
-        concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryOptions(
-          workspaceId,
-          draftNumber,
-        ),
-      );
-    } catch {
-      return;
-    }
-    throw redirect({
-      to: "/$workspaceSlug/drafts/$draftNumber",
-      params: { workspaceSlug, draftNumber: String(draft.number) },
-      search,
-      replace: true,
-    });
+  beforeLoad: ({ params: { draftNumber } }) => {
+    if (!/^[1-9]\d*$/.test(draftNumber)) throw notFound();
   },
   component: DraftRoutePage,
 });
@@ -887,9 +820,6 @@ const workbenchRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench",
   validateSearch: (search: Record<string, unknown>) => ({
-    ...(typeof search.thread === "string" && search.thread
-      ? { thread: search.thread }
-      : {}),
     ...(typeof search.draft === "string" && search.draft
       ? { draft: search.draft }
       : {}),
@@ -898,14 +828,6 @@ const workbenchRoute = createRoute({
       ? { title: search.title }
       : {}),
   }),
-  beforeLoad: ({ params: { workspaceSlug }, search }) => {
-    if (!search.thread) return;
-    throw redirect({
-      to: "/$workspaceSlug/workbench/$threadNumber",
-      params: { workspaceSlug, threadNumber: search.thread },
-      replace: true,
-    });
-  },
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
@@ -936,28 +858,12 @@ const schedulesRoute = createRoute({
 const workbenchThreadRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench/$threadNumber",
-  beforeLoad: async ({
-    params: { workspaceSlug, threadNumber },
-    context: { workspaceId },
-  }) => {
-    if (!workspaceId || !isUuid(threadNumber)) return;
-    let number: number;
-    try {
-      const detail = await queryClient.ensureQueryData(
-        concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryOptions(
-          workspaceId,
-          threadNumber,
-        ),
-      );
-      number = detail.thread.number;
-    } catch {
-      return;
-    }
-    throw redirect({
-      to: "/$workspaceSlug/workbench/$threadNumber",
-      params: { workspaceSlug, threadNumber: String(number) },
-      replace: true,
-    });
+  validateSearch: (search: Record<string, unknown>): { draft?: string } =>
+    typeof search.draft === "string" && search.draft
+      ? { draft: search.draft }
+      : {},
+  beforeLoad: ({ params: { threadNumber } }) => {
+    if (!/^[1-9]\d*$/.test(threadNumber)) throw notFound();
   },
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
@@ -982,18 +888,6 @@ const agentsRoute = createRoute({
   },
   component: WorkspaceAgentsPage,
 });
-const agentsViewRoute = createRoute({
-  getParentRoute: () => workspaceLayoutRoute,
-  path: "/agentsview",
-  beforeLoad: ({ params: { workspaceSlug } }) => {
-    throw redirect({
-      to: "/$workspaceSlug/agents",
-      params: { workspaceSlug },
-      search: { tab: "usage" },
-      replace: true,
-    });
-  },
-});
 const importRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/import",
@@ -1005,8 +899,6 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminUsersRoute,
     adminAuthRoute,
-    legacyWorkspaceRedirectRoute,
-    legacyWorkspaceSplatRedirectRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
@@ -1026,7 +918,6 @@ const routeTree = rootRoute.addChildren([
       workbenchThreadRoute,
       schedulesRoute,
       agentsRoute,
-      agentsViewRoute,
     ]),
   ]),
 ]);
@@ -1447,7 +1338,9 @@ function WorkspacesPage() {
             <PlusIcon data-icon="inline-start" />
             New workspace
           </DialogTrigger>
-          <WorkspaceDialog key={open ? "open" : "closed"} create={create} />
+          <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
+            <WorkspaceForm key={open ? "open" : "closed"} create={create} />
+          </DialogContent>
         </Dialog>
       </section>
       {workspaces.isError ? (
@@ -1515,7 +1408,7 @@ const DEFAULT_WORKSPACE_CAPABILITIES: OptionalCapability[] = [
   "delivery",
 ];
 
-function WorkspaceDialog({
+function WorkspaceForm({
   create,
 }: {
   create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>>;
@@ -1539,113 +1432,107 @@ function WorkspaceDialog({
     setCapabilities(DEFAULT_WORKSPACE_CAPABILITIES);
   };
   return (
-    <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          create.mutate({
-            data: {
-              name: name.trim(),
-              slug: slug.trim(),
-              capabilities: ["core", ...capabilities],
-            },
-          });
-        }}
-      >
-        <DialogHeader className="mb-6">
-          <DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">
-            New workspace
-          </DialogTitle>
-          <DialogDescription>
-            Name it and choose what your team will use it for.
-          </DialogDescription>
-        </DialogHeader>
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
-            <Input
-              id="workspace-name"
-              name="name"
-              value={name}
-              onChange={(event) => {
-                const nextName = event.target.value;
-                setName(nextName);
-                if (!slugManuallyEdited) {
-                  setSlug(slugifyWorkspaceName(nextName));
-                }
-              }}
-              placeholder="Acme Product"
-              required
-              minLength={2}
-              autoFocus
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="workspace-slug">Slug</FieldLabel>
-            <Input
-              id="workspace-slug"
-              name="slug"
-              value={slug}
-              onChange={(event) => {
-                const nextSlug = event.target.value;
-                setSlug(nextSlug);
-                setSlugManuallyEdited(nextSlug.length > 0);
-              }}
-              placeholder="acme-product"
-              className="font-mono text-xs"
-              required
-              pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-            />
-            <p className="text-xs text-muted-foreground">
-              Lowercase letters, numbers, and hyphens only (for example,{" "}
-              <code className="font-mono">acme-product</code>).
-            </p>
-          </Field>
-          <FieldSet className="border p-4">
-            <FieldLegend>Capabilities</FieldLegend>
-            <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field orientation="horizontal" data-disabled>
-                <Checkbox id="capability-core" checked disabled />
-                <FieldLabel htmlFor="capability-core">Core</FieldLabel>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        create.mutate({
+          data: {
+            name: name.trim(),
+            slug: slug.trim(),
+            capabilities: ["core", ...capabilities],
+          },
+        });
+      }}
+    >
+      <DialogHeader className="mb-6">
+        <DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">
+          New workspace
+        </DialogTitle>
+        <DialogDescription>
+          Name it and choose what your team will use it for.
+        </DialogDescription>
+      </DialogHeader>
+      <FieldGroup>
+        <Field>
+          <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
+          <Input
+            id="workspace-name"
+            name="name"
+            value={name}
+            onChange={(event) => {
+              const nextName = event.target.value;
+              setName(nextName);
+              if (!slugManuallyEdited) {
+                setSlug(slugifyWorkspaceName(nextName));
+              }
+            }}
+            placeholder="Acme Product"
+            required
+            minLength={2}
+            autoFocus
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="workspace-slug">Slug</FieldLabel>
+          <Input
+            id="workspace-slug"
+            name="slug"
+            value={slug}
+            onChange={(event) => {
+              const nextSlug = event.target.value;
+              setSlug(nextSlug);
+              setSlugManuallyEdited(nextSlug.length > 0);
+            }}
+            placeholder="acme-product"
+            className="font-mono text-xs"
+            required
+            pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+          />
+          <p className="text-xs text-muted-foreground">
+            Lowercase letters, numbers, and hyphens only (for example,{" "}
+            <code className="font-mono">acme-product</code>).
+          </p>
+        </Field>
+        <FieldSet className="border p-4">
+          <FieldLegend>Capabilities</FieldLegend>
+          <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field orientation="horizontal" data-disabled>
+              <Checkbox id="capability-core" checked disabled />
+              <FieldLabel htmlFor="capability-core">Core</FieldLabel>
+            </Field>
+            {(["product", "design", "delivery"] as const).map((capability) => (
+              <Field key={capability} orientation="horizontal">
+                <Checkbox
+                  id={`capability-${capability}`}
+                  checked={capabilities.includes(capability)}
+                  onCheckedChange={(checked) =>
+                    toggleCapability(capability, checked)
+                  }
+                />
+                <FieldLabel
+                  htmlFor={`capability-${capability}`}
+                  className="capitalize"
+                >
+                  {capability}
+                </FieldLabel>
               </Field>
-              {(["product", "design", "delivery"] as const).map(
-                (capability) => (
-                  <Field key={capability} orientation="horizontal">
-                    <Checkbox
-                      id={`capability-${capability}`}
-                      checked={capabilities.includes(capability)}
-                      onCheckedChange={(checked) =>
-                        toggleCapability(capability, checked)
-                      }
-                    />
-                    <FieldLabel
-                      htmlFor={`capability-${capability}`}
-                      className="capitalize"
-                    >
-                      {capability}
-                    </FieldLabel>
-                  </Field>
-                ),
-              )}
-            </FieldGroup>
-          </FieldSet>
-          {create.isError ? (
-            <ErrorAlert message={create.error.message} />
-          ) : null}
-        </FieldGroup>
-        <DialogFooter className="mt-6 rounded-none bg-transparent">
-          <DialogClose
-            render={<Button type="button" variant="outline" />}
-            onClick={resetForm}
-          >
-            Cancel
-          </DialogClose>
-          <Button type="submit" disabled={create.isPending}>
-            Create workspace
-          </Button>
-        </DialogFooter>
-      </form>
-    </DialogContent>
+            ))}
+          </FieldGroup>
+        </FieldSet>
+        {create.isError ? <ErrorAlert message={create.error.message} /> : null}
+      </FieldGroup>
+      <DialogFooter className="mt-6 rounded-none bg-transparent">
+        <DialogClose
+          render={<Button type="button" variant="outline" />}
+          onClick={resetForm}
+        >
+          Cancel
+        </DialogClose>
+        <Button type="submit" disabled={create.isPending}>
+          Create workspace
+        </Button>
+      </DialogFooter>
+    </form>
   );
 }
 
@@ -1676,6 +1563,52 @@ const SCHEDULE_ATTENTION_META = {
     destructive: true,
   },
 } as const;
+
+function PendingApprovalLink({
+  workspaceId,
+  workspaceSlug,
+  threadId,
+  threadNumber,
+  headline,
+}: {
+  workspaceId: string;
+  workspaceSlug: string;
+  threadId: string;
+  threadNumber?: number;
+  headline: string;
+}) {
+  const detail = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
+    workspaceId,
+    threadId,
+    { query: { enabled: !threadNumber, retry: false } },
+  );
+  const number = threadNumber ?? detail.data?.thread.number;
+  const content = (
+    <>
+      {" "}
+      <div className="min-w-0">
+        <p className="truncate font-medium">{headline}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Workbench command awaiting human approval
+        </p>
+      </div>
+      <Badge>Command approval</Badge>
+    </>
+  );
+  const className =
+    "flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm";
+  return number ? (
+    <Link
+      to="/$workspaceSlug/workbench/$threadNumber"
+      params={{ workspaceSlug, threadNumber: String(number) }}
+      className={`${className} no-underline transition-colors hover:border-primary`}
+    >
+      {content}
+    </Link>
+  ) : (
+    <div className={className}>{content}</div>
+  );
+}
 
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -1868,8 +1801,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const visiblePendingApprovalSessions = pendingApprovalSessions.flatMap(
     (s) => {
       const threadId = workbenchThreadIdFromSession(s);
+      const thread = threadsSummary.data?.find((item) => item.id === threadId);
       return threadId && !blockedThreadIds.has(threadId)
-        ? [{ session: s, threadId }]
+        ? [{ session: s, threadId, threadNumber: thread?.number }]
         : [];
     },
   );
@@ -2372,34 +2306,18 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 {canReview &&
                   visiblePendingApprovalSessions
                     .slice(0, 4)
-                    .map(({ session: s, threadId }) => {
-                      const linkedThread = threadsSummary.data?.find(
-                        (t) => t.id === threadId,
-                      );
-                      return (
-                        <Link
-                          key={s.id}
-                          to="/$workspaceSlug/workbench/$threadNumber"
-                          params={{
-                            workspaceSlug,
-                            threadNumber: String(
-                              linkedThread?.number ?? threadId,
-                            ),
-                          }}
-                          className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
-                        >
-                          <div className="min-w-0">
-                            <p className="truncate font-medium">
-                              {splitInstruction(s.instruction).headline}
-                            </p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              Workbench command awaiting human approval
-                            </p>
-                          </div>
-                          <Badge>Command approval</Badge>
-                        </Link>
-                      );
-                    })}
+                    .map(({ session, threadId, threadNumber }) => (
+                      <PendingApprovalLink
+                        key={session.id}
+                        workspaceId={workspaceId}
+                        workspaceSlug={workspaceSlug}
+                        threadId={threadId}
+                        threadNumber={threadNumber}
+                        headline={
+                          splitInstruction(session.instruction).headline
+                        }
+                      />
+                    ))}
                 {canEditDrafts &&
                   activeDrafts.slice(0, 6).map((d) => (
                     <Link
@@ -3252,11 +3170,12 @@ function useWorkbenchThreadSelect(workspaceSlug: string) {
       opts?: { replace?: boolean },
     ) => {
       if (next) {
+        if (!next.number) return;
         void navigate({
           to: "/$workspaceSlug/workbench/$threadNumber",
           params: {
             workspaceSlug,
-            threadNumber: String(next.number ?? next.id),
+            threadNumber: String(next.number),
           },
           replace: opts?.replace,
         });
@@ -3275,7 +3194,7 @@ function useWorkbenchThreadSelect(workspaceSlug: string) {
 
 function WorkbenchPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
-  const search = workbenchRoute.useSearch();
+  const { draft, title, newThread } = workbenchRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3292,7 +3211,7 @@ function WorkbenchPage() {
       <AgentWorkbenchView
         workspace={workspace}
         workspaceId={workspaceId}
-        search={search}
+        search={{ draft, title, newThread }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
       />
@@ -3303,6 +3222,7 @@ function WorkbenchPage() {
 function WorkbenchThreadPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { threadNumber } = workbenchThreadRoute.useParams();
+  const { draft } = workbenchThreadRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3319,7 +3239,7 @@ function WorkbenchThreadPage() {
         key={threadNumber}
         workspace={workspace}
         workspaceId={workspaceId}
-        search={{ thread: threadNumber }}
+        search={{ thread: threadNumber, draft }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
       />

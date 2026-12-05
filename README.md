@@ -22,7 +22,7 @@ For local development:
 1. Copy `.env.example` to `.env` and replace the placeholder values for `REPOSITORY_ENCRYPTION_KEY` and `RUNNER_TOKEN`.
 2. Start PostgreSQL with `docker compose up -d postgres`. Add `forgejo` if you want local Git hosting.
 3. Install dependencies with `pnpm install`.
-4. Generate and apply migrations with `pnpm db:generate` and `pnpm db:migrate`.
+4. Apply the checked-in migration with `pnpm db:migrate`.
 5. Export the variables from `.env`, then create the first admin account with `pnpm db:bootstrap`.
 6. Start the API, worker, runner, and web app with `pnpm dev`.
 7. Open `http://localhost:5173`.
@@ -113,7 +113,7 @@ bash scripts/setup-runner-host.sh
 
 The wizard walks through packages, a dedicated service account, systemd delegation, and an XFS mount with project quotas. It does not install packages, format disks, edit accounts, or restart services on its own. It prints the manual steps and asks before running a read-only diagnostic with `sudo`.
 
-Passing the diagnostic only checks host prerequisites. Pool provisioning, runtime cutover, and enforcement tests are separate administrator steps. See [docs/runner-host.md](docs/runner-host.md) for the full setup and `compose.runner-rootless.yaml`.
+The diagnostic checks host prerequisites. The [runner host guide](docs/runner-host.md) covers pool setup, the Compose override, and enforcement tests.
 
 ## State ownership
 

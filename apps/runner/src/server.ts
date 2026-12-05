@@ -8,7 +8,6 @@ import {
   createHostCommandRuntime,
   unavailableCommandRuntime,
 } from "./command-host-runtime.js";
-import { createEngineGuard } from "./command-engine-state.js";
 
 await initReporting("runner");
 const token = process.env.RUNNER_TOKEN;
@@ -71,7 +70,6 @@ const app = await createRunnerApp({
     trustedHttpOrigins,
     sources,
     runtime: hostRuntime,
-    engineGuard: createEngineGuard(checkoutRoot),
     signingKeys: commandSigningKeys(
       process.env.RUNNER_SIGNING_KEY
         ? {

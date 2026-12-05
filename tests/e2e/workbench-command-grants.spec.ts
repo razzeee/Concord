@@ -167,7 +167,7 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
     return route.fulfill({ json: fixtures[path] ?? { sessions: [] } });
   });
 
-  await page.goto(`/workspaces/${workspaceId}/workbench?thread=${threadId}`);
+  await page.goto(`/billing/workbench/1`);
 
   const banner = page.locator('[data-slot="composer-approval-banner"]');
   await expect(banner).toBeVisible();

@@ -1,1 +1,0 @@
-ALTER TABLE "interactive_threads" ADD COLUMN "application_repository_url" text;

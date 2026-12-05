@@ -20,6 +20,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
             id: workspaceId,
             slug: "delivery-test",
             name: "Delivery test",
+            slug: "delivery-test",
             role: "engineer",
             capabilities: ["core", "delivery"],
             actions: ["workspace.view", "delivery.use"],
@@ -72,7 +73,7 @@ test("Delivery aligns header actions and shows CI for the current PR head", asyn
   const actions = [
     header.getByRole("button", { name: "Model: gpt-6.2-sol-us" }),
     header.getByRole("link", { name: "Open workbench" }),
-    header.getByRole("link", { name: "Open in Forgejo" }),
+    header.getByRole("link", { name: "Open pull requests" }),
   ];
   for (const action of actions) await expect(action).toBeVisible();
   const headerBox = (await header.boundingBox())!;
