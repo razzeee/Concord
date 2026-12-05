@@ -209,6 +209,7 @@ import {
   decryptRepositoryCredential,
   gitHttpUsername,
   GitForgeRequestError,
+  ExternalResponseTooLargeError,
   ImportSecurityError,
   parseGitForgeType,
 } from "@concord/git";
@@ -505,7 +506,8 @@ async function fetchUpstreamSkill(
       throw new ExtensionHttpError(
         502,
         "skill_fetch_failed",
-        error instanceof UpstreamHttpError
+        error instanceof UpstreamHttpError ||
+          error instanceof ExternalResponseTooLargeError
           ? `Could not fetch skill (${error.message})`
           : "Could not fetch skill",
       );
@@ -562,6 +564,7 @@ async function fetchUpstreamSkill(
         ]
       : ["SKILL.md"];
 
+  let oversizedResponse: ExternalResponseTooLargeError | undefined;
   for (const pathCandidate of candidates) {
     const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${pathCandidate}`;
     try {
@@ -572,9 +575,18 @@ async function fetchUpstreamSkill(
         skillPath: pathCandidate,
         ...parseSkillFrontmatter(raw, skillSlug || repo),
       };
-    } catch {
-      /* try next candidate */
+    } catch (error) {
+      if (error instanceof ExternalResponseTooLargeError) {
+        oversizedResponse = error;
+      }
     }
+  }
+  if (oversizedResponse) {
+    throw new ExtensionHttpError(
+      502,
+      "skill_fetch_failed",
+      oversizedResponse.message,
+    );
   }
   throw new ExtensionHttpError(
     404,

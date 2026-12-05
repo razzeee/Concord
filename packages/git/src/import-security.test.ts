@@ -3,6 +3,7 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it, vi } from "vitest";
 import {
   assertSafeExternalUrl,
+  ExternalResponseTooLargeError,
   fetchPinnedExternalUrl,
   fetchSafeExternalUrl,
   ImportSecurityError,
@@ -251,9 +252,19 @@ describe("import URL and SSRF validation", () => {
   });
 
   it("bounds streamed response bytes even without a content-length header", async () => {
-    await expect(readBoundedText(new Response("éé"), 3)).rejects.toThrow(
-      "byte limit",
+    await expect(readBoundedText(new Response("éé"), 3)).rejects.toBeInstanceOf(
+      ExternalResponseTooLargeError,
     );
+  });
+
+  it("rejects a declared response size over the byte limit", async () => {
+    const response = new Response("skill", {
+      headers: { "content-length": "5" },
+    });
+    await expect(readBoundedText(response, 4)).rejects.toBeInstanceOf(
+      ExternalResponseTooLargeError,
+    );
+    expect(response.bodyUsed).toBe(true);
   });
 
   it("strips the UTF-8 BOM like Response.text()", async () => {
