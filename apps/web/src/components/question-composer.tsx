@@ -106,7 +106,9 @@ export function QuestionComposer({
         event.ctrlKey ||
         event.altKey ||
         !/^[1-9]$/.test(event.key) ||
-        document.querySelector('[role="dialog"],dialog[open]') ||
+        document.querySelector(
+          '[role="dialog"],[role="alertdialog"],dialog[open]',
+        ) ||
         (event.target instanceof HTMLElement &&
           (event.target.isContentEditable ||
             event.target.closest(

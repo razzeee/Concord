@@ -10,6 +10,17 @@ import {
   SquareIcon,
   XIcon,
 } from "lucide-react";
+import {
+  Attachment,
+  AttachmentAction,
+  AttachmentActions,
+  AttachmentContent,
+  AttachmentDescription,
+  AttachmentGroup,
+  AttachmentMedia,
+  AttachmentTitle,
+  AttachmentTrigger,
+} from "@/components/ui/attachment";
 import { Badge } from "@/components/ui/badge";
 import {
   InputGroup,
@@ -19,6 +30,11 @@ import {
   InputGroupTextarea,
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   ComposerMentionMenu,
   useComposerMentions,
@@ -336,92 +352,96 @@ export function WorkbenchSkillComposer({
         {hasAttachments ? (
           <InputGroupAddon
             align="block-start"
-            className="flex flex-wrap gap-2 px-3 pt-2.5 pb-1"
+            className="w-full min-w-0 px-3 pt-2.5 pb-1"
           >
-            {images.map((img, idx) => (
-              <div
-                key={img.id}
-                className="group relative size-16 shrink-0 overflow-hidden rounded-lg border bg-muted/40"
-              >
-                <button
-                  type="button"
-                  onClick={() => setPreviewIndex(idx)}
-                  aria-label={`Preview ${img.name}`}
-                  className="block size-full cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            <AttachmentGroup className="w-full gap-2 py-0">
+              {images.map((img, idx) => (
+                <Attachment
+                  key={img.id}
+                  size="xs"
+                  state={isSending ? "uploading" : "done"}
+                  className="max-w-52"
                 >
-                  <img
-                    src={img.previewUrl}
-                    alt={img.name}
-                    className="size-full object-cover"
+                  <AttachmentTrigger
+                    onClick={() => setPreviewIndex(idx)}
+                    aria-label={`Preview ${img.name}`}
+                    className="cursor-zoom-in"
                   />
-                </button>
-                <button
-                  type="button"
-                  disabled={isSending}
-                  onClick={() => onRemoveImage(img.id)}
-                  aria-label={`Remove ${img.name}`}
-                  className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-background/90 text-foreground shadow-xs ring-1 ring-border opacity-90 transition-opacity hover:bg-background focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
-                >
-                  <XIcon className="size-3" />
-                </button>
-              </div>
-            ))}
-            {files.map((file) => (
-              <div
-                key={file.id}
-                title={file.error ? `${file.name}: ${file.error}` : file.name}
-                className={cn(
-                  "flex max-w-64 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs",
-                  file.status === "error"
-                    ? "border-destructive/50 bg-destructive/10 text-destructive"
-                    : "bg-muted/40 text-foreground",
-                )}
-              >
-                <span className="shrink-0 text-muted-foreground">
-                  {file.status === "uploading" ? (
-                    <Spinner className="size-3.5" />
-                  ) : file.status === "error" ? (
-                    <AlertCircleIcon className="size-3.5 text-destructive" />
-                  ) : (
-                    <FileIcon className="size-3.5" />
-                  )}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">
-                    {file.name}
-                  </span>
-                  <span className="block font-mono text-[10px] text-muted-foreground">
-                    {file.status === "uploading"
-                      ? `Uploading ${file.progress}%`
+                  <AttachmentMedia variant="image">
+                    <img src={img.previewUrl} alt={img.name} />
+                  </AttachmentMedia>
+                  <AttachmentContent>
+                    <AttachmentTitle>{img.name}</AttachmentTitle>
+                  </AttachmentContent>
+                  <AttachmentActions>
+                    <AttachmentAction
+                      type="button"
+                      disabled={isSending}
+                      onClick={() => onRemoveImage(img.id)}
+                      aria-label={`Remove ${img.name}`}
+                    >
+                      <XIcon />
+                    </AttachmentAction>
+                  </AttachmentActions>
+                </Attachment>
+              ))}
+              {files.map((file) => (
+                <Attachment
+                  key={file.id}
+                  size="xs"
+                  state={
+                    file.status === "uploading"
+                      ? "uploading"
                       : file.status === "error"
-                        ? file.error || "Upload failed"
-                        : formatWorkbenchAttachmentSize(file.sizeBytes)}
-                  </span>
-                </span>
-                {file.status === "error" && onRetryFile ? (
-                  <button
-                    type="button"
-                    disabled={isSending}
-                    onClick={() => onRetryFile(file.id)}
-                    aria-label={`Retry uploading ${file.name}`}
-                    className="flex size-5 shrink-0 items-center justify-center rounded-full text-foreground/80 hover:bg-background/80 hover:text-foreground"
-                  >
-                    <RotateCcwIcon className="size-3" />
-                  </button>
-                ) : null}
-                {onRemoveFile ? (
-                  <button
-                    type="button"
-                    disabled={isSending}
-                    onClick={() => onRemoveFile(file.id)}
-                    aria-label={`Remove ${file.name}`}
-                    className="flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-background/80 hover:text-foreground"
-                  >
-                    <XIcon className="size-3" />
-                  </button>
-                ) : null}
-              </div>
-            ))}
+                        ? "error"
+                        : "done"
+                  }
+                  className="max-w-64"
+                >
+                  <AttachmentMedia variant="icon">
+                    {file.status === "uploading" ? (
+                      <Spinner />
+                    ) : file.status === "error" ? (
+                      <AlertCircleIcon />
+                    ) : (
+                      <FileIcon />
+                    )}
+                  </AttachmentMedia>
+                  <AttachmentContent>
+                    <AttachmentTitle>{file.name}</AttachmentTitle>
+                    <AttachmentDescription>
+                      {file.status === "uploading"
+                        ? `Uploading ${file.progress}%`
+                        : file.status === "error"
+                          ? file.error || "Upload failed"
+                          : formatWorkbenchAttachmentSize(file.sizeBytes)}
+                    </AttachmentDescription>
+                  </AttachmentContent>
+                  <AttachmentActions>
+                    {file.status === "error" && onRetryFile ? (
+                      <AttachmentAction
+                        type="button"
+                        disabled={isSending}
+                        onClick={() => onRetryFile(file.id)}
+                        aria-label={`Retry uploading ${file.name}`}
+                      >
+                        <RotateCcwIcon />
+                      </AttachmentAction>
+                    ) : null}
+                    {onRemoveFile ? (
+                      <AttachmentAction
+                        type="button"
+                        disabled={isSending}
+                        onClick={() => onRemoveFile(file.id)}
+                        aria-label={`Remove ${file.name}`}
+                      >
+                        <XIcon />
+                      </AttachmentAction>
+                    ) : null}
+                  </AttachmentActions>
+                </Attachment>
+              ))}
+            </AttachmentGroup>
           </InputGroupAddon>
         ) : null}
         <InputGroupTextarea
@@ -536,41 +556,55 @@ export function WorkbenchSkillComposer({
           <div className="flex flex-wrap items-center gap-2">
             {modelPicker}
             {permissionModePicker}
-            <InputGroupButton
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={isSending}
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Attach files"
-              title="Attach files or images (up to 50 MB per file)"
-              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <PaperclipIcon className="size-3.5" />
-              <span className="hidden sm:inline">Attach</span>
-              {images.length + files.length > 0 ? (
-                <span className="font-mono text-[10px] opacity-70">
-                  {images.length + files.length}
-                </span>
-              ) : null}
-            </InputGroupButton>
-            {skills.length > 0 ? (
-              <InputGroupButton
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={isSubmitting}
-                onClick={openSkillPicker}
-                aria-label="Insert skill"
-                title="Invoke a skill ($ or /)"
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <InputGroupButton
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={isSending}
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label="Attach files"
+                    className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  />
+                }
               >
-                <BookOpenIcon className="size-3.5" />
-                Skills
-                <span className="font-mono text-[10px] opacity-70">
-                  {skills.length}
-                </span>
-              </InputGroupButton>
+                <PaperclipIcon className="size-3.5" />
+                <span className="hidden sm:inline">Attach</span>
+                {images.length + files.length > 0 ? (
+                  <span className="font-mono text-[10px] opacity-70">
+                    {images.length + files.length}
+                  </span>
+                ) : null}
+              </TooltipTrigger>
+              <TooltipContent>
+                Attach files or images (up to 50 MB per file)
+              </TooltipContent>
+            </Tooltip>
+            {skills.length > 0 ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <InputGroupButton
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={isSubmitting}
+                      onClick={openSkillPicker}
+                      aria-label="Insert skill"
+                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    />
+                  }
+                >
+                  <BookOpenIcon className="size-3.5" />
+                  Skills
+                  <span className="font-mono text-[10px] opacity-70">
+                    {skills.length}
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent>Invoke a skill ($ or /)</TooltipContent>
+              </Tooltip>
             ) : null}
             <InputGroupText className="font-mono text-[.68rem]">
               {dragActive

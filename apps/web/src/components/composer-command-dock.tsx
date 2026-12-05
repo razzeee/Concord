@@ -19,6 +19,13 @@ import { CommandReceiptCard } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemGroup,
+  ItemMedia,
+} from "@/components/ui/item";
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -27,6 +34,11 @@ import {
 } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 export function formatCommandLine(cmd: {
@@ -252,6 +264,36 @@ function formatStatusLabel(status: CommandReceipt["status"]): string {
     default:
       return status.replaceAll("_", " ");
   }
+}
+
+function ApprovalExpiryCountdown({
+  countdown,
+  expiresAt,
+}: {
+  countdown: string;
+  expiresAt: string | null;
+}) {
+  const badge = (
+    <span
+      tabIndex={expiresAt ? 0 : undefined}
+      data-slot="approval-expiry-countdown"
+      className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
+    >
+      <ClockIcon className="size-3 shrink-0" aria-hidden="true" />
+      {countdown === "Expired" ? "Expired" : `Expires in ${countdown}`}
+    </span>
+  );
+
+  if (!expiresAt) return badge;
+
+  return (
+    <Tooltip>
+      <TooltipTrigger render={badge} />
+      <TooltipContent>
+        Expires at {new Date(expiresAt).toLocaleString()}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 export function ComposerCommandDock({
@@ -503,7 +545,7 @@ export function ComposerCommandDock({
 
             {drawerOpen ? (
               <div className="max-h-[min(15rem,30dvh)] overflow-y-auto border-t border-border/70 px-1.5 py-1 [scrollbar-width:thin]">
-                <div className="flex flex-col gap-0.5">
+                <ItemGroup className="gap-0.5">
                   {backgroundCommands.map((cmd) => {
                     const status = effectiveCommandStatus(cmd, now);
                     const commandLine = formatCommandLine(cmd);
@@ -516,12 +558,15 @@ export function ComposerCommandDock({
                     const isQueued = status === "execution_queued";
                     const isDone = status === "completed";
                     return (
-                      <div
+                      <Item
                         key={cmd.id}
-                        className="flex min-h-7 items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/60"
+                        variant="interactive"
+                        size="xs"
+                        className="flex-nowrap"
                       >
-                        <span
-                          className="flex size-3.5 shrink-0 items-center justify-center"
+                        <ItemMedia
+                          variant="icon"
+                          className="size-3.5"
                           aria-hidden="true"
                         >
                           {isRunning ? (
@@ -535,35 +580,39 @@ export function ComposerCommandDock({
                           ) : (
                             <ClockIcon className="size-3 text-muted-foreground/75" />
                           )}
-                        </span>
-                        <code className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-foreground/90">
-                          {commandLine}
-                        </code>
-                        <span
-                          className={cn(
-                            "shrink-0 text-[11px] capitalize",
-                            isFailed
-                              ? "text-destructive"
-                              : isDone
-                                ? "text-success"
-                                : "text-muted-foreground",
-                          )}
-                        >
-                          {formatStatusLabel(status)}
-                        </span>
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                          onClick={() => setInspectCommandId(cmd.id)}
-                        >
-                          Details
-                        </Button>
-                      </div>
+                        </ItemMedia>
+                        <ItemContent className="min-w-0">
+                          <code className="truncate font-mono text-[11.5px] text-foreground/90">
+                            {commandLine}
+                          </code>
+                        </ItemContent>
+                        <ItemActions className="shrink-0 gap-1.5">
+                          <span
+                            className={cn(
+                              "shrink-0 text-[11px] capitalize",
+                              isFailed
+                                ? "text-destructive"
+                                : isDone
+                                  ? "text-success"
+                                  : "text-muted-foreground",
+                            )}
+                          >
+                            {formatStatusLabel(status)}
+                          </span>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                            onClick={() => setInspectCommandId(cmd.id)}
+                          >
+                            Details
+                          </Button>
+                        </ItemActions>
+                      </Item>
                     );
                   })}
-                </div>
+                </ItemGroup>
               </div>
             ) : null}
           </div>
@@ -574,23 +623,20 @@ export function ComposerCommandDock({
             data-slot="composer-approval-banner"
             data-variant="warning"
             className={cn(
-              "@container min-w-0 border border-warning/35 bg-[color-mix(in_srgb,var(--warning)_7%,var(--card))] px-3 py-2.5 text-xs",
+              "@container min-w-0 border border-warning/35 bg-[color-mix(in_srgb,var(--warning)_7%,var(--card))] text-xs",
               !hasGrantsStrip && !hasTopStrip && "rounded-t-xl",
               attached ? "border-b-0" : "rounded-b-xl shadow-xs",
             )}
           >
-            <div className="grid w-full min-w-0 grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2.5">
-              <span
-                aria-hidden="true"
-                className="col-start-1 row-start-1 flex w-5 flex-none items-center justify-center pt-0.5 text-warning"
-              >
-                <ShieldIcon className="size-4" />
-              </span>
+            <Item size="sm" className="items-start @max-[540px]:flex-col">
+              <ItemMedia variant="icon" aria-hidden="true">
+                <ShieldIcon className="text-warning" />
+              </ItemMedia>
 
-              <div
+              <ItemContent
                 role="group"
                 aria-label="Command approval"
-                className="col-start-2 row-start-1 flex min-w-0 flex-col items-start gap-1 @max-[540px]:col-end-4"
+                className="min-w-0 gap-1"
               >
                 <div className="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
                   <span className="shrink-0 font-medium text-warning">
@@ -602,23 +648,10 @@ export function ComposerCommandDock({
                     </span>
                   ) : null}
                   {activeExpiryCountdown ? (
-                    <span
-                      data-slot="approval-expiry-countdown"
-                      className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums"
-                      title={
-                        activeApproval.decision.expiresAt
-                          ? `Expires at ${new Date(activeApproval.decision.expiresAt).toLocaleString()}`
-                          : undefined
-                      }
-                    >
-                      <ClockIcon
-                        className="size-3 shrink-0"
-                        aria-hidden="true"
-                      />
-                      {activeExpiryCountdown === "Expired"
-                        ? "Expired"
-                        : `Expires in ${activeExpiryCountdown}`}
-                    </span>
+                    <ApprovalExpiryCountdown
+                      countdown={activeExpiryCountdown}
+                      expiresAt={activeApproval.decision.expiresAt}
+                    />
                   ) : null}
                   {pendingApprovals.length > 1 ? (
                     <span className="ml-auto flex shrink-0 items-center gap-0.5 tabular-nums">
@@ -675,9 +708,9 @@ export function ComposerCommandDock({
                       : "Admin or engineer access is required to approve or deny this command."}
                   </span>
                 ) : null}
-              </div>
+              </ItemContent>
 
-              <div className="col-start-3 row-start-1 flex flex-wrap items-center justify-end gap-1.5 self-center @max-[540px]:col-start-2 @max-[540px]:col-end-4 @max-[540px]:row-start-2 @max-[540px]:justify-start">
+              <ItemActions className="flex-wrap justify-end gap-1.5 self-center @max-[540px]:self-start @max-[540px]:justify-start">
                 {activeCanReview ? (
                   <>
                     <Button
@@ -726,23 +759,32 @@ export function ComposerCommandDock({
                       </Button>
                     ) : null}
                     {activeCanAllowThread ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={activeIsBusy}
-                        title="Approve and switch this thread to Full access for sandboxed commands"
-                        onClick={() => {
-                          if (!activeApproval || !onApproveAndAllowThread)
-                            return;
-                          setBusyCommandId(activeApproval.id);
-                          void onApproveAndAllowThread()
-                            .catch(() => {})
-                            .finally(() => setBusyCommandId(null));
-                        }}
-                      >
-                        Approve &amp; allow thread
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={activeIsBusy}
+                              onClick={() => {
+                                if (!activeApproval || !onApproveAndAllowThread)
+                                  return;
+                                setBusyCommandId(activeApproval.id);
+                                void onApproveAndAllowThread()
+                                  .catch(() => {})
+                                  .finally(() => setBusyCommandId(null));
+                              }}
+                            />
+                          }
+                        >
+                          Approve &amp; allow thread
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          Approve and switch this thread to Full access for
+                          sandboxed commands
+                        </TooltipContent>
+                      </Tooltip>
                     ) : null}
                     <Button
                       type="button"
@@ -779,8 +821,8 @@ export function ComposerCommandDock({
                 >
                   Details
                 </Button>
-              </div>
-            </div>
+              </ItemActions>
+            </Item>
           </div>
         ) : null}
       </div>

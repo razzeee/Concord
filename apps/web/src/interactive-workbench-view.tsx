@@ -101,6 +101,12 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import {
+  Attachment,
+  AttachmentGroup,
+  AttachmentMedia,
+  AttachmentTrigger,
+} from "@/components/ui/attachment";
+import {
   CodeBlock,
   CodeBlockActions,
   CodeBlockContent,
@@ -112,6 +118,15 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
+import {
+  Item,
+  ItemContent,
+  ItemDescription,
+  ItemGroup,
+  ItemMedia,
+  ItemSeparator,
+  ItemTitle,
+} from "@/components/ui/item";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
 import {
   Message,
@@ -127,6 +142,13 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import {
+  Popover,
+  PopoverContent,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -136,6 +158,11 @@ import {
 } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import {
   Trace,
   TraceCollapsible,
@@ -147,6 +174,7 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import {
+  AiContextUsage,
   AiPromptSuggestions,
   ChangedFilesTree,
   WorkspaceModelPicker,
@@ -216,17 +244,6 @@ type GroupedTurn =
   | { kind: "thinking"; item: NormalizedTranscriptItem }
   | { kind: "trace"; id: string; steps: PairedToolStep[] };
 
-function formatCompactTokens(tokens: number): string {
-  if (tokens >= 1_000_000) {
-    return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  }
-  if (tokens >= 1_000) {
-    const k = tokens / 1_000;
-    return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, "")}k`;
-  }
-  return String(tokens);
-}
-
 function initialsFor(name: string, email?: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length >= 2) {
@@ -279,85 +296,91 @@ function CoViewerPresenceStack({
       : `${coViewers.length} teammates also viewing: ${summaryNames}`;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            title={label}
-            aria-label={label}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border bg-background/80 px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
-          />
-        }
-      >
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-          aria-hidden="true"
-        />
-        <AvatarGroup>
-          {visible.map((viewer) => (
-            <Avatar key={viewer.id} size="sm">
-              <AvatarFallback>
-                {initialsFor(viewer.name, viewer.email)}
-              </AvatarFallback>
-            </Avatar>
-          ))}
-          {overflow > 0 ? (
-            <AvatarGroupCount>+{overflow}</AvatarGroupCount>
-          ) : null}
-        </AvatarGroup>
-        <span className="hidden pr-0.5 text-[11px] font-medium tabular-nums sm:inline">
-          {coViewers.length} viewing
-        </span>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-60">
-        <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-          Viewing this thread ({viewers.length})
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {coViewers.map((viewer) => (
-          <div
-            key={viewer.id}
-            className="flex items-center gap-2 px-2 py-1.5 text-xs"
-          >
-            <Avatar size="sm">
-              <AvatarFallback>
-                {initialsFor(viewer.name, viewer.email)}
-              </AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-foreground">
-                {viewer.name}
-              </div>
-              {viewer.email ? (
-                <div className="truncate text-[11px] text-muted-foreground">
-                  {viewer.email}
-                </div>
-              ) : null}
-            </div>
-            <span
-              className="size-1.5 shrink-0 rounded-full bg-emerald-500"
-              aria-hidden="true"
+    <Popover>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <PopoverTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={label}
+                  className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border bg-background/80 px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                />
+              }
             />
-          </div>
-        ))}
-        {selfViewer ? (
-          <>
-            <DropdownMenuSeparator />
-            <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
-              <UserAvatar
-                user={selfViewer}
-                currentUserId={currentUserId}
-                currentAvatarUrl={currentAvatarUrl}
+          }
+        >
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-success"
+            aria-hidden="true"
+          />
+          <AvatarGroup>
+            {visible.map((viewer) => (
+              <Avatar key={viewer.id} size="sm">
+                <AvatarFallback>
+                  {initialsFor(viewer.name, viewer.email)}
+                </AvatarFallback>
+              </Avatar>
+            ))}
+            {overflow > 0 ? (
+              <AvatarGroupCount>+{overflow}</AvatarGroupCount>
+            ) : null}
+          </AvatarGroup>
+          <span className="hidden pr-0.5 text-[11px] font-medium tabular-nums sm:inline">
+            {coViewers.length} viewing
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{label}</TooltipContent>
+      </Tooltip>
+      <PopoverContent align="end" className="w-64">
+        <PopoverHeader>
+          <PopoverTitle>Viewing this thread ({viewers.length})</PopoverTitle>
+        </PopoverHeader>
+        <ItemGroup>
+          {coViewers.map((viewer) => (
+            <Item key={viewer.id} size="xs">
+              <ItemMedia>
+                <Avatar size="sm">
+                  <AvatarFallback>
+                    {initialsFor(viewer.name, viewer.email)}
+                  </AvatarFallback>
+                </Avatar>
+              </ItemMedia>
+              <ItemContent className="min-w-0">
+                <ItemTitle>{viewer.name}</ItemTitle>
+                {viewer.email ? (
+                  <ItemDescription className="truncate">
+                    {viewer.email}
+                  </ItemDescription>
+                ) : null}
+              </ItemContent>
+              <span
+                className="size-1.5 shrink-0 rounded-full bg-success"
+                aria-hidden="true"
               />
-              <span className="min-w-0 flex-1 truncate">
-                {selfViewer.name} (you)
-              </span>
-            </div>
-          </>
-        ) : null}
-      </DropdownMenuContent>
-    </DropdownMenu>
+            </Item>
+          ))}
+          {selfViewer ? (
+            <>
+              <ItemSeparator />
+              <Item size="xs" variant="muted">
+                <ItemMedia>
+                  <UserAvatar
+                    user={selfViewer}
+                    currentUserId={currentUserId}
+                    currentAvatarUrl={currentAvatarUrl}
+                  />
+                </ItemMedia>
+                <ItemContent className="min-w-0">
+                  <ItemTitle>{selfViewer.name} (you)</ItemTitle>
+                </ItemContent>
+              </Item>
+            </>
+          ) : null}
+        </ItemGroup>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -2012,24 +2035,30 @@ export function InteractiveWorkbenchPanel({
           {label}
         </span>
         {unreadStatus.unread ? (
-          <span
-            className={cn(
-              "size-1.5 shrink-0 rounded-full ring-2",
-              unreadStatus.reason === "blocked"
-                ? "bg-warning ring-warning/25"
-                : "bg-primary ring-primary/20",
-            )}
-            title={
-              unreadStatus.reason === "blocked"
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full ring-2",
+                    unreadStatus.reason === "blocked"
+                      ? "bg-warning ring-warning/25"
+                      : "bg-primary ring-primary/20",
+                  )}
+                  aria-label={
+                    unreadStatus.reason === "blocked"
+                      ? "Needs attention"
+                      : "Unread activity"
+                  }
+                />
+              }
+            />
+            <TooltipContent>
+              {unreadStatus.reason === "blocked"
                 ? "New question or approval"
-                : "New activity"
-            }
-            aria-label={
-              unreadStatus.reason === "blocked"
-                ? "Needs attention"
-                : "Unread activity"
-            }
-          />
+                : "New activity"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         {t.scheduleId || t.scheduleRunId ? (
           <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]">
@@ -2037,26 +2066,44 @@ export function InteractiveWorkbenchPanel({
           </Badge>
         ) : null}
         {pendingApprovals > 0 ? (
-          <Badge
-            variant="outline"
-            className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-[10px] font-medium text-warning tabular-nums"
-            title={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
-            aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
-          >
-            <ShieldIcon className="size-2.5" aria-hidden="true" />
-            {pendingApprovals}
-          </Badge>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 gap-0.5 border-warning/40 bg-warning/10 px-1 text-[10px] font-medium text-warning tabular-nums"
+                  aria-label={`${pendingApprovals} pending command ${pendingApprovals === 1 ? "approval" : "approvals"}`}
+                />
+              }
+            >
+              <ShieldIcon className="size-2.5" aria-hidden="true" />
+              {pendingApprovals}
+            </TooltipTrigger>
+            <TooltipContent>
+              {pendingApprovals} pending command{" "}
+              {pendingApprovals === 1 ? "approval" : "approvals"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         {pendingQuestions > 0 ? (
-          <Badge
-            variant="outline"
-            className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-[10px] font-medium text-primary tabular-nums"
-            title={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
-            aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
-          >
-            <HelpCircleIcon className="size-2.5" aria-hidden="true" />
-            {pendingQuestions}
-          </Badge>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 gap-0.5 border-primary/40 bg-primary/10 px-1 text-[10px] font-medium text-primary tabular-nums"
+                  aria-label={`${pendingQuestions} pending ${pendingQuestions === 1 ? "question" : "questions"}`}
+                />
+              }
+            >
+              <HelpCircleIcon className="size-2.5" aria-hidden="true" />
+              {pendingQuestions}
+            </TooltipTrigger>
+            <TooltipContent>
+              {pendingQuestions} pending{" "}
+              {pendingQuestions === 1 ? "question" : "questions"}
+            </TooltipContent>
+          </Tooltip>
         ) : null}
         {t.pullRequestNumber ? (
           <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
@@ -2185,25 +2232,31 @@ export function InteractiveWorkbenchPanel({
             {canEdit ? (
               startableStories.length > 0 ? (
                 <DropdownMenu>
-                  <DropdownMenuTrigger
-                    render={
-                      <Button
-                        type="button"
-                        size="icon-xs"
-                        variant="ghost"
-                        className="text-muted-foreground hover:text-foreground"
-                        aria-label="New coding thread"
-                        title="New coding thread"
-                        disabled={startForStory.isPending}
-                      />
-                    }
-                  >
-                    {startForStory.isPending ? (
-                      <Spinner />
-                    ) : (
-                      <PlusIcon className="size-3.5" />
-                    )}
-                  </DropdownMenuTrigger>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              className="text-muted-foreground hover:text-foreground"
+                              aria-label="New coding thread"
+                              disabled={startForStory.isPending}
+                            />
+                          }
+                        />
+                      }
+                    >
+                      {startForStory.isPending ? (
+                        <Spinner />
+                      ) : (
+                        <PlusIcon className="size-3.5" />
+                      )}
+                    </TooltipTrigger>
+                    <TooltipContent>New coding thread</TooltipContent>
+                  </Tooltip>
                   <DropdownMenuContent
                     align="end"
                     className="max-h-72 w-64 overflow-y-auto"
@@ -2236,31 +2289,43 @@ export function InteractiveWorkbenchPanel({
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : (
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  className="text-muted-foreground hover:text-foreground"
-                  aria-label="New coding thread"
-                  title="New coding thread"
-                  onClick={() => openNewThreadDialog()}
-                >
-                  <PlusIcon className="size-3.5" />
-                </Button>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label="New coding thread"
+                        onClick={() => openNewThreadDialog()}
+                      />
+                    }
+                  >
+                    <PlusIcon className="size-3.5" />
+                  </TooltipTrigger>
+                  <TooltipContent>New coding thread</TooltipContent>
+                </Tooltip>
               )
             ) : null}
-            <Link
-              to="/$workspaceSlug/agents"
-              params={{ workspaceSlug }}
-              title="Configure agents"
-              aria-label="Configure agents"
-              className={cn(
-                buttonVariants({ size: "icon-xs", variant: "ghost" }),
-                "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <Settings2Icon className="size-3.5" />
-            </Link>
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Link
+                    to="/$workspaceSlug/agents"
+                    params={{ workspaceSlug }}
+                    aria-label="Configure agents"
+                    className={cn(
+                      buttonVariants({ size: "icon-xs", variant: "ghost" }),
+                      "text-muted-foreground hover:text-foreground",
+                    )}
+                  />
+                }
+              >
+                <Settings2Icon className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent>Configure agents</TooltipContent>
+            </Tooltip>
           </div>
         </div>
 
@@ -2292,14 +2357,20 @@ export function InteractiveWorkbenchPanel({
               />
               {railSearch ? (
                 <InputGroupAddon align="inline-end">
-                  <InputGroupButton
-                    size="icon-xs"
-                    aria-label="Clear filter"
-                    title="Clear filter"
-                    onClick={() => setRailSearch("")}
-                  >
-                    <XIcon className="size-3" />
-                  </InputGroupButton>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <InputGroupButton
+                          size="icon-xs"
+                          aria-label="Clear filter"
+                          onClick={() => setRailSearch("")}
+                        />
+                      }
+                    >
+                      <XIcon className="size-3" />
+                    </TooltipTrigger>
+                    <TooltipContent>Clear filter</TooltipContent>
+                  </Tooltip>
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
@@ -2560,34 +2631,7 @@ export function InteractiveWorkbenchPanel({
                     </Badge>
                   ) : null}
                   {view?.contextUsage ? (
-                    <span
-                      className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2 py-0.5 font-mono text-[.65rem] text-muted-foreground tabular-nums"
-                      title={`Context window: ${view.contextUsage.tokens.toLocaleString()} / ${view.contextUsage.contextWindow.toLocaleString()} tokens (${view.contextUsage.percent}%). Use /compact in the composer to summarize earlier context.`}
-                      aria-label={`Context usage ${view.contextUsage.percent}%`}
-                    >
-                      <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted">
-                        <span
-                          className={cn(
-                            "block h-full rounded-full transition-[width]",
-                            view.contextUsage.percent >= 90
-                              ? "bg-destructive"
-                              : view.contextUsage.percent >= 75
-                                ? "bg-warning"
-                                : "bg-primary/70",
-                          )}
-                          style={{
-                            width: `${Math.max(2, Math.min(100, view.contextUsage.percent))}%`,
-                          }}
-                        />
-                      </span>
-                      <span>
-                        {formatCompactTokens(view.contextUsage.tokens)} /{" "}
-                        {formatCompactTokens(view.contextUsage.contextWindow)}
-                      </span>
-                      <span className="opacity-75">
-                        {Math.round(view.contextUsage.percent)}%
-                      </span>
-                    </span>
+                    <AiContextUsage usage={view.contextUsage} />
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[.7rem] text-muted-foreground">
@@ -2764,20 +2808,26 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {canEdit ? (
                   <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          type="button"
-                          size="icon-xs"
-                          variant="ghost"
-                          className="size-7 text-muted-foreground hover:text-foreground"
-                          aria-label="Thread actions"
-                          title="Thread actions"
-                        />
-                      }
-                    >
-                      <MoreHorizontalIcon className="size-4" />
-                    </DropdownMenuTrigger>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <DropdownMenuTrigger
+                            render={
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                className="size-7 text-muted-foreground hover:text-foreground"
+                                aria-label="Thread actions"
+                              />
+                            }
+                          />
+                        }
+                      >
+                        <MoreHorizontalIcon className="size-4" />
+                      </TooltipTrigger>
+                      <TooltipContent>Thread actions</TooltipContent>
+                    </Tooltip>
                     <DropdownMenuContent align="end" className="w-44">
                       <DropdownMenuItem
                         onClick={() => {
@@ -3135,36 +3185,40 @@ export function InteractiveWorkbenchPanel({
                                       >
                                         <BubbleContent>
                                           {turnImages.length > 0 ? (
-                                            <div
+                                            <AttachmentGroup
                                               className={cn(
-                                                "flex flex-wrap gap-2",
+                                                "gap-2 py-0",
                                                 (displayText ||
                                                   turnAttachments.length > 0) &&
                                                   "mb-2",
                                               )}
                                             >
                                               {turnImages.map((img, idx) => (
-                                                <button
+                                                <Attachment
                                                   key={`${turn.item.id}-img-${idx}`}
-                                                  type="button"
-                                                  onClick={() =>
-                                                    setTranscriptLightbox({
-                                                      images: turnImages,
-                                                      index: idx,
-                                                    })
-                                                  }
-                                                  aria-label={`View ${img.alt}`}
-                                                  className="group relative overflow-hidden rounded-lg border bg-background/60 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                  orientation="vertical"
+                                                  className="w-36"
                                                 >
-                                                  <img
-                                                    src={img.src}
-                                                    alt={img.alt}
-                                                    loading="lazy"
-                                                    className="max-h-48 max-w-[220px] cursor-zoom-in object-cover"
+                                                  <AttachmentTrigger
+                                                    onClick={() =>
+                                                      setTranscriptLightbox({
+                                                        images: turnImages,
+                                                        index: idx,
+                                                      })
+                                                    }
+                                                    aria-label={`View ${img.alt}`}
+                                                    className="cursor-zoom-in"
                                                   />
-                                                </button>
+                                                  <AttachmentMedia variant="image">
+                                                    <img
+                                                      src={img.src}
+                                                      alt={img.alt}
+                                                      loading="lazy"
+                                                    />
+                                                  </AttachmentMedia>
+                                                </Attachment>
                                               ))}
-                                            </div>
+                                            </AttachmentGroup>
                                           ) : null}
                                           {turnAttachments.length > 0 ? (
                                             <div
