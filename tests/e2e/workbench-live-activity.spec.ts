@@ -101,6 +101,7 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
         },
       ],
       [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+      [`/api/workspaces/${workspaceId}/repositories`]: [],
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
       [root]: [thread],
