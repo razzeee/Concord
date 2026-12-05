@@ -1557,7 +1557,7 @@ describe.skipIf(!url)(
       const startedRes = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/analysis-sessions`,
-        headers: { cookie: engineerCookie, origin },
+        headers: { cookie: engineerCookie },
         payload: {
           origin: { kind: "artifact", artifactId: "mcp-story-1" },
           instruction: "Review via MCP",
@@ -2021,21 +2021,24 @@ describe.skipIf(!url)(
       // Import upstream SKILL.md, refresh when upstream changes, and export skills-lock.json
       let skillBody =
         "---\nname: Upstream Skill\ndescription: Version 1\n---\nFollow rule v1.\n";
-      const mockSkillHost = createServer((_req, res) => {
-        res.writeHead(200, { "content-type": "text/markdown" });
-        res.end(skillBody);
-      });
-      await new Promise<void>((resolve) =>
-        mockSkillHost.listen(0, "127.0.0.1", resolve),
-      );
-      const port = (mockSkillHost.address() as { port: number }).port;
+      const skillUrl = "https://93.184.216.34/skills/demo/SKILL.md";
+      const realFetch = globalThis.fetch;
+      const fetchSkill = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url, init) =>
+          url === skillUrl
+            ? new Response(skillBody, {
+                headers: { "content-type": "text/markdown" },
+              })
+            : realFetch(url, init),
+        );
       try {
         const imported = await app.inject({
           method: "POST",
           url: `/api/workspaces/${workspaceId}/skills/import`,
           headers: { cookie: ownerCookie },
           payload: {
-            reference: `http://127.0.0.1:${port}/skills/demo/SKILL.md`,
+            reference: skillUrl,
             useCases: ["implementation", "review"],
           },
         });
@@ -2084,7 +2087,7 @@ describe.skipIf(!url)(
           refreshUpdated.json().skill.computedHash,
         );
       } finally {
-        mockSkillHost.close();
+        fetchSkill.mockRestore();
       }
     });
 

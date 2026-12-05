@@ -145,6 +145,10 @@ TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:in
 
 `pnpm test:acceptance` runs `scripts/acceptance.sh` against an isolated `concord-acceptance` Compose project. It runs rootless runner isolation tests, browser suites, and PostgreSQL and Forgejo integration tests, and expects a configured runner host.
 
+## Private model discovery
+
+For a model server on a private network, set `CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` in the API environment. Compose reads it from `.env`. Use a comma-separated list of trusted hostnames or addresses, for example `llm.internal,192.168.1.15`. Discovery also allows loopback model endpoints and `host.docker.internal`. On Linux Docker Engine, the API container needs a host gateway mapping to resolve `host.docker.internal`.
+
 ## More docs
 
 - [V1 release notes and limits](docs/v1-release-notes.md)

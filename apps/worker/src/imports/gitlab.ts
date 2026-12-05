@@ -47,7 +47,10 @@ export async function fetchGitLabIssues(
   const { apiBase, webBase } = normalizeGitLabApiBase(input.baseUrl);
   const projectRef = encodeURIComponent(input.project.trim());
   const maxIssues = options.maxIssues ?? DEFAULT_MAX_ISSUES;
-  const { fetchJson, checkCancelled } = createRateLimitedFetcher(options);
+  const { fetchJson, checkCancelled } = createRateLimitedFetcher(
+    apiBase,
+    options,
+  );
   const headers: Record<string, string> = {
     "PRIVATE-TOKEN": input.token,
     Accept: "application/json",

@@ -126,7 +126,14 @@ import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
 import {
   bulkImportWorkspaceSkills,
   discoverUpstreamSkills,
+  parseSkillFrontmatter,
 } from "./skills-bulk.js";
+import {
+  fetchDirectSkill,
+  fetchGitHubSkillText,
+  fetchModelList,
+  UpstreamHttpError,
+} from "./upstream-fetch.js";
 import {
   getWorkspacePrompt,
   listWorkspacePrompts,
@@ -202,6 +209,8 @@ import {
   decryptRepositoryCredential,
   gitHttpUsername,
   GitForgeRequestError,
+  ExternalResponseTooLargeError,
+  ImportSecurityError,
   parseGitForgeType,
 } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -477,28 +486,6 @@ function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
   });
 }
 
-function parseSkillMarkdown(raw: string, fallbackName: string) {
-  const computedHash = createHash("sha256").update(raw, "utf8").digest("hex");
-  let name = fallbackName;
-  let description = "";
-  let instructions = raw.trim();
-  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (fm) {
-    const frontmatter = fm[1]!;
-    instructions = fm[2]!.trim() || raw.trim();
-    const nameMatch = frontmatter.match(/^name:\s*["']?(.+?)["']?\s*$/m);
-    const descMatch = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/m);
-    if (nameMatch?.[1]) name = nameMatch[1].trim().slice(0, 120);
-    if (descMatch?.[1]) description = descMatch[1].trim().slice(0, 500);
-  }
-  return {
-    name: name.slice(0, 120),
-    description: description.slice(0, 500),
-    instructions: instructions.slice(0, 40_000),
-    computedHash,
-  };
-}
-
 async function fetchUpstreamSkill(
   reference: string,
   explicitSkillPath?: string,
@@ -509,24 +496,23 @@ async function fetchUpstreamSkill(
     /^https?:\/\//i.test(ref) &&
     !/^https?:\/\/(?:www\.)?skills\.sh\//i.test(ref)
   ) {
-    const parsed = new URL(ref);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
-      throw new ExtensionHttpError(
-        400,
-        "invalid_skill_url",
-        "Skill URL must use http or https",
-      );
-    const res = await fetch(ref, {
-      headers: { Accept: "text/plain, text/markdown, */*" },
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok)
+    let raw: string;
+    try {
+      raw = await fetchDirectSkill(ref);
+    } catch (error) {
+      if (error instanceof ImportSecurityError) {
+        throw new ExtensionHttpError(400, "invalid_skill_url", error.message);
+      }
       throw new ExtensionHttpError(
         502,
         "skill_fetch_failed",
-        `Could not fetch skill from ${ref} (HTTP ${res.status})`,
+        error instanceof UpstreamHttpError ||
+          error instanceof ExternalResponseTooLargeError
+          ? `Could not fetch skill (${error.message})`
+          : "Could not fetch skill",
       );
-    const raw = await res.text();
+    }
+    const parsed = new URL(ref);
     const fallbackName =
       parsed.pathname.split("/").filter(Boolean).slice(-2, -1)[0] ||
       "imported-skill";
@@ -534,7 +520,7 @@ async function fetchUpstreamSkill(
       source: ref,
       sourceType: "url" as const,
       skillPath: parsed.pathname,
-      ...parseSkillMarkdown(raw, fallbackName),
+      ...parseSkillFrontmatter(raw, fallbackName),
     };
   }
 
@@ -578,25 +564,29 @@ async function fetchUpstreamSkill(
         ]
       : ["SKILL.md"];
 
+  let oversizedResponse: ExternalResponseTooLargeError | undefined;
   for (const pathCandidate of candidates) {
     const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${pathCandidate}`;
     try {
-      const res = await fetch(rawUrl, {
-        headers: { Accept: "text/plain, text/markdown" },
-        signal: AbortSignal.timeout(12_000),
-      });
-      if (res.ok) {
-        const raw = await res.text();
-        return {
-          source: `${owner}/${repo}`,
-          sourceType: "github" as const,
-          skillPath: pathCandidate,
-          ...parseSkillMarkdown(raw, skillSlug || repo),
-        };
+      const raw = await fetchGitHubSkillText(rawUrl);
+      return {
+        source: `${owner}/${repo}`,
+        sourceType: "github" as const,
+        skillPath: pathCandidate,
+        ...parseSkillFrontmatter(raw, skillSlug || repo),
+      };
+    } catch (error) {
+      if (error instanceof ExternalResponseTooLargeError) {
+        oversizedResponse = error;
       }
-    } catch {
-      /* try next candidate */
     }
+  }
+  if (oversizedResponse) {
+    throw new ExtensionHttpError(
+      502,
+      "skill_fetch_failed",
+      oversizedResponse.message,
+    );
   }
   throw new ExtensionHttpError(
     404,
@@ -1992,60 +1982,30 @@ export function registerPlatformExtensionRoutes(
 
       for (const candidateUrl of candidates) {
         try {
-          const res = await fetch(candidateUrl, {
-            method: "GET",
-            headers,
-            signal: AbortSignal.timeout(10_000),
-          });
-          if (!res.ok) {
-            lastError = `Endpoint returned HTTP ${res.status}`;
-            continue;
+          const result = await fetchModelList(candidateUrl, headers, 10_000);
+          if (!result) continue;
+          discovered = result.models;
+          if (
+            result.format === "data" &&
+            candidateUrl.endsWith("/v1/models") &&
+            detectedProvider !== "anthropic" &&
+            !cleanBase.endsWith("/v1")
+          ) {
+            effectiveBaseUrl = `${cleanBase}/v1`;
+          } else if (
+            result.format === "models" &&
+            candidateUrl.endsWith("/api/tags")
+          ) {
+            effectiveBaseUrl = `${parsedUrl.origin}/v1`;
           }
-          const json = (await res.json()) as {
-            data?: Array<{ id?: string; display_name?: string; name?: string }>;
-            models?: Array<{ name?: string; model?: string; id?: string }>;
-          };
-          if (Array.isArray(json.data)) {
-            discovered = json.data
-              .filter(
-                (
-                  item,
-                ): item is {
-                  id: string;
-                  display_name?: string;
-                  name?: string;
-                } => typeof item?.id === "string" && item.id.trim().length > 0,
-              )
-              .map((item) => ({
-                id: item.id.trim(),
-                name: (item.display_name || item.name || item.id).trim(),
-              }));
-            if (
-              candidateUrl.endsWith("/v1/models") &&
-              detectedProvider !== "anthropic" &&
-              !cleanBase.endsWith("/v1")
-            ) {
-              effectiveBaseUrl = `${cleanBase}/v1`;
-            }
-            break;
-          }
-          if (Array.isArray(json.models)) {
-            discovered = json.models
-              .map((item) => {
-                const id = (item.id || item.model || item.name || "").trim();
-                return id ? { id, name: (item.name || id).trim() } : null;
-              })
-              .filter(
-                (item): item is { id: string; name: string } => item !== null,
-              );
-            if (candidateUrl.endsWith("/api/tags")) {
-              effectiveBaseUrl = `${parsedUrl.origin}/v1`;
-            }
-            break;
-          }
+          break;
         } catch (err) {
           lastError =
-            err instanceof Error ? err.message : "Failed to reach endpoint";
+            err instanceof UpstreamHttpError
+              ? `Endpoint returned ${err.message}`
+              : err instanceof ImportSecurityError
+                ? err.message
+                : "Failed to read model list";
         }
       }
 
@@ -2205,55 +2165,10 @@ export function registerPlatformExtensionRoutes(
           let discovered: Array<{ id: string; name: string }> = [];
           for (const candidateUrl of candidates) {
             try {
-              const res = await fetch(candidateUrl, {
-                method: "GET",
-                headers,
-                signal: AbortSignal.timeout(4_500),
-              });
-              if (!res.ok) continue;
-              const json = (await res.json()) as {
-                data?: Array<{
-                  id?: string;
-                  display_name?: string;
-                  name?: string;
-                }>;
-                models?: Array<{ name?: string; model?: string; id?: string }>;
-              };
-              if (Array.isArray(json.data)) {
-                discovered = json.data
-                  .filter(
-                    (
-                      item,
-                    ): item is {
-                      id: string;
-                      display_name?: string;
-                      name?: string;
-                    } =>
-                      typeof item?.id === "string" && item.id.trim().length > 0,
-                  )
-                  .map((item) => ({
-                    id: item.id.trim(),
-                    name: (item.display_name || item.name || item.id).trim(),
-                  }));
-                break;
-              }
-              if (Array.isArray(json.models)) {
-                discovered = json.models
-                  .map((item) => {
-                    const id = (
-                      item.id ||
-                      item.model ||
-                      item.name ||
-                      ""
-                    ).trim();
-                    return id ? { id, name: (item.name || id).trim() } : null;
-                  })
-                  .filter(
-                    (item): item is { id: string; name: string } =>
-                      item !== null,
-                  );
-                break;
-              }
+              const result = await fetchModelList(candidateUrl, headers, 4_500);
+              if (!result) continue;
+              discovered = result.models;
+              break;
             } catch {
               /* try next candidate */
             }

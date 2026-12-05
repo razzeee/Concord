@@ -1,7 +1,9 @@
 import {
-  assertSafeExternalUrl,
+  ExternalResponseTooLargeError,
+  fetchPinnedExternalUrl,
   getEnvAllowedPrivateHosts,
   ImportSecurityError,
+  readBoundedText,
 } from "@concord/git";
 import {
   StoryImportProviderError,
@@ -12,6 +14,7 @@ export const DEFAULT_MAX_ISSUES = 5_000;
 const MAX_SINGLE_PAUSE_MS = 60_000;
 const DEFAULT_BUDGET_MS = 10 * 60 * 1_000;
 const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_ISSUE_PAGE_BYTES = 32 * 1024 * 1024;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -54,19 +57,14 @@ export interface RateLimitedFetcher {
 }
 
 export function createRateLimitedFetcher(
+  baseUrl: string,
   options: ProviderFetchOptions = {},
 ): RateLimitedFetcher {
-  const fetchImpl = options.fetchImpl ?? fetch;
+  const origin = new URL(baseUrl).origin;
   const sleep = options.sleep ?? defaultSleep;
   const startedAt = Date.now();
   const budgetMs = options.budgetMs ?? DEFAULT_BUDGET_MS;
-  const assertSafe =
-    options.assertSafeUrl ??
-    ((u: string) =>
-      assertSafeExternalUrl(u, {
-        allowQuery: true,
-        allowedPrivateHosts: getEnvAllowedPrivateHosts(),
-      }));
+  const allowedPrivateHosts = getEnvAllowedPrivateHosts();
 
   const checkCancelled = async () => {
     if (options.isCancelled && (await options.isCancelled())) {
@@ -80,7 +78,12 @@ export function createRateLimitedFetcher(
   const fetchJson = async (url: string, init: RequestInit = {}) => {
     await checkCancelled();
     try {
-      await assertSafe(url);
+      if (new URL(url).origin !== origin) {
+        throw new ImportSecurityError(
+          "blocked_source_host",
+          "External issue tracker returned a URL outside its configured origin",
+        );
+      }
     } catch (error) {
       if (error instanceof ImportSecurityError) {
         throw new StoryImportProviderError(error.code, error.message);
@@ -102,13 +105,21 @@ export function createRateLimitedFetcher(
       }
       let response: Response;
       try {
-        response = await fetchImpl(url, {
-          ...init,
-          redirect: "error",
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        });
+        response = await fetchPinnedExternalUrl(
+          url,
+          { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+          {
+            allowQuery: true,
+            allowedPrivateHosts,
+            fetchImpl: options.fetchImpl,
+            lookup: options.lookup,
+          },
+        );
       } catch (error) {
         if (error instanceof StoryImportProviderError) throw error;
+        if (error instanceof ImportSecurityError) {
+          throw new StoryImportProviderError(error.code, error.message);
+        }
         throw new StoryImportProviderError(
           "provider_unavailable",
           "External issue tracker could not be reached",
@@ -121,6 +132,7 @@ export function createRateLimitedFetcher(
           (response.headers.get("retry-after") !== null ||
             response.headers.get("x-ratelimit-remaining") === "0"))
       ) {
+        await response.body?.cancel().catch(() => {});
         attempt += 1;
         const parsedDelay = parseRetryDelayMs(response.headers);
         const delayMs =
@@ -138,12 +150,14 @@ export function createRateLimitedFetcher(
       }
 
       if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel().catch(() => {});
         throw new StoryImportProviderError(
           "provider_auth_failed",
           "Authentication with external issue tracker failed",
         );
       }
       if (response.status === 404) {
+        await response.body?.cancel().catch(() => {});
         throw new StoryImportProviderError(
           "provider_not_found",
           "Requested external project or repository was not found",
@@ -151,7 +165,17 @@ export function createRateLimitedFetcher(
       }
 
       let body: unknown = null;
-      const text = await response.text();
+      let text: string;
+      try {
+        text = await readBoundedText(response, MAX_ISSUE_PAGE_BYTES);
+      } catch (error) {
+        throw new StoryImportProviderError(
+          "provider_unavailable",
+          error instanceof ExternalResponseTooLargeError
+            ? error.message
+            : "External issue tracker response could not be read",
+        );
+      }
       if (text) {
         try {
           body = JSON.parse(text);

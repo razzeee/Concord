@@ -15,7 +15,8 @@
     "test:forgejo": "vitest run src/forgejo.integration.test.ts"
   },
   "dependencies": {
-    "@concord/contracts": "workspace:*"
+    "@concord/contracts": "workspace:*",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

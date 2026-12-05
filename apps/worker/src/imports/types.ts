@@ -26,7 +26,7 @@ export interface ExternalIssueRecord {
 export interface ProviderFetchOptions {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
-  assertSafeUrl?: (url: string) => Promise<URL>;
+  lookup?: import("@concord/git").SafeExternalUrlOptions["lookup"];
   isCancelled?: () => Promise<boolean>;
   onProgress?: (fetchedCount: number) => Promise<void>;
   maxIssues?: number;

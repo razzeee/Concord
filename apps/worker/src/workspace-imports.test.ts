@@ -338,7 +338,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
         snapshotReader: async () => ({ revision: SEED_SHA, files: [] }),
         batchPublisher,
         providerFetchOptions: {
-          assertSafeUrl: async (u) => new URL(u),
+          lookup: async () => [{ address: "93.184.216.34", family: 4 }],
           sleep: async () => {},
           fetchImpl: async () =>
             new Response(
@@ -589,7 +589,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
         snapshotReader: async () => ({ revision: SEED_SHA, files: [] }),
         batchPublisher,
         providerFetchOptions: {
-          assertSafeUrl: async (u) => new URL(u),
+          lookup: async () => [{ address: "93.184.216.34", family: 4 }],
           sleep: async () => {},
           fetchImpl: async () =>
             new Response(JSON.stringify([ghIssue]), {
@@ -659,7 +659,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
         }),
         batchPublisher,
         providerFetchOptions: {
-          assertSafeUrl: async (u) => new URL(u),
+          lookup: async () => [{ address: "93.184.216.34", family: 4 }],
           sleep: async () => {},
           fetchImpl: async () =>
             new Response(JSON.stringify([ghIssue]), {

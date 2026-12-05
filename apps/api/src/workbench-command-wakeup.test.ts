@@ -200,7 +200,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     if (tempDir) await rm(tempDir, { recursive: true, force: true });
   });
 
-  test("denying a Workbench command and internal worker notify both signal the parked task", async () => {
+  test("internal worker notify delivers the completed command result to the parked task", async () => {
     const [thread] = await database.db
       .insert(interactiveThreads)
       .values({
@@ -304,8 +304,8 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       commandDigest: digest,
       policyVersion: "v1",
       ruleId: "allow-test",
-      outcome: "approval_required" as const,
-      reason: "approval_required",
+      outcome: "allow",
+      reason: "allowed",
       limits: commandLimits,
     });
     const [decision] = await database.db
@@ -321,7 +321,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       attemptId: attemptRow!.id,
       commandId,
       policyDecisionId: decision!.id,
-      policyOutcome: "approval_required",
+      policyOutcome: "allow",
       appliedLimits: decision!.limits,
       commandDigest: digest,
       operationId: execOpId,

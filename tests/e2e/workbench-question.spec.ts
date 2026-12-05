@@ -99,6 +99,7 @@ for (const theme of ["light", "dark"] as const)
         "/api/workspaces": [
           {
             id: workspaceId,
+            slug: "billing",
             name: "Billing",
             role: "engineer",
             actions: ["engineering.use"],
@@ -134,7 +135,7 @@ for (const theme of ["light", "dark"] as const)
       };
       return route.fulfill({ json: fixtures[path] ?? { sessions: [] } });
     });
-    await page.goto(`/workspaces/${workspaceId}/workbench?thread=${thread.id}`);
+    await page.goto(`/billing/workbench?thread=${thread.id}`);
     const dock = page.getByRole("region", { name: "Pending question" });
     await expect(dock).toBeVisible();
     await expect(

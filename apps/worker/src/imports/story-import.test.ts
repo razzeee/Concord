@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseContextSnapshot } from "@concord/context";
 import {
   convertAdfToMarkdown,
@@ -10,6 +10,8 @@ import { fetchGitHubIssues } from "./github.js";
 import { fetchJiraIssues } from "./jira.js";
 import { fetchGitLabIssues } from "./gitlab.js";
 import type { ExternalIssueRecord } from "./types.js";
+
+const lookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 describe("story import markdown normalization", () => {
   it("converts Jira Cloud ADF JSON to normalized Markdown with demoted headings", () => {
@@ -381,7 +383,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       {
         fetchImpl: mockFetch,
         sleep: async () => {},
-        assertSafeUrl: async (u) => new URL(u),
+        lookup,
       },
     );
 
@@ -399,6 +401,22 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       parentExternalId: "#1",
       milestone: "v1.0",
     });
+  });
+
+  it("rejects pagination outside the issue tracker origin before sending credentials", async () => {
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response("[]", {
+          headers: { link: '<https://other.example.test/items>; rel="next"' },
+        }),
+    );
+    await expect(
+      fetchGitHubIssues(
+        { repository: "acme/app", token: "gh-tok" },
+        { fetchImpl, lookup },
+      ),
+    ).rejects.toMatchObject({ code: "blocked_source_host" });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
   it("fetches Jira Cloud v3 issues via POST /rest/api/3/search/jql with nextPageToken cursor", async () => {
@@ -488,7 +506,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       {
         fetchImpl: mockFetch,
         sleep: async () => {},
-        assertSafeUrl: async (u) => new URL(u),
+        lookup,
       },
     );
     expect(calls).toBe(2);
@@ -584,7 +602,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       {
         fetchImpl: mockFetch,
         sleep: async () => {},
-        assertSafeUrl: async (u) => new URL(u),
+        lookup,
       },
     );
     expect(issues).toHaveLength(2);
@@ -668,7 +686,7 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       {
         fetchImpl: mockFetch,
         sleep: async () => {},
-        assertSafeUrl: async (u) => new URL(u),
+        lookup,
       },
     );
     expect(sawOffsetFallback).toBe(true);

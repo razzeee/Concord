@@ -1084,7 +1084,15 @@ export function InteractiveWorkbenchPanel({
       }
       void refetchThread();
     };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible" || closedForError) return;
+      if (source.readyState === EventSource.CLOSED) {
+        setStreamNonce((nonce) => nonce + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
       source.removeEventListener("update", handleUpdate as EventListener);
       source.removeEventListener("thread_updated", handleThreadUpdated);
       source.removeEventListener("presence", handlePresence as EventListener);
