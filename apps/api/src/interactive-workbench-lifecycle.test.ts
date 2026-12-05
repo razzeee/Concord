@@ -20,7 +20,9 @@ import {
   evictIdleInteractiveSessions,
   getActiveInteractiveSessionCount,
   getOrOpenInteractiveSession,
+  getThreadViewers,
   readThreadLiveStatus,
+  registerThreadViewer,
 } from "./interactive-workbench.js";
 
 const testLoader = async () =>
@@ -199,5 +201,123 @@ describe("interactive session handle lifecycle and idle eviction", () => {
     await closing;
     await reopening;
     expect(openInteractivePiSessionMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("workbench thread viewer presence registry", () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    for (const stop of cleanups.splice(0)) {
+      stop();
+    }
+  });
+
+  test("broadcasts joins, deduplicates multiple tabs per user, and broadcasts on final leave", () => {
+    const threadId = `presence-${crypto.randomUUID()}`;
+    const otherThreadId = `presence-other-${crypto.randomUUID()}`;
+    const aliceTab1 = vi.fn();
+    const aliceTab2 = vi.fn();
+    const bobTab1 = vi.fn();
+    const charlieOtherThread = vi.fn();
+
+    const stopAlice1 = registerThreadViewer({
+      threadId,
+      user: { id: "u-alice", name: "Alice Chen", email: "alice@example.test" },
+      onPresence: aliceTab1,
+    });
+    cleanups.push(stopAlice1);
+
+    expect(aliceTab1).toHaveBeenCalledTimes(1);
+    expect(getThreadViewers(threadId).map((v) => v.id)).toEqual(["u-alice"]);
+
+    const stopBob = registerThreadViewer({
+      threadId,
+      user: { id: "u-bob", name: "Bob Smith", email: "bob@example.test" },
+      onPresence: bobTab1,
+    });
+    cleanups.push(stopBob);
+
+    expect(aliceTab1).toHaveBeenCalledTimes(2);
+    expect(bobTab1).toHaveBeenCalledTimes(1);
+    expect(getThreadViewers(threadId).map((v) => v.id)).toEqual([
+      "u-alice",
+      "u-bob",
+    ]);
+
+    const stopCharlie = registerThreadViewer({
+      threadId: otherThreadId,
+      user: {
+        id: "u-charlie",
+        name: "Charlie Wu",
+        email: "charlie@example.test",
+      },
+      onPresence: charlieOtherThread,
+    });
+    cleanups.push(stopCharlie);
+    expect(aliceTab1).toHaveBeenCalledTimes(2);
+    expect(getThreadViewers(otherThreadId).map((v) => v.id)).toEqual([
+      "u-charlie",
+    ]);
+
+    const stopAlice2 = registerThreadViewer({
+      threadId,
+      user: { id: "u-alice", name: "Alice Chen", email: "alice@example.test" },
+      onPresence: aliceTab2,
+    });
+    cleanups.push(stopAlice2);
+    expect(aliceTab2).toHaveBeenCalledTimes(1);
+    expect(bobTab1).toHaveBeenCalledTimes(1);
+    expect(getThreadViewers(threadId).map((v) => v.id)).toEqual([
+      "u-alice",
+      "u-bob",
+    ]);
+
+    stopAlice1();
+    stopAlice1();
+    expect(bobTab1).toHaveBeenCalledTimes(1);
+    expect(getThreadViewers(threadId).map((v) => v.id)).toEqual([
+      "u-alice",
+      "u-bob",
+    ]);
+
+    stopAlice2();
+    expect(bobTab1).toHaveBeenCalledTimes(2);
+    expect(bobTab1.mock.calls[1]![0].map((v: { id: string }) => v.id)).toEqual([
+      "u-bob",
+    ]);
+    expect(getThreadViewers(threadId).map((v) => v.id)).toEqual(["u-bob"]);
+
+    stopBob();
+    expect(getThreadViewers(threadId)).toEqual([]);
+  });
+
+  test("isolates failing presence listeners so other viewers still receive updates", () => {
+    const threadId = `presence-err-${crypto.randomUUID()}`;
+    const healthy = vi.fn();
+    const broken = vi.fn(() => {
+      throw new Error("socket closed");
+    });
+
+    cleanups.push(
+      registerThreadViewer({
+        threadId,
+        user: { id: "u-1", name: "Broken", email: "broken@example.test" },
+        onPresence: broken,
+      }),
+    );
+    cleanups.push(
+      registerThreadViewer({
+        threadId,
+        user: { id: "u-2", name: "Healthy", email: "healthy@example.test" },
+        onPresence: healthy,
+      }),
+    );
+
+    expect(healthy).toHaveBeenCalledTimes(1);
+    expect(healthy.mock.calls[0]![0].map((v: { id: string }) => v.id)).toEqual([
+      "u-1",
+      "u-2",
+    ]);
   });
 });

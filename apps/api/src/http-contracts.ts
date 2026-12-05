@@ -869,6 +869,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
       view,
       diff,
       commands: z.array(c.commandReceiptSchema),
+      viewers: z.array(c.workbenchThreadViewerSchema),
     }),
   ),
   "PATCH /workbench/threads/:threadId": response(

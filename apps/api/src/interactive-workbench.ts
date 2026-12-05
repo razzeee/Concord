@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   accessSync,
   constants,
@@ -10,7 +11,7 @@ import {
 } from "node:fs";
 import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { idSchema } from "@concord/contracts";
+import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
 import { promisify } from "node:util";
 import {
   openInteractivePiSession,
@@ -677,6 +678,111 @@ export async function evictIdleInteractiveSessions(
 
 export function getActiveInteractiveSessionCount(): number {
   return activeHandles.size;
+}
+
+type ThreadViewerConnection = {
+  connectionId: string;
+  user: { id: string; name: string; email: string };
+  connectedAt: string;
+  onPresence: (viewers: WorkbenchThreadViewer[]) => void;
+};
+
+const threadViewerConnections = new Map<
+  string,
+  Map<string, ThreadViewerConnection>
+>();
+
+function computeThreadViewers(
+  connections: Map<string, ThreadViewerConnection> | undefined,
+): WorkbenchThreadViewer[] {
+  if (!connections || connections.size === 0) return [];
+  const byUserId = new Map<string, WorkbenchThreadViewer>();
+  for (const conn of connections.values()) {
+    const existing = byUserId.get(conn.user.id);
+    if (!existing) {
+      byUserId.set(conn.user.id, {
+        id: conn.user.id,
+        name: conn.user.name,
+        email: conn.user.email,
+        connectedAt: conn.connectedAt,
+      });
+    } else if (conn.connectedAt < existing.connectedAt) {
+      existing.connectedAt = conn.connectedAt;
+    }
+  }
+  return Array.from(byUserId.values()).sort((a, b) => {
+    const byName = a.name.localeCompare(b.name);
+    if (byName !== 0) return byName;
+    return a.id.localeCompare(b.id);
+  });
+}
+
+function broadcastThreadViewers(
+  connections: Map<string, ThreadViewerConnection>,
+  viewers: WorkbenchThreadViewer[],
+): void {
+  for (const conn of connections.values()) {
+    try {
+      conn.onPresence(viewers);
+    } catch {}
+  }
+}
+
+export function getThreadViewers(threadId: string): WorkbenchThreadViewer[] {
+  return computeThreadViewers(threadViewerConnections.get(threadId));
+}
+
+export function registerThreadViewer(input: {
+  threadId: string;
+  user: { id: string; name: string; email: string };
+  onPresence: (viewers: WorkbenchThreadViewer[]) => void;
+}): () => void {
+  let connections = threadViewerConnections.get(input.threadId);
+  if (!connections) {
+    connections = new Map();
+    threadViewerConnections.set(input.threadId, connections);
+  }
+  const alreadyPresent = Array.from(connections.values()).some(
+    (c) => c.user.id === input.user.id,
+  );
+  const connectionId = randomUUID();
+  const entry: ThreadViewerConnection = {
+    connectionId,
+    user: {
+      id: input.user.id,
+      name: input.user.name,
+      email: input.user.email,
+    },
+    connectedAt: new Date().toISOString(),
+    onPresence: input.onPresence,
+  };
+  connections.set(connectionId, entry);
+
+  const viewers = computeThreadViewers(connections);
+  if (alreadyPresent) {
+    try {
+      entry.onPresence(viewers);
+    } catch {}
+  } else {
+    broadcastThreadViewers(connections, viewers);
+  }
+
+  let unregistered = false;
+  return () => {
+    if (unregistered) return;
+    unregistered = true;
+    const current = threadViewerConnections.get(input.threadId);
+    if (!current || !current.delete(connectionId)) return;
+    if (current.size === 0) {
+      threadViewerConnections.delete(input.threadId);
+      return;
+    }
+    const stillPresent = Array.from(current.values()).some(
+      (c) => c.user.id === input.user.id,
+    );
+    if (stillPresent) return;
+    broadcastThreadViewers(current, computeThreadViewers(current));
+  };
 }
 
 export async function readThreadLiveStatus(
