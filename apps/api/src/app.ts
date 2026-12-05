@@ -6440,6 +6440,26 @@ export async function createApp(options: AppOptions) {
               );
             }
           }
+          const contextSource = await pinnedAnalysisSource(
+            workspaceId,
+            "context",
+            tx,
+          );
+          if (
+            input.expectedContextRevision &&
+            (contextSource.availability !== "available" ||
+              contextSource.revision !== input.expectedContextRevision)
+          ) {
+            throw new HttpError(
+              409,
+              "story_revision_changed",
+              "Context changed. Reopen the current story before validating it.",
+            );
+          }
+          const pinnedSources = [
+            contextSource,
+            await pinnedAnalysisSource(workspaceId, "code", tx),
+          ];
           const operationId = crypto.randomUUID();
           const [created] = await tx
             .insert(analysisSessions)
@@ -6455,10 +6475,6 @@ export async function createApp(options: AppOptions) {
             })
             .returning();
           if (!created) throw new Error("Analysis session was not created");
-          const pinnedSources = [
-            await pinnedAnalysisSource(workspaceId, "context", tx),
-            await pinnedAnalysisSource(workspaceId, "code", tx),
-          ];
           await tx.insert(analysisSessionSources).values(
             pinnedSources.map((source) => ({
               ...source,

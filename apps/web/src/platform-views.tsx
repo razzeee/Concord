@@ -1329,6 +1329,8 @@ export function ImplementStoryCard({
   revision,
   activeThreadNumber,
   allowOneShot,
+  relatedPrs,
+  provider,
 }: {
   workspaceId: string;
   artifactId: string;
@@ -1337,6 +1339,8 @@ export function ImplementStoryCard({
   revision: string;
   activeThreadNumber?: number;
   allowOneShot: boolean;
+  relatedPrs: WorkspacePullRequest[];
+  provider?: DeliveryPullRequests["provider"];
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -1346,8 +1350,6 @@ export function ImplementStoryCard({
   );
   const [extraInstruction, setExtraInstruction] = useState("");
   const readiness = useWorkbenchReadiness(workspaceId);
-  const prsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId);
   const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
     workspaceId,
     {
@@ -1428,13 +1430,6 @@ export function ImplementStoryCard({
     });
   }
   const result = implementMutation.data;
-  const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter((pr) =>
-    matchesStoryPullRequest(
-      pr,
-      { id: artifactId, path },
-      { revision, historical: !allowOneShot },
-    ),
-  );
 
   return (
     <Card className={surfaceCard}>
@@ -1563,10 +1558,7 @@ export function ImplementStoryCard({
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
             >
-              {openInForgeLabel(
-                prsQuery.data?.provider,
-                `PR #${result.pullRequestNumber}`,
-              )}
+              {openInForgeLabel(provider, `PR #${result.pullRequestNumber}`)}
               <ExternalLinkIcon className="size-3" />
             </a>
           </div>

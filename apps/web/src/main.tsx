@@ -80,7 +80,11 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
-import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
+import {
+  batchStoryPaths,
+  matchesStoryPullRequest,
+} from "@/lib/story-pull-requests";
+import { matchesStoryValidation } from "@/lib/story-validation";
 import {
   useWorkbenchReadiness,
   WorkspaceSetupHint,
@@ -3614,19 +3618,14 @@ function ArtifactPage() {
       },
     );
   const storyThreads = storyThreadsQuery.data ?? [];
-  const linkedPr = storyThreads.find(
-    (thread) =>
-      thread.pullRequestNumber &&
-      ((!detail.data?.historical && !thread.storyRevision) ||
-        thread.storyRevision === detail.data?.indexedRevision ||
-        (!detail.data?.historical && thread.storyMatchesCurrent)),
-  );
   const showDelivery = workspace?.capabilities.includes("delivery");
   const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
     {
       ...(showDelivery && { delivery: "true" }),
-      include: linkedPr?.pullRequestNumber ?? undefined,
+      storyPath: artifact ? [artifact.path] : undefined,
+      storyRevision: detail.data?.indexedRevision,
+      historical: detail.data?.historical ? "true" : undefined,
     },
     {
       query: {
@@ -3639,18 +3638,8 @@ function ArtifactPage() {
   const storyPrForgeName = gitForgeDisplayName(storyPrsQuery.data?.provider);
   const storyValidationSessions = (
     storySessionsQuery.data?.sessions ?? []
-  ).filter(
-    (s) =>
-      s.origin.kind === "artifact" &&
-      artifact?.id &&
-      s.origin.artifactId === artifact.id &&
-      (!detail.data?.historical ||
-        s.sources?.some(
-          (source) =>
-            source.kind === "context" &&
-            source.availability === "available" &&
-            source.revision === detail.data.indexedRevision,
-        )),
+  ).filter((s) =>
+    matchesStoryValidation(s, artifact?.id, detail.data?.indexedRevision),
   );
   const latestValidationId = storyValidationSessions[0]?.id ?? null;
   const activeStoryThread = storyThreads.find(
@@ -3901,6 +3890,7 @@ function ArtifactPage() {
                   <ValidateArtifactButton
                     workspaceId={workspaceId}
                     artifactId={artifact.id!}
+                    revision={detail.data.indexedRevision}
                     title={artifact.title ?? artifact.path}
                     capabilities={workspace.capabilities}
                   />
@@ -4091,6 +4081,8 @@ function ArtifactPage() {
                         revision={detail.data.indexedRevision}
                         activeThreadNumber={activeStoryThread?.number}
                         allowOneShot={!detail.data.historical}
+                        relatedPrs={storyPrs}
+                        provider={storyPrsQuery.data?.provider}
                       />
                     ) : null}
 
@@ -5032,11 +5024,13 @@ function InlineStoryValidationCard({
 function ValidateArtifactButton({
   workspaceId,
   artifactId,
+  revision,
   title,
   capabilities,
 }: {
   workspaceId: string;
   artifactId: string;
+  revision: string;
   title: string;
   capabilities: Capability[];
 }) {
@@ -5082,6 +5076,7 @@ function ValidateArtifactButton({
       workspaceId,
       data: {
         origin: { kind: "artifact", artifactId },
+        expectedContextRevision: revision,
         instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
         capabilities,
         agentProfileId: model.agentProfileId,
@@ -7113,14 +7108,20 @@ function ProductStories({
       ),
     ),
   });
-  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
-    workspaceId,
-    undefined,
-    {
-      query: {
-        retry: false,
-      },
-    },
+  const pathBatches = batchStoryPaths(storyList);
+  const prQueries = useQueries({
+    queries: pathBatches.map((paths) =>
+      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+        workspaceId,
+        { storyPath: paths, storyRevision: stories.data?.indexedRevision },
+        { query: { retry: false } },
+      ),
+    ),
+  });
+  const prsByPath = new Map(
+    pathBatches.flatMap((paths, i) =>
+      paths.map((path) => [path, prQueries[i]?.data] as const),
+    ),
   );
 
   const options =
@@ -7225,7 +7226,6 @@ function ProductStories({
     (d) => !["published", "abandoned"].includes(d.status),
   );
   const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
-  const prs = prsQuery.data?.pullRequests ?? [];
   const hasFilters = Boolean(
     filters.q || filters.status || filters.feature || filters.owner,
   );
@@ -7439,7 +7439,8 @@ function ProductStories({
                       t.storyRevision === stories.data?.indexedRevision ||
                       t.storyMatchesCurrent),
                 );
-                const storyPrs = prs.filter((pr) =>
+                const prs = prsByPath.get(story.path);
+                const storyPrs = (prs?.pullRequests ?? []).filter((pr) =>
                   matchesStoryPullRequest(pr, story, {
                     revision: stories.data?.indexedRevision,
                     threadIds: storyThreads.map((thread) => thread.id),
@@ -7569,7 +7570,7 @@ function ProductStories({
                                   rel="noreferrer"
                                   className="text-[.7rem] text-muted-foreground hover:text-foreground hover:underline"
                                 >
-                                  {openInForgeLabel(prsQuery.data?.provider)}
+                                  {openInForgeLabel(prs?.provider)}
                                 </a>
                               ) : null}
                             </>

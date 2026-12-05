@@ -79,6 +79,14 @@ export const mergePullRequestRequestSchema = object({
 export const pullRequestsQuerySchema = object({
   delivery: z.literal("true").optional(),
   include: z.coerce.number().int().positive().optional(),
+  storyPath: z
+    .preprocess(
+      (value) => (typeof value === "string" ? [value] : value),
+      z.array(z.string().min(1)),
+    )
+    .optional(),
+  storyRevision: c.commitShaSchema.optional(),
+  historical: z.literal("true").optional(),
 });
 
 export const createWorkbenchRequestSchema = object({

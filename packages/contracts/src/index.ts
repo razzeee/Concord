@@ -12,6 +12,7 @@ import { workbenchTranscriptImageSchema } from "./workbench-images.js";
 export * from "./admin.js";
 export * from "./commands.js";
 import {
+  commitShaSchema,
   gitForgeProviderSchema,
   workbenchPermissionModeSchema,
 } from "./delivery.js";
@@ -1328,6 +1329,7 @@ export const analysisSessionFindingSchema = z
 export const createAnalysisSessionRequestSchema = z
   .object({
     origin: analysisSessionOriginSchema,
+    expectedContextRevision: commitShaSchema.optional(),
     instruction: z.string().trim().min(1).max(20_000),
     capabilities: capabilitiesSchema,
     agentProfileId: idSchema.optional(),

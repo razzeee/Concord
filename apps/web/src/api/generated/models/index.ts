@@ -390,6 +390,7 @@ export * from './getApiWorkspacesWorkspaceIdPullRequests200Provider';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsDelivery';
+export * from './getApiWorkspacesWorkspaceIdPullRequestsHistorical';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsNumberDiff200';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsNumberDiff200ChangedFilesItem';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsParams';
