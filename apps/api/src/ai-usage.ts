@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import type { AiUsageKind, AiUsageResponse } from "@concord/contracts";
+import type { AiUsageResponse } from "@concord/contracts";
 import { aiUsageCalls as calls, type createDatabase } from "@concord/database";
 
 export async function readAiUsage(
@@ -7,7 +7,6 @@ export async function readAiUsage(
   workspaceId: string,
   ownerUserId: string | null,
   runId?: string,
-  kind?: AiUsageKind,
 ): Promise<AiUsageResponse> {
   const filter = and(
     eq(calls.workspaceId, workspaceId),
@@ -15,7 +14,6 @@ export async function readAiUsage(
       ? isNull(calls.ownerUserId)
       : eq(calls.ownerUserId, ownerUserId),
     runId ? eq(calls.runId, runId) : undefined,
-    kind ? eq(calls.kind, kind) : undefined,
   );
   const totals = {
     calls: sql`count(*)`.mapWith(Number),

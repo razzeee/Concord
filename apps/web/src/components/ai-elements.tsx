@@ -1,8 +1,7 @@
+import type { AnalysisSessionEvidenceReference } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import * as React from "react";
-import { Link } from "@tanstack/react-router";
 import {
-  ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   FileCodeIcon,
@@ -13,7 +12,6 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   Collapsible,
   CollapsibleContent,
@@ -425,27 +423,13 @@ export function AiPromptSuggestions({
   );
 }
 
-/**
- * AI Elements: Sources (built on shadcn Trace + TraceCollapsible).
- */
 export function AiSourcesTrace({
   sources,
-  workspaceId,
-  sessionId,
-  codeAvailable,
   defaultOpen = true,
 }: {
-  sources: Array<{
-    source: "context" | "code";
-    reference: string;
-    revision: string;
-  }>;
-  workspaceId: string;
-  sessionId: string;
-  codeAvailable: boolean;
+  sources: AnalysisSessionEvidenceReference[];
   defaultOpen?: boolean;
 }) {
-  const workspaceSlug = useWorkspaceSlug(workspaceId);
   if (sources.length === 0) return null;
   return (
     <Trace>
@@ -465,45 +449,21 @@ export function AiSourcesTrace({
           <Trace className="gap-1">
             {sources.map((item, index) => {
               const Icon = item.source === "code" ? FileCodeIcon : FileTextIcon;
-              const disabledLink = item.source === "code" && !codeAvailable;
-              if (disabledLink) {
-                return (
-                  <TraceLine
-                    key={`${item.source}-${item.reference}-${index}`}
-                    className="text-xs"
-                  >
-                    <TraceIcon>
-                      <Icon />
-                    </TraceIcon>
-                    <TraceTitle className="font-mono">
-                      {item.reference}
-                    </TraceTitle>
-                  </TraceLine>
-                );
-              }
               return (
-                <Link
+                <TraceLine
                   key={`${item.source}-${item.reference}-${index}`}
-                  to="/$workspaceSlug/sessions/$sessionNumber/evidence"
-                  params={{ workspaceSlug, sessionNumber: sessionId }}
-                  search={{ source: item.source, reference: item.reference }}
-                  className="no-underline"
+                  className="text-xs"
                 >
-                  <TraceLine className="text-xs">
-                    <TraceIcon>
-                      <Icon />
-                    </TraceIcon>
-                    <TraceTitle className="font-mono">
-                      {item.reference}
-                      <span className="ml-2 text-muted-foreground">
-                        ({item.revision.slice(0, 7)})
-                      </span>
-                    </TraceTitle>
-                    <TraceIcon>
-                      <ArrowUpRightIcon />
-                    </TraceIcon>
-                  </TraceLine>
-                </Link>
+                  <TraceIcon>
+                    <Icon />
+                  </TraceIcon>
+                  <TraceTitle className="font-mono">
+                    {item.reference}
+                    <span className="ml-2 text-muted-foreground">
+                      ({item.revision.slice(0, 7)})
+                    </span>
+                  </TraceTitle>
+                </TraceLine>
               );
             })}
           </Trace>

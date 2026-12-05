@@ -216,7 +216,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await expect(rail.getByText("show-rubix-v1")).toBeVisible();
   await expect(
     rail.getByText("Validate feasibility of cube story"),
-  ).toBeVisible();
+  ).toHaveCount(0);
   await expect(rail.getByText(/node --test/)).toHaveCount(0);
 });
 

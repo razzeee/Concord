@@ -3,7 +3,6 @@ import {
   createInitialWorkbenchSeenState,
   getWorkbenchThreadUnreadState,
   markWorkbenchThreadSeen,
-  matchesWorkbenchAnalysisSearch,
   matchesWorkbenchThreadSearch,
   readWorkbenchSeenState,
   workbenchSeenStorageKey,
@@ -51,28 +50,6 @@ describe("matchesWorkbenchThreadSearch", () => {
       true,
     );
     expect(matchesWorkbenchThreadSearch(thread, "sso-login", stories)).toBe(
-      false,
-    );
-  });
-});
-
-describe("matchesWorkbenchAnalysisSearch", () => {
-  test("matches instruction text or linked story title/path", () => {
-    const session = {
-      id: "s-1",
-      instruction: "Audit authentication error handling",
-      origin: { kind: "artifact", artifactId: "story-2" },
-    };
-    expect(matchesWorkbenchAnalysisSearch(session, "audit auth", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchAnalysisSearch(session, "SSO Login", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchAnalysisSearch(session, "sso-login", stories)).toBe(
-      true,
-    );
-    expect(matchesWorkbenchAnalysisSearch(session, "checkout", stories)).toBe(
       false,
     );
   });

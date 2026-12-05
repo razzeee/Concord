@@ -99,11 +99,9 @@ const MCP_TOOLS = [
   "search_artifacts",
   "get_artifact",
   "search_code",
-  "list_sessions",
   "list_code_reviews",
   "list_skills",
   "list_agent_profiles",
-  "start_analysis_session",
   "record_code_review",
   "decide_code_review_finding",
   "list_penpot_designs",
@@ -395,10 +393,6 @@ export function WorkspaceAgentsView({
           <AiUsagePanel
             workspaceId={workspaceId}
             canViewWorkspace={workspace?.actions.includes("workspace.setup")}
-            canReadSessions={workspace?.actions.some(
-              (action) =>
-                action === "engineering.use" || action === "reviews.manage",
-            )}
           />
           <AgentsViewSection
             key={workspaceId}

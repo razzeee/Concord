@@ -71,11 +71,4 @@ test("replayed setup failures can be retried after an earlier recovery", async (
   await expect(
     navigation.getByRole("link", { name: "Analysis sessions" }),
   ).toHaveCount(0);
-  await page.goto(`/workspaces/${id}/sessions`);
-  await expect(
-    page.getByRole("heading", { name: "Analysis sessions" }),
-  ).toBeVisible();
-  await expect(
-    page.getByText("Start task analysis", { exact: true }),
-  ).toHaveCount(0);
 });

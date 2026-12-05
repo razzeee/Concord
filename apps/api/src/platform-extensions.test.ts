@@ -709,31 +709,6 @@ describe.skipIf(!url)(
         (await get("workspace_bot", ownerCookie, randomUUID())).json(),
       ).toMatchObject({ totals: { calls: 0, costUsd: null }, runs: [] });
       expect((await get("workspace_bot", engineerCookie)).statusCode).toBe(403);
-      const sessionUrl = `/api/workspaces/${workspaceId}/analysis-sessions/${runId}/usage`;
-      const sessionUsage = await app.inject({
-        url: `${sessionUrl}?scope=workspace_bot`,
-        headers: { cookie: engineerCookie },
-      });
-      expect(sessionUsage.statusCode, sessionUsage.body).toBe(200);
-      expect(sessionUsage.json().runs).toMatchObject([
-        { calls: 2, kind: "analysis" },
-      ]);
-      expect(
-        (
-          await app.inject({
-            url: `${sessionUrl}?scope=user_agent`,
-            headers: { cookie: engineerCookie },
-          })
-        ).json().runs,
-      ).toEqual([]);
-      expect(
-        (
-          await app.inject({
-            url: `${sessionUrl.replace(runId, randomUUID())}?scope=workspace_bot`,
-            headers: { cookie: engineerCookie },
-          })
-        ).statusCode,
-      ).toBe(404);
       expect((await get("user_agent", engineerCookie)).json()).toMatchObject({
         totals: { calls: 1, costUsd: 0, missingCost: 0 },
         runs: [{ kind: "workbench" }],
@@ -1578,28 +1553,20 @@ describe.skipIf(!url)(
       });
       expect(mcpCross.statusCode).toBe(404);
 
-      // MCP write tools: start_analysis_session, record_code_review, decide_code_review_finding
-      const mcpStart = await app.inject({
+      const startedRes = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/mcp`,
-        headers: { cookie: engineerCookie },
+        url: `/api/workspaces/${workspaceId}/analysis-sessions`,
+        headers: { cookie: engineerCookie, origin },
         payload: {
-          jsonrpc: "2.0",
-          id: 5,
-          method: "tools/call",
-          params: {
-            name: "start_analysis_session",
-            arguments: {
-              originKind: "task",
-              reference: "mcp-task-1",
-              instruction: "Review via MCP",
-            },
-          },
+          origin: { kind: "artifact", artifactId: "mcp-story-1" },
+          instruction: "Review via MCP",
+          capabilities: ["core"],
         },
       });
-      expect(mcpStart.statusCode).toBe(200);
-      const started = JSON.parse(mcpStart.json().result.content[0].text);
-      expect(started.status).toBe("queued");
+      expect(startedRes.statusCode).toBe(202);
+      const started = {
+        sessionId: startedRes.json<{ session: { id: string } }>().session.id,
+      };
 
       const mcpRecord = await app.inject({
         method: "POST",

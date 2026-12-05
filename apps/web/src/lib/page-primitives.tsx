@@ -208,7 +208,6 @@ export function WorkspaceShell({
     agents: "Agents & skills",
     members: "Members",
     settings: "Settings",
-    sessions: "Analysis sessions",
     artifacts: "Documents",
   };
   useDocumentTitle(title ?? defaultTitles[active], workspace?.name);

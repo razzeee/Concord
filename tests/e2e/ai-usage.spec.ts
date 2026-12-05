@@ -46,20 +46,6 @@ test("switches between workspace and personal provider usage", async ({
           capabilities: ["core"],
         },
       ],
-      [`/api/workspaces/${id}/analysis-sessions/${id}`]: {
-        session: {
-          id,
-          origin: { kind: "task", taskId: "task" },
-          instruction: "Review changes",
-          status: "completed",
-          sources: [],
-          attemptCount: 1,
-          executionProvenance: { provider: "local", model: "model" },
-        },
-        findings: [],
-        events: [],
-        commands: [],
-      },
     };
     return route.fulfill({ json: responses[url.pathname] ?? [] });
   });
@@ -77,10 +63,10 @@ test("switches between workspace and personal provider usage", async ({
       () => document.documentElement.scrollWidth <= window.innerWidth,
     ),
   ).toBe(true);
-  await usage.getByRole("link", { name: "Analysis session" }).click();
-  await page.getByRole("tab", { name: "Usage", exact: true }).click();
   await expect(
-    usage.getByRole("heading", { name: "Session usage" }),
+    usage.getByText("Analysis session", { exact: true }),
   ).toBeVisible();
-  await expect(usage.getByText("Not reported", { exact: true })).toHaveCount(1);
+  await expect(
+    usage.getByRole("link", { name: "Analysis session" }),
+  ).toHaveCount(0);
 });
