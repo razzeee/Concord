@@ -20,7 +20,11 @@ import { promisify } from "node:util";
 import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
-import { createAcpBridge } from "@concord/acp-bridge";
+import {
+  consumeSseStream,
+  createAcpBridge,
+  type InteractiveThreadView,
+} from "@concord/acp-bridge";
 import {
   bootstrapAdministrator,
   createSession,
@@ -1651,6 +1655,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     });
     const path = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
     const text = "Reply with a lost acknowledgment";
+    const viewer = new AbortController();
     const fetch = globalThis.fetch;
     let lostAcknowledgment = false;
     const transport = vi
@@ -1670,6 +1675,11 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       });
     try {
       await loadExistingThread(driver);
+      const stream = await fetch(`${serverUrl}${path}/stream`, {
+        headers: { cookie: teammateCookie },
+        signal: AbortSignal.any([viewer.signal, AbortSignal.timeout(5000)]),
+      });
+      expect(stream.status).toBe(200);
       const executions = llmRequests.length;
       driver.send({
         jsonrpc: "2.0",
@@ -1682,23 +1692,28 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       });
       expect(lostAcknowledgment).toBe(true);
       expect(llmRequests.length - executions).toBe(1);
-      const detail = await app.inject({
-        method: "GET",
-        url: path,
-        headers: { cookie: teammateCookie },
-      });
-      expect(detail.statusCode).toBe(200);
-      expect(
-        detail
-          .json()
-          .view.items.filter((item: { text: string }) => item.text === text),
-      ).toEqual([
+      let delivered: InteractiveThreadView["items"] = [];
+      await consumeSseStream(
+        stream.body!,
+        ({ event, data }) => {
+          if (event !== "update") return;
+          const view: InteractiveThreadView = JSON.parse(data);
+          const matches = view.items.filter((item) => item.text === text);
+          if (!view.busy && matches.length) {
+            delivered = matches;
+            viewer.abort();
+          }
+        },
+        viewer.signal,
+      );
+      expect(delivered).toEqual([
         expect.objectContaining({
           kind: "user",
           author: expect.objectContaining({ id: ownerUserId }),
         }),
       ]);
     } finally {
+      viewer.abort();
       transport.mockRestore();
       await driver.close();
     }

@@ -469,13 +469,16 @@ export class AcpBridge {
         }
       }
     };
+    const attachSignal = setupSignal
+      ? AbortSignal.any([signal, setupSignal])
+      : signal;
     try {
       if (initialView) {
         const history = await this.loadHistory(
           threadId,
           initialView,
           translator.lastDeliveredEntryId,
-          setupSignal,
+          attachSignal,
         );
         if (!isCurrent()) return session;
         for (const update of translator.translateSnapshot(history))
@@ -493,9 +496,7 @@ export class AcpBridge {
             this.reconcilePendingCommands(session, initialCommands);
         });
       }
-      await connect(
-        setupSignal ? AbortSignal.any([signal, setupSignal]) : signal,
-      );
+      await connect(attachSignal);
     } catch (error) {
       if (
         resumingSession &&
