@@ -395,7 +395,8 @@ export class AcpBridge {
     const isCurrent = () =>
       !this.closed && this.sessions.get(threadId) === session;
     let recoverable = true;
-    let retryDelayMs = 1000;
+    const initialRetryDelayMs = 1000;
+    let retryDelayMs = initialRetryDelayMs;
     const subscribe = (connectSignal: AbortSignal) =>
       this.client.subscribeThreadStream(
         threadId,
@@ -410,7 +411,7 @@ export class AcpBridge {
             );
             if (signal.aborted || !isCurrent()) return;
             session.lastView = view;
-            retryDelayMs = 1000;
+            retryDelayMs = initialRetryDelayMs;
             const updates = translator.translateSnapshot(history);
             for (const update of updates) {
               this.emitSessionUpdate(threadId, update);
