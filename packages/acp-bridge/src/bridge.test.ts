@@ -2267,6 +2267,21 @@ describe("ACP interactive turns — session/new, session/prompt, session/cancel,
         ).toEqual([
           `/api/workspaces/${workspaceOneId}/workbench/threads/${thread.id}/abort`,
         ]);
+        reconnecting = false;
+        await vi.waitFor(
+          () => {
+            expect(fake.sseClients.get(thread.id)?.size).toBe(1);
+          },
+          { timeout: 3000 },
+        );
+        fake.pushSse(thread.id, "update", {
+          items: [{ id: "21", kind: "user", text: "Still following" }],
+        });
+        await h.waitForMessage(
+          (m) =>
+            m.method === "session/update" &&
+            JSON.stringify(m.params).includes("Still following"),
+        );
       } finally {
         reconnecting = false;
         await h.close();

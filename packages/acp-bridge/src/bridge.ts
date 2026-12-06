@@ -390,34 +390,6 @@ export class AcpBridge {
     };
     this.sessions.set(threadId, session);
 
-    if (initialView) {
-      const history = await this.loadHistory(
-        threadId,
-        initialView,
-        translator.lastDeliveredEntryId,
-        setupSignal,
-      );
-      if (this.closed || this.sessions.get(threadId) !== session)
-        return session;
-      const replayUpdates = translator.translateSnapshot(history);
-      for (const update of replayUpdates) {
-        this.emitSessionUpdate(threadId, update);
-      }
-      if ((initialView.pendingQuestions?.length ?? 0) > 0) {
-        queueMicrotask(() => {
-          if (this.closed || this.sessions.get(threadId) !== session) return;
-          this.reconcilePendingQuestions(session, initialView);
-        });
-      }
-    }
-
-    if (initialCommands && initialCommands.length > 0) {
-      queueMicrotask(() => {
-        if (this.closed || this.sessions.get(threadId) !== session) return;
-        this.reconcilePendingCommands(session, initialCommands);
-      });
-    }
-
     let recoverable = true;
     let retryDelayMs = 1000;
     const subscribe = (connectSignal: AbortSignal) =>
@@ -476,30 +448,67 @@ export class AcpBridge {
         return;
       }
       session.subscription = subscription;
-      void subscription.done.then(async () => {
+      void subscription.done.then(() => {
         if (!isCurrent()) return;
         session.subscription = null;
-        while (recoverable && isCurrent()) {
-          await delay(retryDelayMs, undefined, { signal }).catch(() => {});
-          if (!isCurrent()) return;
-          retryDelayMs = Math.min(30_000, retryDelayMs * 2);
-          try {
-            await connect(signal);
-            if (isCurrent()) this.scheduleCommandRefresh(session);
-            return;
-          } catch (error) {
-            if (!isCurrent()) return;
-            this.transport.log(
-              `Failed to reconnect thread ${threadId}: ${error}`,
-            );
-            if (!isTransientHttpError(error)) return;
-          }
-        }
+        return reconnect();
       });
     };
-    await connect(
-      setupSignal ? AbortSignal.any([signal, setupSignal]) : signal,
-    );
+    const reconnect = async () => {
+      while (recoverable && isCurrent()) {
+        await delay(retryDelayMs, undefined, { signal }).catch(() => {});
+        if (!isCurrent()) return;
+        retryDelayMs = Math.min(30_000, retryDelayMs * 2);
+        try {
+          await connect(signal);
+          if (isCurrent()) this.scheduleCommandRefresh(session);
+          return;
+        } catch (error) {
+          if (!isCurrent()) return;
+          this.transport.log(
+            `Failed to reconnect thread ${threadId}: ${error}`,
+          );
+          if (!isTransientHttpError(error)) return;
+        }
+      }
+    };
+    try {
+      if (initialView) {
+        const history = await this.loadHistory(
+          threadId,
+          initialView,
+          translator.lastDeliveredEntryId,
+          setupSignal,
+        );
+        if (!isCurrent()) return session;
+        for (const update of translator.translateSnapshot(history))
+          this.emitSessionUpdate(threadId, update);
+        if (initialView.pendingQuestions?.length) {
+          queueMicrotask(() => {
+            if (isCurrent())
+              this.reconcilePendingQuestions(session, initialView);
+          });
+        }
+      }
+      if (initialCommands?.length) {
+        queueMicrotask(() => {
+          if (isCurrent())
+            this.reconcilePendingCommands(session, initialCommands);
+        });
+      }
+      await connect(
+        setupSignal ? AbortSignal.any([signal, setupSignal]) : signal,
+      );
+    } catch (error) {
+      if (
+        previousTranslator &&
+        isCurrent() &&
+        (setupSignal?.aborted || isTransientHttpError(error))
+      ) {
+        void reconnect();
+      }
+      throw error;
+    }
     return session;
   }
 
