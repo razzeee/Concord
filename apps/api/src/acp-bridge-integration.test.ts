@@ -622,6 +622,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
   });
 
   afterAll(async () => {
+    app?.server.closeAllConnections();
     await app?.close();
     if (fakeLlmServer) {
       await new Promise<void>((resolve) =>
@@ -1711,7 +1712,8 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     });
     const replies = [
       "Before disconnect",
-      "While disconnected",
+      "First missed reply",
+      "Second missed reply",
       "After reconnect",
     ] as const;
     const teammateReply = z.object({
@@ -1720,26 +1722,57 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         content: z.object({ text: z.enum(replies) }),
       }),
     });
-    const postAndObserve = async (text: string) => {
+    const path = `/api/workspaces/${workspaceId}/workbench/threads/${threadId}`;
+    const post = async (text: string) => {
       const response = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+        url: `${path}/messages`,
         headers: { cookie: teammateCookie },
         payload: { content: text },
       });
       expect(response.statusCode).toBe(202);
-      await driver.waitForMessage(
+    };
+    const observe = (text: string) =>
+      driver.waitForMessage(
         (message) =>
           teammateReply.safeParse(message.params).data?.update.content.text ===
           text,
       );
-    };
+    const fetch = globalThis.fetch;
+    let disconnected = false;
+    const transport = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((url, init) => {
+        if (disconnected && url === `${serverUrl}${path}/stream`)
+          throw new TypeError("Stream unavailable");
+        return fetch(url, init);
+      });
     try {
       await loadExistingThread(driver);
-      await postAndObserve(replies[0]);
+      await post(replies[0]);
+      await observe(replies[0]);
+      disconnected = true;
       app.server.closeAllConnections();
-      await postAndObserve(replies[1]);
-      await postAndObserve(replies[2]);
+      await post(replies[1]);
+      await post(replies[2]);
+      await vi.waitFor(async () => {
+        const detail = await app.inject({
+          method: "GET",
+          url: path,
+          headers: { authorization: `Bearer ${patSecret}` },
+        });
+        expect(detail.statusCode).toBe(200);
+        expect(detail.json().view.items).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ text: replies[1] }),
+            expect.objectContaining({ text: replies[2] }),
+          ]),
+        );
+      });
+      disconnected = false;
+      await observe(replies[2]);
+      await post(replies[3]);
+      await observe(replies[3]);
       expect(
         driver.received.flatMap(({ params }) => {
           const reply = teammateReply.safeParse(params);
@@ -1755,6 +1788,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         })),
       );
     } finally {
+      transport.mockRestore();
       await driver.close();
     }
   });

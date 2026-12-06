@@ -353,6 +353,8 @@ export class AcpBridge {
   ): Promise<ActiveSession> {
     const threadId = thread.id;
     const existing = this.sessions.get(threadId);
+    const resumingSession =
+      existing !== undefined && previousTranslator === existing.translator;
     if (existing) {
       existing.lifetime.abort();
       this.cancelSessionInFlightRequests(existing);
@@ -390,6 +392,8 @@ export class AcpBridge {
     };
     this.sessions.set(threadId, session);
 
+    const isCurrent = () =>
+      !this.closed && this.sessions.get(threadId) === session;
     let recoverable = true;
     let retryDelayMs = 1000;
     const subscribe = (connectSignal: AbortSignal) =>
@@ -397,19 +401,14 @@ export class AcpBridge {
         threadId,
         {
           onUpdate: async (view, signal) => {
-            if (this.closed || this.sessions.get(threadId) !== session) return;
+            if (!isCurrent()) return;
             const history = await this.loadHistory(
               threadId,
               view,
               translator.lastDeliveredEntryId,
               signal,
             );
-            if (
-              signal.aborted ||
-              this.closed ||
-              this.sessions.get(threadId) !== session
-            )
-              return;
+            if (signal.aborted || !isCurrent()) return;
             session.lastView = view;
             retryDelayMs = 1000;
             const updates = translator.translateSnapshot(history);
@@ -419,7 +418,7 @@ export class AcpBridge {
             this.reconcilePendingQuestions(session, view);
           },
           onThreadUpdated: () => {
-            if (this.closed || this.sessions.get(threadId) !== session) return;
+            if (!isCurrent()) return;
             this.scheduleCommandRefresh(session);
           },
           onStreamError: (payload) => {
@@ -429,7 +428,7 @@ export class AcpBridge {
             );
           },
           onError: (error) => {
-            if (this.sessions.get(threadId) !== session) return;
+            if (!isCurrent()) return;
             this.transport.log(
               `SSE connection error for thread ${threadId}: ${error.message}`,
             );
@@ -438,8 +437,6 @@ export class AcpBridge {
         connectSignal,
       );
 
-    const isCurrent = () =>
-      !this.closed && this.sessions.get(threadId) === session;
     const { signal } = session.lifetime;
     const connect = async (connectSignal: AbortSignal) => {
       const subscription = await subscribe(connectSignal);
@@ -501,7 +498,7 @@ export class AcpBridge {
       );
     } catch (error) {
       if (
-        previousTranslator &&
+        resumingSession &&
         isCurrent() &&
         (setupSignal?.aborted || isTransientHttpError(error))
       ) {
