@@ -187,7 +187,7 @@ export class ConcordApiError extends Error {
   }
 }
 
-function isTransientHttpError(error: unknown): boolean {
+export function isTransientHttpError(error: unknown): boolean {
   return (
     error instanceof TypeError ||
     (error instanceof DOMException && error.name === "TimeoutError") ||
