@@ -8,6 +8,10 @@ import type { GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200ChangedFilesIt
 
 export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200 = {
   pullRequestNumber: number;
+  /** @nullable */
+  baseSha: string | null;
+  /** @nullable */
+  headSha: string | null;
   diff: string;
   changedFiles: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200ChangedFilesItem[];
 };

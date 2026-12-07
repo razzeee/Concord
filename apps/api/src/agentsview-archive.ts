@@ -1,4 +1,14 @@
-import { constants } from "node:fs";
+import {
+  constants,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
+import { idSchema } from "@concord/contracts";
 import { copyFile, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -8,6 +18,49 @@ import {
   interactiveThreads,
   workspaces,
 } from "@concord/database";
+
+export function agentsViewArchiveRoot() {
+  return process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
+}
+
+export function reviewArchiveDirectory(root: string, workspaceId: string) {
+  return join(root, "review-transcripts", idSchema.parse(workspaceId));
+}
+
+export function publishReviewTranscript(
+  root: string,
+  workspaceId: string,
+  runId: string,
+) {
+  const name = `${idSchema.parse(runId)}.jsonl`;
+  const source = join(reviewArchiveDirectory(root, workspaceId), name);
+  const destination = join(root, "scoped-agentsview", workspaceId);
+  mkdirSync(destination, { recursive: true });
+  const temporary = join(destination, `${randomUUID()}.tmp`);
+  const published = join(destination, name);
+  try {
+    // AgentsView watches the exported directory. Appends through a private
+    // hard link change the bytes but do not notify that directory's watcher.
+    do {
+      copyFileSync(source, temporary, constants.COPYFILE_FICLONE);
+      renameSync(temporary, published);
+    } while (statSync(published).size < statSync(source).size);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export function syncReviewTranscripts(root: string, workspaceId: string) {
+  const directory = reviewArchiveDirectory(root, workspaceId);
+  mkdirSync(directory, { recursive: true });
+  let count = 0;
+  for (const file of readdirSync(directory, { withFileTypes: true })) {
+    if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
+    publishReviewTranscript(root, workspaceId, file.name.slice(0, -6));
+    count++;
+  }
+  return count;
+}
 
 export async function prepareAgentsViewArchive(
   databaseUrl: string,
@@ -23,6 +76,7 @@ export async function prepareAgentsViewArchive(
       .from(workspaces)
       .where(eq(workspaces.id, workspaceId));
     if (!workspace) return;
+    syncReviewTranscripts(root, workspaceId);
     for (const [directory, table] of [
       [workspaceId, interactiveThreads],
       [workspace.slug, analysisSessions],

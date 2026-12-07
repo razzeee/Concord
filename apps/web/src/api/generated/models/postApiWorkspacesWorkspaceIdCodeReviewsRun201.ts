@@ -6,6 +6,7 @@
  */
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsRun201FindingsItem } from './postApiWorkspacesWorkspaceIdCodeReviewsRun201FindingsItem';
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsRun201Mode } from './postApiWorkspacesWorkspaceIdCodeReviewsRun201Mode';
+import type { PostApiWorkspacesWorkspaceIdCodeReviewsRun201RepositoryKind } from './postApiWorkspacesWorkspaceIdCodeReviewsRun201RepositoryKind';
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsRun201Status } from './postApiWorkspacesWorkspaceIdCodeReviewsRun201Status';
 
 export type PostApiWorkspacesWorkspaceIdCodeReviewsRun201 = {
@@ -27,6 +28,7 @@ export type PostApiWorkspacesWorkspaceIdCodeReviewsRun201 = {
      * @maxLength 500
      */
   mergeAdvice: string;
+  repositoryKind?: PostApiWorkspacesWorkspaceIdCodeReviewsRun201RepositoryKind;
   /**
      * @minLength 1
      * @maxLength 20000

@@ -20,10 +20,19 @@ import {
   type ReviewFindingFilter,
 } from "@/components/review-findings-bar";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
+import {
+  FindingRecheck,
+  type FindingRecheckTarget,
+} from "@/components/finding-recheck";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
   formatFindingFixPrompt,
+  findingForDiff,
   normalizeDiffPath,
   summarizeFindingsByFile,
   type DiffReviewFinding,
@@ -1368,14 +1377,53 @@ export function InteractiveWorkbenchPanel({
     {
       query: {
         enabled: Boolean(thread?.pullRequestNumber),
+        refetchInterval: 5000,
       },
     },
   );
   const prReviews = (reviewsQuery.data ?? []).filter(
-    (r) => thread?.pullRequestUrl && r.pullRequestUrl === thread.pullRequestUrl,
+    (r) =>
+      r.repositoryKind !== "context" &&
+      thread?.pullRequestUrl &&
+      r.pullRequestNumber === thread.pullRequestNumber &&
+      r.pullRequestUrl === thread.pullRequestUrl,
   );
-  const latestPrReview = prReviews[0] ?? null;
-  const allReviewFindings = latestPrReview?.findings ?? [];
+  const remotePrs = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+    workspaceId,
+    {
+      repositoryKind: "primary_application",
+      include: thread?.pullRequestNumber ?? undefined,
+    },
+    {
+      query: {
+        enabled: Boolean(
+          diffOpen && thread?.pullRequestUrl && prReviews.length,
+        ),
+        refetchInterval: 15000,
+      },
+    },
+  );
+  const pushedHead = remotePrs.data?.pullRequests.find(
+    (pr) =>
+      pr.number === thread?.pullRequestNumber &&
+      pr.url === thread?.pullRequestUrl,
+  )?.headSha;
+  const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
+  const selectedPrReview =
+    prReviews.find((review) => review.id === selectedReviewId) ??
+    prReviews[0] ??
+    null;
+  const allReviewFindings = useMemo(
+    () =>
+      selectedPrReview?.findings.map((finding) =>
+        findingForDiff(
+          finding,
+          selectedPrReview,
+          diff?.hasUncommittedChanges === false ? diff : undefined,
+        ),
+      ) ?? [],
+    [selectedPrReview, diff],
+  );
   const openReviewFindings = allReviewFindings.filter(
     (f) => f.decision === "open",
   ).length;
@@ -1433,7 +1481,8 @@ export function InteractiveWorkbenchPanel({
 
   const reviewPr = concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
     mutation: {
-      onSuccess: async () => {
+      onSuccess: async (review) => {
+        setSelectedReviewId(review.id);
         await client.invalidateQueries({
           queryKey:
             concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
@@ -1447,12 +1496,17 @@ export function InteractiveWorkbenchPanel({
     },
   });
   function submitReviewPr() {
+    sendReview();
+  }
+  function sendReview(recheck?: FindingRecheckTarget) {
     reviewPr.mutate({
       workspaceId,
       data: {
         mode: "human",
         pullRequestNumber: thread!.pullRequestNumber!,
+        repositoryKind: "primary_application",
         expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
+        ...recheck,
         ...(selectedModel
           ? {
               agentProfileId: selectedModel.agentProfileId,
@@ -2831,12 +2885,12 @@ export function InteractiveWorkbenchPanel({
                       className="h-7 px-2.5 text-xs"
                       disabled={reviewPr.isPending}
                       onClick={() => {
-                        if (latestPrReview) {
+                        if (selectedPrReview) {
                           setShowInlineFindings(true);
                           const firstOpen =
-                            latestPrReview.findings.find(
+                            selectedPrReview.findings.find(
                               (f) => f.decision === "open",
-                            ) ?? latestPrReview.findings[0];
+                            ) ?? selectedPrReview.findings[0];
                           if (firstOpen) focusReviewFinding(firstOpen);
                           setDiffOpen(true);
                         } else {
@@ -2849,7 +2903,7 @@ export function InteractiveWorkbenchPanel({
                       ) : null}
                       {reviewPr.isPending
                         ? "Reviewing..."
-                        : latestPrReview
+                        : selectedPrReview
                           ? openReviewFindings > 0
                             ? `Review (${openReviewFindings} open)`
                             : "Review passed"
@@ -4073,7 +4127,7 @@ export function InteractiveWorkbenchPanel({
                     ) : null}
                     {reviewPr.isPending
                       ? "Reviewing..."
-                      : latestPrReview
+                      : selectedPrReview
                         ? "Re-run review"
                         : "Run review"}
                   </Button>
@@ -4083,7 +4137,11 @@ export function InteractiveWorkbenchPanel({
                     size="sm"
                     variant="outline"
                     className="h-7 px-2.5 text-xs"
-                    onClick={() => void detailQuery.refetch()}
+                    onClick={() => {
+                      void detailQuery.refetch();
+                      if (thread.pullRequestUrl && prReviews.length)
+                        void remotePrs.refetch();
+                    }}
                   >
                     <RefreshCwIcon data-icon="inline-start" />
                     Refresh
@@ -4096,18 +4154,63 @@ export function InteractiveWorkbenchPanel({
               <div className="shrink-0 border-b px-5 py-3">
                 <Alert variant="destructive">
                   <AlertTitle>Code review failed</AlertTitle>
-                  <AlertDescription>{reviewPr.error.message}</AlertDescription>
+                  <AlertDescription>
+                    {reviewPr.error.message}
+                    {canEdit &&
+                    reviewPr.error.code === "review_context_not_indexed" &&
+                    reviewPr.error.requestId &&
+                    reviewPr.variables.workspaceId === workspaceId &&
+                    reviewPr.variables.data?.pullRequestNumber ===
+                      thread.pullRequestNumber &&
+                    reviewPr.variables.data?.expectedPullRequestUrl ===
+                      thread.pullRequestUrl ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          reviewPr.mutate({
+                            workspaceId,
+                            data: {
+                              ...reviewPr.variables.data,
+                              retryRequestId: reviewPr.error.requestId,
+                            },
+                          })
+                        }
+                      >
+                        Retry with original revisions
+                      </Button>
+                    ) : null}
+                  </AlertDescription>
                 </Alert>
               </div>
             ) : null}
 
-            {latestPrReview ? (
+            {prReviews.length > 1 && (
+              <NativeSelect
+                aria-label="Review findings"
+                size="sm"
+                value={selectedPrReview?.id}
+                onChange={(event) => {
+                  setSelectedReviewId(event.target.value);
+                  setActiveFindingId(null);
+                  setSelectedDiffFile(null);
+                }}
+              >
+                {prReviews.map((review) => (
+                  <NativeSelectOption key={review.id} value={review.id}>
+                    Review at {review.headRevision.slice(0, 8)} ·{" "}
+                    {new Date(review.createdAt).toLocaleString()}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            )}
+            {selectedPrReview ? (
               <ReviewFindingsBar
-                mergeAdvice={latestPrReview.mergeAdvice}
-                summary={latestPrReview.summary}
-                model={latestPrReview.model}
-                verifierModel={latestPrReview.verifierModel}
-                createdAt={latestPrReview.createdAt}
+                mergeAdvice={selectedPrReview.mergeAdvice}
+                summary={selectedPrReview.summary}
+                model={selectedPrReview.model}
+                verifierModel={selectedPrReview.verifierModel}
+                createdAt={selectedPrReview.createdAt}
                 totalCount={allReviewFindings.length}
                 openCount={openReviewFindings}
                 resolvedCount={resolvedReviewFindings}
@@ -4165,10 +4268,10 @@ export function InteractiveWorkbenchPanel({
                   )}
                 </div>
                 <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-3 md:p-4">
-                  {diff?.diff ? (
+                  {diff?.diff || filteredReviewFindings.length ? (
                     <UnifiedDiffViewer
                       split={split}
-                      diff={diff.diff}
+                      diff={diff?.diff ?? ""}
                       selectedFile={selectedDiffFile}
                       findings={filteredReviewFindings}
                       activeFindingId={activeFindingId}
@@ -4179,6 +4282,25 @@ export function InteractiveWorkbenchPanel({
                         submitDecideReviewFinding({ findingId, decision })
                       }
                       onSelectFinding={setActiveFindingId}
+                      renderRecheck={
+                        canEdit && selectedPrReview
+                          ? (finding) => (
+                              <FindingRecheck
+                                review={selectedPrReview}
+                                repositoryKind="primary_application"
+                                head={pushedHead}
+                                disabled={reviewPr.isPending}
+                                onRecheck={(head) =>
+                                  sendReview({
+                                    recheckReviewId: selectedPrReview.id,
+                                    recheckFindingId: finding.id,
+                                    expectedHeadRevision: head,
+                                  })
+                                }
+                              />
+                            )
+                          : undefined
+                      }
                       onAskAgent={
                         canEditRun && thread.status === "active"
                           ? askAgentToFixFinding

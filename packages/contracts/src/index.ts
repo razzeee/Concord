@@ -1837,6 +1837,13 @@ export const codeReviewFindingDecisionSchema = z.enum([
   "fixed",
   "dismissed",
 ]);
+export const reviewCitationSideSchema = z.enum(["base", "head"]);
+export const reviewRecheckVerdictSchema = z.enum([
+  "fixed",
+  "partly_fixed",
+  "open",
+  "insufficient_evidence",
+]);
 export const codeReviewFindingSchema = z
   .object({
     id: idSchema,
@@ -1846,6 +1853,25 @@ export const codeReviewFindingSchema = z
     endLine: z.number().int().positive(),
     severity: codeReviewSeveritySchema,
     verifiersConfirmed: z.number().int().nonnegative(),
+    verificationReason: z.string().max(2000).nullish(),
+    citationVerified: z.boolean().nullable().optional(),
+    citation: z
+      .object({
+        side: reviewCitationSideSchema,
+        revision: commitShaSchema,
+        passage: z.string(),
+      })
+      .nullish(),
+    rechecks: z
+      .array(
+        z.object({
+          headRevision: commitShaSchema,
+          verdict: reviewRecheckVerdictSchema,
+          reason: z.string(),
+          runId: idSchema,
+        }),
+      )
+      .optional(),
     title: z.string().trim().min(1).max(300),
     body: z.string().trim().min(1).max(10_000),
     decision: codeReviewFindingDecisionSchema,
@@ -1866,6 +1892,7 @@ export const codeReviewSchema = z
     pullRequestNumber: z.number().int().positive().nullable(),
     pullRequestUrl: z.string().nullable().optional(),
     mergeAdvice: z.string().trim().min(1).max(500),
+    repositoryKind: repositoryKindSchema.nullable().optional(),
     summary: z.string().trim().min(1).max(20_000),
     model: z.string().trim().min(1).max(160),
     verifierModel: z.string().trim().min(1).max(160).nullable(),

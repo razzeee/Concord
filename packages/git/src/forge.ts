@@ -80,6 +80,7 @@ export interface GitForgePullRequestDetail {
 
 export interface GitForgePullRequestFile {
   path: string;
+  previousPath?: string;
   status: string;
   additions: number;
   deletions: number;

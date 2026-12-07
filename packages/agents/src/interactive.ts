@@ -1720,6 +1720,14 @@ export const MAX_MCP_TOOL_OUTPUT_BYTES = 20_480;
 
 const TOOL_SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   {
+    pattern: /\b(PRIVATE-TOKEN|JOB-TOKEN|DEPLOY-TOKEN):[ \t]*[^\s"',}]+/gi,
+    replacement: "$1: [REDACTED]",
+  },
+  {
+    pattern: /\b(?:glpat|gldt|glrt|glcbt|glptt)-[A-Za-z0-9_.-]+/g,
+    replacement: "[REDACTED]",
+  },
+  {
     pattern: /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}\b/g,
     replacement: "$1 [REDACTED]",
   },

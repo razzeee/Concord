@@ -2645,7 +2645,7 @@ test("bounds oversized MCP tool outputs and redacts thrown errors and secrets", 
         content: [
           {
             type: "text" as const,
-            text: "Header Authorization: Bearer supersecret_token_value and url https://user:pw123@internal.example/api and db postgres://admin:pgpass@db.internal:5432/app and key sk-ant-secretkey12345678901234567890",
+            text: "Header Authorization: Bearer supersecret_token_value and url https://user:pw123@internal.example/api and db postgres://admin:pgpass@db.internal:5432/app and key sk-ant-secretkey12345678901234567890 and glpat-fixture123 and PRIVATE-TOKEN: customprefix_fixture",
           },
         ],
       };
@@ -2712,6 +2712,8 @@ test("bounds oversized MCP tool outputs and redacts thrown errors and secrets", 
     expect(leakyResult?.text).not.toContain("pw123");
     expect(leakyResult?.text).not.toContain("pgpass");
     expect(leakyResult?.text).not.toContain("sk-ant-secretkey");
+    expect(leakyResult?.text).not.toContain("glpat-fixture123");
+    expect(leakyResult?.text).not.toContain("customprefix_fixture");
 
     expect(crashResult).toEqual(
       expect.objectContaining({

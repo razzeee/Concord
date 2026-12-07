@@ -19,6 +19,11 @@ import {
   type RichComboboxOption,
 } from "@/components/rich-combobox";
 import { RelativeTime } from "@/components/relative-time";
+import {
+  FindingRecheck,
+  type FindingRecheckTarget,
+} from "@/components/finding-recheck";
+import { FindingEvidence } from "@/components/finding-evidence";
 import { DeliveryRevision } from "./delivery-revisions";
 import {
   browserForgeUrl,
@@ -51,6 +56,7 @@ const UnifiedDiffViewer = lazy(
 );
 import {
   compareSeverity,
+  findingForDiff,
   formatFindingFixPrompt,
   normalizeDiffPath,
   summarizeFindingsByFile,
@@ -62,6 +68,7 @@ import type {
   RequirementImpact,
   CodeReview,
   CodeReviewFinding,
+  RepositoryKind,
   Workspace,
 } from "@concord/contracts";
 import {
@@ -2384,20 +2391,26 @@ export function StoryDesignLinksCard({
 
 function DeliveryPrDiffPanel({
   workspaceId,
+  repositoryKind,
   prNumber,
+  headRevision,
   review,
   canEdit,
   decisionPending,
   onDecideFinding,
   onAskAgent,
+  renderRecheck,
 }: {
   workspaceId: string;
+  repositoryKind: RepositoryKind;
   prNumber: number;
+  headRevision: string | null;
   review: CodeReview | null;
   canEdit: boolean;
   decisionPending: boolean;
   onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
   onAskAgent?: (finding: DiffReviewFinding) => void;
+  renderRecheck?: (finding: DiffReviewFinding) => React.ReactNode;
 }) {
   const [split, setSplit] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -2411,17 +2424,20 @@ function DeliveryPrDiffPanel({
     concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(
       workspaceId,
       String(prNumber),
+      { repositoryKind, expectedHeadRevision: headRevision ?? undefined },
     );
 
   const allFindings = useMemo<DiffReviewFinding[]>(() => {
     if (!review) return [];
-    return [...review.findings].sort(
-      (a, b) =>
-        a.filePath.localeCompare(b.filePath) ||
-        a.startLine - b.startLine ||
-        compareSeverity(a.severity, b.severity),
-    );
-  }, [review]);
+    return review.findings
+      .map((finding) => findingForDiff(finding, review, diffQuery.data))
+      .sort(
+        (a, b) =>
+          a.filePath.localeCompare(b.filePath) ||
+          a.startLine - b.startLine ||
+          compareSeverity(a.severity, b.severity),
+      );
+  }, [review, diffQuery.data]);
 
   const openFindingsCount = useMemo(
     () => allFindings.filter((f) => f.decision === "open").length,
@@ -2579,7 +2595,7 @@ function DeliveryPrDiffPanel({
             )}
           </div>
           <div className="max-h-[70vh] min-w-0 overflow-y-auto p-4">
-            {diffQuery.data.diff ? (
+            {diffQuery.data.diff || filteredFindings.length ? (
               <Suspense
                 fallback={
                   <p
@@ -2602,6 +2618,7 @@ function DeliveryPrDiffPanel({
                   onDecideFinding={onDecideFinding}
                   onSelectFinding={setActiveFindingId}
                   onAskAgent={onAskAgent}
+                  renderRecheck={renderRecheck}
                 />
               </Suspense>
             ) : (
@@ -2633,6 +2650,10 @@ export function DeliveryHubView({
   const navigate = useNavigate();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
+  const [repositoryKind, setRepositoryKind] = useState<RepositoryKind>(
+    "primary_application",
+  );
+  const contextRepository = repositoryKind === "context";
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [expandedDiffPrs, setExpandedDiffPrs] = useState<
     Record<number, boolean>
@@ -2657,7 +2678,11 @@ export function DeliveryHubView({
   );
   const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
-    { delivery: "true", include: initialPrNumber },
+    {
+      delivery: "true",
+      include: initialPrNumber,
+      ...(contextRepository ? { repositoryKind } : {}),
+    },
     {
       query: {
         refetchInterval: 15_000,
@@ -2671,8 +2696,11 @@ export function DeliveryHubView({
   const hasReviewModels = reviewModels.data?.some(
     (agent) => agent.models.length > 0,
   );
-  const reviewsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdCodeReviews(workspaceId);
+  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
+    workspaceId,
+    undefined,
+    { query: { refetchInterval: 5000 } },
+  );
   const reviewPrMutation =
     concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
       mutation: {
@@ -2692,6 +2720,7 @@ export function DeliveryHubView({
   function submitReviewPrMutation(
     pullRequestNumber: number,
     expectedPullRequestUrl: string,
+    recheck?: FindingRecheckTarget,
   ) {
     setReviewingPr(pullRequestNumber);
     reviewPrMutation.mutate({
@@ -2700,6 +2729,8 @@ export function DeliveryHubView({
         mode: "human",
         pullRequestNumber,
         expectedPullRequestUrl,
+        repositoryKind,
+        ...recheck,
         ...(selectedModel
           ? {
               agentProfileId: selectedModel.agentProfileId,
@@ -2819,6 +2850,8 @@ export function DeliveryHubView({
   const unattachedReviews: CodeReview[] = [];
   const knownPrUrls = new Set(prs.map((p) => p.url));
   for (const review of reviews) {
+    if (review.repositoryKind && review.repositoryKind !== repositoryKind)
+      continue;
     if (review.pullRequestUrl && knownPrUrls.has(review.pullRequestUrl)) {
       const list = reviewsByPr.get(review.pullRequestUrl) ?? [];
       list.push(review);
@@ -2871,6 +2904,28 @@ export function DeliveryHubView({
     }
   };
 
+  function recheckButton(
+    finding: DiffReviewFinding,
+    review: CodeReview | null,
+    pr?: WorkspacePullRequest,
+  ) {
+    if (!canEdit || !pr || !review || finding.decision !== "open") return null;
+    return (
+      <FindingRecheck
+        review={review}
+        repositoryKind={repositoryKind}
+        head={pr.headSha}
+        disabled={reviewPrMutation.isPending || !hasReviewModels}
+        onRecheck={(head) =>
+          submitReviewPrMutation(pr.number, pr.url, {
+            recheckReviewId: review.id,
+            recheckFindingId: finding.id,
+            expectedHeadRevision: head,
+          })
+        }
+      />
+    );
+  }
   const renderReviewBlock = (review: CodeReview, pr?: WorkspacePullRequest) => {
     const prNumber = pr?.number;
     const openCount = review.findings.filter(
@@ -2902,7 +2957,11 @@ export function DeliveryHubView({
               iso={review.createdAt}
               className="text-xs text-muted-foreground"
             />
-            {prNumber && !diffExpanded && review.findings.length > 0 ? (
+            {prNumber &&
+            pr &&
+            reviewsByPr.get(pr.url)?.[0]?.id === review.id &&
+            !diffExpanded &&
+            review.findings.length > 0 ? (
               <Button
                 type="button"
                 size="sm"
@@ -2922,7 +2981,7 @@ export function DeliveryHubView({
         <p className="text-xs leading-relaxed text-muted-foreground">
           {review.summary}
         </p>
-        {review.findings.length > 0 && !diffExpanded ? (
+        {review.findings.length > 0 ? (
           <details className="pt-1">
             <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">
               Show {review.findings.length} review{" "}
@@ -2951,6 +3010,7 @@ export function DeliveryHubView({
                         {finding.decision}
                       </Badge>
                       {canUseEngineering &&
+                      !contextRepository &&
                       pr &&
                       finding.decision === "open" ? (
                         <Button
@@ -2964,6 +3024,7 @@ export function DeliveryHubView({
                           Ask agent to fix
                         </Button>
                       ) : null}
+                      {recheckButton(finding, review, pr)}
                       {canEdit ? (
                         finding.decision === "open" ? (
                           <>
@@ -3025,6 +3086,12 @@ export function DeliveryHubView({
                   <p className="leading-relaxed text-muted-foreground">
                     {finding.body}
                   </p>
+                  <FindingEvidence
+                    verificationReason={finding.verificationReason}
+                    verifiersConfirmed={finding.verifiersConfirmed}
+                    citation={finding.citation}
+                    rechecks={finding.rechecks}
+                  />
                 </div>
               ))}
             </div>
@@ -3065,7 +3132,7 @@ export function DeliveryHubView({
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
-              {pr.workbenchThreadNumber ? (
+              {!contextRepository && pr.workbenchThreadNumber ? (
                 <Link
                   to="/$workspaceSlug/workbench/$threadNumber"
                   params={{
@@ -3138,13 +3205,15 @@ export function DeliveryHubView({
                       ? "Re-run review"
                       : "Review PR"}
                 </Button>
-                <Button
-                  size="sm"
-                  disabled={mergePrMutation.isPending}
-                  onClick={() => submitMergePrMutation(pr.number, pr.url)}
-                >
-                  {mergingPr === pr.number ? "Merging..." : "Merge PR"}
-                </Button>
+                {!contextRepository && (
+                  <Button
+                    size="sm"
+                    disabled={mergePrMutation.isPending}
+                    onClick={() => submitMergePrMutation(pr.number, pr.url)}
+                  >
+                    {mergingPr === pr.number ? "Merging..." : "Merge PR"}
+                  </Button>
+                )}
               </>
             ) : null}
           </div>
@@ -3152,7 +3221,9 @@ export function DeliveryHubView({
         {diffExpanded ? (
           <DeliveryPrDiffPanel
             workspaceId={workspaceId}
+            repositoryKind={repositoryKind}
             prNumber={pr.number}
+            headRevision={pr.headSha}
             review={latestReview}
             canEdit={canEdit}
             decisionPending={decideFindingMutation.isPending}
@@ -3160,9 +3231,12 @@ export function DeliveryHubView({
               submitDecideFindingMutation({ findingId, decision })
             }
             onAskAgent={
-              canUseEngineering
+              canUseEngineering && !contextRepository
                 ? (finding) => askAgentToFixFinding(pr, finding)
                 : undefined
+            }
+            renderRecheck={(finding) =>
+              recheckButton(finding, latestReview, pr)
             }
           />
         ) : latestReview ? (
@@ -3198,12 +3272,14 @@ export function DeliveryHubView({
             <CardDescription className="wrap-break-word">
               {prsQuery.data?.repositoryFullName
                 ? `Repository: ${prsQuery.data.repositoryFullName}`
-                : "Pull requests from the application repository, grouped by story."}
+                : contextRepository
+                  ? "Proposed changes to canonical context."
+                  : "Pull requests from the application repository, grouped by story."}
             </CardDescription>
             {prsQuery.isSuccess && !prsQuery.data.repositoryFullName ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
-                missing="application"
+                missing={contextRepository ? "context" : "application"}
               />
             ) : canEdit &&
               (reviewModels.isError ||
@@ -3216,6 +3292,26 @@ export function DeliveryHubView({
             ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Repository under review"
+              className="flex gap-1"
+            >
+              {(["primary_application", "context"] as const).map((kind) => (
+                <Button
+                  key={kind}
+                  size="sm"
+                  variant={kind === repositoryKind ? "secondary" : "outline"}
+                  aria-pressed={kind === repositoryKind}
+                  onClick={() => {
+                    setRepositoryKind(kind);
+                    setExpandedDiffPrs({});
+                  }}
+                >
+                  {kind === "context" ? "Context" : "Application"}
+                </Button>
+              ))}
+            </div>
             <WorkspaceModelPicker
               workspaceId={workspaceId}
               value={selectedModel}
@@ -3266,6 +3362,30 @@ export function DeliveryHubView({
               <AlertTitle>Code review failed</AlertTitle>
               <AlertDescription>
                 {reviewPrMutation.error.message}
+                {canEdit &&
+                reviewPrMutation.error.code === "review_context_not_indexed" &&
+                reviewPrMutation.error.requestId &&
+                reviewPrMutation.variables.workspaceId === workspaceId &&
+                reviewPrMutation.variables.data?.repositoryKind ===
+                  repositoryKind ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const { data } = reviewPrMutation.variables;
+                      setReviewingPr(data?.pullRequestNumber ?? null);
+                      reviewPrMutation.mutate({
+                        workspaceId,
+                        data: {
+                          ...data,
+                          retryRequestId: reviewPrMutation.error.requestId,
+                        },
+                      });
+                    }}
+                  >
+                    Retry with original revisions
+                  </Button>
+                ) : null}
               </AlertDescription>
             </Alert>
           ) : null}
@@ -3316,7 +3436,7 @@ export function DeliveryHubView({
           ) : !prsQuery.data?.repositoryFullName ? (
             <SourcesRequiredEmpty
               title="No repository to track"
-              description="Pull requests appear here once an application repository from a git host is connected."
+              description={`Pull requests appear here once ${contextRepository ? "a context" : "an application"} repository from a git host is connected.`}
             />
           ) : prs.length === 0 ? (
             <Empty variant="outline">

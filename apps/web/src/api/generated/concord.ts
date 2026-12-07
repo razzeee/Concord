@@ -85,6 +85,7 @@ import type {
   GetApiWorkspacesWorkspaceIdPrompts200Item,
   GetApiWorkspacesWorkspaceIdPullRequests200,
   GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200,
+  GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams,
   GetApiWorkspacesWorkspaceIdPullRequestsParams,
   GetApiWorkspacesWorkspaceIdRepositories200Item,
   GetApiWorkspacesWorkspaceIdRepositoriesKindRevisions200Item,
@@ -4746,18 +4747,27 @@ export function useGetApiWorkspacesWorkspaceIdPullRequests<TData = Awaited<Retur
 
 
 export const getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffUrl = (workspaceId: string,
-    number: string,) => {
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/workspaces/${workspaceId}/pull-requests/${number}/diff`
+  return stringifiedParams.length > 0 ? `/api/workspaces/${workspaceId}/pull-requests/${number}/diff?${stringifiedParams}` : `/api/workspaces/${workspaceId}/pull-requests/${number}/diff`
 }
 
 export const getApiWorkspacesWorkspaceIdPullRequestsNumberDiff = async (workspaceId: string,
-    number: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200> => {
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200> => {
 
-  return concordFetch<GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200>(getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffUrl(workspaceId,number),
+  return concordFetch<GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200>(getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffUrl(workspaceId,number,params),
   {
     ...options,
     method: 'GET'
@@ -4771,24 +4781,26 @@ export const getApiWorkspacesWorkspaceIdPullRequestsNumberDiff = async (workspac
 
 
 export const getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryKey = (workspaceId: string,
-    number: string,) => {
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams,) => {
     return [
-    'api','workspaces',workspaceId,'pull-requests',number,'diff'
+    'api','workspaces',workspaceId,'pull-requests',number,'diff', ...(params ? [params] : [])
     ] as const;
     }
 
 
 export const getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(workspaceId: string,
-    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryKey(workspaceId,number);
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryKey(workspaceId,number,params);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>> = ({ signal }) => getApiWorkspacesWorkspaceIdPullRequestsNumberDiff(workspaceId,number, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>> = ({ signal }) => getApiWorkspacesWorkspaceIdPullRequestsNumberDiff(workspaceId,number,params, { signal, ...requestOptions });
 
 
 
@@ -4803,7 +4815,8 @@ export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryError = ErrorT
 
 export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
-    number: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>> & Pick<
+    number: string,
+    params: undefined |  GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>,
           TError,
@@ -4814,7 +4827,8 @@ export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awa
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
-    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>> & Pick<
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>,
           TError,
@@ -4825,16 +4839,18 @@ export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awa
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
-    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
  workspaceId: string,
-    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+    number: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryOptions(workspaceId,number,options)
+  const queryOptions = getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryOptions(workspaceId,number,params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

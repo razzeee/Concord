@@ -6,6 +6,7 @@ import {
   createReadStream,
   existsSync,
   mkdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -170,6 +171,8 @@ export async function readWorktreeDiff(
   changedFiles: Array<{ status: string; path: string }>;
   diff: string;
   headSha: string | null;
+  hasUncommittedChanges?: boolean;
+  baseSha?: string;
 }> {
   if (!existsSync(worktreePath)) {
     return { changedFiles: [], diff: "", headSha: null };
@@ -185,10 +188,10 @@ export async function readWorktreeDiff(
 
   const statusOut = await runGit(["status", "--porcelain"], {
     cwd: worktreePath,
-  }).catch(() => "");
+  }).catch(() => null);
   const changedFiles: Array<{ status: string; path: string }> = [];
   const untrackedPaths: string[] = [];
-  for (const line of statusOut.split(/\r?\n/)) {
+  for (const line of (statusOut ?? "").split(/\r?\n/)) {
     if (!line.trim()) continue;
     const status = line.slice(0, 2).trim() || "M";
     const filePath = line.slice(3).trim();
@@ -200,9 +203,15 @@ export async function readWorktreeDiff(
 
   const base = baseRevision ?? `origin/${baseBranch}`;
   let baseDiff = "";
+  let baseSha: string | undefined;
   try {
+    baseSha = (
+      await runGit(["merge-base", base, headSha ?? "HEAD"], {
+        cwd: worktreePath,
+      })
+    ).trim();
     baseDiff = await runGit(
-      ["diff", "--no-ext-diff", "--no-textconv", `${base}...HEAD`],
+      ["diff", "--no-ext-diff", "--no-textconv", baseSha, headSha ?? "HEAD"],
       { cwd: worktreePath },
     );
   } catch {
@@ -262,7 +271,14 @@ export async function readWorktreeDiff(
     .filter(Boolean)
     .join("\n\n")
     .slice(0, 60_000);
-  return { changedFiles, diff: combinedDiff, headSha };
+  return {
+    changedFiles,
+    diff: combinedDiff,
+    baseSha,
+    headSha,
+    hasUncommittedChanges:
+      statusOut === null ? undefined : Boolean(statusOut.trim() || workingDiff),
+  };
 }
 
 export async function commitAndPushWorktree(input: {
@@ -1253,7 +1269,7 @@ export function syncAnalysisSessionToAgentsView(input: {
     payload: Record<string, unknown>;
   }>;
   findings: Array<{ id: string; title: string; summary: string }>;
-}): void {
+}): boolean {
   try {
     const root = resolveWorktreeRoot();
     const dir = join(root, "scoped-agentsview", input.workspaceId);
@@ -1333,12 +1349,19 @@ export function syncAnalysisSessionToAgentsView(input: {
         }),
       );
     }
-    writeFileSync(
-      join(dir, `${input.sessionId}.jsonl`),
-      `${lines.join("\n")}\n`,
-      "utf8",
-    );
+    const path = join(dir, `${input.sessionId}.jsonl`);
+    const temporary = `${path}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, `${lines.join("\n")}\n`, {
+        flag: "wx",
+        mode: 0o600,
+      });
+      renameSync(temporary, path);
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+    return true;
   } catch {
-    /* non-fatal */
+    return false;
   }
 }
