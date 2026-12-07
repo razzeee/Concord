@@ -1,10 +1,12 @@
 # 29: Integrate RevEngine code review and inline comment display
 
+**Status:** wontfix
+
+The [decision to keep code review on Pi Durable](../../../docs/adr/0002-keep-code-review-on-pi-durable.md) supersedes this proposal.
+
 **What to build:** Integrate `laude-institute/rev-engine` into Concord as a read-only automated code reviewer for agent worktrees/branches and Forgejo pull requests, persist its structured findings and maintainer decisions in PostgreSQL, and display its merge advice and line-anchored comments in the Live Agent Workbench diff inspector and PR/delivery views.
 
 **Blocked by:** 16: Run Pi Durable against pinned repositories; 27: Configure workspace bot and user-specific AI agents; 28: Build live multi-session agent workbench view.
-
-**Status:** completed
 
 ## Acceptance criteria
 
