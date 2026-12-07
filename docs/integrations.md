@@ -1,0 +1,55 @@
+# Configure integrations
+
+## Automatic workspace sources
+
+To give each new workspace private context and application repositories:
+
+1. Create a dedicated Forgejo service account that can create private repositories, write contents, and manage webhooks.
+2. Set `PROVISIONING_FORGEJO_TOKEN` in `.env`. With a token, Compose defaults `PROVISIONING_FORGEJO_URL` to `http://forgejo:3000`. Outside Compose, set the URL on the API and the worker.
+3. Set `PUBLIC_API_URL` to an address Forgejo can reach. Allow that host in Forgejo's webhook settings.
+4. Apply the settings before creating the workspace. In Compose, run `docker compose up -d --force-recreate api worker`. Older workspaces keep their existing setup.
+
+If provisioning fails, restore Forgejo access and restart the worker. A signed-in admin can then send `POST /api/system/workspaces/:workspaceId/provisioning/retry`. Concord resumes setup with the same repositories.
+
+The platform keeps ownership of repositories it creates. A workspace can also have one owner connection. When an owner selects a replacement repository, Concord switches the active source after a successful sync. Supply a credential for a private replacement even if its URL matches the original.
+
+## Penpot
+
+1. Enable the workspace's Design capability and open **Design**.
+2. For the bundled Penpot 2.19.5 instance, run `docker compose --profile penpot up -d`. Compose sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. Concord provisions a project and starter file. For an external instance, supply a personal access token and the file UUIDs.
+3. To receive updates between five-minute polls, set `PUBLIC_API_URL` to an address Penpot can reach. Add that exact host to `PENPOT_SSRF_ALLOWED_HOSTS`. Generate a callback URL in **Design** and add it as an active JSON webhook in Penpot's team settings.
+
+Treat the callback URL as a bearer secret. Penpot sends neither signatures nor delivery IDs. Rotating the URL or saving the connection invalidates the previous URL. Use HTTPS outside a local network. Concord and the bundled Nginx redact callback paths from access logs. Nginx also suppresses error logs for callback locations. Configure external proxies and log collectors to do the same.
+
+Concord imports files, boards, flows, local components, and saved versions. You can link boards to stories and generate or revise story mockups. Imports exclude linked libraries and PNG or SVG previews. See [Penpot live acceptance](penpot.md) for the import and recovery checks.
+
+## Single sign-on
+
+Register Concord as a confidential OpenID Connect client. Use authorization code flow, S256 PKCE, `client_secret_basic`, and RS256 ID tokens. Set the redirect URI to `https://<concord-host>/api/auth/oidc/callback`. Exclude callback query strings from reverse proxy logs.
+
+Set `WEB_ORIGIN` to the public HTTPS origin and `COOKIE_SECURE=true`. Configure the provider in **Admin > Authentication**. Alternatively, set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` in the API environment, apply migrations, and restart the API.
+
+Choose how users get access:
+
+- **Existing account.** In **Admin > Users**, link the provider's exact issuer and client-specific subject to the Concord user. Environment-configured providers require this link. Concord never matches existing users by email. You can also create the link in `psql`:
+
+  ```sql
+  INSERT INTO oidc_identities (issuer, subject, user_id)
+  VALUES ('https://identity.example.org', 'provider-subject', '00000000-0000-4000-8000-000000000001');
+  ```
+
+- **New account at first sign-in.** Enable just-in-time creation in **Authentication**. You can restrict email domains. The provider must return `email_verified: true`. New users have no admin privileges. A workspace admin must grant workspace access.
+
+Delete the identity link to prevent future sign-ins with that identity. Password login stays available. Signing out ends only the Concord session.
+
+## AgentsView
+
+Set `AGENTSVIEW_WORKSPACE_ID` to the workspace UUID and `AGENTSVIEW_AUTH_TOKEN` to a random hex secret. Start Compose with `--profile agentsview`. The web proxy at `/agentsview/` requires workspace membership. Each workspace has its own index.
+
+## Private model discovery
+
+In the API environment, set `CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a comma-separated list such as `llm.internal,192.168.1.15`. Compose reads this setting from `.env`. Discovery also permits loopback endpoints and `host.docker.internal`. On Linux Docker Engine, configure a host gateway mapping for the API container if you use that hostname.
+
+## Sentry and GlitchTip
+
+Set the optional values in [`.env.example`](../.env.example). To resolve browser stack traces, upload JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in the matching release. Compose uses `SENTRY_RELEASE` for the web build. For a direct Vite build, set `VITE_SENTRY_RELEASE` to the same value.

@@ -1,16 +1,10 @@
 # Back up and restore the reference Compose deployment
 
-Use `scripts/reference-recovery.sh` on Linux for the named volumes declared in
-`compose.yaml`. Run it as the deployment owner against the same container
-engine and user namespace. The default is Docker; set `CONTAINER_ENGINE=podman`
-for local Podman volumes. The helper image must provide GNU tar with POSIX ACL support; pin
-`RECOVERY_IMAGE` to a locally available, trusted image digest in production.
-Use the same service image versions and architecture for the first restored
-boot, particularly the PostgreSQL major versions. Record the Concord release
-commit, Compose project name, image digests, enabled profiles, and volume
-driver with each backup. This procedure covers local named volumes, not
-external database clusters, object stores, Git hosts, or dedicated command
-hosts. Back those up with their owners before claiming installation recovery.
+Back up the environment and local named volumes during one stopped interval. A Workbench thread with a pending question needs both its PostgreSQL record and its execution journal. Back up external databases, object stores, Git hosts, and dedicated command hosts separately.
+
+Run `scripts/reference-recovery.sh` on Linux as the deployment owner, with the original container engine and user namespace. For local Podman volumes, set `CONTAINER_ENGINE=podman`. The default is Docker. Pin `RECOVERY_IMAGE` to a trusted local image digest with GNU tar and POSIX ACL support.
+
+Record the release commit, Compose project, image digests, profiles, and volume driver. Use the same image versions and architecture for the first restored boot, including the PostgreSQL major versions.
 
 | State                                                                                                                  | Owner                       | Restore verification                                                                                                                                  |
 | ---------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -22,11 +16,7 @@ hosts. Back those up with their owners before claiming installation recovery.
 | `runner-cache`: checkout and execution receipts                                                                        | Runner operator             | Reconcile outstanding commands against recorded receipts before allowing dispatch.                                                                    |
 | Deployment environment: connector encryption key, signing keys, service configuration                                  | Installation administrator  | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
 
-Keep every category above from the **same stopped interval**. A suggested
-retention is seven daily and four weekly complete bundles, plus the last
-verified pre-upgrade bundle. Apply retention to whole bundles, never a
-single volume. Keep two independent copies and offline recovery keys; verify
-restorability before expiring the previous good copy.
+Keep two independent copies and offline recovery keys. A suggested retention period is seven daily and four weekly bundles, plus the last verified pre-upgrade bundle. Verify a replacement before expiring a whole bundle.
 
 ## Backup
 
@@ -87,7 +77,7 @@ unresolved work, operator actions, and time to restore traffic.
 For a reproducible drill with disposable services, run `pnpm build`, then
 `bash scripts/reference-recovery-test.sh`. It creates separate source and
 restore volumes, ephemeral signing and encryption keys, PostgreSQL 17 and 15,
-Forgejo 11 and Penpot 2.17.2. It reads a mapped snapshot and both frozen
+Forgejo 11 and Penpot 2.19.5. It reads a mapped snapshot and both frozen
 command archives using their restored database references. It checks the
 restored connector credential, and stale evidence through the Concord API
 after the real Git ref changes and then becomes unavailable. It removes its

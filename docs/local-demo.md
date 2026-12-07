@@ -1,7 +1,8 @@
 # Local demo
 
-The retained local deployment is at http://localhost:4180. It uses the
-`concord-demo` Compose project and `.env.local` in the repository root.
+Use this guide on the host that already has the `concord-demo` Compose project, its volumes, and `.env.local`. For a new installation, use [Run with Compose](../README.md#run-with-compose).
+
+Open <http://localhost:4180> to inspect published stories and saved drafts. This demo uses deterministic analysis. It has no live model provider or isolated command runtime. A reviewer can approve a command, but the command stays queued.
 
 ## Accounts
 
@@ -13,8 +14,7 @@ The retained local deployment is at http://localhost:4180. It uses the
 
 Passwords are the `DEMO_ADMIN_PASSWORD`, `DEMO_PO_PASSWORD`, and
 `DEMO_REVIEWER_PASSWORD` values in the gitignored, mode-600 `.env.local`.
-Temporary credential receipts were lost on host reboot. Read credentials
-privately from `.env.local`; do not paste them into logs or browser commands.
+Read credentials privately from `.env.local`. Keep them out of logs and browser commands.
 
 The **Concord demo** workspace has private Forgejo repositories
 `demo-provider/demo-context` and `demo-provider/demo-application`. Both are
@@ -53,7 +53,7 @@ All published ports bind to loopback:
 | Forgejo    | http://127.0.0.1:13000 |
 | PostgreSQL | `127.0.0.1:15432`      |
 
-## Verified workflow and current limit
+## Retained examples
 
 ### Product story authoring, 2026-09-18 UTC
 
@@ -118,9 +118,7 @@ For another environment, supply its own values. Omit `PO_STORY_GIT_CONTAINER`
 to read a local Git repository instead. The test requires direct publication;
 the real review-mode evidence is recorded separately.
 
-Real AI validation is unavailable. Deterministic checks are not AI evidence.
-[Ticket 04](../.scratch/po-story-authoring/issues/04-ai-story-validation.md) remains
-open, so completion of authoring does not close the overall effort.
+For live AI validation evidence from a separate provider run, see the [story validation record](../.scratch/po-story-authoring/issues/04-ai-story-validation.md).
 
 ### Earlier deployment verification
 
@@ -129,11 +127,7 @@ synchronization, artifact browsing, and product-contributor draft creation,
 editing, preview, and publication back to Forgejo. Automatic workspace
 provisioning reached `ready`.
 
-The normal worker uses deterministic demo analysis. It requests a command and
-pauses for approval. Self-approval returns `command_self_review`; a separate
-reviewer can approve. This deployment has no isolated command runtime, so an
-approved command remains queued and does not execute. This deployment does not
-provide live model analysis or command-result evidence.
+In the recorded command review, the worker paused for approval. Attempting to approve your own request returned `command_self_review`.
 
 ### Browser verification, 2026-09-15
 
@@ -171,18 +165,3 @@ context after sources move, viewer and nonmember denial without disclosing
 session existence, cross-workspace rejection, and session capability filtering.
 These ran only on the disposable `concord_demo_evidence_test` database at
 `localhost:15432`, which was dropped afterward.
-
-Fresh screenshots are `/tmp/concord/concord-demo-reviewer-evidence-fixed.png`
-and `/tmp/concord/concord-demo-reviewer-evidence-error.png`.
-
-Screenshots are `/tmp/concord/concord-demo-browser.png` for the completed review
-and `/tmp/concord/concord-demo-browser-narrow.png` for the published receipt.
-An initial screenshot write reported a disk quota error; the retry succeeded.
-
-Final checks passed: repository typechecking/build, host and native setup tests,
-and workspace tests with PostgreSQL/MinIO integration enabled. The recursive
-test command hit the tool timeout during the last package; its remaining worker
-files passed in a separate serialized run. Nine optional live-provider/native
-probe tests skipped. All 72 API-package tests passed. Test fixtures used only
-disposable databases and owned storage resources; the retained demo stayed
-healthy and its data was not used as a reset-capable test target.

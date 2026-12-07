@@ -1,33 +1,30 @@
-# Concord V1 Release Notes & Operational Boundaries
+# Concord V1 release notes
 
-## What V1 delivers
+## What teams can do
 
-Concord V1 is a self-hosted product-context, design, code, and AI-delivery platform built around Git-backed canonical context and application repositories:
+- Write and search Markdown product specs. Preview the Git diff, resolve conflicts, and publish directly or through Forgejo review.
+- Link stories to Penpot boards. Compare retained snapshots and trace the effect of a requirement change through related artifacts. Concord can provision Penpot accounts and invite workspace members to the team.
+- Browse indexed application files and symbols. Use Workbench threads to edit an isolated Git worktree, inspect diffs, and switch models between messages.
+- Group Forgejo pull requests by story, review AI findings, and update the story status when merging.
+- Control access with workspace roles and capabilities. Concord records audit events and supports password login with Argon2 hashes and HTTP-only session cookies. Users can change their avatar and color scheme.
+- Connect tools through OpenAPI and the MCP server. Enable AgentsView to sync transcripts. See [Integrations](integrations.md) for setup.
 
-- **Workspaces, auth & RBAC**: Local accounts with Argon2 password hashing, HTTP-only session cookies, workspace roles (`admin`, `product_owner`, `designer`, `engineer`, `viewer`), capability gating (`core`, `product`, `design`, `delivery`), audit logging, account avatar upload/crop, and light/dark/system theme preferences.
-- **Canonical context & stories**: Markdown artifacts with frontmatter validation, full-text + facet search, traceability & relationship neighborhoods, draft authoring with live preview, conflict/stale resolution, direct or Forgejo-PR publication, and AI story reviews.
-- **Penpot design integration**: Workspace Penpot synchronization (polling + webhook), snapshot retention under `CONCORD_ARTIFACT_DIR`, story-to-board linking, per-user Penpot counterpart provisioning with automatic workspace team invitations, and requirement/design impact reviews.
-- **Application code & Workbench**: Application file and symbol indexing, syntax-highlighted code browser, interactive Pi Durable coding threads in isolated Git worktrees, streaming Markdown (`streamdown`), live per-message model switching from provider-discovered model catalogs, resizable `@pierre/diffs` diff viewer, and `⌘K` command palette.
-- **Delivery & observability**: Story-grouped Forgejo pull requests with attached AI code reviews and finding decisions, tandem PR merge + story status updates, OpenAPI documentation, MCP server (`@concord/api`), and AgentsView transcript synchronization.
-- **Operations & recovery**: Documented backup and restore procedures ([docs/reference-recovery.md](./reference-recovery.md)), plus Fastify security headers and rate limiting.
+## Reference deployment
 
-## Operational boundaries & known limits
+The reference configuration runs on a single Linux host with Docker Compose 2.24.4 or newer. It includes the web app, API, worker, runner, PostgreSQL 19, and Forgejo. Penpot and AgentsView use optional Compose profiles. See [Run with Compose](../README.md#run-with-compose) for startup and [backup and recovery](reference-recovery.md) for the volumes and keys to keep.
 
-- **Single-host Docker Compose reference deployment**: Default `compose.yaml` targets a single Linux host running PostgreSQL 19, Forgejo, Penpot (optional `penpot` profile), AgentsView (optional `agentsview` profile), `runner`, `api`, `worker`, and `web`. The `artifact-data` volume holds retained artifacts.
-- **Isolated command execution (`compose.runner-rootless.yaml`)**: Full rootless Podman + XFS project-quota command sandboxing requires administrator host provisioning (dedicated non-root runner service account, lingering systemd user session, delegated cgroups v2, rootless Podman socket, and XFS mount with `prjquota`). See [docs/runner-host.md](./runner-host.md). Without that host overlay, the runner refuses sandboxed execution fail-closed.
-- **Workbench execution environment**: Production Workbench threads currently open in a scoped Git worktree (`NodeExecutionEnv`). With a pinned base revision and local command artifact storage, `request_command` freezes the worktree and submits the command to Concord's policy and approval pipeline. Full cutover to Pi `RemoteExecutionEnv` remains tracked under [Issue #14](../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md).
-- **Network & secret command grants**: Scoped HTTPS destination grants support bounded one-use HTTPS `GET` reads (not arbitrary outbound sockets); scoped secrets are mounted as sealed files for one command and redacted from receipts and audit logs.
-- **AI provider credentials**: Provider API keys are encrypted at rest using `REPOSITORY_ENCRYPTION_KEY`. At least one enabled workspace or personal AI provider must be configured in **Agents & skills** for live AI workflows.
+| Resource | Minimum        | When running optional services                                          |
+| -------- | -------------- | ----------------------------------------------------------------------- |
+| CPU      | 4 virtual CPUs | Prefer 8 with Penpot and command sandboxes.                             |
+| Memory   | 8 GB           | Prefer 16 GB with Penpot.                                               |
+| Disk     | 40 GB SSD      | Command execution also needs a dedicated XFS mount with project quotas. |
 
-## Minimum resource requirements (reference host)
+## Execution limits
 
-- **CPU**: 4 vCPUs (8 vCPUs recommended when running Penpot + local/rootless sandboxes)
-- **RAM**: 8 GB minimum (16 GB recommended with Penpot enabled)
-- **Disk**: 40 GB SSD minimum; dedicated XFS volume with project quotas when enabling rootless command execution
-- **Software**: Linux with Docker Compose 2.24.4+, Node.js 24, pnpm 10, and Podman 5+ (rootless) for isolated runner hosts
+Live AI reviews require an enabled workspace or personal provider in **Agents & skills**. Concord encrypts provider keys with `REPOSITORY_ENCRYPTION_KEY`.
 
-## Deferred / post-V1 work
+Workbench threads use `NodeExecutionEnv` in a scoped Git worktree. With a pinned base revision and local artifact storage, `request_command` freezes the worktree and submits the command for policy checks and approval.
 
-- Full production cutover of Workbench file/process tools onto Pi `RemoteExecutionEnv` in rootless Podman guests (Issue 14)
-- End-to-end reference-host qualification of rootless command network/secret enforcement and fresh-volume HTTPS soak testing (Issues 14, 15, 16, 24)
-- Multi-host horizontal worker scaling
+Executing an approved command requires a [configured runner host](runner-host.md) with rootless Podman, a dedicated service account, a delegated cgroup, and an XFS quota pool. Without it, the runner refuses sandboxed execution. A network grant permits a bounded, one-use HTTPS `GET` to its approved destination. A secret grant supplies a sealed file for one command. Receipts and audit logs redact the secret.
+
+V1 does not support horizontal worker scaling across hosts. Moving all Workbench file and process tools into Pi `RemoteExecutionEnv` guests remains open in [Issue #14](../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md). Reference-host qualification of network and secret enforcement and fresh-volume HTTPS soak tests also remain open.
