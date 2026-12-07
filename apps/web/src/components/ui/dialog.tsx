@@ -65,7 +65,7 @@ function DialogContent({
             render={
               <Button
                 variant="ghost"
-                className="absolute top-2 right-2"
+                className="absolute top-2 end-2"
                 size="icon-sm"
               />
             }
@@ -145,6 +145,31 @@ function DialogDescription({
   );
 }
 
+function FormDialogContent({
+  title,
+  description,
+  children,
+  footer,
+}: {
+  title: React.ReactNode;
+  description: React.ReactNode;
+  children: React.ReactNode;
+  footer: React.ReactNode;
+}) {
+  return (
+    <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+      <DialogHeader className="shrink-0 border-b px-5 py-4 pe-12">
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{description}</DialogDescription>
+      </DialogHeader>
+      <div className="min-h-0 overflow-y-auto px-5 py-4">{children}</div>
+      <DialogFooter className="m-0 shrink-0 flex-row justify-end">
+        {footer}
+      </DialogFooter>
+    </DialogContent>
+  );
+}
+
 export {
   Dialog,
   DialogClose,
@@ -156,4 +181,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  FormDialogContent,
 };

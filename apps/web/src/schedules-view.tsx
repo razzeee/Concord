@@ -59,14 +59,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Dialog, FormDialogContent } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ComposerSkillMenu } from "@/components/workbench-skill-composer";
 import {
@@ -454,8 +447,8 @@ export function SchedulesView({
   const [selectedId, setSelectedId] = useState<string | null>(
     initialScheduleId ?? null,
   );
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerSessionKey, setDrawerSessionKey] = useState(0);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogSessionKey, setDialogSessionKey] = useState(0);
   const [editingSchedule, setEditingSchedule] = useState<ScheduleItem | null>(
     null,
   );
@@ -470,9 +463,9 @@ export function SchedulesView({
   const hasPrimaryRepo =
     listQuery.data?.hasPrimaryApplicationRepository ?? false;
   const readiness = useWorkbenchReadiness(workspaceId, canManage, false);
-  const isDrawerOpen =
+  const isDialogOpen =
     canManage &&
-    (drawerOpen || openNewOnMount) &&
+    (dialogOpen || openNewOnMount) &&
     (editingSchedule !== null ||
       (hasPrimaryRepo && !readiness.checking && !readiness.missing));
   const canRunSchedule = (schedule: ScheduleItem) =>
@@ -620,20 +613,20 @@ export function SchedulesView({
   }, [detailQuery.data]);
   const detailNextRuns = detail?.nextRuns ?? [];
 
-  const openCreateDrawer = () => {
+  const openCreateDialog = () => {
     setEditingSchedule(null);
-    setDrawerSessionKey((k) => k + 1);
-    setDrawerOpen(true);
+    setDialogSessionKey((k) => k + 1);
+    setDialogOpen(true);
   };
 
-  const openEditDrawer = (schedule: ScheduleItem) => {
+  const openEditDialog = (schedule: ScheduleItem) => {
     setEditingSchedule(schedule);
-    setDrawerSessionKey((k) => k + 1);
-    setDrawerOpen(true);
+    setDialogSessionKey((k) => k + 1);
+    setDialogOpen(true);
   };
 
-  const handleDrawerOpenChange = (nextOpen: boolean) => {
-    setDrawerOpen(nextOpen);
+  const handleDialogOpenChange = (nextOpen: boolean) => {
+    setDialogOpen(nextOpen);
     if (!nextOpen && openNewOnMount) {
       void navigate({
         to: "/$workspaceSlug/schedules",
@@ -675,7 +668,7 @@ export function SchedulesView({
       {canManage && hasPrimaryRepo ? (
         <Button
           className="shrink-0 sm:mt-1"
-          onClick={openCreateDrawer}
+          onClick={openCreateDialog}
           disabled={readiness.checking || !!readiness.missing}
         >
           <PlusIcon data-icon="inline-start" />
@@ -766,7 +759,7 @@ export function SchedulesView({
             <EmptyContent>
               <Button
                 size="sm"
-                onClick={openCreateDrawer}
+                onClick={openCreateDialog}
                 disabled={readiness.checking || !!readiness.missing}
               >
                 <PlusIcon data-icon="inline-start" />
@@ -958,7 +951,7 @@ export function SchedulesView({
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => openEditDrawer(detailSchedule)}
+                        onClick={() => openEditDialog(detailSchedule)}
                       >
                         <PencilIcon className="mr-1.5 size-3.5" />
                         Edit
@@ -1252,17 +1245,17 @@ export function SchedulesView({
       )}
 
       {canManage && (
-        <ScheduleFormDrawer
-          key={`${drawerSessionKey}-${editingSchedule?.id ?? "new"}`}
-          open={isDrawerOpen}
-          onOpenChange={handleDrawerOpenChange}
+        <ScheduleFormDialog
+          key={`${dialogSessionKey}-${editingSchedule?.id ?? "new"}`}
+          open={isDialogOpen}
+          onOpenChange={handleDialogOpenChange}
           workspaceId={workspaceId}
           editing={editingSchedule}
           primaryDefaultBranch={primaryDefaultBranch}
           onSaved={async (savedId) => {
             await invalidateSchedules(savedId);
             setSelectedId(savedId);
-            handleDrawerOpenChange(false);
+            handleDialogOpenChange(false);
           }}
         />
       )}
@@ -1474,7 +1467,7 @@ function LedgerGroup({
   );
 }
 
-function ScheduleFormDrawer({
+function ScheduleFormDialog({
   open,
   onOpenChange,
   workspaceId,
@@ -1696,17 +1689,42 @@ function ScheduleFormDrawer({
   const isSaving = createMutation.isPending || updateMutation.isPending;
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
-        <SheetHeader>
-          <SheetTitle>{editing ? "Edit schedule" : "New schedule"}</SheetTitle>
-          <SheetDescription>
-            Scheduled runs execute in fresh Workbench threads using a shared
-            workspace bot.
-          </SheetDescription>
-        </SheetHeader>
-
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4 px-1">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <FormDialogContent
+        title={editing ? "Edit schedule" : "New schedule"}
+        description="Scheduled runs execute in fresh Workbench threads using a shared workspace bot."
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="schedule-form"
+              disabled={
+                isSaving ||
+                botProfiles.length === 0 ||
+                (preview !== null && !preview.valid)
+              }
+            >
+              {isSaving
+                ? "Saving…"
+                : editing
+                  ? "Save changes"
+                  : "Create schedule"}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="schedule-form"
+          onSubmit={handleSubmit}
+          className="flex flex-col gap-4"
+        >
           {submitError && (
             <Alert variant="destructive">
               <AlertTriangleIcon className="size-4" />
@@ -1990,32 +2008,8 @@ function ScheduleFormDrawer({
               </div>
             </div>
           </div>
-
-          <SheetFooter className="pt-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={
-                isSaving ||
-                botProfiles.length === 0 ||
-                (preview !== null && !preview.valid)
-              }
-            >
-              {isSaving
-                ? "Saving…"
-                : editing
-                  ? "Save changes"
-                  : "Create schedule"}
-            </Button>
-          </SheetFooter>
         </form>
-      </SheetContent>
-    </Sheet>
+      </FormDialogContent>
+    </Dialog>
   );
 }
