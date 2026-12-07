@@ -5,9 +5,9 @@ Open **Stories** in a workspace with the Product capability. You need a product 
 ## Write and save a story
 
 1. Choose **New story**. Concord assigns a stable ID and repository path.
-2. Enter a title and description. Write acceptance criteria that someone can check, such as "The receipt remains available after reload." Both text fields accept Markdown.
+2. Enter a title and description. Write acceptance criteria that someone can check, such as "The receipt remains available after reload." The description and acceptance criteria accept Markdown.
 3. Set the owner and artifact status. Select a parent feature from the draft's context revision, or leave the story **Unlinked**.
-4. Choose **Save draft** before leaving the form. You can save incomplete work. To resume, look under **Drafts needing attention**. Stories lists pending reviews separately and keeps published and abandoned drafts under **Completed draft history**.
+4. Choose **Save & preview** before leaving the form. To resume a saved story or follow a pending review, open the **Drafts** tab in **Stories**.
 
 A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. Artifact status describes the content: for example, a draft can propose the status `approved` before anyone publishes it.
 
@@ -15,23 +15,23 @@ A story describes a user outcome. A feature groups related stories. A requiremen
 
 ```mermaid
 flowchart TD
-    draft[Saved draft] --> check[Check changes]
+    draft[Story edits] --> check["Save & preview"]
     check -->|Direct publication| publish[Publish story]
-    check -->|Review required| review[Request review in Forgejo]
-    review --> merge[Merge the pull request]
+    check -->|Review required| review[Request review]
+    review --> merge[Merge on the Git host]
     publish --> revision[Published Git revision]
     merge --> revision
 ```
 
-Choose **Check changes**. Fix any field errors and read the saved story preview. Expand **Technical details: checks, Git diff and Markdown** to inspect the exact changes. If you edit the story, save and check it again.
+Read the preview. Expand **Technical details: checks, Git diff and Markdown** to inspect the exact changes. If you correct a field error or edit the story again, choose **Save & preview** before publishing.
 
-Under **Back to publication actions**, choose **Publish story** or **Request review**, according to workspace policy. For review, open the linked pull request in Forgejo. A reviewer with merge permission must merge it. Approval alone leaves the authoritative revision unchanged.
+Choose **Publish story** or **Request review**, according to workspace policy. For review, follow the link to the pull request or merge request on your Git host. Someone with merge permission must merge it. Approval alone leaves the authoritative revision unchanged.
 
-Wait for **Changes published**. The receipt identifies the published revision. After indexing finishes, **Published stories** shows it under **Source version**.
+Wait for **Changes published**. The receipt identifies the published revision. After indexing finishes, find the story on the **Published** tab.
 
 ## Find and revise a published story
 
-Search by text or filter by owner, artifact status, or feature. Choose **Unlinked stories** to find stories without a parent. **Apply filters** saves the filters across reloads. They apply only to indexed stories.
+On the **Published** tab, enter a search term and press Enter. Selecting a status or feature applies the filter immediately. When the feature filter is available, choose **No feature** to find stories without a parent. The URL keeps your filters across reloads.
 
 Choose **Edit draft** to revise a published story under the same ID and path. The form preserves content outside the description and acceptance criteria. Use **Edit full Markdown** to change notes, reference definitions, or ambiguous headings. Keep one `## Description` and one `## Acceptance criteria` heading. Check the diff before publishing.
 
@@ -40,10 +40,10 @@ Choose **Edit draft** to revise a published story under the same ID and path. Th
 | What you see                                                  | What to do                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The source changed after you saved                            | Reload and choose **Update draft to latest version**. Check the new preview. For overlapping edits, compare **Base**, **Your draft**, and **Current source**, then submit your resolution. Restore a deleted story explicitly if you still want it. |
-| The review is closed or stale                                 | Choose **Start new draft from current context**. Concord keeps the earlier pull request and receipt. Abandon a proposal to keep its history without publishing it.                                                                                  |
-| The review is unavailable                                     | Check Forgejo access. Concord cannot verify the merge.                                                                                                                                                                                              |
-| Merge processing exhausted its retries after the branch moved | Moving the branch back does not restart processing. A new Forgejo pull request delivery can reconcile the review, or you can start a new draft.                                                                                                     |
-| The preview failed                                            | Retry **Check changes** after a network error. If you lost access, Concord clears the editor and cached preview. Ask a workspace admin to restore your role, then reload.                                                                           |
+| The review is closed or stale                                 | Choose **Start new draft from current context**. Concord keeps the earlier review and receipt. Abandon a proposal to keep its history without publishing it.                                                                                        |
+| The review is unavailable                                     | Check the workspace's connection to its Git host. Concord cannot verify the merge.                                                                                                                                                                  |
+| Merge processing exhausted its retries after the branch moved | Moving the branch back does not restart processing. Start a new draft if Concord cannot reconcile the review after another notification from the Git host.                                                                                          |
+| The preview failed                                            | Retry **Save & preview** after a network error. If you lost access, Concord clears the editor and cached preview. Ask a workspace admin to restore your role, then reload.                                                                          |
 
 ## Review a saved draft with AI
 
@@ -72,7 +72,7 @@ implements: journey-return-purchase
 
 Personas belong under `context/product/personas/` and journeys under `context/product/journeys/`. Check **Sources for this review** for the saved hash, model, revisions, excerpts, and available Penpot snapshots. Missing optional sources do not block review. If the draft or evidence changes before you start, Concord asks you to check the sources again.
 
-For a revision of a published feature, **Change impact** compares the proposal with its base revision. It uses accepted Penpot mappings and flags newer snapshots separately. Inspect the excerpt behind a finding before choosing **Add to proposal**. **Add design link to draft** proposes a `represented-by` relationship to a pinned object. You can remove it before saving. To require independent approval before merge, configure the target branch in Forgejo.
+For a revision of a published feature, **Change impact** compares the proposal with its base revision. It uses accepted Penpot mappings and flags newer snapshots separately. Inspect the excerpt behind a finding before choosing **Add to proposal**. **Add design link to draft** proposes a `represented-by` relationship to a pinned object. You can remove it before saving. To require independent approval before merge, configure the target branch on your Git host.
 
 ## Compare requirements and designs
 
