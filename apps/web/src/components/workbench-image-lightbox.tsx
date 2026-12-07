@@ -55,7 +55,7 @@ export function WorkbenchImageLightbox({
       }}
     >
       <DialogContent className="max-w-[min(92vw,64rem)] gap-3 p-4 sm:max-w-[min(92vw,64rem)]">
-        <DialogHeader className="pr-8">
+        <DialogHeader className="pe-8">
           <DialogTitle className="truncate text-sm font-medium">
             {active?.alt ?? "Image preview"}
             {canNavigate && index !== null ? (
