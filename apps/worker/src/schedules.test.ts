@@ -287,6 +287,64 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
       .where(eq(workspaceSchedules.id, schedule!.id));
   });
 
+  test.each(["once", "recurring"] as const)(
+    "applies a failed dispatch to the current %s Schedule",
+    async (triggerKind) => {
+      const now = new Date("2026-12-04T10:00:00Z");
+      const scheduleId = randomUUID();
+      await database.db.insert(workspaceSchedules).values({
+        id: scheduleId,
+        workspaceId,
+        name: "Dispatch failure",
+        prompt: "Run checks",
+        triggerKind,
+        runAt: triggerKind === "once" ? now : null,
+        cronExpression: triggerKind === "recurring" ? "0 10 * * *" : null,
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+        consecutiveFailures: 2,
+        nextRunAt: now,
+        createdByUserId: adminUserId,
+        updatedByUserId: adminUserId,
+      });
+
+      await sweepDueSchedules(database.db, {
+        now,
+        dispatchRun: async () => {
+          if (triggerKind === "once") {
+            await database.db
+              .update(workspaceSchedules)
+              .set({ status: "paused", pauseReason: "Paused by owner" })
+              .where(eq(workspaceSchedules.id, scheduleId));
+          }
+          throw new Error("Dispatch unavailable");
+        },
+      });
+      const [run] = await database.db
+        .select()
+        .from(workspaceScheduleRuns)
+        .where(eq(workspaceScheduleRuns.scheduleId, scheduleId));
+      expect(run).toMatchObject({
+        status: "failed",
+        statusReason: "Dispatch unavailable",
+        finishedAt: now,
+      });
+      const [schedule] = await database.db
+        .select()
+        .from(workspaceSchedules)
+        .where(eq(workspaceSchedules.id, scheduleId));
+      expect(schedule).toMatchObject({
+        status: "paused",
+        pauseReason:
+          triggerKind === "once"
+            ? "Paused by owner"
+            : "Auto-paused after 3 consecutive failures",
+        nextRunAt: null,
+        consecutiveFailures: 3,
+      });
+    },
+  );
+
   test("handles one-off 15-minute grace window firing vs missed recording", async () => {
     const runAt = new Date("2026-12-04T10:00:00.000Z");
 

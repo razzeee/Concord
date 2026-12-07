@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
+  applyScheduleRunOutcome,
   gitForgeConnections,
   repositoryConnections,
   workspaceAgentProfiles,
@@ -102,7 +103,6 @@ export async function sweepDueSchedules(
   const toDispatch = await db
     .select({
       runId: workspaceScheduleRuns.id,
-      scheduleId: workspaceScheduleRuns.scheduleId,
     })
     .from(workspaceScheduleRuns)
     .where(
@@ -360,7 +360,7 @@ export async function sweepDueSchedules(
         })
         .where(eq(workspaceSchedules.id, schedule.id));
 
-      toDispatch.push({ runId, scheduleId: schedule.id });
+      toDispatch.push({ runId });
     }
   });
 
@@ -398,36 +398,7 @@ export async function sweepDueSchedules(
           })
           .where(eq(workspaceScheduleRuns.id, run.id));
 
-        const [schedule] = await tx
-          .select()
-          .from(workspaceSchedules)
-          .where(eq(workspaceSchedules.id, item.scheduleId))
-          .limit(1);
-        if (schedule) {
-          const nextFailures = schedule.consecutiveFailures + 1;
-          const isOneOff = schedule.triggerKind === "once";
-          const shouldAutoPause =
-            !isOneOff && nextFailures >= 3 && schedule.status === "active";
-          await tx
-            .update(workspaceSchedules)
-            .set({
-              consecutiveFailures: nextFailures,
-              ...(isOneOff
-                ? {
-                    status: "completed" as const,
-                    nextRunAt: null,
-                  }
-                : shouldAutoPause
-                  ? {
-                      status: "paused" as const,
-                      pauseReason: "Auto-paused after 3 consecutive failures",
-                      nextRunAt: null,
-                    }
-                  : {}),
-              updatedAt: now,
-            })
-            .where(eq(workspaceSchedules.id, schedule.id));
-        }
+        await applyScheduleRunOutcome(tx, run.scheduleId, "failed", now);
       });
       failed += 1;
     }
