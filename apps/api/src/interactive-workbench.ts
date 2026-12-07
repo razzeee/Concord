@@ -108,7 +108,6 @@ export async function createSessionWorktree(input: {
   const storagePath = join(wsDir, "sessions", input.threadId);
 
   mkdirSync(join(wsDir, "worktrees"), { recursive: true });
-  mkdirSync(storagePath, { recursive: true });
 
   const auth = { username: input.username, token: input.token };
   if (!existsSync(barePath)) {
@@ -146,19 +145,36 @@ export async function createSessionWorktree(input: {
         cwd: barePath,
       })
     ).trim();
-    await runGit(
-      ["worktree", "add", "-b", input.branch, worktreePath, baseRevision],
-      { cwd: barePath },
-    );
+    await runGit(["branch", "--", input.branch, baseRevision], {
+      cwd: barePath,
+    });
   } finally {
     await runGit(["update-ref", "-d", startRef], { cwd: barePath }).catch(
       () => {},
     );
   }
-  await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
-  await runGit(["config", "user.email", "agent@concord.local"], {
-    cwd: worktreePath,
-  });
+  try {
+    mkdirSync(worktreePath);
+  } catch (error) {
+    await runGit(["branch", "-D", "--", input.branch], { cwd: barePath });
+    throw error;
+  }
+  try {
+    await runGit(["worktree", "add", "--", worktreePath, input.branch], {
+      cwd: barePath,
+    });
+    await runGit(["config", "user.name", "Concord Agent"], {
+      cwd: worktreePath,
+    });
+    await runGit(["config", "user.email", "agent@concord.local"], {
+      cwd: worktreePath,
+    });
+    mkdirSync(dirname(storagePath), { recursive: true });
+    mkdirSync(storagePath);
+  } catch (error) {
+    await removeSessionWorktree(input.workspaceId, worktreePath, input.branch);
+    throw error;
+  }
 
   return { barePath, worktreePath, storagePath, baseRevision };
 }

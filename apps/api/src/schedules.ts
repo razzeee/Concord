@@ -53,6 +53,7 @@ import type {
   InteractiveThreadView,
 } from "@concord/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
+import { withThreadStorage } from "./thread-storage.js";
 
 type Db = ReturnType<typeof createDatabase>["db"];
 
@@ -1060,39 +1061,40 @@ export function registerScheduleRoutes(
       ).token;
       const cloneUrl = `${primaryRepo.forgejo.baseUrl.replace(/\/+$/, "")}/${primaryRepo.repo.fullName}.git`;
 
-      const thread = await db.transaction(async (tx) => {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${`schedule-run:${runId}`},0))`,
-        );
-        const [claim] = await tx
-          .select({
-            status: workspaceScheduleRuns.status,
-            threadId: workspaceScheduleRuns.threadId,
-          })
-          .from(workspaceScheduleRuns)
-          .where(eq(workspaceScheduleRuns.id, runId));
-        if (claim?.status !== "queued") return null;
-        if (claim.threadId) {
-          const [existing] = await tx
-            .select()
-            .from(interactiveThreads)
-            .where(eq(interactiveThreads.id, claim.threadId));
-          return existing!;
-        }
-        const worktree = await workbench
-          .createSessionWorktree({
-            workspaceId: schedule.workspaceId,
-            threadId,
-            repoCloneUrl: cloneUrl,
-            baseBranch,
-            branch,
-            username: gitHttpUsername(
-              parseGitForgeType(primaryRepo.forgejo.provider),
-              primaryRepo.forgejo.accountUsername,
-            ),
-            token: forgejoToken,
-          })
-          .catch(async (error) => {
+      const thread = await withThreadStorage(
+        db,
+        {
+          workspaceId: schedule.workspaceId,
+          threadId,
+          repoCloneUrl: cloneUrl,
+          baseBranch,
+          branch,
+          username: gitHttpUsername(
+            parseGitForgeType(primaryRepo.forgejo.provider),
+            primaryRepo.forgejo.accountUsername,
+          ),
+          token: forgejoToken,
+        },
+        async (tx, acquireStorage) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`schedule-run:${runId}`},0))`,
+          );
+          const [claim] = await tx
+            .select({
+              status: workspaceScheduleRuns.status,
+              threadId: workspaceScheduleRuns.threadId,
+            })
+            .from(workspaceScheduleRuns)
+            .where(eq(workspaceScheduleRuns.id, runId));
+          if (claim?.status !== "queued") return null;
+          if (claim.threadId) {
+            const [existing] = await tx
+              .select()
+              .from(interactiveThreads)
+              .where(eq(interactiveThreads.id, claim.threadId));
+            return existing!;
+          }
+          const insertThread = await acquireStorage().catch(async (error) => {
             await finalizeScheduleRun(tx, runId, {
               status: "failed",
               statusReason:
@@ -1104,70 +1106,51 @@ export function registerScheduleRoutes(
               ? error
               : new Error("Failed to create scheduled worktree");
           });
-        if (worktree instanceof Error) return worktree;
-        const { worktreePath, storagePath, baseRevision } = worktree;
+          if (insertThread instanceof Error) return insertThread;
 
-        const [queued] = await tx
-          .select({ id: workspaceScheduleRuns.id })
-          .from(workspaceScheduleRuns)
-          .where(
-            and(
-              eq(workspaceScheduleRuns.id, runId),
-              eq(workspaceScheduleRuns.status, "queued"),
-            ),
-          )
-          .for("update");
-        if (!queued) {
-          await workbench.removeSessionWorktree(
-            schedule.workspaceId,
-            worktreePath,
-            branch,
-          );
-          workbench.removeSessionStorage(storagePath);
-          return null;
-        }
-        const [created] = await tx
-          .insert(interactiveThreads)
-          .values({
-            id: threadId,
-            workspaceId: schedule.workspaceId,
+          const [queued] = await tx
+            .select({ id: workspaceScheduleRuns.id })
+            .from(workspaceScheduleRuns)
+            .where(
+              and(
+                eq(workspaceScheduleRuns.id, runId),
+                eq(workspaceScheduleRuns.status, "queued"),
+              ),
+            )
+            .for("update");
+          if (!queued) return null;
+          const created = await insertThread({
             createdByUserId: actorUserId,
             agentProfileId: profile.id,
             modelOverride: schedule.modelOverride,
             scheduleId: schedule.id,
             scheduleRunId: runId,
-            applicationRepositoryUrl: cloneUrl,
             title,
-            branch,
-            baseBranch,
-            baseRevision,
-            worktreePath,
-            storagePath,
             status: "active",
             createdAt: now,
             updatedAt: now,
-          })
-          .returning();
+          });
 
-        await tx
-          .update(workspaceScheduleRuns)
-          .set({
-            threadId,
-            statusReason: null,
-            startedAt: now,
-            updatedAt: now,
-          })
-          .where(eq(workspaceScheduleRuns.id, runId));
+          await tx
+            .update(workspaceScheduleRuns)
+            .set({
+              threadId,
+              statusReason: null,
+              startedAt: now,
+              updatedAt: now,
+            })
+            .where(eq(workspaceScheduleRuns.id, runId));
 
-        await tx
-          .update(workspaceSchedules)
-          .set({
-            lastRunAt: now,
-            updatedAt: now,
-          })
-          .where(eq(workspaceSchedules.id, schedule.id));
-        return created!;
-      });
+          await tx
+            .update(workspaceSchedules)
+            .set({
+              lastRunAt: now,
+              updatedAt: now,
+            })
+            .where(eq(workspaceSchedules.id, schedule.id));
+          return created;
+        },
+      );
       if (thread instanceof Error) throw thread;
       if (!thread) return currentRun();
 
