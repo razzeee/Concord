@@ -20,6 +20,9 @@ _Avoid_: Story as a synonym for requirement
 Observable conditions used to decide whether a story's user outcome has been delivered.
 _Avoid_: Estimates, implementation steps
 
+**Browser check**:
+An attempt to verify one of a **Story**’s **acceptance criteria** in a browser against a specific application revision. Its result records what was observed or why the check was blocked; a pass does not mean a reviewer accepted the outcome.
+
 **Story owner**:
 A person accountable for the story's product intent. Ownership does not itself grant workspace permissions.
 _Avoid_: Product owner or workspace admin as a synonym
