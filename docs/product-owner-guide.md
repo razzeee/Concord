@@ -62,17 +62,13 @@ You can close the draft while a review runs. **Cancel review** stops that sessio
 
 ## Review a feature proposal
 
-Open a feature draft under `context/product/features/`. In **Relationships**, enter one `type: target` per line using existing artifact IDs. For example:
-
-```text
-depends-on: decision-refund-policy
-depends-on: persona-shopper
-implements: journey-return-purchase
-```
+Open a feature draft under `context/product/features/`. In **Relationships**, select the relationship type and target document, then choose **Link**. If the editor shows **Target artifact ID** instead of a document picker, enter the target's ID. For example, link a refund feature to `decision-refund-policy` with `depends-on`, or to `journey-return-purchase` with `implements`.
 
 Personas belong under `context/product/personas/` and journeys under `context/product/journeys/`. Check **Sources for this review** for the saved hash, model, revisions, excerpts, and available Penpot snapshots. Missing optional sources do not block review. If the draft or evidence changes before you start, Concord asks you to check the sources again.
 
-For a revision of a published feature, **Change impact** compares the proposal with its base revision. It uses accepted Penpot mappings and flags newer snapshots separately. Inspect the excerpt behind a finding before choosing **Add to proposal**. **Add design link to draft** proposes a `represented-by` relationship to a pinned object. You can remove it before saving. To require independent approval before merge, configure the target branch on your Git host.
+For a revision of a published feature, **Change impact** compares the proposal with its base revision. It uses accepted Penpot mappings and flags newer snapshots separately. Inspect the excerpt behind a finding before choosing **Add to proposal**.
+
+For a suggested design file, choose **Add design link to draft** to link its repository path. For a suggested Penpot object, choose **Add Penpot object to draft** to link that object in the reviewed snapshot. You can remove either relationship before saving. To require independent approval before merge, configure the target branch on your Git host.
 
 ## Compare requirements and designs
 
