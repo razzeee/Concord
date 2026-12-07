@@ -52,4 +52,4 @@ In the API environment, set `CONCORD_MODEL_DISCOVERY_ALLOWED_PRIVATE_HOSTS` to a
 
 ## Sentry and GlitchTip
 
-Set the optional values in [`.env.example`](../.env.example). To resolve browser stack traces, upload JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in the matching release. Compose uses `SENTRY_RELEASE` for the web build. For a direct Vite build, set `VITE_SENTRY_RELEASE` to the same value.
+Set the optional values in [`.env.example`](../.env.example). For browser reporting, set `VITE_SENTRY_DSN` and `SENTRY_RELEASE` before building the web image from source. Changing `.env` after pulling the published web image cannot configure browser reporting. For a direct Vite build, set `VITE_SENTRY_RELEASE` to the same release. To resolve browser stack traces, upload JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in that release.
