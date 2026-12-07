@@ -8,6 +8,9 @@ Agents and Workbench cover interactive and scheduled AI work inside a workspace,
 A collaborative agent session in a workspace with its own conversation history and isolated working copy.
 _Avoid_: Chat, agent job, analysis session
 
+**Structured question**:
+A question an agent asks a participant to answer explicitly in a **Workbench thread**. The question and the participant’s submitted answer form one exchange; options offered but not selected are not part of the answer.
+
 **Schedule**:
 A workspace-scoped recurring or one-off timing definition that triggers AI work in a **Workbench thread**.
 _Avoid_: Automation, cron job, scheduled task
