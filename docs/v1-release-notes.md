@@ -2,10 +2,10 @@
 
 ## What teams can do
 
-- Write and search Markdown product specs. Preview the Git diff, resolve conflicts, and publish directly or through Forgejo review.
+- Write and search Markdown product specs. Preview the Git diff, resolve conflicts, and publish directly or through review on the workspace's Git host.
 - Link stories to Penpot boards. Compare retained snapshots and trace the effect of a requirement change through related artifacts. Concord can provision Penpot accounts and invite workspace members to the team.
 - Browse indexed application files and symbols. Use Workbench threads to edit an isolated Git worktree, inspect diffs, and switch models between messages.
-- Group Forgejo pull requests by story, review AI findings, and update the story status when merging.
+- Group Forgejo pull requests by story. Resolve PR code-review findings and update the story status when merging.
 - Control access with workspace roles and capabilities. Concord records audit events and supports password login with Argon2 hashes and HTTP-only session cookies. Users can change their avatar and color scheme.
 - Connect tools through OpenAPI and the MCP server. Enable AgentsView to sync transcripts. See [Integrations](integrations.md) for setup.
 

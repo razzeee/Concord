@@ -36,12 +36,12 @@ If you enable the Penpot profile, download [`scripts/penpot-security-headers.con
 For automatic Git setup, [configure Forgejo](docs/integrations.md#automatic-workspace-sources) **before** creating the workspace.
 
 1. Choose **New workspace**, enter a name, select **Product** under **Capabilities**, and choose **Create workspace**.
-2. Open **Sources**. If you skipped automatic setup, enter your repository URL and branch under **Context repository**. Supply a token for a private repository and save the connection. Choose **Synchronize** if needed.
+2. Open **Sources**. If you skipped automatic setup, enter your repository URL and branch under **Context repository**. Supply a token with write access to publish stories, even in a public repository. Direct publication also requires permission to push to the selected branch. Save the connection and choose **Synchronize** if needed.
 3. When the context repository shows **Current** and a pinned revision, open **Stories**. Follow the [product owner guide](docs/product-owner-guide.md) to save and publish your first story.
 
 ## Develop locally
 
-Install Node.js 26, pnpm 10, and Docker with Compose. Prepare `.env` as described above. Set `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` to your admin credentials.
+Install Node.js 26, pnpm 10, and Docker with Compose. Prepare `.env` as described above. In `.env`, replace `BOOTSTRAP_EMAIL` and `BOOTSTRAP_PASSWORD` with your admin email and a password of at least 12 characters. Quote shell metacharacters because the commands below load `.env` in your shell.
 
 ```sh
 docker compose up -d postgres
@@ -96,9 +96,9 @@ Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, and `pnpm lint
 
 ## Guides
 
-- [Product owner guide](docs/product-owner-guide.md): write a story, request review, or compare evidence.
-- [Integrations](docs/integrations.md): configure Forgejo, Penpot, single sign-on, AgentsView, model discovery, and error reporting.
-- [V1 release notes](docs/v1-release-notes.md): check host requirements and deployment limits.
-- [Runner host operations](docs/runner-host.md): provision and verify isolated command execution.
-- [Backup and recovery](docs/reference-recovery.md): back up Compose volumes and rehearse a restore.
-- [Penpot live acceptance](docs/penpot.md) and [local demo](docs/local-demo.md): run the checks and inspect retained examples.
+- Follow the [product owner guide](docs/product-owner-guide.md) to write a story or request review.
+- [Configure integrations](docs/integrations.md) for Git hosting, design, authentication, and monitoring.
+- Check the [V1 host requirements and deployment limits](docs/v1-release-notes.md).
+- [Set up a runner host](docs/runner-host.md) for sandboxed commands.
+- [Back up the Compose volumes and rehearse a restore](docs/reference-recovery.md).
+- [Test a live Penpot import](docs/penpot.md) or inspect the [retained demo stories](docs/local-demo.md).

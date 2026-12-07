@@ -81,12 +81,11 @@ run on owned disposable databases. Parent review of the follow-up remains pendin
 See [ticket 03 evidence](../.scratch/po-story-authoring/03-acceptance.md) for commands,
 revisions, screenshots, and earlier failed runs.
 
-#### Repeat the live browser check
+#### Historical browser check for the retained demo
 
-`tests/e2e/po-story.spec.ts` skips unless `PO_STORY_TEST=1`. It adds distinct stories
-and retains them. Run only that file against the demo. It requires explicit
-credentials, workspace, feature, and a read-only Git location. The default suite
-does not silently count it as passed.
+This command targets the September 2026 demo. Its test expects separate **Save draft** and **Check changes** buttons. The current story editor has one **Save & preview** button, so this test cannot verify the current editor.
+
+`tests/e2e/po-story.spec.ts` skips unless `PO_STORY_TEST=1`. Run it only against the matching demo. It requires credentials, a workspace, a feature, and a read-only Git location. It leaves the stories it creates in that workspace.
 
 This invocation reads credentials without printing them. The test disables
 traces and uses the existing product owner and engineer roles. It performs no

@@ -15,9 +15,10 @@ The platform keeps ownership of repositories it creates. A workspace can also ha
 
 ## Penpot
 
-1. Enable the workspace's Design capability and open **Design**.
-2. For the bundled Penpot 2.19.5 instance, run `docker compose --profile penpot up -d`. Compose sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. Concord provisions a project and starter file. For an external instance, supply a personal access token and the file UUIDs.
-3. To receive updates between five-minute polls, set `PUBLIC_API_URL` to an address Penpot can reach. Add that exact host to `PENPOT_SSRF_ALLOWED_HOSTS`. Generate a callback URL in **Design** and add it as an active JSON webhook in Penpot's team settings.
+1. Enable the workspace's Design capability.
+2. For the bundled Penpot 2.19.5 instance, run `docker compose --profile penpot up -d`. Compose sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. In **Design**, choose **Connect built-in Penpot** to provision a project and starter file. For an external instance, open **Sources** and find **Penpot connection** under **Design studio**. Enter the connection details, personal access token, and file UUIDs.
+3. Use a callback address that Penpot can reach. The bundled instance already allows `api`, the host in the default `PUBLIC_API_URL`. For a custom address, set `PUBLIC_API_URL` in Concord and allow its exact hostname in the Penpot backend's `PENPOT_SSRF_ALLOWED_HOSTS`. For bundled Penpot, change that setting on `penpot-backend` in a Compose override. Compose sets it directly, so changing `.env` alone has no effect. Recreate `api`, `worker`, and `penpot-backend` with the override and the `penpot` profile.
+4. To receive updates between five-minute polls, open **Penpot connection** in **Sources** and choose **Generate new callback URL**. Add the URL as an active JSON webhook in Penpot's team settings.
 
 Treat the callback URL as a bearer secret. Penpot sends neither signatures nor delivery IDs. Rotating the URL or saving the connection invalidates the previous URL. Use HTTPS outside a local network. Concord and the bundled Nginx redact callback paths from access logs. Nginx also suppresses error logs for callback locations. Configure external proxies and log collectors to do the same.
 
