@@ -18,6 +18,10 @@ export const scheduleRunStatusSchema = z.enum([
   "missed",
 ]);
 export type ScheduleRunStatus = z.infer<typeof scheduleRunStatusSchema>;
+export type ScheduleRunOutcome = Extract<
+  ScheduleRunStatus,
+  "completed" | "failed" | "cancelled"
+>;
 
 export const ACTIVE_SCHEDULE_RUN_STATUSES: readonly ScheduleRunStatus[] = [
   "queued",

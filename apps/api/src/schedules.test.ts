@@ -40,6 +40,7 @@ import * as workbench from "./interactive-workbench.js";
 import { createApp } from "./app.js";
 import {
   attachRunMonitor,
+  finalizeScheduleRun,
   syncScheduledRunStatusForThread,
 } from "./schedules.js";
 
@@ -575,6 +576,48 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         "schedule.resumed",
       ]),
     );
+  });
+
+  test("finalizing a failed Run counts it once and preserves a paused one-off Schedule", async () => {
+    const scheduleId = randomUUID();
+    const runId = randomUUID();
+    const now = new Date();
+    await database.db.insert(workspaceSchedules).values({
+      id: scheduleId,
+      workspaceId,
+      name: "Paused one-off",
+      prompt: "Run checks",
+      triggerKind: "once",
+      runAt: now,
+      timezone: "UTC",
+      status: "paused",
+      pauseReason: "Paused by owner",
+      consecutiveFailures: 2,
+      agentProfileId: botProfileId,
+      createdByUserId: poUserId,
+      updatedByUserId: poUserId,
+    });
+    await database.db.insert(workspaceScheduleRuns).values({
+      id: runId,
+      workspaceId,
+      scheduleId,
+      scheduledFor: now,
+      triggerSource: "manual",
+      status: "running",
+    });
+    const outcome = { status: "failed", now } as const;
+    expect(await finalizeScheduleRun(database.db, runId, outcome)).toBe(true);
+    expect(await finalizeScheduleRun(database.db, runId, outcome)).toBe(false);
+    const [schedule] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, scheduleId));
+    expect(schedule).toMatchObject({
+      status: "paused",
+      pauseReason: "Paused by owner",
+      consecutiveFailures: 3,
+      nextRunAt: null,
+    });
   });
 
   test("pages equally timed runs in descending ID order", async () => {

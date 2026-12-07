@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
+  applyScheduleRunOutcome,
   gitForgeConnections,
   interactiveThreads,
   repositoryConnections,
@@ -37,6 +38,7 @@ import {
   scheduleDetailQuerySchema,
   updateScheduleInputSchema,
   type ScheduleAttentionKind,
+  type ScheduleRunOutcome,
   type ScheduleRunStatus,
   type ScheduleRunSummary,
   type ScheduleStatus,
@@ -204,7 +206,7 @@ export async function finalizeScheduleRun(
   db: Pick<Db, "transaction" | "select" | "update">,
   runId: string,
   outcome: {
-    status: "completed" | "failed" | "cancelled";
+    status: ScheduleRunOutcome;
     statusReason?: string | null;
     onlyIfUnattached?: boolean;
     now?: Date;
@@ -235,58 +237,7 @@ export async function finalizeScheduleRun(
       })
       .where(eq(workspaceScheduleRuns.id, run.id));
 
-    const [schedule] = await tx
-      .select()
-      .from(workspaceSchedules)
-      .where(eq(workspaceSchedules.id, run.scheduleId))
-      .limit(1);
-
-    if (schedule) {
-      const completeOneOff =
-        schedule.triggerKind === "once" && schedule.status === "active";
-
-      if (outcome.status === "completed") {
-        await tx
-          .update(workspaceSchedules)
-          .set({
-            consecutiveFailures: 0,
-            ...(completeOneOff
-              ? { status: "completed" as const, nextRunAt: null }
-              : {}),
-            updatedAt: now,
-          })
-          .where(eq(workspaceSchedules.id, schedule.id));
-      } else if (outcome.status === "failed") {
-        const nextFailures = schedule.consecutiveFailures + 1;
-        const shouldAutoPause =
-          !completeOneOff && nextFailures >= 3 && schedule.status === "active";
-        await tx
-          .update(workspaceSchedules)
-          .set({
-            consecutiveFailures: nextFailures,
-            ...(completeOneOff
-              ? { status: "completed" as const, nextRunAt: null }
-              : shouldAutoPause
-                ? {
-                    status: "paused" as const,
-                    pauseReason: "Auto-paused after 3 consecutive failures",
-                    nextRunAt: null,
-                  }
-                : {}),
-            updatedAt: now,
-          })
-          .where(eq(workspaceSchedules.id, schedule.id));
-      } else if (completeOneOff) {
-        await tx
-          .update(workspaceSchedules)
-          .set({
-            status: "completed" as const,
-            nextRunAt: null,
-            updatedAt: now,
-          })
-          .where(eq(workspaceSchedules.id, schedule.id));
-      }
-    }
+    await applyScheduleRunOutcome(tx, run.scheduleId, outcome.status, now);
 
     return run;
   });
