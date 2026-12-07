@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -614,6 +616,105 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     };
     expect(await fetchPage(0)).toEqual([tiedIds[2], tiedIds[1]]);
     expect(await fetchPage(2)).toEqual([tiedIds[0], oldest]);
+  });
+
+  test("thread files follow the Run linkage commit, even if prompt submission fails", async () => {
+    const [schedule] = await database.db
+      .insert(workspaceSchedules)
+      .values({
+        workspaceId,
+        name: "Thread storage",
+        createdByUserId: poUserId,
+        updatedByUserId: poUserId,
+        prompt: "Check dependencies",
+        triggerKind: "recurring",
+        cronExpression: "0 2 * * *",
+        timezone: "UTC",
+        agentProfileId: botProfileId,
+      })
+      .returning();
+    const runNow = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/schedules/${schedule!.id}/run-now`,
+        headers: { cookie: poCookie },
+      });
+    const upstream = join(worktreeTempDir, "upstream");
+    execFileSync("git", ["init", "-q", "-b", "main", upstream]);
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "base",
+      ],
+      { cwd: upstream },
+    );
+    const create = workbench.createSessionWorktree;
+    const checkout = vi
+      .spyOn(workbench, "createSessionWorktree")
+      .mockImplementation((input) =>
+        create({ ...input, repoCloneUrl: upstream }),
+      );
+    const handle = makeFakeSessionHandle();
+    const submit = vi
+      .spyOn(handle, "submit")
+      .mockRejectedValue(new Error("Prompt rejected"));
+    const open = vi
+      .spyOn(workbench, "getOrOpenInteractiveSession")
+      .mockResolvedValue(handle);
+    vi.stubEnv("CONCORD_WORKTREE_ROOT", worktreeTempDir);
+    try {
+      await database.pool.query(
+        `ALTER TABLE workspace_schedule_runs ADD CONSTRAINT test_run_link CHECK (schedule_id <> '${schedule!.id}' OR thread_id IS NULL)`,
+      );
+      try {
+        expect((await runNow()).statusCode).toBe(500);
+        const tree = await checkout.mock.results[0]!.value;
+        expect(existsSync(tree.worktreePath)).toBe(false);
+        expect(existsSync(tree.storagePath)).toBe(false);
+        const branch = checkout.mock.calls[0]![0].branch;
+        expect(
+          execFileSync("git", ["branch", "--list", branch], {
+            cwd: tree.barePath,
+            encoding: "utf8",
+          }),
+        ).toBe("");
+        expect(
+          await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.scheduleId, schedule!.id)),
+        ).toHaveLength(0);
+        expect(submit).not.toHaveBeenCalled();
+      } finally {
+        await database.pool.query(
+          "ALTER TABLE workspace_schedule_runs DROP CONSTRAINT test_run_link",
+        );
+      }
+
+      expect((await runNow()).statusCode).toBe(500);
+      expect(submit).toHaveBeenCalledOnce();
+      const [linked] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .innerJoin(
+          workspaceScheduleRuns,
+          eq(workspaceScheduleRuns.threadId, interactiveThreads.id),
+        )
+        .where(eq(interactiveThreads.scheduleId, schedule!.id));
+      expect(existsSync(linked!.interactive_threads.worktreePath)).toBe(true);
+      expect(existsSync(linked!.interactive_threads.storagePath)).toBe(true);
+    } finally {
+      checkout.mockRestore();
+      open.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 
   test("manual Run now, branch naming, parked question split RBAC, cancel, no-op cleanup, and thread-preserving delete", async () => {

@@ -182,7 +182,6 @@ import {
   closeInteractiveSession,
   commitAndPushWorktree,
   createInteractiveReportLogger,
-  createSessionWorktree,
   getCachedInteractiveSession,
   getOrOpenInteractiveSession,
   getThreadViewers,
@@ -194,6 +193,7 @@ import {
   removeSessionWorktree,
   syncAnalysisSessionToAgentsView,
 } from "./interactive-workbench.js";
+import { withThreadStorage } from "./thread-storage.js";
 import {
   approvePendingWorkbenchCommands,
   cancelPendingCommands,
@@ -7447,7 +7447,7 @@ export function registerPlatformExtensionRoutes(
       if (existing) return existing;
     }
 
-    let story;
+    let story: Awaited<ReturnType<typeof resolveWorkbenchStory>>;
     if (body.storyRevision || body.storyArtifactId || body.storyPath) {
       const run = body.storyRevision
         ? await retainedContextRun(ctx.workspaceId, body.storyRevision)
@@ -7555,50 +7555,39 @@ export function registerPlatformExtensionRoutes(
     ).token;
     const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-    const { worktreePath, storagePath, baseRevision } =
-      await createSessionWorktree({
-        workspaceId: ctx.workspaceId,
-        threadId,
-        repoCloneUrl: cloneUrl,
-        pinnedRevision: codeRepo.currentRevision,
-        baseBranch,
-        branch,
-        username: gitHttpUsername(
-          parseGitForgeType(forgejo.provider),
-          forgejo.accountUsername || "concord-provider",
-        ),
-        token: forgejoToken,
-      });
-
     let created: typeof interactiveThreads.$inferSelect | undefined;
     try {
-      [created] = await db
-        .insert(interactiveThreads)
-        .values({
-          id: threadId,
+      created = await withThreadStorage(
+        db,
+        {
           workspaceId: ctx.workspaceId,
-          createdByUserId: ctx.user.id,
-          agentProfileId: profile.id,
-          modelOverride,
-          parentThreadId: body.parentThreadId ?? null,
-          clientRequestId,
-          title,
-          ...story,
-          applicationRepositoryUrl: cloneUrl,
-          branch,
+          threadId,
+          repoCloneUrl: cloneUrl,
+          pinnedRevision: codeRepo.currentRevision,
           baseBranch,
-          baseRevision,
-          worktreePath,
-          storagePath,
-          status: "active",
-          permissionMode,
-        })
-        .returning();
-    } catch (error) {
-      await removeSessionWorktree(ctx.workspaceId, worktreePath, branch).catch(
-        () => undefined,
+          branch,
+          username: gitHttpUsername(
+            parseGitForgeType(forgejo.provider),
+            forgejo.accountUsername || "concord-provider",
+          ),
+          token: forgejoToken,
+        },
+        async (_tx, acquireStorage) => {
+          const insertThread = await acquireStorage();
+          return insertThread({
+            createdByUserId: ctx.user.id,
+            agentProfileId: profile.id,
+            modelOverride,
+            parentThreadId: body.parentThreadId ?? null,
+            clientRequestId,
+            title,
+            ...story,
+            status: "active",
+            permissionMode,
+          });
+        },
       );
-      removeSessionStorage(storagePath);
+    } catch (error) {
       const pgCode =
         typeof error === "object" && error !== null
           ? ((error as { code?: string; cause?: { code?: string } }).code ??
@@ -9585,8 +9574,9 @@ export function registerPlatformExtensionRoutes(
           "The application source used by this analysis is unavailable",
         );
       }
-      const { worktreePath, storagePath, baseRevision } =
-        await createSessionWorktree({
+      const created = await withThreadStorage(
+        db,
+        {
           workspaceId: ctx.workspaceId,
           threadId,
           repoCloneUrl: cloneUrl,
@@ -9598,27 +9588,19 @@ export function registerPlatformExtensionRoutes(
             forgejo.accountUsername || "concord-provider",
           ),
           token: forgejoToken,
-        });
-
-      const [created] = await db
-        .insert(interactiveThreads)
-        .values({
-          id: threadId,
-          workspaceId: ctx.workspaceId,
-          createdByUserId: ctx.user.id,
-          agentProfileId: profile.id,
-          title,
-          ...story,
-          applicationRepositoryUrl: cloneUrl,
-          branch,
-          baseBranch,
-          baseRevision,
-          worktreePath,
-          storagePath,
-          status: "active",
-          permissionMode,
-        })
-        .returning();
+        },
+        async (_tx, acquireStorage) => {
+          const insertThread = await acquireStorage();
+          return insertThread({
+            createdByUserId: ctx.user.id,
+            agentProfileId: profile.id,
+            title,
+            ...story,
+            status: "active",
+            permissionMode,
+          });
+        },
+      );
 
       const findingsSummary =
         findings.length > 0

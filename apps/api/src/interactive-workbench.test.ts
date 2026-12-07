@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import {
+  chmod,
   mkdtemp,
   readFile,
   rm,
@@ -90,6 +92,9 @@ test("a failed authenticated worktree clone keeps its credential out of Git erro
       token,
     }).catch((error: Error) => error);
     expect(failure).toBeInstanceOf(Error);
+    expect(existsSync(join(root, "workspace", "sessions", "thread"))).toBe(
+      false,
+    );
     expect(String(failure)).not.toContain(
       Buffer.from(`reader:${token}`).toString("base64"),
     );
@@ -180,6 +185,32 @@ test("opens the pinned application commit, preserves existing threads and includ
       token: "unused",
     };
     const thread = await createSessionWorktree(input);
+    const hook = join(thread.barePath, "hooks", "post-checkout");
+    await writeFile(hook, "#!/bin/sh\nexit 1\n");
+    await chmod(hook, 0o755);
+    try {
+      await expect(
+        createSessionWorktree({
+          ...input,
+          threadId: "two",
+          branch: "thread-two",
+        }),
+      ).rejects.toThrow();
+      expect(
+        existsSync(
+          join(directory, "workspaces", "project", "worktrees", "two"),
+        ),
+      ).toBe(false);
+      expect(git(thread.barePath, "branch", "--list", "thread-two")).toBe("");
+      await expect(
+        createSessionWorktree({ ...input, threadId: "two" }),
+      ).rejects.toThrow();
+      expect(
+        git(thread.barePath, "rev-parse", `refs/heads/${input.branch}`),
+      ).toBe(pinnedRevision);
+    } finally {
+      await rm(hook);
+    }
     expect(thread.baseRevision).toBe(pinnedRevision);
     expect(await readFile(join(thread.worktreePath, "story"), "utf8")).toBe(
       "reviewed\n",
