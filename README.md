@@ -4,10 +4,17 @@ Concord is a self-hosted workspace for teams that write product specs in Git. Li
 
 ## Run with Compose
 
-Install Docker with Compose. Copy [`.env.example`](.env.example) to `.env`. Set `REPOSITORY_ENCRYPTION_KEY` to a base64-encoded 32-byte key and `RUNNER_TOKEN` to a separate random secret.
+On a Linux x86-64 host with Docker Compose, choose a successful [Publish container images run](https://github.com/razzeee/Concord/actions/workflows/publish-images.yml). Download [`compose.yaml`](compose.yaml), [`compose.ghcr.yaml`](compose.ghcr.yaml), and [`.env.example`](.env.example) from that run's commit into one directory. Copy `.env.example` to `.env` and configure these values:
+
+- Set `CONCORD_IMAGE_TAG` to the full commit SHA from the run. This selects the same build for all four Concord services.
+- Generate `REPOSITORY_ENCRYPTION_KEY` with `openssl rand -base64 32`.
+- Generate `RUNNER_TOKEN` with `openssl rand -hex 32`.
+
+For private images, run `docker login ghcr.io`. Enter a GitHub username with package access and use a classic personal access token with `read:packages` as the password.
 
 ```sh
-docker compose up -d --build
+cp compose.ghcr.yaml compose.override.yaml
+docker compose up -d --pull always --no-build
 docker compose ps
 ```
 
@@ -21,6 +28,8 @@ docker compose run --rm \
 ```
 
 Sign in at <http://localhost:4180>. If you change `WEB_PORT`, update `WEB_ORIGIN` to match.
+
+If you enable the Penpot profile, download [`scripts/penpot-security-headers.conf`](scripts/penpot-security-headers.conf) from the same commit and keep it under `scripts/`. To build Concord from a source checkout, omit the override and run `docker compose up -d --build`.
 
 ### Create your first workspace
 
