@@ -6,8 +6,10 @@
  */
 import type { GetApiWorkspacesWorkspaceIdPullRequestsDelivery } from './getApiWorkspacesWorkspaceIdPullRequestsDelivery';
 import type { GetApiWorkspacesWorkspaceIdPullRequestsHistorical } from './getApiWorkspacesWorkspaceIdPullRequestsHistorical';
+import type { GetApiWorkspacesWorkspaceIdPullRequestsRepositoryKind } from './getApiWorkspacesWorkspaceIdPullRequestsRepositoryKind';
 
 export type GetApiWorkspacesWorkspaceIdPullRequestsParams = {
+  repositoryKind?: GetApiWorkspacesWorkspaceIdPullRequestsRepositoryKind;
   delivery?: GetApiWorkspacesWorkspaceIdPullRequestsDelivery;
   /**
    * @maximum 9007199254740991

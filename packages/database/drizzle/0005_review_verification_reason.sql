@@ -1,0 +1,1 @@
+ALTER TABLE "code_review_findings" ADD COLUMN "verification_reason" text;

@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
+  CodeReviewFinding,
+  RepositoryKind,
   CommandPolicyDecision,
   CommandResult,
   CommandSourceDescriptor,
@@ -2323,6 +2325,13 @@ export const codeReviews = pgTable(
     pullRequestNumber: integer("pull_request_number"),
     pullRequestUrl: text("pull_request_url"),
     mergeAdvice: text("merge_advice").notNull(),
+    repositoryPin: jsonb("repository_pin").$type<{
+      kind: RepositoryKind;
+      connectionId: string;
+      forgeId: string;
+      externalRepositoryId: number | null;
+      sourceGeneration: number;
+    }>(),
     summary: text("summary").notNull(),
     model: text("model").notNull(),
     verifierModel: text("verifier_model"),
@@ -2372,6 +2381,14 @@ export const codeReviewFindings = pgTable(
       .$type<"low" | "medium" | "high" | "critical">()
       .notNull(),
     verifiersConfirmed: integer("verifiers_confirmed").notNull().default(1),
+    citationVerified: boolean("citation_verified"),
+    verificationReason: text("verification_reason"),
+    citation:
+      jsonb("citation").$type<NonNullable<CodeReviewFinding["citation"]>>(),
+    rechecks: jsonb("rechecks")
+      .$type<NonNullable<CodeReviewFinding["rechecks"]>>()
+      .notNull()
+      .default([]),
     title: text("title").notNull(),
     body: text("body").notNull(),
     decision: text("decision")

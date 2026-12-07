@@ -95,6 +95,19 @@ for (const theme of ["light", "dark"] as const) {
           "Negative remaining balance bypasses guard and returns negative value",
         body: "When refundedCents already exceeds paidCents from an earlier manual adjustment, remaining is negative. Returning remaining directly violates the non-negative balance invariant instead of clamping to 0.",
         decision: "open",
+        citationVerified: true,
+        citation: {
+          side: "base",
+          revision: BASE_REV,
+          passage:
+            '  if (requestedCents > remaining) {\n    throw new Error("Refund exceeds payment");\n  }',
+        },
+        rechecks: [] as {
+          runId: string;
+          headRevision: string;
+          verdict: string;
+          reason: string;
+        }[],
         decisionNote: null,
         decidedByUserId: null,
         decidedAt: null,
@@ -142,6 +155,8 @@ for (const theme of ["light", "dark"] as const) {
       baseRevision: BASE_REV,
       headRevision: HEAD_REV,
       pullRequestNumber: 42,
+      pullRequestUrl: thread.pullRequestUrl,
+      repositoryKind: "primary_application",
       mergeAdvice:
         "Address the negative balance clamp and mailer error handling before merging.",
       summary:
@@ -153,171 +168,219 @@ for (const theme of ["light", "dark"] as const) {
       createdAt: now,
     };
 
-    await page.route("**/api/**", async (route) => {
-      const url = new URL(route.request().url());
-      const path = url.pathname;
-      const method = route.request().method();
-
-      const decisionMatch = /\/code-reviews\/findings\/([^/]+)\/decision$/.exec(
-        path,
-      );
-      if (decisionMatch && method === "POST") {
-        const body = route.request().postDataJSON() as { decision: string };
-        const target = findings.find((f) => f.id === decisionMatch[1]);
-        if (target) target.decision = body.decision;
-        return route.fulfill({ json: target ?? {} });
-      }
-
-      if (
-        path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) &&
-        method === "POST"
-      ) {
-        return route.fulfill({
-          status: 202,
-          json: {
-            submissionId: "sub-1",
-            mode: "follow-up",
-            provider: "anthropic",
-            model: "claude-sonnet-4.5",
-          },
-        });
-      }
-
-      if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
-
-      const responses: Record<string, unknown> = {
-        "/api/account/theme": { themePreference: "system" },
-        "/api/session": {
-          user: {
-            id: "u1",
-            name: "Maya Chen",
-            email: "maya@acme.test",
-            themePreference: "system",
-          },
-        },
-        "/api/workspaces": [
-          {
-            id: WORKSPACE_ID,
-            name: "Acme Billing",
-            slug: "acme-billing",
-            role: "admin",
-            actions: [
-              "product.use",
-              "engineering.use",
-              "delivery.use",
-              "reviews.manage",
-            ],
-            capabilities: ["core", "product", "design", "delivery"],
-            contextPublicationMode: "direct",
-          },
-        ],
-        [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
-          artifacts: [
+    await page.context().route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        const url = new URL(route.request().url());
+        const path = url.pathname;
+        const method = route.request().method();
+        if (path.endsWith("/code-reviews/run") && method === "POST") {
+          expect(route.request().postDataJSON()).toMatchObject({
+            recheckReviewId: REVIEW_ID,
+            recheckFindingId: findings[0]!.id,
+            expectedHeadRevision: CODE_REV,
+            expectedPullRequestUrl: thread.pullRequestUrl,
+            repositoryKind: "primary_application",
+          });
+          if (!route.request().postDataJSON().retryRequestId)
+            return route.fulfill({
+              status: 409,
+              json: {
+                error: {
+                  code: "review_context_not_indexed",
+                  message: "Index the original context revision.",
+                  requestId: SESSION_ID,
+                },
+              },
+            });
+          expect(route.request().postDataJSON().retryRequestId).toBe(
+            SESSION_ID,
+          );
+          findings[0]!.rechecks = [
             {
-              artifactId: "art-1",
-              id: "story-refund-receipts",
-              path: "context/product/stories/refund-receipts.md",
-              title: "Approve partial refunds and email a receipt",
-              type: "story",
-              status: "approved",
-              owners: ["maya@acme.test"],
-              relationships: [],
-              authoritative: true,
-              errors: [],
+              runId: SESSION_ID,
+              headRevision: CODE_REV,
+              verdict: "partly_fixed",
+              reason: "The retry path still returns a negative balance.",
+            },
+          ];
+          return route.fulfill({ status: 201, json: review });
+        }
+
+        const decisionMatch =
+          /\/code-reviews\/findings\/([^/]+)\/decision$/.exec(path);
+        if (decisionMatch && method === "POST") {
+          const body = route.request().postDataJSON() as { decision: string };
+          const target = findings.find((f) => f.id === decisionMatch[1]);
+          if (target) target.decision = body.decision;
+          return route.fulfill({ json: target ?? {} });
+        }
+
+        if (
+          path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) &&
+          method === "POST"
+        ) {
+          return route.fulfill({
+            status: 202,
+            json: {
+              submissionId: "sub-1",
+              mode: "follow-up",
+              provider: "anthropic",
+              model: "claude-sonnet-4.5",
+            },
+          });
+        }
+
+        if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+
+        const responses: Record<string, unknown> = {
+          "/api/account/theme": { themePreference: "system" },
+          "/api/session": {
+            user: {
+              id: "u1",
+              name: "Maya Chen",
+              email: "maya@acme.test",
+              themePreference: "system",
+            },
+          },
+          "/api/workspaces": [
+            {
+              id: WORKSPACE_ID,
+              name: "Acme Billing",
+              slug: "acme-billing",
+              role: "admin",
+              actions: [
+                "product.use",
+                "engineering.use",
+                "delivery.use",
+                "reviews.manage",
+              ],
+              capabilities: ["core", "product", "design", "delivery"],
+              contextPublicationMode: "direct",
             },
           ],
-          indexedRevision: CONTEXT_REV,
-          sourceRevision: CONTEXT_REV,
-          indexStatus: "current",
-          sourceStatus: "current",
-          sourceErrorCode: null,
-        },
-        [`/api/workspaces/${WORKSPACE_ID}/workbench/threads`]: [thread],
-        [`/api/workspaces/${WORKSPACE_ID}/workbench/threads/${THREAD_ID}`]: {
-          thread,
-          view: {
-            busy: false,
-            items: [
+          [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
+            artifacts: [
               {
-                id: "m1",
-                kind: "user",
-                text: "Implement the partial refund cap and receipt email dispatch.",
-                createdAt: now,
-              },
-              {
-                id: "m2",
-                kind: "assistant",
-                text: "Updated `src/refunds/balance.ts` and `src/refunds/receipt.ts` and pushed PR #42.",
-                createdAt: now,
+                artifactId: "art-1",
+                id: "story-refund-receipts",
+                path: "context/product/stories/refund-receipts.md",
+                title: "Approve partial refunds and email a receipt",
+                type: "story",
+                status: "approved",
+                owners: ["maya@acme.test"],
+                relationships: [],
+                authoritative: true,
+                errors: [],
               },
             ],
-            activeTools: [],
-            queuedInputs: 0,
-            pendingQuestions: [],
-            streamingText: "",
+            indexedRevision: CONTEXT_REV,
+            sourceRevision: CONTEXT_REV,
+            indexStatus: "current",
+            sourceStatus: "current",
+            sourceErrorCode: null,
           },
-          diff: {
-            changedFiles: [
-              { status: "M", path: "src/refunds/balance.ts" },
-              { status: "M", path: "src/refunds/receipt.ts" },
+          [`/api/workspaces/${WORKSPACE_ID}/workbench/threads`]: [thread],
+          [`/api/workspaces/${WORKSPACE_ID}/workbench/threads/${THREAD_ID}`]: {
+            thread,
+            view: {
+              busy: false,
+              items: [
+                {
+                  id: "m1",
+                  kind: "user",
+                  text: "Implement the partial refund cap and receipt email dispatch.",
+                  createdAt: now,
+                },
+                {
+                  id: "m2",
+                  kind: "assistant",
+                  text: "Updated `src/refunds/balance.ts` and `src/refunds/receipt.ts` and pushed PR #42.",
+                  createdAt: now,
+                },
+              ],
+              activeTools: [],
+              queuedInputs: 0,
+              pendingQuestions: [],
+              streamingText: "",
+            },
+            diff: {
+              changedFiles: [
+                { status: "M", path: "src/refunds/balance.ts" },
+                { status: "M", path: "src/refunds/receipt.ts" },
+              ],
+              diff: SAMPLE_CODE_DIFF,
+              headSha: BASE_REV,
+            },
+            commands: [],
+          },
+          [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]: [
+            review,
+            {
+              ...review,
+              id: "73c94429-c4b5-4588-a797-0e07173c645b",
+              repositoryKind: "context",
+              pullRequestUrl: "http://localhost:3000/acme/context/pulls/42",
+              summary: "Review the context proposal",
+            },
+          ],
+          [`/api/workspaces/${WORKSPACE_ID}/pull-requests`]: {
+            repositoryFullName: "acme/billing",
+            repositoryUrl: "http://localhost:3000/acme/billing",
+            pullRequests: [
+              {
+                number: 42,
+                title: "Clamp partial refund balances and send refund receipts",
+                body: "Implements context/product/stories/refund-receipts.md",
+                state: "open",
+                headRef: "feat/refund-cap-receipts",
+                headSha: CODE_REV,
+                baseRef: "main",
+                url:
+                  url.searchParams.get("repositoryKind") === "context"
+                    ? "http://localhost:3000/acme/context/pulls/42"
+                    : thread.pullRequestUrl,
+                commitStatus: "success",
+                createdAt: now,
+                updatedAt: now,
+              },
             ],
+            delivery: { source: null, issueLinks: [], unavailable: false },
+          },
+          [`/api/workspaces/${WORKSPACE_ID}/pull-requests/42/diff`]: {
+            pullRequestNumber: 42,
+            baseSha: BASE_REV,
+            headSha: CODE_REV,
             diff: SAMPLE_CODE_DIFF,
-            headSha: HEAD_REV,
+            changedFiles: [
+              {
+                status: "M",
+                path: "src/refunds/balance.ts",
+                additions: 8,
+                deletions: 3,
+              },
+              {
+                status: "M",
+                path: "src/refunds/receipt.ts",
+                additions: 6,
+                deletions: 1,
+              },
+            ],
           },
-          commands: [],
-        },
-        [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]: [review],
-        [`/api/workspaces/${WORKSPACE_ID}/pull-requests`]: {
-          repositoryFullName: "acme/billing",
-          repositoryUrl: "http://localhost:3000/acme/billing",
-          pullRequests: [
+          [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
             {
-              number: 42,
-              title: "Clamp partial refund balances and send refund receipts",
-              body: "Implements context/product/stories/refund-receipts.md",
-              state: "open",
-              headRef: "feat/refund-cap-receipts",
-              headSha: HEAD_REV,
-              baseRef: "main",
-              url: "http://localhost:3000/acme/billing/pulls/42",
-              commitStatus: "success",
-              createdAt: now,
-              updatedAt: now,
+              agentId: "agent-1",
+              name: "Workspace Reviewer",
+              provider: "anthropic",
+              defaultModel: "claude-sonnet-4.5",
+              models: [{ id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }],
             },
           ],
-          delivery: { source: null, issueLinks: [], unavailable: false },
-        },
-        [`/api/workspaces/${WORKSPACE_ID}/pull-requests/42/diff`]: {
-          pullRequestNumber: 42,
-          diff: SAMPLE_CODE_DIFF,
-          changedFiles: [
-            {
-              status: "M",
-              path: "src/refunds/balance.ts",
-              additions: 8,
-              deletions: 3,
-            },
-            {
-              status: "M",
-              path: "src/refunds/receipt.ts",
-              additions: 6,
-              deletions: 1,
-            },
-          ],
-        },
-        [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
-          {
-            agentId: "agent-1",
-            name: "Workspace Reviewer",
-            provider: "anthropic",
-            defaultModel: "claude-sonnet-4.5",
-            models: [{ id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }],
-          },
-        ],
-      };
+        };
 
-      await route.fulfill({ json: responses[path] ?? [] });
-    });
+        await route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
 
     // 1. Workbench integrated diff + inline review findings
     await page.goto(`/acme-billing/workbench/42`);
@@ -355,6 +418,16 @@ for (const theme of ["light", "dark"] as const) {
     const firstFinding = page.locator(
       '[data-finding-id="11111111-1111-4111-8111-111111111101"]',
     );
+    await expect(firstFinding).toContainText("Unverified location");
+    await firstFinding.getByText("Reviewed passage at base aaaaaaaa").click();
+    await expect(firstFinding.locator("pre")).toContainText(
+      'throw new Error("Refund exceeds payment")',
+    );
+    const historicalFinding = page.locator(
+      '[data-finding-id="11111111-1111-4111-8111-111111111102"]',
+    );
+    await expect(historicalFinding).toContainText("Unverified location");
+    await expect(historicalFinding).toContainText("Reported confirmations: 1");
     await firstFinding.getByRole("button", { name: "Mark fixed" }).click();
     await expect(
       firstFinding.getByRole("button", { name: "Reopen" }),
@@ -363,6 +436,39 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       firstFinding.getByRole("button", { name: "Mark fixed" }),
     ).toBeVisible();
+    const observer = await page.context().newPage();
+    await observer.goto("/acme-billing/delivery");
+    await observer
+      .getByRole("button", { name: "Inspect diff & findings" })
+      .click();
+    const observedFinding = observer.locator(
+      `[data-finding-id="${findings[0]!.id}"]`,
+    );
+    await expect(observedFinding).not.toContainText("partly fixed");
+    await firstFinding
+      .getByRole("button", { name: "Recheck at dddddddd" })
+      .click();
+    await test.info().attach("Pinned retry in Workbench", {
+      body: await page
+        .getByRole("alert")
+        .filter({ hasText: "Code review failed" })
+        .screenshot(),
+      contentType: "image/png",
+    });
+    await page
+      .getByRole("button", { name: "Retry with original revisions" })
+      .click();
+    await expect(firstFinding).toContainText(
+      "partly fixed. The retry path still returns a negative balance.",
+    );
+    await expect(observedFinding).toContainText("partly fixed", {
+      timeout: 12_000,
+    });
+    await observer.close();
+    await test.info().attach("Recheck in Workbench", {
+      body: await firstFinding.screenshot(),
+      contentType: "image/png",
+    });
 
     // 2. Delivery Hub PR diff with inline findings
     await page.goto(`/acme-billing/delivery`);
@@ -391,6 +497,36 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       deliveryFirstFinding.getByRole("button", { name: "Mark fixed" }),
     ).toBeVisible();
+    await deliveryFirstFinding
+      .getByRole("button", { name: "Recheck at dddddddd" })
+      .click();
+    await test.info().attach("Pinned retry in Delivery", {
+      body: await page
+        .getByRole("alert")
+        .filter({ hasText: "Code review failed" })
+        .screenshot(),
+      contentType: "image/png",
+    });
+    await page
+      .getByRole("button", { name: "Retry with original revisions" })
+      .click();
+    await expect(deliveryFirstFinding).toContainText(
+      "partly fixed. The retry path still returns a negative balance.",
+    );
+    await expect(
+      deliveryFirstFinding.getByRole("button", { name: "Mark fixed" }),
+    ).toBeVisible();
+    await test.info().attach("Recheck in Delivery", {
+      body: await deliveryFirstFinding.screenshot(),
+      contentType: "image/png",
+    });
+    await page.getByRole("button", { name: "Context", exact: true }).click();
+    await expect(page.getByText("Review the context proposal")).toBeVisible();
+    await page.getByRole("button", { name: "Inspect diff & findings" }).click();
+    await expect(deliveryFirstFinding).toBeVisible();
+    await expect(
+      deliveryFirstFinding.getByRole("button", { name: "Ask agent to fix" }),
+    ).toHaveCount(0);
   });
 
   test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({

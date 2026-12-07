@@ -8,6 +8,9 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200DiffChangedF
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff = {
   changedFiles: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200DiffChangedFilesItem[];
+  hasUncommittedChanges?: boolean;
+  /** @nullable */
+  baseSha?: string | null;
   diff: string;
   /** @nullable */
   headSha: string | null;

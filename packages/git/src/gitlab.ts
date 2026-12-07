@@ -833,7 +833,18 @@ export function createGitLabProvider(
             : entry.renamed_file
               ? "renamed"
               : "modified";
-        files.push({ path, status, additions, deletions, patch });
+        const previousPath =
+          status === "renamed" && typeof entry.old_path === "string"
+            ? entry.old_path
+            : undefined;
+        files.push({
+          path,
+          ...(previousPath && { previousPath }),
+          status,
+          additions,
+          deletions,
+          patch,
+        });
       }
       return files;
     },
@@ -857,7 +868,10 @@ export function createGitLabProvider(
       }));
       let diff = "";
       for (const file of files) {
-        const chunk = `diff --git a/${file.path} b/${file.path}\n${file.patch}${file.patch.endsWith("\n") ? "" : "\n"}`;
+        const rename = file.previousPath
+          ? `rename from ${file.previousPath}\nrename to ${file.path}\n`
+          : "";
+        const chunk = `diff --git a/${file.previousPath ?? file.path} b/${file.path}\n${rename}${file.patch}${file.patch.endsWith("\n") ? "" : "\n"}`;
         if (Buffer.byteLength(diff + chunk, "utf8") > maxBytes) {
           const remaining = maxBytes - Buffer.byteLength(diff, "utf8");
           if (remaining > 0) {

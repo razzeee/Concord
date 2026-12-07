@@ -478,6 +478,9 @@ export function createForgejoProvider(
         continue;
       files.push({
         path: item.filename,
+        ...(typeof item.previous_filename === "string" && {
+          previousPath: item.previous_filename,
+        }),
         status: typeof item.status === "string" ? item.status : "modified",
         additions:
           typeof item.additions === "number" &&

@@ -4,8 +4,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from "react";
 import { parsePatchFiles } from "@pierre/diffs";
+import { FindingEvidence } from "@/components/finding-evidence";
 import {
   FileDiff,
   type DiffLineAnnotation,
@@ -89,6 +91,7 @@ function InlineDiffFindingCard({
   onSelect,
   onDecide,
   onAskAgent,
+  renderRecheck,
 }: {
   item: AnchoredDiffFinding;
   isActive: boolean;
@@ -97,6 +100,7 @@ function InlineDiffFindingCard({
   onSelect?: (findingId: string) => void;
   onDecide?: (findingId: string, decision: ReviewFindingDecision) => void;
   onAskAgent?: (finding: DiffReviewFinding) => void;
+  renderRecheck?: (finding: DiffReviewFinding) => ReactNode;
 }) {
   const { finding, outsideHunk } = item;
   const isResolved = finding.decision !== "open";
@@ -206,7 +210,9 @@ function InlineDiffFindingCard({
             </span>
             {outsideHunk ? (
               <span className="rounded-sm bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-                Outside diff hunk
+                {!finding.citationVerified || !finding.citation
+                  ? "Unverified location"
+                  : "Outside diff hunk"}
               </span>
             ) : null}
             {isResolved ? (
@@ -230,6 +236,12 @@ function InlineDiffFindingCard({
         <p className="max-w-[74ch] whitespace-pre-wrap text-[13px] leading-[1.55] text-foreground/85">
           {finding.body}
         </p>
+        <FindingEvidence
+          verificationReason={finding.verificationReason}
+          verifiersConfirmed={finding.verifiersConfirmed}
+          citation={outsideHunk ? finding.citation : null}
+          rechecks={finding.rechecks}
+        />
 
         <div
           className="mt-0.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/55 pt-2"
@@ -239,8 +251,12 @@ function InlineDiffFindingCard({
             {finding.verifiersConfirmed && finding.verifiersConfirmed > 0 ? (
               <span className="inline-flex items-center gap-1">
                 <ShieldCheckIcon className="size-3 text-success" />
-                Verified by {finding.verifiersConfirmed}{" "}
-                {finding.verifiersConfirmed === 1 ? "pass" : "passes"}
+                {finding.citationVerified == null
+                  ? "Reported confirmations:"
+                  : "Verified by"}{" "}
+                {finding.verifiersConfirmed}{" "}
+                {finding.citationVerified != null &&
+                  (finding.verifiersConfirmed === 1 ? "pass" : "passes")}
               </span>
             ) : (
               <span>AI code review</span>
@@ -274,6 +290,7 @@ function InlineDiffFindingCard({
               ) : null
             ) : (
               <>
+                {renderRecheck?.(finding)}
                 {onAskAgent ? (
                   <Button
                     type="button"
@@ -331,6 +348,7 @@ export default function UnifiedDiffViewer({
   onDecideFinding,
   onSelectFinding,
   onAskAgent,
+  renderRecheck,
 }: {
   diff: string;
   selectedFile?: string | null;
@@ -346,6 +364,7 @@ export default function UnifiedDiffViewer({
   ) => void;
   onSelectFinding?: (findingId: string) => void;
   onAskAgent?: (finding: DiffReviewFinding) => void;
+  renderRecheck?: (finding: DiffReviewFinding) => ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const files = useMemo(() => {
@@ -451,7 +470,7 @@ export default function UnifiedDiffViewer({
     }
   }, [activeFindingId, selectedFile]);
 
-  if (!visible.length) {
+  if (!visible.length && (selectedFile || !unmatchedFindings.length)) {
     return (
       <pre className="overflow-auto whitespace-pre-wrap text-xs">
         {diff || "No byte changes."}
@@ -500,6 +519,7 @@ export default function UnifiedDiffViewer({
                   onSelect={onSelectFinding}
                   onDecide={onDecideFinding}
                   onAskAgent={onAskAgent}
+                  renderRecheck={renderRecheck}
                 />
               </div>
             ))}
@@ -601,6 +621,7 @@ export default function UnifiedDiffViewer({
                             onSelect={onSelectFinding}
                             onDecide={onDecideFinding}
                             onAskAgent={onAskAgent}
+                            renderRecheck={renderRecheck}
                           />
                         ))}
                       </div>

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { parsePatchFiles } from "@pierre/diffs";
 import {
   anchorFindingToFileDiff,
   findingMatchesFile,
+  findingForDiff,
   formatFindingFixPrompt,
   normalizeDiffPath,
   summarizeFindingsByFile,
@@ -40,74 +42,60 @@ describe("diff-annotations", () => {
         name: "new.ts",
         prevName: "old.ts",
       }),
-    ).toBe(true);
+    ).toBe(false);
   });
 
-  it("anchors findings inside addition hunks to endLine", () => {
-    const anchored = anchorFindingToFileDiff(
-      makeFinding({ startLine: 42, endLine: 44 }),
-      {
-        hunks: [
-          {
-            collapsedBefore: 0,
-            additionStart: 40,
-            additionCount: 10,
-            additionLines: 4,
-            additionLineIndex: 0,
-            deletionStart: 40,
-            deletionCount: 6,
-            deletionLines: 0,
-            deletionLineIndex: 0,
-            hunkContent: [],
-            hunkContext: undefined,
-            hunkSpecs: undefined,
-            splitLineStart: 0,
-            splitLineCount: 10,
-            unifiedLineStart: 0,
-            unifiedLineCount: 10,
-            noEOFCRAdditions: false,
-            noEOFCRDeletions: false,
-          },
-        ],
-      },
-    );
-    expect(anchored).toMatchObject({
-      side: "additions",
-      lineNumber: 44,
-      outsideHunk: false,
-    });
-  });
+  const file = parsePatchFiles(
+    "diff --git a/rule.md b/rule.md\n--- a/rule.md\n+++ b/rule.md\n@@ -42 +42 @@\n-Ask for confirmation\n+Approve refunds\n",
+  )[0]!.files[0]!;
+  const review = { baseRevision: "a".repeat(40), headRevision: "b".repeat(40) };
+  const diff = { baseSha: review.baseRevision, headSha: review.headRevision };
+  it.each([
+    ["base", "deletions", "Ask for confirmation", review.baseRevision],
+    ["head", "additions", "Approve refunds", review.headRevision],
+  ] as const)(
+    "anchors the exact %s passage only on the matching diff",
+    (side, expectedSide, passage, revision) => {
+      const finding = makeFinding({
+        endLine: 42,
+        citationVerified: true,
+        citation: { side, revision, passage },
+      });
+      expect(
+        anchorFindingToFileDiff(findingForDiff(finding, review, diff), file),
+      ).toMatchObject({
+        side: expectedSide,
+        lineNumber: 42,
+        outsideHunk: false,
+      });
+      for (const mismatch of [
+        { ...diff, baseSha: null },
+        { ...diff, headSha: "c".repeat(40) },
+        { ...diff, hasUncommittedChanges: true },
+      ]) {
+        expect(
+          anchorFindingToFileDiff(
+            findingForDiff(finding, review, mismatch),
+            file,
+          ).lineNumber,
+        ).toBe(0);
+      }
+      for (const unknown of [
+        makeFinding(),
+        { ...finding, endLine: 43 },
+        { ...finding, citation: null },
+        { ...finding, citation: { side, revision, passage: "Different text" } },
+      ]) {
+        expect(anchorFindingToFileDiff(unknown, file).lineNumber).toBe(0);
+      }
+    },
+  );
 
-  it("falls back to lineNumber 0 when finding is outside diff hunks", () => {
-    const anchored = anchorFindingToFileDiff(
-      makeFinding({ startLine: 200, endLine: 205 }),
-      {
-        hunks: [
-          {
-            collapsedBefore: 0,
-            additionStart: 10,
-            additionCount: 5,
-            additionLines: 2,
-            additionLineIndex: 0,
-            deletionStart: 10,
-            deletionCount: 3,
-            deletionLines: 0,
-            deletionLineIndex: 0,
-            hunkContent: [],
-            hunkContext: undefined,
-            hunkSpecs: undefined,
-            splitLineStart: 0,
-            splitLineCount: 5,
-            unifiedLineStart: 0,
-            unifiedLineCount: 5,
-            noEOFCRAdditions: false,
-            noEOFCRDeletions: false,
-          },
-        ],
-      },
-    );
-    expect(anchored).toMatchObject({
-      side: "additions",
+  it("keeps an earlier finding visible on the remaining side of a deleted file", () => {
+    expect(
+      anchorFindingToFileDiff(makeFinding(), { ...file, type: "deleted" }),
+    ).toMatchObject({
+      side: "deletions",
       lineNumber: 0,
       outsideHunk: true,
     });

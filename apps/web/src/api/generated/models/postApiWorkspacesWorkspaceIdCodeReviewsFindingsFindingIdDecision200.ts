@@ -4,7 +4,9 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Citation } from './postApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Citation';
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Decision } from './postApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Decision';
+import type { PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200RechecksItem } from './postApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200RechecksItem';
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Severity } from './postApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Severity';
 
 export type PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200 = {
@@ -33,6 +35,11 @@ export type PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200 
      * @maximum 9007199254740991
      */
   verifiersConfirmed: number;
+  verificationReason?: string | null;
+  /** @nullable */
+  citationVerified?: boolean | null;
+  citation?: PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200Citation;
+  rechecks?: PostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision200RechecksItem[];
   /**
      * @minLength 1
      * @maxLength 300

@@ -198,10 +198,19 @@ test("opens the pinned application commit, preserves existing threads and includ
       pinnedRevision,
     );
     expect(diff.diff).toContain("+proposal");
+    expect(diff.baseSha).toBe(pinnedRevision);
+    expect(diff.hasUncommittedChanges).toBe(true);
     expect(diff.diff).not.toContain("private fixture");
     await rm(join(thread.worktreePath, "attachment"));
     git(thread.worktreePath, "commit", "-qm", "Implement reviewed story");
     expect(git(thread.worktreePath, "status", "--porcelain")).toBe("");
+    expect(
+      (await readWorktreeDiff(thread.worktreePath, "main", pinnedRevision))
+        .hasUncommittedChanges,
+    ).toBe(false);
+    expect(
+      (await readWorktreeDiff(directory, "main")).hasUncommittedChanges,
+    ).toBeUndefined();
     const captured = await captureWorktreeArchive(
       thread.worktreePath,
       "main",

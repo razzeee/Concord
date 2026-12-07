@@ -49,6 +49,8 @@ const view = z.looseObject({
 });
 const diff = z.looseObject({
   changedFiles: z.array(object({ status: string, path: string })),
+  hasUncommittedChanges: z.boolean().optional(),
+  baseSha: nullableString.optional(),
   diff: string,
   headSha: nullableString,
 });
@@ -62,12 +64,22 @@ const binary = {
   description: "Verified command artifact bytes",
 };
 
+const reviewRepositoryKind = c.repositoryKindSchema.optional();
+export const reviewDiffQuerySchema = object({
+  repositoryKind: reviewRepositoryKind,
+  expectedHeadRevision: c.commitShaSchema.optional(),
+});
 export const reviewRunRequestSchema = object({
+  retryRequestId: z.string().uuid().optional(),
+  recheckReviewId: z.string().uuid().optional(),
+  recheckFindingId: z.string().uuid().optional(),
+  expectedHeadRevision: c.commitShaSchema.optional(),
+  repositoryKind: reviewRepositoryKind,
   analysisSessionId: optionalString,
   mode: z.enum(["human", "agent"]).optional(),
   agentProfileId: optionalString,
   model: optionalString,
-  pullRequestNumber: number.optional(),
+  pullRequestNumber: number.int().positive().optional(),
   expectedPullRequestUrl: optionalString,
 });
 
@@ -78,6 +90,7 @@ export const mergePullRequestRequestSchema = object({
 });
 
 export const pullRequestsQuerySchema = object({
+  repositoryKind: reviewRepositoryKind,
   delivery: z.literal("true").optional(),
   include: z.coerce.number().int().positive().optional(),
   storyPath: z
@@ -782,6 +795,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /pull-requests/:number/diff": read(
     object({
       pullRequestNumber: number,
+      baseSha: nullableString,
+      headSha: nullableString,
       diff: string,
       changedFiles: z.array(
         object({
@@ -792,6 +807,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
         }),
       ),
     }),
+    reviewDiffQuerySchema,
   ),
   "POST /pull-requests/:number/merge": response(
     200,

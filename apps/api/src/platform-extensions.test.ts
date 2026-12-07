@@ -6,7 +6,14 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as workbench from "./interactive-workbench.js";
 import { openInteractivePiSession } from "@concord/agents/interactive";
 import { interactiveThreads } from "@concord/database";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
@@ -2357,7 +2364,473 @@ describe.skipIf(!url)(
       }
     });
 
-    test("automatically closes earlier open code review findings not reproduced on a newer head revision", async () => {
+    test("verifies GitLab findings in a separate Pi pass and rechecks the original claims without closing them", async () => {
+      const base = "1".repeat(40);
+      let head = "2".repeat(40);
+      let diffBase = base;
+      let advanceBaseDuringDiff = false;
+      let failBaseRead = false;
+      let headAfterInference: string | undefined;
+      const mrUrl = "https://gitlab.example/team/context/-/merge_requests/7";
+      const basePassage = " ".repeat(4200) + "Ask for confirmation";
+      const headPassage = " ".repeat(4200) + "Approve refunds";
+      const path = "stories/refund.md";
+      const candidate = {
+        filePath: path,
+        side: "base",
+        startLine: 1,
+        endLine: 1,
+        severity: "high",
+        title: "Missing confirmation",
+        body: "Refunds are unconditional",
+        verifiersConfirmed: 9,
+      };
+      const responses: unknown[] = [
+        {
+          summary: "Candidates",
+          mergeAdvice: "Check",
+          findings: [
+            candidate,
+            { ...candidate, title: "A false alarm" },
+            {
+              ...candidate,
+              title: "Unlocated concern",
+              body: "x".repeat(10_000),
+              startLine: 100,
+              endLine: 101,
+            },
+          ],
+        },
+        {
+          summary: "Verified",
+          mergeAdvice: "Check the refund rule",
+          assessments: [
+            {
+              id: "2",
+              verdict: "rejected",
+              reason: "The cited rule already exists",
+            },
+            {
+              id: "1",
+              verdict: "confirmed",
+              reason: "The story omits confirmation",
+            },
+            {
+              id: "3",
+              verdict: "insufficient_evidence",
+              reason: "No such lines in the supplied text",
+            },
+          ],
+        },
+      ];
+      const provider = createServer((req, res) => {
+        const url = new URL(req.url!, "http://localhost");
+        if (url.pathname.endsWith("/chat/completions")) {
+          const output = responses.shift();
+          if (headAfterInference) head = headAfterInference;
+          res.writeHead(200, { "content-type": "text/event-stream" });
+          const choices = [
+            {
+              index: 0,
+              delta: { role: "assistant", content: JSON.stringify(output) },
+              finish_reason: "stop",
+            },
+          ];
+          res.end(
+            `data: ${JSON.stringify({ id: "review", object: "chat.completion.chunk", created: 1, model: "test-model", choices })}\n\ndata: [DONE]\n\n`,
+          );
+          return;
+        }
+        res.setHeader("content-type", "application/json");
+        if (url.pathname.endsWith("/merge_requests/7"))
+          res.end(
+            JSON.stringify({
+              iid: 7,
+              web_url: mrUrl,
+              state: "opened",
+              title: "Refund rule",
+              diff_refs: { head_sha: head, base_sha: diffBase },
+            }),
+          );
+        else if (url.pathname.endsWith("/diffs")) {
+          if (advanceBaseDuringDiff) diffBase = "f".repeat(40);
+          res.end(
+            JSON.stringify([
+              {
+                new_path: path,
+                diff: "@@ -1 +1 @@\n-Ask for confirmation\n+Approve refunds",
+              },
+            ]),
+          );
+        } else if (
+          failBaseRead &&
+          url.pathname.includes("/repository/files/") &&
+          url.searchParams.get("ref") === base
+        ) {
+          res.statusCode = 503;
+          res.end("{}");
+        } else if (
+          url.pathname.includes("/repository/files/") &&
+          [head, base].includes(url.searchParams.get("ref") ?? "")
+        )
+          res.end(
+            JSON.stringify({
+              blob_id: url.searchParams.get("ref"),
+              content: Buffer.from(
+                url.searchParams.get("ref") === base
+                  ? `${basePassage}\n`
+                  : `${headPassage}\n`,
+              ).toString("base64"),
+              encoding: "base64",
+            }),
+          );
+        else {
+          res.statusCode = 404;
+          res.end("{}");
+        }
+      });
+      await new Promise<void>((resolve) =>
+        provider.listen(0, "127.0.0.1", resolve),
+      );
+      const baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
+      const [ws] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Review test",
+          slug: `review-${randomUUID()}`,
+          capabilities: ["core", "product", "delivery"],
+        })
+        .returning();
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const root = await mkdtemp(join(tmpdir(), "review-transcript-"));
+      try {
+        vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+        vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", ws!.id);
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId: ws!.id, userId: owner!.id, role: "admin" });
+        const encrypted = encryptRepositoryCredential(
+          { token: "fixture" },
+          encryptionKey,
+        );
+        const [forge] = await database.db
+          .insert(gitForgeConnections)
+          .values({
+            workspaceId: ws!.id,
+            provider: "gitlab",
+            baseUrl,
+            accountId: 7,
+            accountUsername: "test",
+            apiTokenEncrypted: encrypted,
+            webhookSecretEncrypted: encrypted,
+          })
+          .returning();
+        const [reviewRepository] = await database.db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId: ws!.id,
+            kind: "context",
+            fullName: "team/context",
+            gitForgeConnectionId: forge!.id,
+            externalRepositoryId: 7,
+            defaultBranch: "main",
+          })
+          .returning();
+        const headers = { cookie: ownerCookie };
+        const prefix = `/api/workspaces/${ws!.id}`;
+        const bot = await app.inject({
+          method: "POST",
+          url: `${prefix}/agents`,
+          headers,
+          payload: {
+            scope: "workspace_bot",
+            name: "Reviewer",
+            provider: "openai",
+            model: "test-model",
+            baseUrl: `${baseUrl}/v1`,
+            credential: "fixture",
+          },
+        });
+        const run = (extra: Record<string, string> = {}) =>
+          app.inject({
+            method: "POST",
+            url: `${prefix}/code-reviews/run`,
+            headers,
+            payload: {
+              repositoryKind: "context",
+              pullRequestNumber: 7,
+              expectedPullRequestUrl: mrUrl,
+              agentProfileId: bot.json().id,
+              ...extra,
+            },
+          });
+        const unavailable = await run();
+        expect(unavailable.statusCode, unavailable.body).toBe(409);
+        expect(unavailable.json().error.code).toBe(
+          "review_context_not_indexed",
+        );
+        await database.db.insert(repositoryConnections).values({
+          workspaceId: ws!.id,
+          kind: "primary_application",
+          fullName: "team/context",
+          gitForgeConnectionId: forge!.id,
+          externalRepositoryId: 7,
+          defaultBranch: "main",
+        });
+        const missingApplicationContext = await run({
+          repositoryKind: "primary_application",
+        });
+        expect(missingApplicationContext.statusCode).toBe(409);
+        expect(missingApplicationContext.json().error.code).toBe(
+          "context_revision_unavailable",
+        );
+        const requiredContext = "a".repeat(40);
+        const newerContext = "b".repeat(40);
+        const application = { repositoryKind: "primary_application" };
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: requiredContext })
+          .where(eq(repositoryConnections.id, reviewRepository!.id));
+        const unindexed = await run(application);
+        expect(unindexed.json().error.code).toBe("review_context_not_indexed");
+        const retryRequestId = unindexed.json().error.requestId;
+        const retry = { ...application, retryRequestId };
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: newerContext })
+          .where(eq(repositoryConnections.id, reviewRepository!.id));
+        const indexContext = (revision: string, current: boolean) =>
+          database.db.insert(contextIndexRuns).values({
+            workspaceId: ws!.id,
+            connectionId: reviewRepository!.id,
+            status: "completed",
+            revision,
+            current,
+            jobId: randomUUID(),
+            completedAt: new Date(),
+          });
+        await indexContext(newerContext, true);
+        expect((await run(retry)).json().error.message).toContain(
+          requiredContext,
+        );
+        await indexContext(requiredContext, false);
+        expect((await run({ retryRequestId })).json().error.code).toBe(
+          "review_retry_target_changed",
+        );
+        diffBase = "f".repeat(40);
+        expect((await run(retry)).json().error.code).toBe(
+          "review_retry_target_changed",
+        );
+        diffBase = base;
+        const originalHead = head;
+        head = "e".repeat(40);
+        expect((await run(retry)).json().error.code).toBe(
+          "review_retry_target_changed",
+        );
+        head = originalHead;
+        responses.unshift({
+          summary: "Pinned retry",
+          mergeAdvice: "Ready",
+          findings: [],
+        });
+        const retried = await run(retry);
+        expect(retried.statusCode, retried.body).toBe(201);
+        const retryTranscript = await readFile(
+          join(root, "scoped-agentsview", ws!.id, `${retried.json().id}.jsonl`),
+          "utf8",
+        );
+        expect(retryTranscript).toContain(requiredContext);
+        expect(retryTranscript).not.toContain(newerContext);
+        await database.db.insert(contextIndexRuns).values({
+          workspaceId: ws!.id,
+          connectionId: reviewRepository!.id,
+          status: "completed",
+          revision: base,
+          current: false,
+          jobId: randomUUID(),
+          completedAt: new Date(),
+        });
+        advanceBaseDuringDiff = true;
+        const movedBase = await app.inject({
+          method: "GET",
+          headers,
+          url: `${prefix}/pull-requests/7/diff?repositoryKind=context&expectedHeadRevision=${head}`,
+        });
+        expect(movedBase.statusCode, movedBase.body).toBe(409);
+        advanceBaseDuringDiff = false;
+        diffBase = base;
+        failBaseRead = true;
+        const archive = join(root, "scoped-agentsview", ws!.id);
+        const previousRuns = await readdir(archive);
+        const expectedHeadRevision = "d".repeat(40);
+        const failedRead = await run({ expectedHeadRevision });
+        expect(failedRead.statusCode).toBeGreaterThanOrEqual(500);
+        const failedRuns = (await readdir(archive)).filter(
+          (name) => !previousRuns.includes(name),
+        );
+        expect(failedRuns).toHaveLength(1);
+        const failedTranscript = await readFile(
+          join(archive, failedRuns[0]!),
+          "utf8",
+        );
+        const messages = failedTranscript
+          .trim()
+          .split("\n")
+          .slice(1)
+          .map((line) => JSON.parse(line).message.content[0].text);
+        expect(JSON.parse(messages[0].split("\n")[1]).requestedTarget).toEqual({
+          repositoryKind: "context",
+          pullRequestNumber: 7,
+          expectedHeadRevision,
+          expectedPullRequestUrl: mrUrl,
+        });
+        expect(messages[1]).toContain(reviewRepository!.id);
+        expect(
+          JSON.parse(messages[2].replace("Observed evidence: ", "")),
+        ).toEqual({
+          pullRequestNumber: 7,
+          pullRequestUrl: mrUrl,
+          headRevision: head,
+          baseRevision: base,
+        });
+        expect(messages.at(-1)).toContain("Outcome: failed");
+        expect(messages.at(-1)).toMatch(/git_forge_unavailable|HTTP 503/);
+        expect(responses).toHaveLength(2);
+        failBaseRead = false;
+        const first = await run();
+        expect(first.statusCode, first.body).toBe(201);
+        const review = first.json();
+        expect(review.findings).toHaveLength(2);
+        const [confirmed, unknown] = review.findings;
+        expect(confirmed).toMatchObject({
+          citationVerified: true,
+          citation: {
+            side: "base",
+            revision: base,
+            passage: basePassage,
+          },
+          verifiersConfirmed: 1,
+        });
+        expect(unknown).toMatchObject({
+          citationVerified: false,
+          verifiersConfirmed: 0,
+          verificationReason: "No such lines in the supplied text",
+          body: "x".repeat(10_000),
+        });
+        const transcript = await readFile(
+          join(root, "scoped-agentsview", ws!.id, `${review.id}.jsonl`),
+          "utf8",
+        );
+        expect(transcript).toContain("Verification");
+        expect(transcript).toContain("The cited rule already exists");
+        expect(
+          transcript
+            .split("\n")
+            .find((line) => line.includes("Independently assess")),
+        ).toContain(basePassage);
+        expect((await run({ recheckReviewId: review.id })).statusCode).toBe(
+          400,
+        );
+        const selected = {
+          recheckReviewId: review.id,
+          recheckFindingId: confirmed.id,
+          expectedHeadRevision: head,
+        };
+        expect(
+          (
+            await run({
+              recheckReviewId: review.id,
+              recheckFindingId: confirmed.id,
+            })
+          ).statusCode,
+        ).toBe(400);
+        expect((await run(selected)).json().error.code).toBe(
+          "review_head_unchanged",
+        );
+        head = "3".repeat(40);
+        expect((await run(selected)).json().error.code).toBe(
+          "review_head_changed",
+        );
+        selected.expectedHeadRevision = head;
+        expect(
+          (await run({ ...selected, recheckFindingId: randomUUID() }))
+            .statusCode,
+        ).toBe(409);
+        expect(
+          (await run({ ...selected, repositoryKind: "primary_application" }))
+            .statusCode,
+        ).toBe(404);
+        headAfterInference = "4".repeat(40);
+        responses.push({
+          assessments: [
+            {
+              id: confirmed.id,
+              verdict: "partly_fixed",
+              reason: "The retry path is unchanged",
+            },
+          ],
+        });
+        const result = await run(selected);
+        expect(result.statusCode, result.body).toBe(201);
+        const checkedFinding = result
+          .json()
+          .findings.find(
+            (finding: { id: string }) => finding.id === confirmed.id,
+          );
+        const recheckTranscript = await readFile(
+          join(
+            root,
+            "scoped-agentsview",
+            ws!.id,
+            `${checkedFinding.rechecks[0].runId}.jsonl`,
+          ),
+          "utf8",
+        );
+        expect(
+          recheckTranscript
+            .split("\n")
+            .find((line) => line.includes("Check the original claim")),
+        ).toContain(headPassage);
+        expect(result.json().findings).toContainEqual(
+          expect.objectContaining({
+            id: confirmed.id,
+            decision: "open",
+            rechecks: [
+              expect.objectContaining({
+                headRevision: selected.expectedHeadRevision,
+                verdict: "partly_fixed",
+                reason: "The retry path is unchanged",
+              }),
+            ],
+          }),
+        );
+        expect(result.json().findings).toContainEqual(
+          expect.objectContaining({
+            id: unknown.id,
+            decision: "open",
+            rechecks: [],
+          }),
+        );
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: reviewRepository!.sourceGeneration + 1 })
+          .where(eq(repositoryConnections.id, reviewRepository!.id));
+        expect(
+          (await run({ ...selected, expectedHeadRevision: head })).statusCode,
+        ).toBe(404);
+        expect(responses).toEqual([]);
+      } finally {
+        vi.unstubAllEnvs();
+        provider.close();
+        await database.db.delete(workspaces).where(eq(workspaces.id, ws!.id));
+        await rm(root, { recursive: true, force: true });
+      }
+    }, 30_000);
+
+    test("leaves earlier findings open when a new review omits them", async () => {
       const first = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/code-reviews`,
@@ -2430,11 +2903,7 @@ describe.skipIf(!url)(
         firstReloaded.findings.find(
           (f: { id: string }) => f.id === fixedBug.id,
         ),
-      ).toMatchObject({ decision: "fixed" });
-      expect(
-        firstReloaded.findings.find((f: { id: string }) => f.id === fixedBug.id)
-          .decisionNote,
-      ).toContain("Auto-closed");
+      ).toMatchObject({ decision: "open", decisionNote: null });
       expect(
         firstReloaded.findings.find(
           (f: { id: string }) => f.id === remainingBug.id,

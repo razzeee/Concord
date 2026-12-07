@@ -11007,6 +11007,20 @@
                         "minLength": 1,
                         "maxLength": 500
                       },
+                      "repositoryKind": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "context",
+                              "primary_application"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "summary": {
                         "type": "string",
                         "minLength": 1,
@@ -11079,6 +11093,91 @@
                               "type": "integer",
                               "minimum": 0,
                               "maximum": 9007199254740991
+                            },
+                            "verificationReason": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "maxLength": 2000
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "citationVerified": {
+                              "type": [
+                                "boolean",
+                                "null"
+                              ]
+                            },
+                            "citation": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "side": {
+                                      "type": "string",
+                                      "enum": [
+                                        "base",
+                                        "head"
+                                      ]
+                                    },
+                                    "revision": {
+                                      "type": "string",
+                                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                                    },
+                                    "passage": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "side",
+                                    "revision",
+                                    "passage"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "rechecks": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "headRevision": {
+                                    "type": "string",
+                                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                                  },
+                                  "verdict": {
+                                    "type": "string",
+                                    "enum": [
+                                      "fixed",
+                                      "partly_fixed",
+                                      "open",
+                                      "insufficient_evidence"
+                                    ]
+                                  },
+                                  "reason": {
+                                    "type": "string"
+                                  },
+                                  "runId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  }
+                                },
+                                "required": [
+                                  "headRevision",
+                                  "verdict",
+                                  "reason",
+                                  "runId"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "title": {
                               "type": "string",
@@ -11498,6 +11597,20 @@
                       "minLength": 1,
                       "maxLength": 500
                     },
+                    "repositoryKind": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "context",
+                            "primary_application"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "summary": {
                       "type": "string",
                       "minLength": 1,
@@ -11570,6 +11683,91 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 9007199254740991
+                          },
+                          "verificationReason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 2000
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "citationVerified": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "citation": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "side": {
+                                    "type": "string",
+                                    "enum": [
+                                      "base",
+                                      "head"
+                                    ]
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                                  },
+                                  "passage": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "side",
+                                  "revision",
+                                  "passage"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "rechecks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "headRevision": {
+                                  "type": "string",
+                                  "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                                },
+                                "verdict": {
+                                  "type": "string",
+                                  "enum": [
+                                    "fixed",
+                                    "partly_fixed",
+                                    "open",
+                                    "insufficient_evidence"
+                                  ]
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "runId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "required": [
+                                "headRevision",
+                                "verdict",
+                                "reason",
+                                "runId"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "title": {
                             "type": "string",
@@ -11866,6 +12064,91 @@
                       "minimum": 0,
                       "maximum": 9007199254740991
                     },
+                    "verificationReason": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "citationVerified": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "citation": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "side": {
+                              "type": "string",
+                              "enum": [
+                                "base",
+                                "head"
+                              ]
+                            },
+                            "revision": {
+                              "type": "string",
+                              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                            },
+                            "passage": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "side",
+                            "revision",
+                            "passage"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "rechecks": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "headRevision": {
+                            "type": "string",
+                            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                          },
+                          "verdict": {
+                            "type": "string",
+                            "enum": [
+                              "fixed",
+                              "partly_fixed",
+                              "open",
+                              "insufficient_evidence"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "runId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "required": [
+                          "headRevision",
+                          "verdict",
+                          "reason",
+                          "runId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "title": {
                       "type": "string",
                       "minLength": 1,
@@ -12038,6 +12321,32 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "retryRequestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "recheckReviewId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "recheckFindingId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "expectedHeadRevision": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  "repositoryKind": {
+                    "type": "string",
+                    "enum": [
+                      "context",
+                      "primary_application"
+                    ]
+                  },
                   "analysisSessionId": {
                     "type": "string"
                   },
@@ -12055,7 +12364,9 @@
                     "type": "string"
                   },
                   "pullRequestNumber": {
-                    "type": "number"
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "expectedPullRequestUrl": {
                     "type": "string"
@@ -12148,6 +12459,20 @@
                       "minLength": 1,
                       "maxLength": 500
                     },
+                    "repositoryKind": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "context",
+                            "primary_application"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "summary": {
                       "type": "string",
                       "minLength": 1,
@@ -12220,6 +12545,91 @@
                             "type": "integer",
                             "minimum": 0,
                             "maximum": 9007199254740991
+                          },
+                          "verificationReason": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 2000
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "citationVerified": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "citation": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "side": {
+                                    "type": "string",
+                                    "enum": [
+                                      "base",
+                                      "head"
+                                    ]
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                                  },
+                                  "passage": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "side",
+                                  "revision",
+                                  "passage"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "rechecks": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "headRevision": {
+                                  "type": "string",
+                                  "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                                },
+                                "verdict": {
+                                  "type": "string",
+                                  "enum": [
+                                    "fixed",
+                                    "partly_fixed",
+                                    "open",
+                                    "insufficient_evidence"
+                                  ]
+                                },
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "runId": {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                }
+                              },
+                              "required": [
+                                "headRevision",
+                                "verdict",
+                                "reason",
+                                "runId"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "title": {
                             "type": "string",
@@ -14093,6 +14503,18 @@
             "schema": {
               "type": "string",
               "enum": [
+                "context",
+                "primary_application"
+              ]
+            },
+            "in": "query",
+            "name": "repositoryKind",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
                 "true"
               ]
             },
@@ -14417,6 +14839,27 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "enum": [
+                "context",
+                "primary_application"
+              ]
+            },
+            "in": "query",
+            "name": "repositoryKind",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+            },
+            "in": "query",
+            "name": "expectedHeadRevision",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -14447,6 +14890,18 @@
                   "properties": {
                     "pullRequestNumber": {
                       "type": "number"
+                    },
+                    "baseSha": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "headSha": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "diff": {
                       "type": "string"
@@ -14481,6 +14936,8 @@
                   },
                   "required": [
                     "pullRequestNumber",
+                    "baseSha",
+                    "headSha",
                     "diff",
                     "changedFiles"
                   ],
@@ -17139,6 +17596,15 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "hasUncommittedChanges": {
+                          "type": "boolean"
+                        },
+                        "baseSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         },
                         "diff": {
                           "type": "string"

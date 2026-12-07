@@ -1,4 +1,5 @@
 import type { FileDiffMetadata } from "@pierre/diffs/react";
+import type { GetApiWorkspacesWorkspaceIdCodeReviews200ItemFindingsItem as ReviewFinding } from "@/api/generated/models";
 
 export type ReviewFindingSeverity = "critical" | "high" | "medium" | "low";
 export type ReviewFindingDecision = "open" | "fixed" | "dismissed";
@@ -10,6 +11,10 @@ export interface DiffReviewFinding {
   endLine: number;
   severity: ReviewFindingSeverity;
   verifiersConfirmed?: number;
+  verificationReason?: ReviewFinding["verificationReason"];
+  citationVerified?: boolean | null;
+  citation?: ReviewFinding["citation"];
+  rechecks?: ReviewFinding["rechecks"];
   title: string;
   body: string;
   decision: ReviewFindingDecision;
@@ -52,80 +57,63 @@ export function findingMatchesFile(
   finding: DiffReviewFinding,
   fileDiff: Pick<FileDiffMetadata, "name" | "prevName">,
 ): boolean {
-  const target = normalizeDiffPath(finding.filePath);
-  if (normalizeDiffPath(fileDiff.name) === target) return true;
-  if (fileDiff.prevName && normalizeDiffPath(fileDiff.prevName) === target)
-    return true;
-  return false;
+  return (
+    finding.filePath ===
+    (finding.citation?.side === "base"
+      ? (fileDiff.prevName ?? fileDiff.name)
+      : fileDiff.name)
+  );
 }
 
-/**
- * Anchors a review finding to a visible line inside a FileDiffMetadata hunk,
- * falling back to lineNumber 0 (file-level header annotation) when the finding
- * points outside the diff's rendered hunks so no finding is silently dropped.
- */
+export function findingForDiff<T extends DiffReviewFinding>(
+  finding: T,
+  review: { headRevision: string; baseRevision: string },
+  diff?: {
+    headSha?: string | null;
+    baseSha?: string | null;
+    hasUncommittedChanges?: boolean;
+  },
+): T {
+  const citation = finding.citation;
+  if (!finding.citationVerified) return finding;
+  const matches =
+    citation &&
+    diff?.headSha === review.headRevision &&
+    diff.baseSha === review.baseRevision &&
+    !diff.hasUncommittedChanges &&
+    citation.revision ===
+      (citation.side === "base" ? diff.baseSha : diff.headSha);
+  return matches ? finding : { ...finding, citationVerified: false };
+}
+
 export function anchorFindingToFileDiff(
   finding: DiffReviewFinding,
-  fileDiff: Pick<FileDiffMetadata, "hunks"> & {
-    type?: FileDiffMetadata["type"];
-  },
+  fileDiff: Pick<
+    FileDiffMetadata,
+    "hunks" | "additionLines" | "deletionLines"
+  > &
+    Partial<Pick<FileDiffMetadata, "type">>,
 ): AnchoredDiffFinding {
-  const start = Math.max(1, finding.startLine);
-  const end = Math.max(start, finding.endLine);
-
-  // Prefer anchoring at the end of the finding's range on the additions side
-  // (matching standard inline code review conventions).
+  const base = finding.citation?.side === "base";
+  const side = base ? "deletions" : "additions";
+  const { startLine, endLine } = finding;
   for (const hunk of fileDiff.hunks) {
-    if (hunk.additionCount <= 0) continue;
-    const hunkStart = hunk.additionStart;
-    const hunkEnd = hunk.additionStart + hunk.additionCount - 1;
-    if (end >= hunkStart && end <= hunkEnd) {
-      return {
-        finding,
-        side: "additions",
-        lineNumber: end,
-        outsideHunk: false,
-      };
-    }
-    if (start >= hunkStart && start <= hunkEnd) {
-      return {
-        finding,
-        side: "additions",
-        lineNumber: Math.min(end, hunkEnd),
-        outsideHunk: false,
-      };
-    }
-    if (start <= hunkStart && end >= hunkEnd) {
-      return {
-        finding,
-        side: "additions",
-        lineNumber: hunkEnd,
-        outsideHunk: false,
-      };
-    }
-  }
-
-  // Fall back to deletions side (e.g., deleted files or removed code).
-  for (const hunk of fileDiff.hunks) {
-    if (hunk.deletionCount <= 0) continue;
-    const hunkStart = hunk.deletionStart;
-    const hunkEnd = hunk.deletionStart + hunk.deletionCount - 1;
-    if (end >= hunkStart && end <= hunkEnd) {
-      return {
-        finding,
-        side: "deletions",
-        lineNumber: end,
-        outsideHunk: false,
-      };
-    }
-    if (start >= hunkStart && start <= hunkEnd) {
-      return {
-        finding,
-        side: "deletions",
-        lineNumber: Math.min(end, hunkEnd),
-        outsideHunk: false,
-      };
-    }
+    if (!finding.citationVerified || !finding.citation) break;
+    const hunkStart = base ? hunk.deletionStart : hunk.additionStart;
+    const count = base ? hunk.deletionCount : hunk.additionCount;
+    if (startLine < hunkStart || endLine >= hunkStart + count) continue;
+    const offset =
+      (base ? hunk.deletionLineIndex : hunk.additionLineIndex) +
+      startLine -
+      hunkStart;
+    const lines = base ? fileDiff.deletionLines : fileDiff.additionLines;
+    const range = lines.slice(offset, offset + endLine - startLine + 1);
+    if (
+      range.length === endLine - startLine + 1 &&
+      range.map((line) => line.replace(/\r?\n$/, "")).join("\n") ===
+        finding.citation.passage
+    )
+      return { finding, side, lineNumber: endLine, outsideHunk: false };
   }
 
   return {

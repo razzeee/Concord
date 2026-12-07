@@ -22,6 +22,27 @@
       "when": 1796485295653,
       "tag": "0002_workbench_message_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796640134837,
+      "tag": "0003_review_finding_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796641843897,
+      "tag": "0004_review_finding_citation",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796642977637,
+      "tag": "0005_review_verification_reason",
+      "breakpoints": true
     }
   ]
 }
