@@ -1,10 +1,10 @@
 # Penpot live acceptance
 
-Disposable acceptance runs real Penpot **2.19.5**, Concord's built API and exported worker handlers, PostgreSQL, and a local artifact volume. The test uses a separate Compose project with its own volumes.
+To connect a workspace, follow [Penpot setup](integrations.md#penpot). To test an integration change, use the disposable stack below. It checks a real Penpot 2.19.5 webhook, snapshot import, and recovery after a failed write.
 
 ## Run
 
-Prerequisites are Docker with Compose, Bash, tar, and an installed and built checkout. No account, token, design file, host database, or externally provisioned storage is needed.
+Install Docker with Compose, Bash, and tar. The script creates the account, design file, databases, and artifact volume. Each run deletes and recreates the reserved `concord-penpot-acceptance` project. Run one copy at a time.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -16,7 +16,7 @@ The script copies the checkout and installed dependencies into a container-owned
 
 Allow several minutes after the first image pull. Native `update-file` notifications have a two-minute batch timeout, followed by Penpot worker scheduling. The test waits up to five minutes for the real delivery; it does not shorten Penpot's batch interval or manufacture that initial POST.
 
-Every run first deletes, then recreates the reserved Compose project `concord-penpot-acceptance`. Do not run two copies concurrently. Successful and failed runs clean up their own deployment by default.
+The script removes its deployment on success or failure unless you ask to keep it:
 
 ```sh
 # Retain this deployment for diagnosis after the script exits.
@@ -89,7 +89,7 @@ This runner qualifies the API, durable outbox records, provider, exported worker
 
 On 2026-12-03 the disposable stack ran on rootless Podman with a local artifact volume. Two imported snapshots matched their recorded sizes and SHA-256 checksums, and a duplicate write preserved the original bytes. A native webhook arrived after 128036 ms. All three failed filesystem writes retained the prior snapshot, and an owner retry imported the new revision.
 
-## Recorded evidence (before local artifact storage)
+## Historical checks with MinIO
 
 On 2026-09-06 UTC, two consecutive fresh-deployment runs completed successfully after correcting the runner's SQL column name and explicitly activating the Penpot webhook. The second run also enabled and verified production log redaction and consumed persisted outbox payloads.
 
