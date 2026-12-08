@@ -244,6 +244,8 @@ The web UI provides a live, multi-session workbench for watching agents in fligh
 
 ### RevEngine Automated Code Review
 
+The [decision to keep code review on Pi Durable](../../docs/adr/0002-keep-code-review-on-pi-durable.md) supersedes this RevEngine proposal.
+
 Concord integrates **RevEngine** (`laude-institute/rev-engine`) as a read-only, multi-pass automated code review stage for both agent-authored worktrees/PRs and human pull requests:
 
 - **Execution & safety**: RevEngine runs in read-only mode against the pinned base and head commits (never executing PR code), reading repository rules and Concord's authoritative base-branch context so a PR cannot rewrite the rules it is reviewed against. Both `human` mode (ranked high/medium inline findings + merge advice) and `agent` mode (dense verifier-confirmed findings for an agent fixing a PR) are supported.
