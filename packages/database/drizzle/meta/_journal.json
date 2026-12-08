@@ -47,36 +47,8 @@
     {
       "idx": 6,
       "version": "7",
-      "when": 1796698213465,
-      "tag": "0006_repository_description",
-      "breakpoints": true
-    },
-    {
-      "idx": 7,
-      "version": "7",
-      "when": 1796718407780,
-      "tag": "0007_additional_applications",
-      "breakpoints": true
-    },
-    {
-      "idx": 8,
-      "version": "7",
-      "when": 1796718580269,
-      "tag": "0008_repository_index_scope",
-      "breakpoints": true
-    },
-    {
-      "idx": 9,
-      "version": "7",
-      "when": 1796721059082,
-      "tag": "0009_disconnected_primary_identity",
-      "breakpoints": true
-    },
-    {
-      "idx": 10,
-      "version": "7",
-      "when": 1796721649499,
-      "tag": "0010_thread_application_source_generation",
+      "when": 1796724647172,
+      "tag": "0006_workbench_application_repositories",
       "breakpoints": true
     }
   ]

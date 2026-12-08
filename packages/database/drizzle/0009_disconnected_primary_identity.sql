@@ -1,2 +1,0 @@
-DROP INDEX "repository_connection_workspace_kind_unique";--> statement-breakpoint
-CREATE UNIQUE INDEX "repository_connection_singleton_unique" ON "repository_connections" USING btree ("workspace_id","kind") WHERE "repository_connections"."kind" = 'context' or ("repository_connections"."kind" = 'primary_application' and "repository_connections"."deleted_at" is null);

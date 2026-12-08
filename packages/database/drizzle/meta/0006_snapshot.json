@@ -1,5 +1,5 @@
 {
-  "id": "a7c5a2fd-8169-4b9b-aaa4-a55476986d02",
+  "id": "ae971be4-c47f-4709-907e-dbec3fd6fd8d",
   "prevId": "3736df84-bda0-4e42-9159-ae69248af29d",
   "version": "7",
   "dialect": "postgresql",
@@ -1342,11 +1342,11 @@
           "method": "btree",
           "with": {}
         },
-        "application_index_run_workspace_current_unique": {
-          "name": "application_index_run_workspace_current_unique",
+        "application_index_run_connection_current_unique": {
+          "name": "application_index_run_connection_current_unique",
           "columns": [
             {
-              "expression": "workspace_id",
+              "expression": "connection_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5414,6 +5414,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "application_connection_id": {
+          "name": "application_connection_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "application_source_generation": {
+          "name": "application_source_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "branch": {
           "name": "branch",
           "type": "text",
@@ -7067,8 +7079,8 @@
         }
       },
       "indexes": {
-        "repository_connection_workspace_kind_unique": {
-          "name": "repository_connection_workspace_kind_unique",
+        "repository_connection_singleton_unique": {
+          "name": "repository_connection_singleton_unique",
           "columns": [
             {
               "expression": "workspace_id",
@@ -7084,6 +7096,7 @@
             }
           ],
           "isUnique": true,
+          "where": "\"repository_connections\".\"kind\" = 'context' or (\"repository_connections\".\"kind\" = 'primary_application' and \"repository_connections\".\"deleted_at\" is null)",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -9961,7 +9974,8 @@
       "schema": "public",
       "values": [
         "context",
-        "primary_application"
+        "primary_application",
+        "application"
       ]
     },
     "public.repository_status": {
