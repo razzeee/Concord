@@ -124,16 +124,16 @@ function StatusPill({
 }
 
 function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copies, setCopies] = useState(0);
+  const [copyFeedbackKey, setCopyFeedbackKey] = useState(0);
   useEffect(() => {
-    if (!copies) return;
-    const timer = window.setTimeout(() => setCopies(0), 1800);
+    if (!copyFeedbackKey) return;
+    const timer = window.setTimeout(() => setCopyFeedbackKey(0), 1800);
     return () => window.clearTimeout(timer);
-  }, [copies]);
+  }, [copyFeedbackKey]);
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(value);
-      setCopies((count) => count + 1);
+      setCopyFeedbackKey((key) => key + 1);
       toast.add({ title: `Copied ${label}` });
     } catch {
       toast.add({
@@ -152,8 +152,8 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       title={`Copy ${label}`}
       className="text-muted-foreground hover:text-foreground"
     >
-      {copies ? (
-        <CheckIcon key={copies} className="copy-check text-success" />
+      {copyFeedbackKey ? (
+        <CheckIcon key={copyFeedbackKey} className="copy-check text-success" />
       ) : (
         <CopyIcon />
       )}
