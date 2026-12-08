@@ -30,6 +30,9 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   storyMatchesCurrent?: boolean;
   /** @pattern ^\/[a-z0-9]+(?:-[a-z0-9]+)*\/workbench\/[1-9]\d*$ */
   url: string;
+  /** @nullable */
+  applicationRepositoryUrl?: string | null;
+  applicationConnectionId?: string | null;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   workspaceId: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */

@@ -1,7 +1,7 @@
 import crypto, { timingSafeEqual } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
   applyScheduleRunOutcome,
@@ -562,6 +562,7 @@ export function registerScheduleRoutes(
         and(
           eq(repositoryConnections.workspaceId, workspaceId),
           eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
         ),
       )
       .limit(1);
@@ -1071,6 +1072,8 @@ export function registerScheduleRoutes(
             .for("update");
           if (!queued) return null;
           const created = await insertThread({
+            applicationConnectionId: primaryRepo.repo.id,
+            applicationSourceGeneration: primaryRepo.repo.sourceGeneration,
             createdByUserId: actorUserId,
             agentProfileId: profile.id,
             modelOverride: schedule.modelOverride,

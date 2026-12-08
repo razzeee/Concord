@@ -113,6 +113,8 @@ import {
   loginSchema,
   publishContextDraftSchema,
   repositoryConnectionSchema,
+  updateRepositoryDescriptionSchema,
+  removeRepositoryQuerySchema,
   repositoryKindSchema,
   resolveContextDraftSchema,
   retryAnalysisSessionRequestSchema,
@@ -142,6 +144,7 @@ import {
 } from "@concord/contracts";
 import {
   mergeContextDraft,
+  editableArtifactFields,
   parseContextSnapshot,
   renderContextArtifact,
   validateContextDraft,
@@ -204,6 +207,7 @@ import {
   type PenpotApiOptions,
 } from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
+import { threadApplicationRun } from "./workbench-context.js";
 import { registerWorkspaceImportRoutes } from "./workspace-imports.js";
 import { registerScheduleRoutes } from "./schedules.js";
 import {
@@ -604,6 +608,15 @@ export async function createApp(options: AppOptions) {
       );
     }
 
+    function repositorySelector(key: string) {
+      if (idSchema.safeParse(key).success)
+        return and(
+          eq(repositoryConnections.kind, "application"),
+          eq(repositoryConnections.id, key),
+        );
+      return eq(repositoryConnections.kind, repositoryKindSchema.parse(key));
+    }
+
     function publicRepository(
       connection: typeof repositoryConnections.$inferSelect,
       providerTypeByConnectionId?: Map<string, GitForgeProviderType>,
@@ -615,7 +628,13 @@ export async function createApp(options: AppOptions) {
         id: connection.id,
         workspaceId: connection.workspaceId,
         kind: connection.kind,
+        generation: connection.generation,
         url: connection.pendingUrl ?? connection.url ?? "",
+        description:
+          connection.descriptionUrl ===
+          (connection.pendingUrl ?? connection.url)
+            ? connection.description
+            : null,
         ref: connection.pendingRef ?? connection.ref ?? "",
         status: connection.status,
         revision: connection.currentRevision,
@@ -627,6 +646,21 @@ export async function createApp(options: AppOptions) {
           connection.gitForgeConnectionId &&
           providerTypeByConnectionId?.has(connection.gitForgeConnectionId),
         ),
+        activeRepository:
+          connection.pendingUrl &&
+          connection.fullName &&
+          connection.gitForgeConnectionId &&
+          connection.externalRepositoryId
+            ? {
+                connectionId: connection.gitForgeConnectionId,
+                externalRepositoryId: connection.externalRepositoryId,
+                fullName: connection.fullName,
+                description:
+                  connection.descriptionUrl === connection.url
+                    ? connection.description
+                    : null,
+              }
+            : undefined,
         provider: displayedForgeConnectionId
           ? {
               type:
@@ -1161,14 +1195,26 @@ export async function createApp(options: AppOptions) {
       };
     }
 
-    async function indexedApplication(userId: string, workspaceId: string) {
-      await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
+    async function indexedApplication(workspaceId: string) {
       const [run] = await db
         .select()
         .from(applicationIndexRuns)
         .where(
           and(
             eq(applicationIndexRuns.workspaceId, workspaceId),
+            inArray(
+              applicationIndexRuns.connectionId,
+              db
+                .select({ id: repositoryConnections.id })
+                .from(repositoryConnections)
+                .where(
+                  and(
+                    eq(repositoryConnections.workspaceId, workspaceId),
+                    eq(repositoryConnections.kind, "primary_application"),
+                    isNull(repositoryConnections.deletedAt),
+                  ),
+                ),
+            ),
             eq(applicationIndexRuns.status, "completed"),
             eq(applicationIndexRuns.current, true),
           ),
@@ -1198,7 +1244,10 @@ export async function createApp(options: AppOptions) {
           and(
             eq(repositoryConnections.id, run.connectionId),
             eq(repositoryConnections.workspaceId, workspaceId),
-            eq(repositoryConnections.kind, "primary_application"),
+            inArray(repositoryConnections.kind, [
+              "primary_application",
+              "application",
+            ]),
             isNull(repositoryConnections.deletedAt),
           ),
         )
@@ -1244,7 +1293,7 @@ export async function createApp(options: AppOptions) {
         metadata: {
           repository: {
             connectionId: run.connectionId,
-            kind: "primary_application" as const,
+            kind: connection.kind,
             url: run.sourceUrl,
             ref: run.sourceRef,
             fullName: run.sourceFullName,
@@ -1520,7 +1569,33 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
       kind: AnalysisSessionSourceKind,
       executor: SqlExecutor = db,
+      applicationId?: string,
     ) {
+      const sourceFilter =
+        kind === "code" && applicationId
+          ? and(
+              eq(repositoryConnections.id, applicationId),
+              inArray(repositoryConnections.kind, [
+                "primary_application",
+                "application",
+              ]),
+            )
+          : eq(
+              repositoryConnections.kind,
+              kind === "context" ? "context" : "primary_application",
+            );
+      const [connection] = await executor
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, workspaceId),
+            sourceFilter,
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!connection) return { connection, run: undefined };
       const [run] =
         kind === "context"
           ? await executor
@@ -1529,6 +1604,7 @@ export async function createApp(options: AppOptions) {
               .where(
                 and(
                   eq(contextIndexRuns.workspaceId, workspaceId),
+                  eq(contextIndexRuns.connectionId, connection.id),
                   eq(contextIndexRuns.status, "completed"),
                   eq(contextIndexRuns.current, true),
                 ),
@@ -1540,41 +1616,21 @@ export async function createApp(options: AppOptions) {
               .where(
                 and(
                   eq(applicationIndexRuns.workspaceId, workspaceId),
+                  eq(applicationIndexRuns.connectionId, connection.id),
+                  applicationId
+                    ? eq(
+                        applicationIndexRuns.sourceGeneration,
+                        connection.sourceGeneration,
+                      )
+                    : undefined,
+                  applicationId
+                    ? sql`${applicationIndexRuns.sourceUrl} = ${connection.url}`
+                    : undefined,
                   eq(applicationIndexRuns.status, "completed"),
                   eq(applicationIndexRuns.current, true),
                 ),
               )
               .limit(1);
-      const [connection] = run
-        ? await executor
-            .select()
-            .from(repositoryConnections)
-            .where(
-              and(
-                eq(repositoryConnections.workspaceId, workspaceId),
-                eq(repositoryConnections.id, run.connectionId),
-                eq(
-                  repositoryConnections.kind,
-                  kind === "context" ? "context" : "primary_application",
-                ),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
-            .limit(1)
-        : await executor
-            .select()
-            .from(repositoryConnections)
-            .where(
-              and(
-                eq(repositoryConnections.workspaceId, workspaceId),
-                eq(
-                  repositoryConnections.kind,
-                  kind === "context" ? "context" : "primary_application",
-                ),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
-            .limit(1);
       return { run, connection };
     }
 
@@ -1582,11 +1638,13 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
       kind: AnalysisSessionSourceKind,
       executor: SqlExecutor,
+      applicationId?: string,
     ): Promise<typeof analysisSessionSources.$inferInsert> {
       const { run, connection } = await currentAnalysisSource(
         workspaceId,
         kind,
         executor,
+        applicationId,
       );
       if (run && connection?.status === "current")
         return {
@@ -1664,6 +1722,10 @@ export async function createApp(options: AppOptions) {
         const current = await currentAnalysisSource(
           session.workspaceId,
           source.kind,
+          db,
+          source.kind === "code"
+            ? (source.connectionId ?? undefined)
+            : undefined,
         );
         const currentIsAvailable = Boolean(
           current.run && current.connection?.status === "current",
@@ -3743,17 +3805,75 @@ export async function createApp(options: AppOptions) {
               "The Git forge connection changed while selecting the repository",
             );
           }
-          const [existing] = await tx
+          const matches = await tx
             .select()
             .from(repositoryConnections)
             .where(
               and(
                 eq(repositoryConnections.workspaceId, workspaceId),
-                eq(repositoryConnections.kind, input.kind),
+                isNull(repositoryConnections.deletedAt),
+                or(
+                  and(
+                    eq(
+                      repositoryConnections.pendingGitForgeConnectionId,
+                      currentForge.id,
+                    ),
+                    eq(
+                      repositoryConnections.pendingExternalRepositoryId,
+                      repository.id,
+                    ),
+                  ),
+                  and(
+                    eq(
+                      repositoryConnections.gitForgeConnectionId,
+                      currentForge.id,
+                    ),
+                    eq(
+                      repositoryConnections.externalRepositoryId,
+                      repository.id,
+                    ),
+                  ),
+                ),
               ),
             )
-            .limit(1)
             .for("update");
+          if (matches.some((row) => row.kind !== input.kind))
+            throw new HttpError(
+              409,
+              "repository_already_connected",
+              "This Git repository is already connected in another role.",
+            );
+          if (
+            input.kind === "application" &&
+            matches.some(
+              (row) =>
+                row.pendingUrl &&
+                (row.pendingGitForgeConnectionId !== currentForge.id ||
+                  row.pendingExternalRepositoryId !== repository.id),
+            )
+          )
+            throw new HttpError(
+              409,
+              "repository_replacement_pending",
+              "This repository already has a replacement waiting to synchronize.",
+            );
+          const [existing] =
+            input.kind === "application"
+              ? matches
+              : await tx
+                  .select()
+                  .from(repositoryConnections)
+                  .where(
+                    and(
+                      eq(repositoryConnections.workspaceId, workspaceId),
+                      eq(repositoryConnections.kind, input.kind),
+                      input.kind === "primary_application"
+                        ? isNull(repositoryConnections.deletedAt)
+                        : undefined,
+                    ),
+                  )
+                  .limit(1)
+                  .for("update");
           const generation = (existing?.generation ?? 0) + 1;
           const samePendingSource =
             existing?.pendingUrl === repository.cloneUrl &&
@@ -3896,7 +4016,11 @@ export async function createApp(options: AppOptions) {
                 isNull(repositoryConnections.deletedAt),
               ),
             )
-            .orderBy(asc(repositoryConnections.kind)),
+            .orderBy(
+              asc(repositoryConnections.kind),
+              asc(repositoryConnections.createdAt),
+              asc(repositoryConnections.id),
+            ),
           loadWorkspaceForgeProviderMap(workspaceId),
         ]);
         return rows.map((row) => publicRepository(row, providerMap));
@@ -3907,7 +4031,8 @@ export async function createApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      const application = await indexedApplication(user.id, workspaceId);
+      await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+      const application = await indexedApplication(workspaceId);
       const filters = codeFilters(request.query as Record<string, unknown>);
       const containsQuery = `%${escapeIlike(filters.q)}%`;
       const fileConditions = [
@@ -3966,9 +4091,13 @@ export async function createApp(options: AppOptions) {
             : 12;
         const limit = Math.max(1, Math.min(30, rawLimit));
 
-        let application: Awaited<ReturnType<typeof indexedApplication>>;
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const threadId = idSchema.optional().parse(query.threadId);
+        let run: typeof applicationIndexRuns.$inferSelect | undefined;
         try {
-          application = await indexedApplication(user.id, workspaceId);
+          run = threadId
+            ? await threadApplicationRun(db, workspaceId, threadId)
+            : (await indexedApplication(workspaceId)).run;
         } catch (error) {
           if (
             error instanceof HttpError &&
@@ -3978,6 +4107,7 @@ export async function createApp(options: AppOptions) {
           }
           throw error;
         }
+        if (!run) return codeMentionCollectionSchema.parse({ items: [] });
 
         const escapedQuery = escapeIlike(q);
         const containsQuery = `%${escapedQuery}%`;
@@ -3987,17 +4117,13 @@ export async function createApp(options: AppOptions) {
           ? limit - fileLimit
           : Math.max(0, limit - fileLimit);
 
-        const fileConditions = [
-          eq(indexedApplicationFiles.runId, application.run.id),
-        ];
+        const fileConditions = [eq(indexedApplicationFiles.runId, run.id)];
         if (q) {
           fileConditions.push(
             sql`${indexedApplicationFiles.path} ilike ${containsQuery} escape E'\\\\'`,
           );
         }
-        const symbolConditions = [
-          eq(indexedApplicationSymbols.runId, application.run.id),
-        ];
+        const symbolConditions = [eq(indexedApplicationSymbols.runId, run.id)];
         if (q) {
           symbolConditions.push(
             or(
@@ -5167,19 +5293,7 @@ export async function createApp(options: AppOptions) {
         input.artifact ??
         (previous && (previous.status === "abandoned" || !baseFile)
           ? previous.artifact
-          : draftArtifactInputSchema.parse({
-              id: parsed!.id,
-              type: parsed!.type,
-              title: parsed!.title,
-              status: parsed!.status,
-              owners: parsed!.owners,
-              capabilities: parsed!.capabilities,
-              relationships: parsed!.relationships.map(({ type, target }) => ({
-                type,
-                target,
-              })),
-              markdown: parsed!.markdown,
-            }));
+          : draftArtifactInputSchema.parse(editableArtifactFields(parsed)));
       const renderedMarkdown = renderContextArtifact(
         baseFile?.content ?? previous?.renderedMarkdown ?? "",
         artifact,
@@ -5971,6 +6085,74 @@ export async function createApp(options: AppOptions) {
     );
 
     app.put(
+      "/api/workspaces/:workspaceId/repositories/:kind/description",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, kind: rawKind } = request.params as {
+          workspaceId: string;
+          kind: string;
+        };
+        const input = updateRepositoryDescriptionSchema.parse(request.body);
+        await db.transaction(async (tx) => {
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [row] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                repositorySelector(rawKind),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .for("update");
+          if (!row)
+            throw new HttpError(
+              404,
+              "repository_not_found",
+              "Repository connection was not found",
+            );
+          const url = row.pendingUrl ?? row.url;
+          const current = row.descriptionUrl === url ? row.description : null;
+          if (
+            row.id !== input.connectionId ||
+            url !== input.url ||
+            current !== input.previousDescription
+          )
+            throw new HttpError(
+              409,
+              "repository_changed",
+              "The repository changed. Cancel and reopen the editor to use the latest description.",
+            );
+          await tx
+            .update(repositoryConnections)
+            .set({
+              description: input.description,
+              descriptionUrl: input.description ? url : null,
+            })
+            .where(eq(repositoryConnections.id, row.id));
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "repository.description_updated",
+            targetType: "repository",
+            targetId: row.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { kind: row.kind },
+          });
+        });
+        return reply.code(204).send();
+      },
+    );
+
+    app.put(
       "/api/workspaces/:workspaceId/repositories/:kind",
       async (request, reply) => {
         const user = await requireUser(request, reply);
@@ -5979,7 +6161,10 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           kind: string;
         };
-        const kind = repositoryKindSchema.parse(rawKind);
+        const additional = idSchema.safeParse(rawKind).success;
+        const kind = additional
+          ? ("application" as const)
+          : repositoryKindSchema.parse(rawKind);
         const input = saveRepositoryConnectionSchema.parse(request.body);
         const connection = await db.transaction(async (tx) => {
           await tx.execute(
@@ -5997,7 +6182,10 @@ export async function createApp(options: AppOptions) {
             .where(
               and(
                 eq(repositoryConnections.workspaceId, workspaceId),
-                eq(repositoryConnections.kind, kind),
+                repositorySelector(rawKind),
+                kind !== "context"
+                  ? isNull(repositoryConnections.deletedAt)
+                  : undefined,
               ),
             )
             .limit(1)
@@ -6033,6 +6221,7 @@ export async function createApp(options: AppOptions) {
               : (existing?.sourceGeneration ?? 0) + 1;
           const values = {
             workspaceId,
+            ...(additional ? { id: rawKind } : {}),
             gitForgeConnectionId: existing?.gitForgeConnectionId ?? null,
             externalRepositoryId: existing?.externalRepositoryId ?? null,
             fullName: existing?.fullName ?? null,
@@ -6067,8 +6256,17 @@ export async function createApp(options: AppOptions) {
                 .set(values)
                 .where(eq(repositoryConnections.id, existing.id))
                 .returning()
-            : await tx.insert(repositoryConnections).values(values).returning();
-          if (!saved) throw new Error("Repository connection was not saved");
+            : await tx
+                .insert(repositoryConnections)
+                .values(values)
+                .onConflictDoNothing({ target: repositoryConnections.id })
+                .returning();
+          if (!saved)
+            throw new HttpError(
+              409,
+              "repository_id_unavailable",
+              "This repository ID is no longer available. Add a new connection.",
+            );
           const operationId = crypto.randomUUID();
           await recordAudit(tx, {
             workspaceId,
@@ -6116,19 +6314,19 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           kind: string;
         };
-        const kind = repositoryKindSchema.parse(rawKind);
         await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-        const [connection] = await db
+        const history = await db
           .select({ id: repositoryConnections.id })
           .from(repositoryConnections)
           .where(
             and(
               eq(repositoryConnections.workspaceId, workspaceId),
-              eq(repositoryConnections.kind, kind),
+              idSchema.safeParse(rawKind).success
+                ? eq(repositoryConnections.id, rawKind)
+                : repositorySelector(rawKind),
             ),
-          )
-          .limit(1);
-        if (!connection)
+          );
+        if (!history.length)
           throw new HttpError(
             404,
             "repository_not_found",
@@ -6137,7 +6335,12 @@ export async function createApp(options: AppOptions) {
         const revisions = await db
           .select()
           .from(repositoryRevisions)
-          .where(eq(repositoryRevisions.connectionId, connection.id))
+          .where(
+            inArray(
+              repositoryRevisions.connectionId,
+              history.map((row) => row.id),
+            ),
+          )
           .orderBy(desc(repositoryRevisions.synchronizedAt));
         return revisions.map((revision) => ({
           id: revision.id,
@@ -6160,10 +6363,10 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           kind: string;
         };
-        const kind = repositoryKindSchema.parse(rawKind);
+        const selector = repositorySelector(rawKind);
         const connection = await db.transaction(async (tx) => {
           await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`,
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${rawKind}`}))`,
           );
           await authorizeWorkspace(
             tx,
@@ -6177,7 +6380,7 @@ export async function createApp(options: AppOptions) {
             .where(
               and(
                 eq(repositoryConnections.workspaceId, workspaceId),
-                eq(repositoryConnections.kind, kind),
+                selector,
                 isNull(repositoryConnections.deletedAt),
               ),
             )
@@ -6219,7 +6422,7 @@ export async function createApp(options: AppOptions) {
             targetId: current.id,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { kind, generation },
+            metadata: { kind: current.kind, generation },
           });
           return updated!;
         });
@@ -6237,10 +6440,11 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           kind: string;
         };
-        const kind = repositoryKindSchema.parse(rawKind);
+        const selector = repositorySelector(rawKind);
+        const expected = removeRepositoryQuerySchema.parse(request.query);
         await db.transaction(async (tx) => {
           await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`,
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${rawKind}`}))`,
           );
           await authorizeWorkspace(
             tx,
@@ -6261,30 +6465,46 @@ export async function createApp(options: AppOptions) {
               pendingDefaultBranch: null,
               pendingSourceGeneration: null,
               deletedAt: new Date(),
+              description: null,
+              descriptionUrl: null,
               generation: sql`${repositoryConnections.generation} + 1`,
               updatedAt: new Date(),
             })
             .where(
               and(
                 eq(repositoryConnections.workspaceId, workspaceId),
-                eq(repositoryConnections.kind, kind),
+                selector,
+                expected.connectionId
+                  ? eq(repositoryConnections.id, expected.connectionId)
+                  : undefined,
+                expected.generation
+                  ? eq(repositoryConnections.generation, expected.generation)
+                  : undefined,
                 isNull(repositoryConnections.deletedAt),
               ),
             )
             .returning();
-          if (!connection)
+          if (!connection) {
+            if (expected.connectionId)
+              throw new HttpError(
+                409,
+                "repository_changed",
+                "The repository changed. Cancel and reopen the removal dialog.",
+              );
             throw new HttpError(
               404,
               "repository_not_found",
               "Repository connection was not found",
             );
-          if (kind === "primary_application")
+          }
+          if (connection.kind !== "context")
             await tx
               .update(applicationIndexRuns)
               .set({ current: false, updatedAt: new Date() })
               .where(
                 and(
                   eq(applicationIndexRuns.workspaceId, workspaceId),
+                  eq(applicationIndexRuns.connectionId, connection.id),
                   eq(applicationIndexRuns.current, true),
                 ),
               );
@@ -6296,7 +6516,7 @@ export async function createApp(options: AppOptions) {
             targetId: connection.id,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { kind },
+            metadata: { kind: connection.kind },
           });
         });
         return reply.code(204).send();

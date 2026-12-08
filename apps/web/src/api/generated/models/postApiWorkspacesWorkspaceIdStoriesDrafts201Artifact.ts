@@ -10,6 +10,7 @@ import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactStatus } from 
 import type { PostApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactType } from './postApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactType';
 
 export type PostApiWorkspacesWorkspaceIdStoriesDrafts201Artifact = {
+  targetRepositoryId?: string | null;
   id: string;
   type: PostApiWorkspacesWorkspaceIdStoriesDrafts201ArtifactType;
   title: string;

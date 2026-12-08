@@ -49,6 +49,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { createApp } from "./app.js";
+import { loadThreadSystemContext } from "./workbench-context.js";
 
 const url = process.env.TEST_DATABASE_URL;
 
@@ -141,6 +142,71 @@ describe.skipIf(!url)(
       await database.db.delete(users).where(eq(users.email, engineerEmail));
       await database.db.delete(users).where(eq(users.email, productEmail));
       await database.pool.end();
+    });
+
+    test("repository descriptions are available on demand in agent context", async () => {
+      const url = "https://git.example.test/team/context.git";
+      const revision = "a".repeat(40);
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          url,
+          ref: "main",
+          currentRevision: revision,
+        })
+        .returning();
+      const threadContext = () =>
+        loadThreadSystemContext(database.db, {
+          workspaceId,
+          thread: {
+            id: repo!.id,
+            branch: "feature",
+            baseBranch: "main",
+            storyArtifactId: null,
+            storyPath: null,
+          },
+          latestContextRun: async () => null,
+        });
+      try {
+        const before = await threadContext();
+        const description = "Product decisions about notification preferences.";
+        const saved = await app.inject({
+          method: "PUT",
+          url: `/api/workspaces/${workspaceId}/repositories/context/description`,
+          headers: { cookie: ownerCookie },
+          payload: {
+            connectionId: repo!.id,
+            url,
+            previousDescription: null,
+            description,
+          },
+        });
+        expect(saved.statusCode).toBe(204);
+        const overview = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/mcp`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "workspace_overview", arguments: {} },
+          },
+        });
+        expect(overview.statusCode).toBe(200);
+        expect(
+          JSON.parse(overview.json().result.content[0].text).repositories,
+        ).toContainEqual(
+          expect.objectContaining({ kind: "context", revision, description }),
+        );
+        expect(await threadContext()).toBe(before);
+      } finally {
+        await database.db
+          .delete(repositoryConnections)
+          .where(eq(repositoryConnections.id, repo!.id));
+      }
     });
 
     test("question responses require engineering access and reject duplicate or closed tasks", async () => {

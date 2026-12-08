@@ -215,6 +215,8 @@ export const workbenchThreadCreatedSchema = workbenchThreadSchema.extend({
 });
 export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   {
+    applicationRepositoryUrl: z.string().nullable().optional(),
+    applicationConnectionId: idSchema.nullable().optional(),
     workspaceId: idSchema,
     agentProfileId: idSchema,
     profileRestriction: workbenchProfileRestrictionSchema.optional(),
@@ -336,6 +338,11 @@ export const workspaceJobSchema = z.object({
 });
 
 export const repositoryKindSchema = z.enum(["context", "primary_application"]);
+export const connectedRepositoryKindSchema = z.enum([
+  "context",
+  "primary_application",
+  "application",
+]);
 export const repositoryStatusSchema = z.enum([
   "current",
   "stale",
@@ -472,7 +479,7 @@ export const gitForgeRepositorySummarySchema = z
   .strict();
 export const gitForgeRepositorySelectionSchema = z
   .object({
-    kind: repositoryKindSchema,
+    kind: connectedRepositoryKindSchema,
     externalRepositoryId: gitForgeRepositoryIdSchema,
   })
   .strict();
@@ -482,13 +489,33 @@ export const repositoryProviderSchema = gitForgeRepositorySummarySchema
     connectionId: idSchema,
   })
   .strict();
+const repositoryDescription = z.string().trim().min(1).max(500).nullable();
+export const removeRepositoryQuerySchema = z
+  .object({
+    connectionId: idSchema.optional(),
+    generation: z.coerce.number().int().positive().optional(),
+  })
+  .refine(
+    (query) =>
+      (query.connectionId === undefined) === (query.generation === undefined),
+    "Supply both connectionId and generation to check the repository before removal.",
+  );
+export const updateRepositoryDescriptionSchema = z
+  .object({
+    connectionId: idSchema,
+    url: z.string(),
+    previousDescription: repositoryDescription,
+    description: repositoryDescription,
+  })
+  .strict();
 export const repositoryConnectionSchema = z
   .object({
     id: idSchema,
     workspaceId: idSchema,
-    kind: repositoryKindSchema,
+    kind: connectedRepositoryKindSchema,
     url: z.string(),
     ref: z.string(),
+    generation: z.number().int().positive(),
     status: repositoryStatusSchema,
     revision: z.string().nullable(),
     sourceTimestamp: z.string().datetime().nullable(),
@@ -496,6 +523,15 @@ export const repositoryConnectionSchema = z
     errorCode: z.string().nullable(),
     provider: repositoryProviderSchema.nullable(),
     activeGitHost: z.boolean().optional(),
+    activeRepository: z
+      .object({
+        connectionId: idSchema,
+        externalRepositoryId: gitForgeRepositoryIdSchema,
+        fullName: repositoryFullNameSchema,
+        description: repositoryDescription,
+      })
+      .optional(),
+    description: repositoryDescription.optional(),
   })
   .strict();
 export const repositorySynchronizationJobSchema = z
@@ -691,7 +727,7 @@ export const codeSearchFiltersSchema = z
 export const repositoryProvenanceSchema = z
   .object({
     connectionId: idSchema,
-    kind: z.literal("primary_application"),
+    kind: z.enum(["primary_application", "application"]),
     url: saveRepositoryConnectionSchema.shape.url,
     ref: z.string().trim().min(1).max(255),
     fullName: repositoryFullNameSchema.nullable(),
@@ -954,6 +990,7 @@ export const contextDraftPathSchema = z
   );
 export const draftArtifactInputSchema = z
   .object({
+    targetRepositoryId: idSchema.nullable().optional(),
     id: z.string(),
     type: artifactTypeSchema,
     title: z.string(),
@@ -997,6 +1034,7 @@ export const contextDraftConflictSchema = z
   .object({
     field: z.enum([
       "artifact",
+      "targetRepositoryId",
       "id",
       "type",
       "title",

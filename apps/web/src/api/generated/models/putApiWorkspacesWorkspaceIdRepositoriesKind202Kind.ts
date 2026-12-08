@@ -11,4 +11,5 @@ export type PutApiWorkspacesWorkspaceIdRepositoriesKind202Kind = typeof PutApiWo
 export const PutApiWorkspacesWorkspaceIdRepositoriesKind202Kind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

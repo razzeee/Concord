@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ActiveRepository } from './postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ActiveRepository';
 import type { PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Kind } from './postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Kind';
 import type { PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Provider } from './postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Provider';
 import type { PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Status } from './postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Status';
@@ -16,6 +17,11 @@ export type PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202 = {
   kind: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Kind;
   url: string;
   ref: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  generation: number;
   status: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Status;
   /** @nullable */
   revision: string | null;
@@ -25,4 +31,6 @@ export type PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202 = {
   errorCode: string | null;
   provider: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Provider;
   activeGitHost?: boolean;
+  activeRepository?: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ActiveRepository;
+  description?: string | null;
 };

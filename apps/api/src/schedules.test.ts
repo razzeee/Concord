@@ -752,6 +752,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
         )
         .where(eq(interactiveThreads.scheduleId, schedule!.id));
       expect(existsSync(linked!.interactive_threads.worktreePath)).toBe(true);
+      expect(linked!.interactive_threads.applicationSourceGeneration).toBe(1);
       expect(existsSync(linked!.interactive_threads.storagePath)).toBe(true);
     } finally {
       checkout.mockRestore();

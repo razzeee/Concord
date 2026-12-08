@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdRepositories200ItemKind = typeof GetApiWo
 export const GetApiWorkspacesWorkspaceIdRepositories200ItemKind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

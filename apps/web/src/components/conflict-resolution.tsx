@@ -25,6 +25,7 @@ const FIELD_LABELS: Record<string, string> = {
   owners: "Owners",
   capabilities: "Capabilities",
   relationships: "Relationships",
+  targetRepositoryId: "Target repository",
   markdown: "Content",
   artifact: "Document",
   id: "Stable ID",
@@ -226,6 +227,11 @@ function applyFieldPatch(
         : artifact;
     case "title":
       return { ...artifact, title: typeof chosen === "string" ? chosen : "" };
+    case "targetRepositoryId":
+      return {
+        ...artifact,
+        targetRepositoryId: typeof chosen === "string" ? chosen : null,
+      };
     case "status": {
       const parsed = artifactStatusSchema.safeParse(chosen);
       return parsed.success ? { ...artifact, status: parsed.data } : artifact;

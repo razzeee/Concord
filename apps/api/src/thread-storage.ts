@@ -51,6 +51,10 @@ export async function withThreadStorage<T>(
   try {
     result = await db.transaction(async (tx) => {
       const value = await persist(tx, async () => {
+        if (input.additionalRepositoryId)
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${`repository-worktree:${input.additionalRepositoryId}`},0))`,
+          );
         const tree = await createSessionWorktree(input);
         owned = tree;
         return async (fields) => {

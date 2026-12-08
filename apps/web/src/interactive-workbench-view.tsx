@@ -104,6 +104,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuGroup,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -197,7 +198,11 @@ import {
   WorkspaceModelPicker,
   type SelectedModel,
 } from "@/components/ai-elements";
-import { NewThreadDialog } from "@/components/new-thread-dialog";
+import {
+  NewThreadDialog,
+  threadStoryPin,
+  type ThreadStory,
+} from "@/components/new-thread-dialog";
 import { QuestionComposer } from "@/components/question-composer";
 import {
   ComposerCommandDock,
@@ -783,7 +788,7 @@ export function InteractiveWorkbenchPanel({
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const coding = useWorkbenchReadiness(workspaceId, canEdit);
+  const coding = useWorkbenchReadiness(workspaceId, true, canEdit);
   const explicitSelection = search.thread ? { id: search.thread } : null;
   const [composer, setComposer] = useState("");
   const [threadDragActive, setThreadDragActive] = useState(false);
@@ -816,10 +821,10 @@ export function InteractiveWorkbenchPanel({
     taskId: string;
   } | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
-  const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
   const [newThreadDialogOpen, setNewThreadDialogOpen] = useState(false);
   const [newThreadSeed, setNewThreadSeed] = useState<{
+    story?: ThreadStory;
     title: string;
     prompt: string;
   }>({ title: "", prompt: "" });
@@ -1371,12 +1376,17 @@ export function InteractiveWorkbenchPanel({
   const [showReviewSummary, setShowReviewSummary] = useState(false);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
 
+  const primaryThread =
+    !thread?.applicationConnectionId ||
+    thread.applicationConnectionId ===
+      coding.applications.find((repo) => repo.kind === "primary_application")
+        ?.id;
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
     undefined,
     {
       query: {
-        enabled: Boolean(thread?.pullRequestNumber),
+        enabled: primaryThread && Boolean(thread?.pullRequestNumber),
         refetchInterval: 5000,
       },
     },
@@ -1611,40 +1621,16 @@ export function InteractiveWorkbenchPanel({
     setSelectedDiffFile(null);
   }, [thread?.id, thread?.agentProfileId, thread?.activeModel]);
 
-  const startForStory = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads(
-    {
-      mutation: {
-        onSuccess: async (res) => {
-          await client.invalidateQueries({ queryKey: threadsKey });
-          onSelect({ id: res.id, number: res.number });
-        },
-        onSettled: () => setStartingStoryId(null),
-      },
-    },
-  );
-  function submitStartForStory(story: {
-    id: string;
-    path: string;
-    title: string;
-  }) {
-    if (coding.missing || coding.checking) return;
-    setStartingStoryId(story.id);
-    startForStory.mutate({
-      workspaceId,
-      data: {
-        title: `Implement: ${story.title}`,
-        storyArtifactId: story.id,
-        storyPath: story.path,
-        storyRevision: storiesQuery.data?.indexedRevision,
-        prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
-        ...(selectedModel
-          ? {
-              agentProfileId: selectedModel.agentProfileId,
-              model: selectedModel.model,
-            }
-          : {}),
-      },
+  function submitStartForStory(story: (typeof stories)[number]) {
+    const snapshot = storiesQuery.data;
+    if (!snapshot) return;
+    const title = story.title ?? story.path;
+    setNewThreadSeed({
+      title: `Implement: ${title}`,
+      prompt: `Implement the product story "${title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+      story: threadStoryPin(story, snapshot.indexedRevision),
     });
+    setNewThreadDialogOpen(true);
   }
 
   const updateThread =
@@ -2243,24 +2229,9 @@ export function InteractiveWorkbenchPanel({
                 size="sm"
                 variant="ghost"
                 className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-                disabled={
-                  startForStory.isPending ||
-                  coding.checking ||
-                  Boolean(coding.missing)
-                }
-                onClick={() =>
-                  submitStartForStory({
-                    id: story.id!,
-                    path: story.path,
-                    title: story.title ?? story.path,
-                  })
-                }
+                onClick={() => submitStartForStory(story)}
               >
-                {startingStoryId === story.id ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <PlayIcon className="size-2.5" />
-                )}
+                <PlayIcon className="size-2.5" />
                 Code
               </Button>
             ) : null}
@@ -2353,17 +2324,12 @@ export function InteractiveWorkbenchPanel({
                               variant="ghost"
                               className="text-muted-foreground hover:text-foreground"
                               aria-label="New coding thread"
-                              disabled={startForStory.isPending}
                             />
                           }
                         />
                       }
                     >
-                      {startForStory.isPending ? (
-                        <Spinner />
-                      ) : (
-                        <PlusIcon className="size-3.5" />
-                      )}
+                      <PlusIcon className="size-3.5" />
                     </TooltipTrigger>
                     <TooltipContent>New coding thread</TooltipContent>
                   </Tooltip>
@@ -2376,27 +2342,20 @@ export function InteractiveWorkbenchPanel({
                       <span>New thread…</span>
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
-                    <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">
-                      Start from story
-                    </DropdownMenuLabel>
-                    {startableStories.map((story) => (
-                      <DropdownMenuItem
-                        key={story.id}
-                        disabled={coding.checking || Boolean(coding.missing)}
-                        onClick={() =>
-                          submitStartForStory({
-                            id: story.id,
-                            path: story.path,
-                            title: story.title ?? story.path,
-                          })
-                        }
-                      >
-                        <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate">
-                          {story.title ?? story.path}
-                        </span>
-                      </DropdownMenuItem>
-                    ))}
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>Start from story</DropdownMenuLabel>
+                      {startableStories.map((story) => (
+                        <DropdownMenuItem
+                          key={story.id}
+                          onClick={() => submitStartForStory(story)}
+                        >
+                          <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          <span className="truncate">
+                            {story.title ?? story.path}
+                          </span>
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuGroup>
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : (
@@ -2488,14 +2447,6 @@ export function InteractiveWorkbenchPanel({
           </div>
 
           <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5">
-            {startForStory.isError ? (
-              <Alert variant="destructive" className="mb-1">
-                <AlertDescription>
-                  {startForStory.error.message}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
             {workingCount > 0 ? renderBucket(workingBucket) : null}
 
             {settledCount > 0 ? (
@@ -2653,24 +2604,9 @@ export function InteractiveWorkbenchPanel({
                         size="sm"
                         variant="ghost"
                         className="h-5 shrink-0 px-1.5 text-[11px]"
-                        disabled={
-                          startForStory.isPending ||
-                          coding.checking ||
-                          Boolean(coding.missing)
-                        }
-                        onClick={() =>
-                          submitStartForStory({
-                            id: story.id!,
-                            path: story.path,
-                            title: story.title ?? story.path,
-                          })
-                        }
+                        onClick={() => submitStartForStory(story)}
                       >
-                        {startingStoryId === story.id ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <PlayIcon className="size-2.5" />
-                        )}
+                        <PlayIcon className="size-2.5" />
                         Code
                       </Button>
                     ) : null}
@@ -2699,6 +2635,7 @@ export function InteractiveWorkbenchPanel({
             initialTitle={newThreadSeed.title}
             initialPrompt={newThreadSeed.prompt}
             initialModel={selectedModel}
+            story={newThreadSeed.story}
             onCreated={(created) =>
               onSelect({ id: created.id, number: created.number })
             }
@@ -2733,6 +2670,17 @@ export function InteractiveWorkbenchPanel({
                   ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[.7rem] text-muted-foreground">
+                  {thread.applicationRepositoryUrl &&
+                    coding.applications.some(
+                      (repo) => repo.kind === "application",
+                    ) && (
+                      <span
+                        className="min-w-0 truncate font-mono"
+                        title={thread.applicationRepositoryUrl}
+                      >
+                        {thread.applicationRepositoryUrl}
+                      </span>
+                    )}
                   <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
                     <GitBranchIcon className="size-3 shrink-0" />
                     <span className="truncate">{thread.branch}</span>
@@ -2831,7 +2779,8 @@ export function InteractiveWorkbenchPanel({
                         : "Push PR"}
                   </Button>
                 ) : null}
-                {thread.pullRequestNumber &&
+                {primaryThread &&
+                thread.pullRequestNumber &&
                 workspace?.capabilities.includes("delivery") ? (
                   <Link
                     to="/$workspaceSlug/delivery"
@@ -2877,6 +2826,7 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {canEdit &&
                 thread.status === "active" &&
+                primaryThread &&
                 thread.pullRequestNumber ? (
                   <>
                     <Button
@@ -3873,6 +3823,7 @@ export function InteractiveWorkbenchPanel({
                   <WorkbenchSkillComposer
                     key={activeId ?? "workbench"}
                     workspaceId={workspaceId}
+                    threadId={thread.id}
                     value={composer}
                     onChange={setComposer}
                     images={attachments.images}
@@ -4114,7 +4065,7 @@ export function InteractiveWorkbenchPanel({
                     All files
                   </Button>
                 ) : null}
-                {canEdit && thread.pullRequestNumber ? (
+                {canEdit && primaryThread && thread.pullRequestNumber ? (
                   <Button
                     size="sm"
                     variant="outline"

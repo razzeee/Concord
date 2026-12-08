@@ -4,11 +4,17 @@ import { useWorkspace } from "@/lib/page-primitives";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useWorkspaceModels } from "@/components/ai-elements";
 import { Button } from "@/components/ui/button";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 
 type SetupRequirement =
   | "context"
   | "application"
   | "application-sync"
+  | "selected-application"
+  | "selected-application-sync"
   | "agent"
   | "bot"
   | "check-failed";
@@ -17,14 +23,19 @@ export function useWorkbenchReadiness(
   workspaceId: string,
   enabled = true,
   checkModels = true,
+  repositoryId?: string,
 ) {
   const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     { query: { enabled } },
   );
   const models = useWorkspaceModels(workspaceId, enabled && checkModels);
-  const application = repositories.data?.find(
-    (repository) => repository.kind === "primary_application",
+  const applications =
+    repositories.data?.filter((repo) => repo.kind !== "context") ?? [];
+  const application = applications.find((repository) =>
+    repositoryId
+      ? repository.id === repositoryId
+      : repository.kind === "primary_application",
   );
   const activeGitHost =
     application?.activeGitHost ?? Boolean(application?.provider?.fullName);
@@ -37,13 +48,15 @@ export function useWorkbenchReadiness(
     !activeGitHost &&
     !application?.provider?.fullName
   )
-    missing = "application";
+    missing = repositoryId ? "selected-application" : "application";
   else if (repositories.isSuccess && (!activeGitHost || !application?.revision))
-    missing = "application-sync";
+    missing = repositoryId ? "selected-application-sync" : "application-sync";
   else if (checkModels && models.isSuccess && !hasModels) missing = "agent";
   else if (repositories.isError || (checkModels && models.isError))
     missing = "check-failed";
   return {
+    applications,
+    application,
     missing,
     hasModels,
     checking:
@@ -53,6 +66,42 @@ export function useWorkbenchReadiness(
       if (checkModels && models.isError) void models.refetch();
     },
   };
+}
+
+export function WorkbenchRepositorySelect({
+  id,
+  readiness,
+  storyTarget,
+  onChange,
+}: {
+  id?: string;
+  readiness: ReturnType<typeof useWorkbenchReadiness>;
+  storyTarget?: string;
+  onChange: (repositoryId: string) => void;
+}) {
+  return (
+    <NativeSelect
+      id={id}
+      value={readiness.application?.id ?? ""}
+      onChange={(event) => onChange(event.target.value)}
+    >
+      {!readiness.application && (
+        <NativeSelectOption value="">
+          {storyTarget
+            ? "Story target unavailable. Choose a repository"
+            : "Choose a repository"}
+        </NativeSelectOption>
+      )}
+      {readiness.applications.map((repo) => (
+        <NativeSelectOption key={repo.id} value={repo.id}>
+          {repo.activeRepository?.fullName ??
+            repo.provider?.fullName ??
+            repo.url}
+          {repo.kind === "primary_application" ? " (primary)" : ""}
+        </NativeSelectOption>
+      ))}
+    </NativeSelect>
+  );
 }
 
 export function WorkspaceSetupHint({
@@ -76,6 +125,10 @@ export function WorkspaceSetupHint({
       "Connect a primary application repository through a Git host to use Workbench.",
     "application-sync":
       "Synchronize the primary application repository to use Workbench.",
+    "selected-application":
+      "Choose a connected Git-host repository to start this thread.",
+    "selected-application-sync":
+      "Synchronize the selected repository or choose another repository.",
     agent: "Enable a workspace bot or personal agent to use AI.",
     bot: "Enable a workspace bot to run schedules.",
     "check-failed": "Could not check workspace setup.",
@@ -84,7 +137,9 @@ export function WorkspaceSetupHint({
   return (
     <p className="text-sm text-muted-foreground" role="status">
       {message}{" "}
-      {missing === "check-failed" ? (
+      {missing === "selected-application" ||
+      missing === "selected-application-sync" ? null : missing ===
+        "check-failed" ? (
         onRetry ? (
           <Button type="button" variant="link" size="sm" onClick={onRetry}>
             Retry setup check

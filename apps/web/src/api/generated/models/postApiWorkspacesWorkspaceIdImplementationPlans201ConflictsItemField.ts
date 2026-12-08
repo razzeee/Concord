@@ -10,6 +10,7 @@ export type PostApiWorkspacesWorkspaceIdImplementationPlans201ConflictsItemField
 
 export const PostApiWorkspacesWorkspaceIdImplementationPlans201ConflictsItemField = {
   artifact: 'artifact',
+  targetRepositoryId: 'targetRepositoryId',
   id: 'id',
   type: 'type',
   title: 'title',

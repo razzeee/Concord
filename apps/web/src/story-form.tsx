@@ -161,6 +161,13 @@ export function StoryForm({
   onSelectFinding?: (id: string) => void;
 }) {
   const startingArtifact = initialArtifact ?? draft.artifact;
+  const repositories =
+    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
+  const applications = (repositories.data ?? []).filter(
+    (repo) =>
+      repo.kind !== "context" &&
+      (repo.activeGitHost || repo.provider?.fullName),
+  );
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const criteriaRef = useRef<HTMLTextAreaElement>(null);
   const [artifact, setArtifact] = useState(startingArtifact);
@@ -433,7 +440,41 @@ export function StoryForm({
               <FieldError errors={errors("owners")} />
             </Field>
 
-            {/* Feature + Additional relationships (aligned with New Document) */}
+            <Field>
+              <FieldLabel htmlFor="story-target">Target repository</FieldLabel>
+              <NativeSelect
+                id="story-target"
+                value={artifact.targetRepositoryId ?? ""}
+                disabled={!repositories.isSuccess}
+                onChange={(event) =>
+                  change({ targetRepositoryId: event.target.value || null })
+                }
+              >
+                <NativeSelectOption value="">
+                  Workspace default (primary application)
+                </NativeSelectOption>
+                {artifact.targetRepositoryId &&
+                  !applications.some(
+                    (repo) => repo.id === artifact.targetRepositoryId,
+                  ) && (
+                    <NativeSelectOption value={artifact.targetRepositoryId}>
+                      Unavailable target repository
+                    </NativeSelectOption>
+                  )}
+                {applications.map((repo) => (
+                  <NativeSelectOption key={repo.id} value={repo.id}>
+                    {repo.activeRepository?.fullName ??
+                      repo.provider?.fullName ??
+                      repo.url}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <FieldDescription>
+                {repositories.isError
+                  ? "Could not load repositories. The current target is kept."
+                  : "Default repository for Workbench threads started from this story."}
+              </FieldDescription>
+            </Field>
             <Field data-invalid={errors("relationships").length > 0}>
               <FieldLabel htmlFor="story-feature">Feature, optional</FieldLabel>
               <RichCombobox

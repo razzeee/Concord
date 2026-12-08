@@ -115,6 +115,50 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     await database.pool.end();
   });
 
+  test("does not dispatch through a disconnected primary repository", async () => {
+    const now = new Date("2026-12-04T00:00:00.000Z");
+    const id = randomUUID();
+    await database.db.insert(workspaceSchedules).values({
+      id,
+      workspaceId,
+      name: "Disconnected primary",
+      prompt: "Check changes",
+      triggerKind: "once",
+      runAt: now,
+      timezone: "UTC",
+      agentProfileId: botProfileId,
+      nextRunAt: now,
+      createdByUserId: adminUserId,
+      updatedByUserId: adminUserId,
+    });
+    await database.db
+      .update(repositoryConnections)
+      .set({ deletedAt: now })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    try {
+      const result = await sweepDueSchedules(database.db, {
+        now,
+        dispatchRun: async () => {
+          throw new Error("Unexpected dispatch");
+        },
+      });
+      expect(result.dispatched).toEqual([]);
+      const [run] = await database.db
+        .select()
+        .from(workspaceScheduleRuns)
+        .where(eq(workspaceScheduleRuns.scheduleId, id));
+      expect(run?.statusReason).toMatch(/repository/i);
+    } finally {
+      await database.db
+        .update(repositoryConnections)
+        .set({ deletedAt: null })
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      await database.db
+        .delete(workspaceSchedules)
+        .where(eq(workspaceSchedules.id, id));
+    }
+  });
+
   test("fires due recurring schedule once even under concurrent sweeps and advances nextRunAt", async () => {
     const dueAt = new Date("2026-12-04T02:00:00.000Z");
     const now = new Date("2026-12-04T02:00:30.000Z");

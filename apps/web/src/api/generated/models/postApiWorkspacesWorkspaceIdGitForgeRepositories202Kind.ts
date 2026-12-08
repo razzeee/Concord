@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202Kind = typeof Pos
 export const PostApiWorkspacesWorkspaceIdGitForgeRepositories202Kind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

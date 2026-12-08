@@ -54,10 +54,7 @@ export async function freezeCommandSources(
           eq(repositoryConnections.workspaceId, body.command.workspaceId),
         ),
       );
-    if (
-      !connection ||
-      connection.kind !== (kind === "code" ? "primary_application" : "context")
-    )
+    if (!connection || (kind === "context") !== (connection.kind === "context"))
       throw new Error("source_provenance_invalid");
     let url: string;
     if (kind === "code") {

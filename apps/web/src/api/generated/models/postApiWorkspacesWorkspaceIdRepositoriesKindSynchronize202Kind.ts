@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Kind = typ
 export const PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Kind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

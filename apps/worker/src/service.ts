@@ -1478,12 +1478,10 @@ function revisionIndexOperationId(
 
 async function enqueueRepositoryReindex(
   tx: Transaction,
-  repository: {
-    id: string;
-    workspaceId: string;
-    kind: "context" | "primary_application";
-    generation: number;
-  },
+  repository: Pick<
+    typeof repositoryConnections.$inferSelect,
+    "id" | "workspaceId" | "kind" | "generation"
+  >,
   revision: string,
 ) {
   const queue =
@@ -2001,6 +1999,9 @@ async function saveProvisionedRepository(
         and(
           eq(repositoryConnections.workspaceId, data.workspaceId),
           eq(repositoryConnections.kind, kind),
+          kind === "primary_application"
+            ? isNull(repositoryConnections.deletedAt)
+            : undefined,
         ),
       )
       .limit(1)
@@ -5237,7 +5238,8 @@ export async function processApplicationIndex(
       : [];
     if (
       !workspace ||
-      connection?.kind !== "primary_application" ||
+      !connection ||
+      connection.kind === "context" ||
       connection.generation !== data.generation ||
       connection.currentRevision !== data.revision ||
       !revision
@@ -5274,6 +5276,7 @@ export async function processApplicationIndex(
         .where(
           and(
             eq(applicationIndexRuns.workspaceId, data.workspaceId),
+            eq(applicationIndexRuns.connectionId, data.connectionId),
             eq(applicationIndexRuns.current, true),
             ne(applicationIndexRuns.id, latestRun.id),
           ),
@@ -5405,7 +5408,8 @@ export async function processApplicationIndex(
         : [];
       if (
         !workspace ||
-        connection?.kind !== "primary_application" ||
+        !connection ||
+        connection.kind === "context" ||
         connection.generation !== data.generation ||
         connection.currentRevision !== data.revision ||
         !revision
@@ -5462,6 +5466,7 @@ export async function processApplicationIndex(
         .where(
           and(
             eq(applicationIndexRuns.workspaceId, data.workspaceId),
+            eq(applicationIndexRuns.connectionId, data.connectionId),
             eq(applicationIndexRuns.current, true),
             ne(applicationIndexRuns.id, run.id),
           ),

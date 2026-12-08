@@ -10,6 +10,7 @@ import type { PatchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactStatus } from
 import type { PatchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType } from './patchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType';
 
 export type PatchApiWorkspacesWorkspaceIdDraftsDraftId200Artifact = {
+  targetRepositoryId?: string | null;
   id: string;
   type: PatchApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType;
   title: string;

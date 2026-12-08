@@ -441,6 +441,106 @@ describe.skipIf(!url)(
       await database.pool.end();
     });
 
+    test("starts a thread in its selected application repository and keeps the primary as default", async () => {
+      const [primary] = await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, repoId));
+      const checkout = join(tempRoot, "client-seed");
+      const origin = join(tempRoot, "forge", "acme", "client.git");
+      await execFileAsync("git", ["clone", primary!.url!, checkout]);
+      await writeFile(join(checkout, "client.txt"), "client");
+      await execFileAsync("git", ["-C", checkout, "add", "client.txt"]);
+      await execFileAsync("git", [
+        "-C",
+        checkout,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "-m",
+        "client",
+      ]);
+      await execFileAsync("git", ["clone", "--bare", checkout, origin]);
+      const revision = (
+        await execFileAsync("git", ["-C", checkout, "rev-parse", "HEAD"])
+      ).stdout.trim();
+      const [client] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "application",
+          gitForgeConnectionId: primary!.gitForgeConnectionId,
+          fullName: "acme/client",
+          externalRepositoryId: 2,
+          defaultBranch: "main",
+          ref: "main",
+          url: "https://public-forge.example.test/acme/client.git",
+          sourceGeneration: 3,
+          currentRevision: revision,
+        })
+        .returning();
+      const start = (repositoryId?: string) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads`,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload: { repositoryId, branch: "same-branch-in-two-repos" },
+        });
+      for (const [repositoryId, expectedRevision] of [
+        [client!.id, revision],
+        [undefined, baseRevision],
+      ] as const) {
+        const result = await start(repositoryId);
+        expect(result.statusCode, result.body).toBe(201);
+        const [row] = await database.db
+          .select()
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, result.json().id));
+        expect(row!.baseRevision).toBe(expectedRevision);
+        expect(row!.applicationConnectionId).toBe(repositoryId ?? repoId);
+        expect(row!.applicationSourceGeneration).toBe(
+          repositoryId ? client!.sourceGeneration : primary!.sourceGeneration,
+        );
+        if (repositoryId)
+          expect(row!.applicationRepositoryUrl).toBe(`file://${origin}`);
+        expect(existsSync(join(row!.worktreePath, "client.txt"))).toBe(
+          Boolean(repositoryId),
+        );
+        if (repositoryId) {
+          await database.db
+            .update(interactiveThreads)
+            .set({
+              pullRequestNumber: 10,
+              pullRequestUrl: "https://forge.example.test/acme/client/pulls/10",
+            })
+            .where(eq(interactiveThreads.id, row!.id));
+          await database.db
+            .update(repositoryConnections)
+            .set({
+              sourceGeneration: client!.sourceGeneration + 1,
+              externalRepositoryId: 7,
+            })
+            .where(eq(repositoryConnections.id, repositoryId));
+          const remoteRequest = vi.spyOn(globalThis, "fetch");
+          const push = await app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${row!.id}/push-pr`,
+            headers: { cookie: engineerCookie, origin: "http://web.test" },
+            payload: {},
+          });
+          const requests = remoteRequest.mock.calls.length;
+          remoteRequest.mockRestore();
+          expect(requests).toBe(0);
+          expect(push.statusCode, push.body).toBe(409);
+          expect(push.json().error.code).toBe("workbench_repository_changed");
+        }
+        await workbench.closeInteractiveSession(row!.id);
+      }
+      expect((await start(randomUUID())).statusCode).toBe(400);
+    });
+
     test("creates an idle Workbench thread without a prompt via workbench:write bearer token and rejects read-only tokens", async () => {
       const readReject = await app.inject({
         method: "POST",
@@ -554,6 +654,7 @@ describe.skipIf(!url)(
         storyPath?: string;
         storyArtifactId?: string;
         storyRevision?: string;
+        repositoryId?: string;
       }) =>
         app.inject({
           method: "POST",
@@ -577,6 +678,58 @@ describe.skipIf(!url)(
       });
       expect(detail.statusCode, detail.body).toBe(200);
       expect(detail.json().thread).toMatchObject(selection);
+
+      const [primary] = await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, repoId));
+      const storyOrigin = join(tempRoot, "forge", "acme", "receipts.git");
+      await execFileAsync("git", [
+        "clone",
+        "--bare",
+        primary!.url!,
+        storyOrigin,
+      ]);
+      const [target] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "application",
+          fullName: "acme/receipts",
+          defaultBranch: "main",
+          externalRepositoryId: 3,
+          gitForgeConnectionId: primary!.gitForgeConnectionId,
+          ref: "main",
+          url: `file://${storyOrigin}`,
+          currentRevision: baseRevision,
+        })
+        .returning();
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: { target_repository_id: target!.id } })
+        .where(eq(indexedContextArtifacts.runId, retained!.id));
+      const targeted = await create(selection);
+      expect(targeted.statusCode, targeted.body).toBe(201);
+      const [pinned] = await database.db
+        .select()
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.id, targeted.json().id));
+      expect(pinned!.applicationConnectionId).toBe(target!.id);
+      await workbench.closeInteractiveSession(pinned!.id);
+      await database.db
+        .update(repositoryConnections)
+        .set({ deletedAt: new Date() })
+        .where(eq(repositoryConnections.id, target!.id));
+      expect((await create(selection)).json().error.code).toBe(
+        "story_repository_unavailable",
+      );
+      const override = await create({ ...selection, repositoryId: repoId });
+      expect(override.statusCode, override.body).toBe(201);
+      await workbench.closeInteractiveSession(override.json().id);
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: {} })
+        .where(eq(indexedContextArtifacts.runId, retained!.id));
 
       for (const key of [{ storyArtifactId }, { storyPath }]) {
         const partial = await create({ ...key, storyRevision });
@@ -623,13 +776,15 @@ describe.skipIf(!url)(
           applicationIndexRunId: indexRunId,
         },
       ]);
-      const continueSession = async () => {
-        const response = await app.inject({
+      const requestContinuation = (repositoryId?: string) =>
+        app.inject({
           method: "POST",
           url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`,
           headers: { cookie: engineerCookie, origin: "http://web.test" },
-          payload: {},
+          payload: { repositoryId },
         });
+      const continueSession = async (repositoryId?: string) => {
+        const response = await requestContinuation(repositoryId);
         expect(response.statusCode, response.body).toBe(201);
         const [thread] = await database.db
           .select()
@@ -638,6 +793,94 @@ describe.skipIf(!url)(
         return thread;
       };
       expect(await continueSession()).toMatchObject(selection);
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: { target_repository_id: target!.id } })
+        .where(eq(indexedContextArtifacts.runId, retained!.id));
+      const unavailable = await requestContinuation();
+      expect(unavailable.statusCode, unavailable.body).toBe(409);
+      expect(unavailable.json().error.code).toBe(
+        "story_repository_unavailable",
+      );
+      expect(await continueSession(repoId)).toMatchObject({
+        ...selection,
+        applicationConnectionId: repoId,
+        baseRevision,
+      });
+      const targetRevision = (
+        await execFileAsync("git", [
+          "-C",
+          storyOrigin,
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.test",
+          "commit-tree",
+          `${baseRevision}^{tree}`,
+          "-p",
+          baseRevision,
+          "-m",
+          "Target revision",
+        ])
+      ).stdout.trim();
+      await execFileAsync("git", [
+        "-C",
+        storyOrigin,
+        "update-ref",
+        "refs/heads/main",
+        targetRevision,
+      ]);
+      await database.db
+        .update(repositoryConnections)
+        .set({
+          deletedAt: null,
+          currentRevision: targetRevision,
+          status: "current",
+        })
+        .where(eq(repositoryConnections.id, target!.id));
+      const continued = await continueSession();
+      expect(continued).toMatchObject({
+        ...selection,
+        applicationConnectionId: target!.id,
+        applicationSourceGeneration: target!.sourceGeneration,
+        baseRevision: targetRevision,
+      });
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: targetRevision })
+        .where(eq(repositoryConnections.id, repoId));
+      try {
+        expect(await continueSession(repoId)).toMatchObject({
+          ...selection,
+          applicationConnectionId: repoId,
+          baseRevision,
+        });
+      } finally {
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: baseRevision })
+          .where(eq(repositoryConnections.id, repoId));
+      }
+      const entries = await app.inject({
+        url: `${threads}/${continued!.id}/entries`,
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(entries.statusCode, entries.body).toBe(200);
+      expect(entries.body).toContain(
+        `application connection ${repoId} at ${baseRevision}`,
+      );
+      expect(entries.body).toContain(`acme/receipts at ${targetRevision}`);
+      await database.db
+        .update(repositoryConnections)
+        .set({ status: "stale" })
+        .where(eq(repositoryConnections.id, target!.id));
+      expect((await requestContinuation()).json().error.code).toBe(
+        "repository_not_synchronized",
+      );
+      await database.db
+        .update(indexedContextArtifacts)
+        .set({ properties: {} })
+        .where(eq(indexedContextArtifacts.runId, retained!.id));
       await database.db
         .update(analysisSessions)
         .set({ origin: { kind: "task", taskId: "receipt-investigation" } })

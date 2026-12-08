@@ -7,6 +7,7 @@ import { useWorkspace } from "@/lib/page-primitives";
 import { WorkbenchPermissionModePicker } from "@/components/workbench-permission-mode-picker";
 import {
   useWorkbenchReadiness,
+  WorkbenchRepositorySelect,
   WorkspaceSetupHint,
 } from "@/components/workspace-readiness";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -28,11 +29,37 @@ import {
   type SelectedModel,
 } from "@/components/ai-elements";
 
+export type ThreadStory = {
+  storyArtifactId: string;
+  storyPath: string;
+  storyRevision: string;
+  targetRepositoryId?: string;
+};
+
+export function threadStoryPin(
+  story: {
+    id: string | null;
+    path: string;
+    properties: Record<string, unknown>;
+  },
+  revision: string,
+): ThreadStory | undefined {
+  if (!story.id) return undefined;
+  const target = story.properties?.target_repository_id;
+  return {
+    storyArtifactId: story.id,
+    storyPath: story.path,
+    storyRevision: revision,
+    targetRepositoryId: typeof target === "string" ? target : undefined,
+  };
+}
+
 function NewThreadDialogForm({
   workspaceId,
   initialTitle,
   initialPrompt,
   initialModel,
+  story,
   onCancel,
   onCreated,
 }: {
@@ -40,13 +67,25 @@ function NewThreadDialogForm({
   initialTitle: string;
   initialPrompt: string;
   initialModel: SelectedModel | null;
+  story?: ThreadStory;
   onCancel: () => void;
   onCreated: (thread: { id: string; number?: number }) => void;
 }) {
   const client = useQueryClient();
   const { data: workspace } = useWorkspace(workspaceId);
-  const readiness = useWorkbenchReadiness(workspaceId);
+  const [repositoryId, setRepositoryId] = useState(
+    story?.targetRepositoryId ?? "",
+  );
+  const readiness = useWorkbenchReadiness(
+    workspaceId,
+    true,
+    true,
+    repositoryId,
+  );
   const [title, setTitle] = useState(initialTitle);
+  const description = readiness.application?.activeRepository
+    ? readiness.application.activeRepository.description
+    : readiness.application?.description;
   const [prompt, setPrompt] = useState(initialPrompt);
   const [model, setModel] = useState<SelectedModel | null>(initialModel);
   const [permissionModeOverride, setPermissionModeOverride] =
@@ -82,6 +121,14 @@ function NewThreadDialogForm({
           data: {
             ...(trimmedTitle ? { title: trimmedTitle } : {}),
             prompt: trimmedPrompt,
+            ...(story && {
+              storyArtifactId: story.storyArtifactId,
+              storyPath: story.storyPath,
+              storyRevision: story.storyRevision,
+            }),
+            ...(readiness.application && {
+              repositoryId: readiness.application.id,
+            }),
             ...(permissionModeOverride !== null
               ? { permissionMode: permissionModeOverride }
               : {}),
@@ -96,6 +143,25 @@ function NewThreadDialogForm({
       }}
     >
       <FieldGroup>
+        {(story ||
+          readiness.applications.some(
+            (repo) => repo.kind === "application",
+          )) && (
+          <Field>
+            <FieldLabel htmlFor="workbench-repository">
+              Application repository
+            </FieldLabel>
+            <WorkbenchRepositorySelect
+              id="workbench-repository"
+              readiness={readiness}
+              storyTarget={story?.targetRepositoryId}
+              onChange={setRepositoryId}
+            />
+            {description && (
+              <p className="text-sm text-muted-foreground">{description}</p>
+            )}
+          </Field>
+        )}
         <Field>
           <FieldLabel htmlFor="workbench-new-thread-title">
             Title (optional)
@@ -193,6 +259,7 @@ export function NewThreadDialog({
   initialTitle = "",
   initialPrompt = "",
   initialModel = null,
+  story,
 }: {
   workspaceId: string;
   open: boolean;
@@ -201,6 +268,7 @@ export function NewThreadDialog({
   initialTitle?: string;
   initialPrompt?: string;
   initialModel?: SelectedModel | null;
+  story?: ThreadStory;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -218,6 +286,7 @@ export function NewThreadDialog({
             initialTitle={initialTitle}
             initialPrompt={initialPrompt}
             initialModel={initialModel}
+            story={story}
             onCancel={() => onOpenChange(false)}
             onCreated={(thread) => {
               onOpenChange(false);

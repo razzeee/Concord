@@ -1,0 +1,2 @@
+DROP INDEX "application_index_run_workspace_current_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "application_index_run_connection_current_unique" ON "application_index_runs" USING btree ("connection_id") WHERE "application_index_runs"."current" = true;

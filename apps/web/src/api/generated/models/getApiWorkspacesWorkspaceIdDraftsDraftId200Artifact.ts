@@ -10,6 +10,7 @@ import type { GetApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactStatus } from '
 import type { GetApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType } from './getApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType';
 
 export type GetApiWorkspacesWorkspaceIdDraftsDraftId200Artifact = {
+  targetRepositoryId?: string | null;
   id: string;
   type: GetApiWorkspacesWorkspaceIdDraftsDraftId200ArtifactType;
   title: string;

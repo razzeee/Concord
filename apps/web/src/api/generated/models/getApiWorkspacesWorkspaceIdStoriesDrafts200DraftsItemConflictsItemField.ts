@@ -10,6 +10,7 @@ export type GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItemFi
 
 export const GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItemField = {
   artifact: 'artifact',
+  targetRepositoryId: 'targetRepositoryId',
   id: 'id',
   type: 'type',
   title: 'title',

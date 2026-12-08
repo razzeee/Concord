@@ -41,11 +41,14 @@ import {
   indexedContextRelationships,
   indexedApplicationFiles,
   indexedApplicationSymbols,
+  interactiveThreads,
   migrateDatabase,
   repositoryConnections,
+  repositoryRevisions,
   sessionEvents,
   users,
   workspaceMemberships,
+  workspaceAgentProfiles,
   workspaceProvisioning,
   workspaces,
 } from "@concord/database";
@@ -95,6 +98,7 @@ integration("walking-skeleton API", () => {
       runnerVerificationToken: "verification-test-token-123456789012345",
       webOrigin: origin,
       publicApiUrl: "https://api.example.test/base/",
+      rateLimitEnabled: false,
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
       repositorySnapshotReader: async (input) => ({
@@ -2634,6 +2638,61 @@ integration("walking-skeleton API", () => {
     ).toMatchObject([{ role: "admin" }]);
   });
 
+  test("additional application connections can be managed independently of the primary", async () => {
+    const cookie = await signIn();
+    const headers = { cookie, origin };
+    const workspace = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers,
+      payload: {
+        name: "Applications",
+        slug: "applications",
+        capabilities: ["core"],
+      },
+    });
+    const base = `/api/workspaces/${workspace.json().id}/repositories`;
+    const clientId = crypto.randomUUID();
+    const apiId = crypto.randomUUID();
+    for (const [key, name] of [
+      ["context", "context"],
+      ["primary_application", "server"],
+      [clientId, "client"],
+      [apiId, "api"],
+    ]) {
+      const saved = await app.inject({
+        method: "PUT",
+        url: `${base}/${key}`,
+        headers,
+        payload: { url: `https://git.example/${name}.git`, ref: "main" },
+      });
+      expect(saved.statusCode, saved.body).toBe(202);
+    }
+    const listed = await app.inject({ method: "GET", url: base, headers });
+    expect(listed.json()).toHaveLength(4);
+    expect(listed.json()).toContainEqual(
+      expect.objectContaining({ id: clientId, kind: "application" }),
+    );
+    const removed = await app.inject({
+      method: "DELETE",
+      url: `${base}/${clientId}`,
+      headers,
+    });
+    expect(removed.statusCode).toBe(204);
+    const resurrected = await app.inject({
+      method: "PUT",
+      url: `${base}/${clientId}`,
+      headers,
+      payload: { url: "https://git.example/replacement.git", ref: "main" },
+    });
+    expect(resurrected.statusCode, resurrected.body).toBe(409);
+    const remaining = await app.inject({ method: "GET", url: base, headers });
+    expect(remaining.json()).toHaveLength(3);
+    expect(remaining.json()).toContainEqual(
+      expect.objectContaining({ id: apiId, kind: "application" }),
+    );
+  });
+
   test("owners manage repository connections without exposing credentials", async () => {
     const ownerCookie = await signIn();
     const created = await app.inject({
@@ -2675,6 +2734,25 @@ integration("walking-skeleton API", () => {
       revision: null,
     });
 
+    const updateDescription = (
+      cookie: string,
+      previousDescription: string | null,
+    ) =>
+      app.inject({
+        method: "PUT",
+        url: `/api/workspaces/${workspaceId}/repositories/context/description`,
+        headers: { cookie, origin },
+        payload: {
+          connectionId: saved.json().id,
+          url: "https://git.example/context.git",
+          previousDescription,
+          description: "Shared product decisions",
+        },
+      });
+    expect((await updateDescription(viewerCookie, null)).statusCode).toBe(403);
+    expect((await updateDescription(ownerCookie, null)).statusCode).toBe(204);
+    expect((await updateDescription(ownerCookie, null)).statusCode).toBe(409);
+
     const listed = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/repositories`,
@@ -2683,7 +2761,11 @@ integration("walking-skeleton API", () => {
     expect(listed.statusCode).toBe(200);
     expect(listed.body).not.toContain(secret);
     expect(listed.json()).toMatchObject([
-      { kind: "context", url: "https://git.example/context.git" },
+      {
+        kind: "context",
+        url: "https://git.example/context.git",
+        description: "Shared product decisions",
+      },
     ]);
     expect(
       (
@@ -2724,12 +2806,42 @@ integration("walking-skeleton API", () => {
       payload: { url: "https://git.example/context.git", ref: "stable" },
     });
     expect(updated.statusCode).toBe(202);
-    expect(updated.json()).toMatchObject({ ref: "stable" });
+    expect(updated.json()).toMatchObject({
+      ref: "stable",
+      description: "Shared product decisions",
+    });
+    const replacement = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/repositories/context`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { url: "https://git.example/replacement.git", ref: "main" },
+    });
+    expect(replacement.statusCode).toBe(202);
+    expect(replacement.json().description).toBeNull();
+    expect((await updateDescription(ownerCookie, null)).statusCode).toBe(409);
+    const deleteUrl = `/api/workspaces/${workspaceId}/repositories/context`;
+    for (const query of [
+      `connectionId=${saved.json().id}`,
+      `generation=${saved.json().generation}`,
+    ]) {
+      const partial = await app.inject({
+        method: "DELETE",
+        url: `${deleteUrl}?${query}`,
+        headers: { cookie: ownerCookie, origin },
+      });
+      expect(partial.statusCode, partial.body).toBe(400);
+    }
+    const staleRemoval = await app.inject({
+      method: "DELETE",
+      url: `${deleteUrl}?connectionId=${saved.json().id}&generation=${saved.json().generation}`,
+      headers: { cookie: ownerCookie, origin },
+    });
+    expect(staleRemoval.statusCode, staleRemoval.body).toBe(409);
     expect(
       (
         await app.inject({
           method: "DELETE",
-          url: `/api/workspaces/${workspaceId}/repositories/context`,
+          url: `${deleteUrl}?connectionId=${replacement.json().id}&generation=${replacement.json().generation}`,
           headers: { cookie: ownerCookie, origin },
         })
       ).statusCode,
@@ -3835,6 +3947,62 @@ integration("walking-skeleton API", () => {
     });
     expect(publicList.statusCode, publicList.body).toBe(200);
     expect(publicList.json()).toEqual([selected.json()]);
+    forgejoRepositories.push({
+      ...forgejoRepositories[1]!,
+      id: 303,
+      fullName: "team/mobile",
+      cloneUrl: "https://forge.example.test/team/mobile.git",
+    });
+    const connectApplication = async (externalRepositoryId: number) => {
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
+        headers: { cookie: ownerCookie, origin },
+        payload: { kind: "application", externalRepositoryId },
+      });
+      expect(response.statusCode, response.body).toBe(202);
+      return response.json<{ id: string }>().id;
+    };
+    const first = await connectApplication(202);
+    expect(await connectApplication(303)).not.toBe(first);
+    expect(await connectApplication(202)).toBe(first);
+    const duplicate = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { kind: "primary_application", externalRepositoryId: 202 },
+    });
+    expect(duplicate.statusCode, duplicate.body).toBe(409);
+    expect(duplicate.json().error.code).toBe("repository_already_connected");
+    const replacementUrl = "https://git.example.test/team/replacement.git";
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        gitForgeConnectionId: forgejoConnection!.id,
+        externalRepositoryId: 202,
+        fullName: "team/application",
+        defaultBranch: "trunk",
+        url: forgejoRepositories[1]!.cloneUrl,
+        ref: "trunk",
+        pendingUrl: replacementUrl,
+        pendingGitForgeConnectionId: null,
+        pendingExternalRepositoryId: null,
+        pendingFullName: null,
+        pendingDefaultBranch: null,
+      })
+      .where(eq(repositoryConnections.id, first));
+    const attemptedAdd = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { kind: "application", externalRepositoryId: 202 },
+    });
+    expect(attemptedAdd.statusCode, attemptedAdd.body).toBe(409);
+    const [unchanged] = await database.db
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.id, first));
+    expect(unchanged?.pendingUrl).toBe(replacementUrl);
     expect(selected.body).not.toContain(webhookSecret);
     expect(
       JSON.stringify(
@@ -4256,6 +4424,14 @@ integration("walking-skeleton API", () => {
       coverage,
       completedAt: new Date(),
     });
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: connection!.id,
+      operationId: crypto.randomUUID(),
+      revision: pinnedRevision,
+      url: connection!.url!,
+      ref: connection!.ref!,
+      sourceTimestamp: new Date(),
+    });
 
     expect(
       (
@@ -4266,19 +4442,32 @@ integration("walking-skeleton API", () => {
         })
       ).statusCode,
     ).toBe(204);
-    expect(
-      (
-        await app.inject({
-          method: "PUT",
-          url: `/api/workspaces/${workspaceId}/repositories/primary_application`,
-          headers: { cookie, origin },
-          payload: {
-            url: "https://git.example.test/replacement.git",
-            ref: "main",
-          },
-        })
-      ).statusCode,
-    ).toBe(202);
+    const primary = `/api/workspaces/${workspaceId}/repositories/primary_application`;
+    const reconnected = await app.inject({
+      method: "PUT",
+      url: primary,
+      headers: { cookie, origin },
+      payload: { url: "https://git.example.test/replacement.git", ref: "main" },
+    });
+    expect(reconnected.statusCode, reconnected.body).toBe(202);
+    expect(reconnected.json().id).not.toBe(connection!.id);
+    const staleRemoval = await app.inject({
+      method: "DELETE",
+      url: `${primary}?connectionId=${connection!.id}&generation=${reconnected.json().generation}`,
+      headers: { cookie, origin },
+    });
+    expect(staleRemoval.statusCode, staleRemoval.body).toBe(409);
+    for (const key of ["primary_application", connection!.id]) {
+      const historical = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/repositories/${key}/revisions`,
+        headers: { cookie },
+      });
+      expect(historical.statusCode, historical.body).toBe(200);
+      expect(historical.json()).toMatchObject([
+        { connectionId: connection!.id, revision: pinnedRevision },
+      ]);
+    }
 
     const response = await app.inject({
       method: "GET",
@@ -5116,6 +5305,132 @@ integration("walking-skeleton API", () => {
     });
     expect(limited.statusCode, limited.body).toBe(200);
     expect(limited.json<{ items: unknown[] }>().items).toHaveLength(2);
+
+    const [client] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "application",
+        url: "https://git.example.test/team/client.git",
+        ref: "main",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const [clientRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: client!.id,
+        revision: pinnedRevision,
+        sourceUrl: client!.url!,
+        sourceRef: "main",
+        jobId: "client-mentions",
+        status: "completed",
+        current: true,
+        coverage,
+      })
+      .returning();
+    await database.db.insert(indexedApplicationFiles).values({
+      runId: clientRun!.id,
+      path: "client/search.ts",
+      language: "typescript",
+      content: "",
+      byteCount: 0,
+      checksum: "9".repeat(64),
+      searchDocument: "client/search.ts",
+    });
+    const [owner] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "admin@example.com"));
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        createdByUserId: owner!.id,
+        scope: "workspace_bot",
+        name: "Mentions",
+        provider: "fixture",
+        model: "fixture",
+      })
+      .returning();
+    const [thread] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: owner!.id,
+        agentProfileId: profile!.id,
+        title: "Client",
+        branch: "client",
+        applicationConnectionId: client!.id,
+        applicationSourceGeneration: client!.sourceGeneration,
+        applicationRepositoryUrl:
+          "https://internal-forge.example.test/team/client.git",
+        baseRevision: pinnedRevision,
+        worktreePath: "unused",
+        storagePath: "unused",
+      })
+      .returning();
+    const mentions = () =>
+      app.inject({
+        url: `/api/workspaces/${workspaceId}/code/mentions?q=search&threadId=${thread!.id}`,
+        headers: { cookie },
+      });
+    const expectedMentions = {
+      items: [
+        { kind: "file", path: "client/search.ts", language: "typescript" },
+      ],
+    };
+    expect((await mentions()).json()).toEqual(expectedMentions);
+    const replacementUrl = client!.url!;
+    await database.db
+      .update(repositoryConnections)
+      .set({ url: replacementUrl, sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, client!.id));
+    await database.db
+      .update(applicationIndexRuns)
+      .set({ current: false })
+      .where(eq(applicationIndexRuns.id, clientRun!.id));
+    const [replacementRun] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: client!.id,
+        sourceGeneration: 2,
+        revision: pinnedRevision,
+        sourceUrl: replacementUrl,
+        sourceRef: "main",
+        jobId: "replacement-mentions",
+        status: "completed",
+        current: true,
+        coverage,
+      })
+      .returning();
+    await database.db.insert(indexedApplicationFiles).values({
+      runId: replacementRun!.id,
+      path: "replacement/search.ts",
+      language: "typescript",
+      content: "",
+      byteCount: 0,
+      checksum: "9".repeat(64),
+      searchDocument: "replacement/search.ts",
+    });
+    expect((await mentions()).json()).toEqual(expectedMentions);
+    await database.db
+      .update(interactiveThreads)
+      .set({ applicationSourceGeneration: null })
+      .where(eq(interactiveThreads.id, thread!.id));
+    expect((await mentions()).json()).toEqual({ items: [] });
+    await database.db
+      .update(interactiveThreads)
+      .set({ applicationRepositoryUrl: client!.url })
+      .where(eq(interactiveThreads.id, thread!.id));
+    expect((await mentions()).json()).toEqual({ items: [] });
+    await database.db
+      .update(interactiveThreads)
+      .set({ baseRevision: "b".repeat(40) })
+      .where(eq(interactiveThreads.id, thread!.id));
+    expect((await mentions()).json()).toEqual({ items: [] });
 
     const invalid = await app.inject({
       method: "GET",
@@ -6633,6 +6948,7 @@ integration("walking-skeleton API", () => {
     const updated = {
       ...draft.artifact,
       title: "Retained outcome",
+      targetRepositoryId: crypto.randomUUID(),
       owners: ["po@example.com", "second@example.com"],
       markdown:
         "## Description\nA retained outcome.\n\n## Acceptance criteria\n- A retained condition.\n",
@@ -6666,6 +6982,9 @@ integration("walking-skeleton API", () => {
       errors: [],
       markdown: expect.stringContaining("A retained condition."),
     });
+    expect(validPreview.json().markdown).toContain(
+      `target_repository_id: ${updated.targetRepositoryId}`,
+    );
     expect(
       (
         await app.inject({

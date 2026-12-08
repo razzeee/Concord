@@ -190,7 +190,11 @@ export async function recordCommandRequest(
       if (
         !thread ||
         code?.availability !== "available" ||
-        code.revision !== thread.baseRevision
+        code.revision !== thread.baseRevision ||
+        (thread.applicationConnectionId &&
+          code.connectionId !== thread.applicationConnectionId) ||
+        (thread.applicationSourceGeneration != null &&
+          code.sourceGeneration !== thread.applicationSourceGeneration)
       )
         throw new CommandConflict("command_pins_mismatch");
       threadPermissionMode = thread.permissionMode;

@@ -11,7 +11,11 @@ To give each new workspace private context and application repositories:
 
 If provisioning fails, restore Forgejo access and restart the worker. A signed-in admin can then send `POST /api/system/workspaces/:workspaceId/provisioning/retry`. Concord resumes setup with the same repositories.
 
-The platform keeps ownership of repositories it creates. A workspace can also have one owner connection. When an owner selects a replacement repository, Concord switches the active source after a successful sync. Supply a credential for a private replacement even if its URL matches the original.
+Concord keeps ownership of the repositories it creates. A workspace owner can connect one additional Git host account and select multiple repositories from that account. When an owner replaces a repository, Concord switches the active source after a successful sync. Supply a credential for a private replacement even if its URL matches the original.
+
+In Sources, use **Add application repository** to connect another codebase. Each repository has its own description and pinned revision. Workbench threads share one context repository. Each thread uses one application repository. Schedules and the Code and Delivery views use the primary application.
+
+To set a story's default, choose **Target repository** in its draft and publish the change. Workbench uses the target from the published revision you open. You can override it for one thread. Stories without a target use the primary application. If the target is no longer connected, choose a replacement before starting.
 
 ## Penpot
 

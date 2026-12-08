@@ -486,8 +486,14 @@ async function runCodeImport(
     const [current] = await tx
       .select()
       .from(repositoryConnections)
-      .where(eq(repositoryConnections.id, repo.id))
-      .limit(1);
+      .where(
+        and(
+          eq(repositoryConnections.id, repo.id),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for("update");
     if (!current)
       throw new ImportProcessingError(
         "managed_repository_required",

@@ -301,6 +301,8 @@ integration("durable command approval", () => {
         title: "Test",
         branch: "test",
         baseRevision: revision,
+        applicationConnectionId: repo!.id,
+        applicationSourceGeneration: 1,
         worktreePath: "unused",
         storagePath: "unused",
       })
@@ -317,6 +319,17 @@ integration("durable command approval", () => {
     };
     const input = request();
     input.sources = [input.sources[0]!, pin];
+    await expect(
+      recordCommandRequest(
+        database.db,
+        {
+          ...input,
+          sources: [input.sources[0]!, { ...pin, sourceGeneration: 2 }],
+        },
+        "replacement",
+        capture,
+      ),
+    ).rejects.toMatchObject({ code: "command_pins_mismatch" });
     await expect(
       recordCommandRequest(database.db, input, "capture", {
         ...capture,
