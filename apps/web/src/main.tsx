@@ -5628,6 +5628,14 @@ function DraftPage() {
     },
   });
   const current = draft.data;
+  const [sawUnpublishedStory, setSawUnpublishedStory] = useState(false);
+  if (
+    !sawUnpublishedStory &&
+    current?.artifact.type === "story" &&
+    current.status !== "published"
+  ) {
+    setSawUnpublishedStory(true);
+  }
   const draftRepositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
@@ -5881,7 +5889,7 @@ function DraftPage() {
               </Link>
               <PublishedDraft
                 draft={current}
-                animateCheck={publish.isSuccess}
+                animateCheck={sawUnpublishedStory}
               />
             </div>
           ) : current.status === "reviewing" && current.review ? (

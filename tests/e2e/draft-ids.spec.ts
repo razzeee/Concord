@@ -75,6 +75,35 @@ test("creates a story draft when the browser lacks crypto.randomUUID", async ({
   await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
 });
 
+test("animates publication confirmed by a refresh but not on reopening", async ({
+  page,
+}) => {
+  let status = "publishing";
+  await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+    route.fulfill({
+      json: {
+        id: draftId,
+        number: draftNumber,
+        status,
+        path: "context/product/stories/refund-receipt.md",
+        artifact: { type: "story", title: "Send a refund receipt" },
+        publishedRevision: status === "published" ? "a".repeat(40) : null,
+      },
+    }),
+  );
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  await expect(page.getByText(/Your request is processing/)).toBeVisible();
+  status = "published";
+  const check = page
+    .getByRole("alert")
+    .filter({ hasText: "Changes published" })
+    .locator("svg path");
+  await expect(check).toHaveCSS("animation-name", "publication-check");
+  await page.reload();
+  await expect(check).toHaveCSS("animation-name", "none");
+});
+
 test("saves a requirement impact draft when the browser lacks crypto.randomUUID", async ({
   page,
 }) => {
