@@ -207,3 +207,34 @@ diffs-container {
 .no-transitions *::after {
   transition: none !important;
 }
+@media (prefers-reduced-motion: no-preference) {
+  .copy-check {
+    animation: copy-check 320ms ease-out;
+  }
+
+  .publication-check path {
+    stroke-dasharray: 24;
+    animation: publication-check 600ms ease-in-out;
+  }
+}
+
+@keyframes copy-check {
+  0% {
+    transform: scale(0.85);
+  }
+  55% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes publication-check {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
