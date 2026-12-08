@@ -75,6 +75,8 @@ Read the matching document before changing code in that area:
 
 ## Agent skills
 
+Use [Unslop](.agents/skills/unslop/SKILL.md) when writing documentation or UI copy.
+
 ### Issue tracker
 
 Issues are local Markdown files under `.scratch/<feature>/`. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
