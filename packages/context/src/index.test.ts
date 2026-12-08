@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   createContextTargetResolver,
+  editableArtifact,
   mergeContextDraft,
   parseContextSnapshot,
   projectStoryMarkdown,
@@ -31,6 +32,31 @@ function artifact(path: string, type: string, extra = "") {
 }
 
 describe("parseContextSnapshot", () => {
+  test("a published story target round-trips, can be cleared, and conflicts with a concurrent retarget", () => {
+    const path = "context/product/stories/outcome.md";
+    const first = "22222222-2222-4333-8444-555555555555";
+    const second = "33333333-2222-4333-8444-555555555555";
+    const base = artifact(path, "story", `target_repository_id: ${first}\n`);
+    const capabilities = ["product"] as const;
+    const draft = editableArtifact(path, base, capabilities)!;
+    expect(draft.targetRepositoryId).toBe(first);
+    const cleared = { ...draft, targetRepositoryId: null };
+    expect(renderContextArtifact(base, cleared)).not.toContain(
+      "target_repository_id",
+    );
+    const current = renderContextArtifact(base, {
+      ...draft,
+      targetRepositoryId: second,
+    });
+    expect(
+      mergeContextDraft(path, base, cleared, current, capabilities).conflicts,
+    ).toContainEqual({
+      field: "targetRepositoryId",
+      base: first,
+      draft: null,
+      current: second,
+    });
+  });
   test.each([
     "feature-parent",
     "../features/parent.md^block",

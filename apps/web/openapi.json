@@ -16247,6 +16247,24 @@
                         "type": "string",
                         "pattern": "^\\/[a-z0-9]+(?:-[a-z0-9]+)*\\/workbench\\/[1-9]\\d*$"
                       },
+                      "applicationRepositoryUrl": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "applicationConnectionId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "workspaceId": {
                         "type": "string",
                         "format": "uuid",
@@ -16494,6 +16512,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "repositoryId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "title": {
                     "type": "string"
                   },
@@ -16977,6 +17000,24 @@
                         "url": {
                           "type": "string",
                           "pattern": "^\\/[a-z0-9]+(?:-[a-z0-9]+)*\\/workbench\\/[1-9]\\d*$"
+                        },
+                        "applicationRepositoryUrl": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "applicationConnectionId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "workspaceId": {
                           "type": "string",
@@ -22480,6 +22521,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "repositoryId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "prompt": {
                     "type": "string"
                   },
@@ -40667,7 +40713,8 @@
                     "type": "string",
                     "enum": [
                       "context",
-                      "primary_application"
+                      "primary_application",
+                      "application"
                     ]
                   },
                   "externalRepositoryId": {
@@ -40722,7 +40769,8 @@
                       "type": "string",
                       "enum": [
                         "context",
-                        "primary_application"
+                        "primary_application",
+                        "application"
                       ]
                     },
                     "url": {
@@ -40730,6 +40778,11 @@
                     },
                     "ref": {
                       "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "status": {
                       "type": "string",
@@ -40826,6 +40879,58 @@
                     },
                     "activeGitHost": {
                       "type": "boolean"
+                    },
+                    "activeRepository": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "externalRepositoryId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "fullName": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 512,
+                          "pattern": "^[^/\\s]+(?:\\/[^/\\s]+)+$"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "externalRepositoryId",
+                        "fullName",
+                        "description"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -40834,6 +40939,7 @@
                     "kind",
                     "url",
                     "ref",
+                    "generation",
                     "status",
                     "revision",
                     "sourceTimestamp",
@@ -40970,7 +41076,8 @@
                         "type": "string",
                         "enum": [
                           "context",
-                          "primary_application"
+                          "primary_application",
+                          "application"
                         ]
                       },
                       "url": {
@@ -40978,6 +41085,11 @@
                       },
                       "ref": {
                         "type": "string"
+                      },
+                      "generation": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
                       },
                       "status": {
                         "type": "string",
@@ -41074,6 +41186,58 @@
                       },
                       "activeGitHost": {
                         "type": "boolean"
+                      },
+                      "activeRepository": {
+                        "type": "object",
+                        "properties": {
+                          "connectionId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "externalRepositoryId": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "fullName": {
+                            "type": "string",
+                            "minLength": 3,
+                            "maxLength": 512,
+                            "pattern": "^[^/\\s]+(?:\\/[^/\\s]+)+$"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 500
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "connectionId",
+                          "externalRepositoryId",
+                          "fullName",
+                          "description"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "description": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 500
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       }
                     },
                     "required": [
@@ -41082,6 +41246,7 @@
                       "kind",
                       "url",
                       "ref",
+                      "generation",
                       "status",
                       "revision",
                       "sourceTimestamp",
@@ -41222,7 +41387,8 @@
                         "kind": {
                           "type": "string",
                           "enum": [
-                            "primary_application"
+                            "primary_application",
+                            "application"
                           ]
                         },
                         "url": {
@@ -41566,6 +41732,16 @@
           },
           {
             "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "threadId",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -41834,7 +42010,8 @@
                         "kind": {
                           "type": "string",
                           "enum": [
-                            "primary_application"
+                            "primary_application",
+                            "application"
                           ]
                         },
                         "url": {
@@ -43949,6 +44126,18 @@
                           "artifact": {
                             "type": "object",
                             "properties": {
+                              "targetRepositoryId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "id": {
                                 "type": "string"
                               },
@@ -44070,6 +44259,7 @@
                                   "type": "string",
                                   "enum": [
                                     "artifact",
+                                    "targetRepositoryId",
                                     "id",
                                     "type",
                                     "title",
@@ -44508,6 +44698,18 @@
                   "artifact": {
                     "type": "object",
                     "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "title": {
                         "type": "string"
                       },
@@ -44640,6 +44842,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -44761,6 +44975,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -45269,6 +45484,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -45390,6 +45617,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -45910,6 +46138,18 @@
                           "artifact": {
                             "type": "object",
                             "properties": {
+                              "targetRepositoryId": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
                               "id": {
                                 "type": "string"
                               },
@@ -46031,6 +46271,7 @@
                                   "type": "string",
                                   "enum": [
                                     "artifact",
+                                    "targetRepositoryId",
                                     "id",
                                     "type",
                                     "title",
@@ -46480,6 +46721,18 @@
                   "artifact": {
                     "type": "object",
                     "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "id": {
                         "type": "string"
                       },
@@ -46648,6 +46901,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -46769,6 +47034,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -47256,6 +47522,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -47377,6 +47655,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -47800,6 +48079,18 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "targetRepositoryId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "id": {
                     "type": "string"
                   },
@@ -47970,6 +48261,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -48091,6 +48394,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -48758,6 +49062,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -48879,6 +49195,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -49314,6 +49631,18 @@
                       "artifact": {
                         "type": "object",
                         "properties": {
+                          "targetRepositoryId": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "id": {
                             "type": "string"
                           },
@@ -49496,6 +49825,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -49617,6 +49958,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -50049,6 +50391,18 @@
                   "artifact": {
                     "type": "object",
                     "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "id": {
                         "type": "string"
                       },
@@ -50229,6 +50583,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -50350,6 +50716,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -50837,6 +51204,18 @@
                     "artifact": {
                       "type": "object",
                       "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -50958,6 +51337,7 @@
                             "type": "string",
                             "enum": [
                               "artifact",
+                              "targetRepositoryId",
                               "id",
                               "type",
                               "title",
@@ -51374,6 +51754,169 @@
         }
       }
     },
+    "/api/workspaces/{workspaceId}/repositories/{kind}/description": {
+      "put": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "connectionId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "previousDescription": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 500
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "connectionId",
+                  "url",
+                  "previousDescription",
+                  "description"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "kind",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspaceId}/repositories/{kind}": {
       "put": {
         "requestBody": {
@@ -51470,7 +52013,8 @@
                       "type": "string",
                       "enum": [
                         "context",
-                        "primary_application"
+                        "primary_application",
+                        "application"
                       ]
                     },
                     "url": {
@@ -51478,6 +52022,11 @@
                     },
                     "ref": {
                       "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "status": {
                       "type": "string",
@@ -51574,6 +52123,58 @@
                     },
                     "activeGitHost": {
                       "type": "boolean"
+                    },
+                    "activeRepository": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "externalRepositoryId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "fullName": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 512,
+                          "pattern": "^[^/\\s]+(?:\\/[^/\\s]+)+$"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "externalRepositoryId",
+                        "fullName",
+                        "description"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -51582,6 +52183,7 @@
                     "kind",
                     "url",
                     "ref",
+                    "generation",
                     "status",
                     "revision",
                     "sourceTimestamp",
@@ -51678,6 +52280,26 @@
       },
       "delete": {
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "connectionId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "generation",
+            "required": false
+          },
           {
             "schema": {
               "type": "string"
@@ -51998,7 +52620,8 @@
                       "type": "string",
                       "enum": [
                         "context",
-                        "primary_application"
+                        "primary_application",
+                        "application"
                       ]
                     },
                     "url": {
@@ -52006,6 +52629,11 @@
                     },
                     "ref": {
                       "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "status": {
                       "type": "string",
@@ -52102,6 +52730,58 @@
                     },
                     "activeGitHost": {
                       "type": "boolean"
+                    },
+                    "activeRepository": {
+                      "type": "object",
+                      "properties": {
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "externalRepositoryId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "fullName": {
+                          "type": "string",
+                          "minLength": 3,
+                          "maxLength": 512,
+                          "pattern": "^[^/\\s]+(?:\\/[^/\\s]+)+$"
+                        },
+                        "description": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "connectionId",
+                        "externalRepositoryId",
+                        "fullName",
+                        "description"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -52110,6 +52790,7 @@
                     "kind",
                     "url",
                     "ref",
+                    "generation",
                     "status",
                     "revision",
                     "sourceTimestamp",

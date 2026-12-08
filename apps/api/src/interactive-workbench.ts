@@ -88,6 +88,7 @@ async function runGit(
 
 export async function createSessionWorktree(input: {
   workspaceId: string;
+  additionalRepositoryId?: string;
   threadId: string;
   repoCloneUrl: string;
   baseBranch: string;
@@ -103,11 +104,14 @@ export async function createSessionWorktree(input: {
 }> {
   const root = resolveWorktreeRoot();
   const wsDir = join(root, input.workspaceId);
-  const barePath = join(wsDir, "bare.git");
-  const worktreePath = join(wsDir, "worktrees", input.threadId);
+  const repoDir = input.additionalRepositoryId
+    ? join(wsDir, "repositories", idSchema.parse(input.additionalRepositoryId))
+    : wsDir;
+  const barePath = join(repoDir, "bare.git");
+  const worktreePath = join(repoDir, "worktrees", input.threadId);
   const storagePath = join(wsDir, "sessions", input.threadId);
 
-  mkdirSync(join(wsDir, "worktrees"), { recursive: true });
+  mkdirSync(join(repoDir, "worktrees"), { recursive: true });
 
   const auth = { username: input.username, token: input.token };
   if (!existsSync(barePath)) {
@@ -335,10 +339,43 @@ export async function removeExpiredWorktrees(
 ) {
   const root = resolve(resolveWorktreeRoot());
   const workspace = join(root, idSchema.parse(workspaceId));
-  const bare = join(workspace, "bare.git");
-  const trees = join(workspace, "worktrees");
+  const repositories = join(workspace, "repositories");
+  const dirs = [workspace];
+  if (existsSync(repositories)) {
+    if ((await realpath(repositories)) !== repositories)
+      throw new Error("Untrusted repository directory");
+    for (const dir of await readdir(repositories, { withFileTypes: true })) {
+      if (dir.isDirectory() && idSchema.safeParse(dir.name).success)
+        dirs.push(join(repositories, dir.name));
+    }
+  }
+  const removed: string[] = [];
+  for (const dir of dirs)
+    removed.push(
+      ...(await removeExpiredRepositoryWorktrees(
+        root,
+        workspace,
+        dir,
+        isRetained,
+      )),
+    );
+  return removed;
+}
+
+async function removeExpiredRepositoryWorktrees(
+  root: string,
+  workspace: string,
+  repoDir: string,
+  isRetained: (id: string, path: string) => Promise<boolean>,
+) {
+  const bare = join(repoDir, "bare.git");
+  const trees = join(repoDir, "worktrees");
   if (!existsSync(bare) || !existsSync(trees)) return [];
-  for (const dir of [root, workspace, bare, trees]) {
+  const dirs =
+    repoDir === workspace
+      ? [root, workspace, bare, trees]
+      : [root, workspace, dirname(repoDir), repoDir, bare, trees];
+  for (const dir of dirs) {
     const stat = await lstat(dir);
     if (
       !stat.isDirectory() ||
@@ -446,7 +483,12 @@ export async function removeSessionWorktree(
   branch?: string | null,
 ): Promise<void> {
   const root = resolveWorktreeRoot();
-  const barePath = join(root, workspaceId, "bare.git");
+  const workspace = join(root, workspaceId);
+  const repoDir = dirname(dirname(worktreePath));
+  const additional =
+    dirname(repoDir) === join(workspace, "repositories") &&
+    idSchema.safeParse(basename(repoDir)).success;
+  const barePath = join(additional ? repoDir : workspace, "bare.git");
   if (existsSync(barePath)) {
     await runGit(["worktree", "remove", "--force", worktreePath], {
       cwd: barePath,

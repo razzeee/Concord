@@ -10,6 +10,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { hashPassword } from "@concord/auth";
 import {
+  applicationIndexRuns,
   auditEvents,
   createDatabase,
   gitForgeConnections,
@@ -225,6 +226,69 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       generation: 1,
     });
   }
+
+  test("import history keeps its index status when a new primary contains the same revision", async () => {
+    await seedReadyWorkspaceRepos();
+    const [original] = await database.db
+      .update(repositoryConnections)
+      .set({ deletedAt: new Date() })
+      .where(eq(repositoryConnections.kind, "primary_application"))
+      .returning();
+    const [replacement] = await database.db
+      .insert(repositoryConnections)
+      .values({ workspaceId, kind: "primary_application" })
+      .returning();
+    const [imported] = await database.db
+      .insert(workspaceImports)
+      .values({
+        workspaceId,
+        kind: "code",
+        provider: "git",
+        status: "succeeded",
+        summary: { revision: OTHER_SHA, sourceGeneration: 2 },
+      })
+      .returning();
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: original!.id,
+      operationId: imported!.id,
+      revision: OTHER_SHA,
+      sourceGeneration: 2,
+      url: original!.url!,
+      ref: "main",
+      sourceTimestamp: new Date(),
+    });
+    const run = {
+      workspaceId,
+      revision: OTHER_SHA,
+      sourceGeneration: 2,
+      sourceRef: "main",
+      sourceUrl: original!.url!,
+    };
+    await database.db.insert(applicationIndexRuns).values([
+      {
+        ...run,
+        connectionId: original!.id,
+        jobId: "original",
+        status: "failed",
+      },
+      {
+        ...run,
+        connectionId: replacement!.id,
+        jobId: "replacement",
+        status: "pending",
+        createdAt: new Date(Date.now() + 1000),
+      },
+    ]);
+    const list = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/imports`,
+      headers: { cookie: adminCookie },
+    });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json().imports).toMatchObject([
+      { id: imported!.id, applicationIndexStatus: "failed" },
+    ]);
+  });
 
   test("enforces RBAC and capability gating across Code and Story import endpoints", async () => {
     await seedReadyWorkspaceRepos();

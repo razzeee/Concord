@@ -87,6 +87,7 @@ import {
 import { matchesStoryValidation } from "@/lib/story-validation";
 import {
   useWorkbenchReadiness,
+  WorkbenchRepositorySelect,
   WorkspaceSetupHint,
 } from "@/components/workspace-readiness";
 import {
@@ -118,6 +119,11 @@ const ArtifactMarkdown = lazy(() =>
   import("@/artifact-markdown").then((m) => ({ default: m.ArtifactMarkdown })),
 );
 import { StoryForm } from "@/story-form";
+import {
+  NewThreadDialog,
+  threadStoryPin,
+  type ThreadStory,
+} from "@/components/new-thread-dialog";
 import {
   draftDisplayTitle,
   draftGuidance,
@@ -3649,6 +3655,11 @@ function ArtifactPage() {
     matchesStoryValidation(s, artifact?.id, detail.data?.indexedRevision),
   );
   const latestValidationId = storyValidationSessions[0]?.id ?? null;
+  const storyTargetRepositoryId =
+    artifact?.type === "story" &&
+    typeof artifact.properties.target_repository_id === "string"
+      ? artifact.properties.target_repository_id
+      : undefined;
   const activeStoryThread = storyThreads.find(
     (t) =>
       t.status === "active" &&
@@ -4067,8 +4078,10 @@ function ArtifactPage() {
                   <div className="flex min-w-0 flex-col gap-5">
                     {showValidationCard && latestValidationId ? (
                       <InlineStoryValidationCard
+                        key={latestValidationId}
                         workspaceId={workspaceId}
                         sessionId={latestValidationId}
+                        targetRepositoryId={storyTargetRepositoryId}
                         canEngineer={Boolean(
                           workspace?.actions.includes("engineering.use"),
                         )}
@@ -4081,6 +4094,8 @@ function ArtifactPage() {
 
                     {showImplementCard && artifact.id ? (
                       <ImplementStoryCard
+                        key={`${artifact.path}:${detail.data.indexedRevision}`}
+                        targetRepositoryId={storyTargetRepositoryId}
                         workspaceId={workspaceId}
                         artifactId={artifact.id}
                         path={artifact.path}
@@ -4845,11 +4860,13 @@ function StartDraftButton({
 function InlineStoryValidationCard({
   workspaceId,
   sessionId,
+  targetRepositoryId,
   canEngineer,
   priorCount,
 }: {
   workspaceId: string;
   sessionId: string;
+  targetRepositoryId?: string;
   canEngineer: boolean;
   priorCount: number;
 }) {
@@ -4916,6 +4933,17 @@ function InlineStoryValidationCard({
     });
 
   const session = detail.data?.session;
+  const [repositoryOverride, setRepositoryOverride] = useState("");
+  const codeSource = session?.sources.find((source) => source.kind === "code");
+  const readiness = useWorkbenchReadiness(
+    workspaceId,
+    canEngineer && session?.status === "completed",
+    false,
+    repositoryOverride ||
+      targetRepositoryId ||
+      codeSource?.connectionId ||
+      undefined,
+  );
   const findings = detail.data?.findings ?? [];
   const isActive = Boolean(
     session &&
@@ -4975,13 +5003,38 @@ function InlineStoryValidationCard({
               {retry.isPending ? "Retrying..." : "Retry"}
             </Button>
           ) : null}
-          {canEngineer && session.status === "completed" ? (
+        </CardAction>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4 pt-4">
+        {canEngineer && session.status === "completed" ? (
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="flex flex-col gap-1 text-sm font-medium">
+              Continue analysis in repository
+              <WorkbenchRepositorySelect
+                readiness={readiness}
+                storyTarget={targetRepositoryId}
+                onChange={setRepositoryOverride}
+              />
+            </label>
             <Button
               size="sm"
               variant="outline"
-              disabled={continueInWorktree.isPending}
+              disabled={
+                continueInWorktree.isPending ||
+                readiness.checking ||
+                Boolean(readiness.missing) ||
+                codeSource?.availability !== "available"
+              }
               onClick={() =>
-                continueInWorktree.mutate({ workspaceId, sessionId, data: {} })
+                continueInWorktree.mutate({
+                  workspaceId,
+                  sessionId,
+                  data: {
+                    ...(repositoryOverride && {
+                      repositoryId: repositoryOverride,
+                    }),
+                  },
+                })
               }
             >
               {continueInWorktree.isPending ? (
@@ -4991,10 +5044,21 @@ function InlineStoryValidationCard({
               )}
               Continue in worktree
             </Button>
-          ) : null}
-        </CardAction>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4 pt-4">
+            {readiness.missing && (
+              <WorkspaceSetupHint
+                workspaceId={workspaceId}
+                missing={readiness.missing}
+                onRetry={readiness.retry}
+              />
+            )}
+            {codeSource?.availability !== "available" && (
+              <p className="text-sm text-muted-foreground">
+                This analysis has no pinned application revision to continue
+                from.
+              </p>
+            )}
+          </div>
+        ) : null}
         {actionError ? (
           <Alert variant="destructive">
             <AlertTitle>Action failed</AlertTitle>
@@ -7056,7 +7120,6 @@ function ProductStories({
   const canStartCoding = Boolean(
     workspace?.actions.includes("engineering.use"),
   );
-  const coding = useWorkbenchReadiness(workspaceId, canStartCoding);
   const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     { query: { enabled: canEdit } },
@@ -7067,7 +7130,11 @@ function ProductStories({
   const filters = productSearch(productModuleRoute.useSearch());
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const tab = filters.tab ?? "stories";
-  const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
+  const [threadSeed, setThreadSeed] = useState<{
+    title: string;
+    prompt: string;
+    story: ThreadStory;
+  } | null>(null);
   useEffect(() => setSearchInput(filters.q ?? ""), [filters.q]);
 
   const [requestId] = useState(createUuid);
@@ -7186,45 +7253,22 @@ function ProductStories({
     },
   );
 
-  const startCoding = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
-    mutation: {
-      onSuccess: async (res) => {
-        await queryClient.invalidateQueries({
-          queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
-              workspaceId,
-            ),
-        });
-        await router.navigate({
-          to: "/$workspaceSlug/workbench/$threadNumber",
-          params: { workspaceSlug, threadNumber: String(res.number) },
-        });
-      },
-      onSettled: () => setStartingStoryId(null),
-    },
-  });
-  function submitStartCoding(story: {
-    id: string;
-    path: string;
-    title: string;
-  }) {
-    setStartingStoryId(story.id);
+  function submitStartCoding(story: (typeof storyList)[number]) {
+    const pin =
+      stories.data && threadStoryPin(story, stories.data.indexedRevision);
+    if (!pin) return;
+    const title = story.title ?? story.path;
     const workbenchTemplate =
       promptsQuery.data?.find((p) => p.key === "implement_workbench")
         ?.content ??
       WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
-    startCoding.mutate({
-      workspaceId,
-      data: {
-        title: `Implement: ${story.title}`,
-        storyArtifactId: story.id,
-        storyPath: story.path,
-        storyRevision: stories.data?.indexedRevision,
-        prompt: renderPromptTemplate(workbenchTemplate, {
-          title: story.title,
-          path: story.path,
-        }),
-      },
+    setThreadSeed({
+      title: `Implement: ${title}`,
+      story: pin,
+      prompt: renderPromptTemplate(workbenchTemplate, {
+        title,
+        path: story.path,
+      }),
     });
   }
 
@@ -7326,9 +7370,24 @@ function ProductStories({
         />
       ) : null}
       {create.error ? <ErrorAlert message={create.error.message} /> : null}
-      {startCoding.isError ? (
-        <ErrorAlert message={startCoding.error.message} />
-      ) : null}
+      {threadSeed && (
+        <NewThreadDialog
+          workspaceId={workspaceId}
+          open
+          onOpenChange={(open) => {
+            if (!open) setThreadSeed(null);
+          }}
+          initialTitle={threadSeed.title}
+          initialPrompt={threadSeed.prompt}
+          story={threadSeed.story}
+          onCreated={(thread) =>
+            void router.navigate({
+              to: "/$workspaceSlug/workbench/$threadNumber",
+              params: { workspaceSlug, threadNumber: String(thread.number) },
+            })
+          }
+        />
+      )}
 
       {tab === "stories" ? (
         <div className="flex flex-col gap-5">
@@ -7616,33 +7675,13 @@ function ProductStories({
                           <TerminalSquareIcon data-icon="inline-start" />
                           Resume thread
                         </Link>
-                      ) : canStartCoding &&
-                        story.id &&
-                        story.authoritative &&
-                        coding.missing ? (
-                        <WorkspaceSetupHint
-                          workspaceId={workspaceId}
-                          missing={coding.missing}
-                          onRetry={coding.retry}
-                        />
                       ) : canStartCoding && story.id && story.authoritative ? (
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={startCoding.isPending || coding.checking}
-                          onClick={() =>
-                            submitStartCoding({
-                              id: story.id!,
-                              path: story.path,
-                              title: story.title || story.path,
-                            })
-                          }
+                          onClick={() => submitStartCoding(story)}
                         >
-                          {startingStoryId === story.id ? (
-                            <Spinner data-icon="inline-start" />
-                          ) : (
-                            <PlayIcon data-icon="inline-start" />
-                          )}
+                          <PlayIcon data-icon="inline-start" />
                           Start coding
                         </Button>
                       ) : null}

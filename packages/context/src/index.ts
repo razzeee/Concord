@@ -11,6 +11,7 @@ import {
   artifactStatusSchema,
   artifactTypeSchema,
   capabilitySchema,
+  idSchema,
   type ArtifactLink,
   type ArtifactRelationship,
   type ArtifactRelationshipType,
@@ -153,6 +154,11 @@ export function renderContextArtifact(
   }
   if (value?.concord_version === undefined) {
     document.set("concord_version", 1);
+  }
+  if (input.type === "story" && input.targetRepositoryId !== undefined) {
+    if (input.targetRepositoryId === null)
+      document.delete("target_repository_id");
+    else document.set("target_repository_id", input.targetRepositoryId);
   }
   for (const field of [
     "id",
@@ -397,6 +403,16 @@ function parseArtifact(
   }
 
   if (declaredType === "story") {
+    if (
+      properties.target_repository_id !== undefined &&
+      !idSchema.safeParse(properties.target_repository_id).success
+    )
+      error(
+        errors,
+        "invalid_target_repository",
+        "Choose a valid target repository or clear the target",
+        "targetRepositoryId",
+      );
     const story = projectStoryMarkdown(markdown);
     errors.push(...story.errors);
     for (const field of ["description", "acceptanceCriteria"] as const) {
@@ -629,11 +645,24 @@ export function editableArtifact(
 ): DraftArtifactInput | null {
   const parsed = parseContextSnapshot([{ path, content }], capabilities)
     .artifacts[0];
+  return editableArtifactFields(parsed);
+}
+
+export function editableArtifactFields(
+  parsed: ContextArtifact | undefined,
+): DraftArtifactInput | null {
   if (!parsed?.id || !parsed.type || !parsed.title || !parsed.status)
     return null;
   return {
     id: parsed.id,
     type: parsed.type,
+    ...(parsed.type === "story"
+      ? {
+          targetRepositoryId:
+            idSchema.safeParse(parsed.properties.target_repository_id).data ??
+            null,
+        }
+      : {}),
     title: parsed.title,
     status: parsed.status,
     owners: parsed.owners,
@@ -700,6 +729,7 @@ export function mergeContextDraft(
   const merged = { ...draft };
   const conflicts: ContextDraftConflict[] = [];
   const fields = [
+    "targetRepositoryId",
     "id",
     "type",
     "title",
@@ -710,6 +740,13 @@ export function mergeContextDraft(
     "markdown",
   ] as const;
   for (const field of fields) {
+    if (
+      field === "targetRepositoryId" &&
+      draft.targetRepositoryId === undefined
+    ) {
+      merged.targetRepositoryId = current.targetRepositoryId;
+      continue;
+    }
     if (same(draft[field], base[field]) && !resolvedFields.includes(field))
       merged[field] = current[field] as never;
     else if (

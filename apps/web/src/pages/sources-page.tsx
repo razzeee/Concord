@@ -2,6 +2,7 @@ import { gitForgeConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Link } from "@tanstack/react-router";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
+import { createUuid } from "@/lib/uuid";
 import { lazy, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -42,6 +43,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   NativeSelect,
   NativeSelectOption,
@@ -71,7 +73,7 @@ const repositoryKinds: {
   {
     kind: "context",
     title: "Context repository",
-    description: "Stories, decisions, and design notes.",
+    description: "Start here for stories, requirements, and product decisions.",
   },
   {
     kind: "primary_application",
@@ -193,9 +195,9 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       query: {
         refetchInterval: (query) => {
           const data = query.state.data;
-          if (!data || data.length === 0) return false;
+          if (!data || data.length === 0) return 30_000;
           return data.every((repo) => repo.status === "current")
-            ? false
+            ? 30_000
             : 2_000;
         },
       },
@@ -241,15 +243,16 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         },
       },
     });
-  const [pendingRemoveKind, setPendingRemoveKind] =
-    useState<RepositoryKind | null>(null);
+  const [pendingRemoval, setPendingRemoval] =
+    useState<RepositoryConnection | null>(null);
   const remove = concord.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({
     mutation: {
       onSuccess: async () => {
-        setPendingRemoveKind(null);
+        setPendingRemoval(null);
         await refresh();
         toast.add({ title: "Repository removed" });
       },
+      onError: () => refresh(),
     },
   });
   const testForgejo = concord.usePostApiWorkspacesWorkspaceIdGitForgeTest({
@@ -308,6 +311,40 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const forgejoMissing =
     forgejo.error instanceof ApiError && forgejo.error.status === 404;
   const repoList = repositories.data ?? [];
+  const removalChanged = Boolean(
+    pendingRemoval &&
+    !repoList.some(
+      (repo) =>
+        repo.id === pendingRemoval.id &&
+        repo.generation === pendingRemoval.generation,
+    ),
+  );
+  const entries = [
+    ...repositoryKinds.map((entry) => ({
+      ...entry,
+      connection: repoList.find((repo) => repo.kind === entry.kind),
+    })),
+    ...repoList
+      .filter((repo) => repo.kind === "application")
+      .map((connection) => ({
+        kind: connection.id,
+        title: "Application repository",
+        description: "Additional application code for this workspace.",
+        connection,
+      })),
+  ];
+  const [newRepositoryId, setNewRepositoryId] = useState(createUuid);
+  const unconnectedRepositories = accessibleRepositories.data?.filter(
+    (repo) =>
+      !repoList.some((connected) =>
+        [connected.provider, connected.activeRepository].some(
+          (source) =>
+            source &&
+            source.connectionId === forgejo.data?.id &&
+            source.externalRepositoryId === repo.externalRepositoryId,
+        ),
+      ),
+  );
   const syncedCount = repoList.filter(
     (repo) => repo.status === "current",
   ).length;
@@ -333,10 +370,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground">
               <span
                 aria-hidden
-                className={`size-1.5 rounded-full ${syncedCount === repositoryKinds.length ? "bg-success" : syncedCount > 0 ? "bg-warning" : "bg-muted-foreground/50"}`}
+                className={`size-1.5 rounded-full ${syncedCount === entries.length ? "bg-success" : syncedCount > 0 ? "bg-warning" : "bg-muted-foreground/50"}`}
               />
               <span className="tabular-nums">
-                {syncedCount}/{repositoryKinds.length} synced
+                {syncedCount}/{entries.length} synced
               </span>
             </span>
             {!isArchived && canImportWorkspace(workspace) && (
@@ -402,8 +439,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             </span>
           </div>
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
-            {repositoryKinds.map(({ kind, title, description }) => {
-              const connection = repoList.find((item) => item.kind === kind);
+            {entries.map(({ kind, title, description, connection }) => {
               const syncingThis =
                 synchronize.isPending && synchronize.variables?.kind === kind;
               const removingThis =
@@ -416,16 +452,31 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                 >
                   {/* Card Header */}
                   <div className="flex items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
                         <h3 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
                           {title}
                         </h3>
                       </div>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {description}
-                      </p>
+                      {connection ? (
+                        <>
+                          <p className="mt-1 font-mono text-sm wrap-anywhere">
+                            {connection.provider?.fullName ?? connection.url}
+                          </p>
+                          <RepositoryDescription
+                            key={`${connection.id}:${connection.url}`}
+                            connection={connection}
+                            fallback={description}
+                            canManage={canManage}
+                            refresh={refresh}
+                          />
+                        </>
+                      ) : (
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {description}
+                        </p>
+                      )}
                     </div>
                     <StatusPill
                       tone={statusTone(connection?.status ?? "empty")}
@@ -533,13 +584,14 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 
                     {/* Connection Forms */}
                     {canManage &&
+                    (kind === "context" || kind === "primary_application") &&
                     forgejo.data &&
                     connection?.provider?.connectionId !== forgejo.data.id ? (
                       <GitForgeRepositoryForm
                         workspaceId={workspaceId}
                         kind={kind}
                         provider={forgejo.data.provider}
-                        repositories={accessibleRepositories.data}
+                        repositories={unconnectedRepositories}
                         loading={accessibleRepositories.isFetching}
                         connect={connectForgejo}
                         onLoadRepositories={loadAccessibleRepositories}
@@ -584,7 +636,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                         disabled={remove.isPending}
-                        onClick={() => setPendingRemoveKind(kind)}
+                        onClick={() => setPendingRemoval(connection)}
                       >
                         {removingThis ? (
                           <Spinner data-icon="inline-start" />
@@ -599,6 +651,37 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
               );
             })}
           </div>
+          {canManage && (
+            <details className="mt-5 rounded-lg border p-4">
+              <summary className="cursor-pointer text-sm font-medium">
+                Add application repository
+              </summary>
+              <p className="mt-2 text-sm text-muted-foreground">
+                Select a repository from your connected Git host to use it in
+                Workbench. Generic Git connections are available for reference.
+              </p>
+              {forgejo.data && (
+                <GitForgeRepositoryForm
+                  workspaceId={workspaceId}
+                  kind="application"
+                  provider={forgejo.data.provider}
+                  repositories={unconnectedRepositories}
+                  loading={accessibleRepositories.isFetching}
+                  connect={connectForgejo}
+                  onLoadRepositories={loadAccessibleRepositories}
+                />
+              )}
+              <RepositoryForm
+                key={newRepositoryId}
+                workspaceId={workspaceId}
+                kind={newRepositoryId}
+                connection={undefined}
+                save={save}
+                separated={Boolean(forgejo.data)}
+                onSaved={() => setNewRepositoryId(createUuid())}
+              />
+            </details>
+          )}
         </section>
 
         {/* Section: Penpot Design Studio */}
@@ -612,30 +695,148 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         ) : null}
 
         <ConfirmDialog
-          open={pendingRemoveKind !== null}
+          open={pendingRemoval !== null}
           onOpenChange={(open) => {
             if (!open) {
               remove.reset();
-              setPendingRemoveKind(null);
+              setPendingRemoval(null);
             }
           }}
           title={
-            pendingRemoveKind
-              ? `Remove ${pendingRemoveKind} repository?`
+            pendingRemoval
+              ? `Remove ${pendingRemoval.provider?.fullName ?? pendingRemoval.url ?? "this repository"}?`
               : "Remove repository?"
           }
           description="This disconnects the repository from this workspace. The upstream Git repository itself is not deleted."
           confirmLabel="Remove repository"
           pending={remove.isPending}
-          error={remove.error}
+          error={
+            removalChanged
+              ? {
+                  message:
+                    "The repository changed. Cancel and reopen the removal dialog.",
+                }
+              : remove.error
+          }
+          confirmDisabled={removalChanged}
           onConfirm={() => {
-            if (pendingRemoveKind) {
-              remove.mutate({ workspaceId, kind: pendingRemoveKind });
+            if (pendingRemoval && !removalChanged) {
+              remove.mutate({
+                workspaceId,
+                kind:
+                  pendingRemoval.kind === "application"
+                    ? pendingRemoval.id
+                    : pendingRemoval.kind,
+                params: {
+                  connectionId: pendingRemoval.id,
+                  generation: pendingRemoval.generation,
+                },
+              });
             }
           }}
         />
       </section>
     </WorkspaceShell>
+  );
+}
+
+function RepositoryDescription({
+  connection,
+  fallback,
+  canManage,
+  refresh,
+}: {
+  connection: RepositoryConnection;
+  fallback: string;
+  canManage: boolean;
+  refresh: () => Promise<void>;
+}) {
+  const [edit, setEdit] = useState<{
+    previous: string | null;
+    value: string;
+  } | null>(null);
+  const save =
+    concord.usePutApiWorkspacesWorkspaceIdRepositoriesKindDescription({
+      mutation: {
+        onSuccess: async () => {
+          await refresh();
+          setEdit(null);
+          toast.add({ title: "Repository description saved" });
+        },
+        onError: () => refresh(),
+      },
+    });
+  if (!canManage || !edit)
+    return (
+      <>
+        <p className="mt-1 whitespace-pre-line wrap-anywhere text-xs text-muted-foreground">
+          {connection.description ?? fallback}
+        </p>
+        {canManage && (
+          <Button
+            variant="link"
+            size="sm"
+            onClick={() => {
+              save.reset();
+              setEdit({
+                previous: connection.description ?? null,
+                value: connection.description ?? "",
+              });
+            }}
+          >
+            {connection.description ? "Edit description" : "Add description"}
+          </Button>
+        )}
+      </>
+    );
+  return (
+    <form
+      className="mt-3 space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate({
+          workspaceId: connection.workspaceId,
+          kind:
+            connection.kind === "application" ? connection.id : connection.kind,
+          data: {
+            connectionId: connection.id,
+            url: connection.url,
+            previousDescription: edit.previous,
+            description: edit.value.trim() || null,
+          },
+        });
+      }}
+    >
+      <Field>
+        <FieldLabel htmlFor={`${connection.id}-description`}>
+          Repository description
+        </FieldLabel>
+        <Textarea
+          id={`${connection.id}-description`}
+          autoFocus
+          maxLength={500}
+          placeholder="What code or documents belong here?"
+          value={edit.value}
+          disabled={save.isPending}
+          onChange={(event) => setEdit({ ...edit, value: event.target.value })}
+        />
+      </Field>
+      {save.error && <RequestErrorAlert error={save.error} />}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" type="submit" disabled={save.isPending}>
+          Save description
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          type="button"
+          disabled={save.isPending}
+          onClick={() => setEdit(null)}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
 
@@ -1075,7 +1276,7 @@ function GitForgeRepositoryForm({
   onLoadRepositories,
 }: {
   workspaceId: string;
-  kind: RepositoryKind;
+  kind: RepositoryConnection["kind"];
   provider?: string | null;
   repositories: GitForgeRepositorySummary[] | undefined;
   loading: boolean;
@@ -1186,14 +1387,16 @@ function RepositoryForm({
   connection,
   save,
   separated = false,
+  onSaved,
 }: {
   workspaceId: string;
-  kind: RepositoryKind;
+  kind: string;
   connection: RepositoryConnection | undefined;
   save: ReturnType<
     typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>
   >;
   separated?: boolean;
+  onSaved?: () => void;
 }) {
   const [clearCredential, setClearCredential] = useState(false);
   return (
@@ -1204,18 +1407,21 @@ function RepositoryForm({
         const data = new FormData(event.currentTarget);
         const token = String(data.get("token") ?? "");
         const username = String(data.get("username") ?? "");
-        save.mutate({
-          workspaceId,
-          kind,
-          data: {
-            url: String(data.get("url")),
-            ref: String(data.get("ref")),
-            credential: token
-              ? { token, ...(username ? { username } : {}) }
-              : undefined,
-            clearCredential,
+        save.mutate(
+          {
+            workspaceId,
+            kind,
+            data: {
+              url: String(data.get("url")),
+              ref: String(data.get("ref")),
+              credential: token
+                ? { token, ...(username ? { username } : {}) }
+                : undefined,
+              clearCredential,
+            },
           },
-        });
+          { onSuccess: onSaved },
+        );
       }}
     >
       <FieldGroup className="gap-3.5">

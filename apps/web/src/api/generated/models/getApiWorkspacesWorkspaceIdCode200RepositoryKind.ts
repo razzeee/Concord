@@ -10,4 +10,5 @@ export type GetApiWorkspacesWorkspaceIdCode200RepositoryKind = typeof GetApiWork
 
 export const GetApiWorkspacesWorkspaceIdCode200RepositoryKind = {
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

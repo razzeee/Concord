@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202ActiveRepository } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202ActiveRepository';
 import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202Kind } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202Kind';
 import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202Provider } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202Provider';
 import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202Status } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202Status';
@@ -16,6 +17,11 @@ export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202 = {
   kind: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Kind;
   url: string;
   ref: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  generation: number;
   status: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Status;
   /** @nullable */
   revision: string | null;
@@ -25,4 +31,6 @@ export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202 = {
   errorCode: string | null;
   provider: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Provider;
   activeGitHost?: boolean;
+  activeRepository?: PostApiWorkspacesWorkspaceIdGitForgeRepositories202ActiveRepository;
+  description?: string | null;
 };

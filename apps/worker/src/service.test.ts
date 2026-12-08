@@ -4985,6 +4985,68 @@ integration("workspace worker durability", () => {
     ]);
   });
 
+  test("indexing an additional application keeps the primary index current", async () => {
+    const revision = "a".repeat(40);
+    const ids = [];
+    for (const kind of ["primary_application", "application"] as const) {
+      const url = `https://git.example/${kind}.git`;
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind,
+          url,
+          ref: "main",
+          currentRevision: revision,
+          status: "current",
+        })
+        .returning();
+      ids.push(repo!.id);
+      await database.db.insert(repositoryRevisions).values({
+        connectionId: repo!.id,
+        revision,
+        url,
+        ref: "main",
+        operationId: crypto.randomUUID(),
+        sourceTimestamp: new Date(),
+      });
+      await processApplicationIndex(
+        database.db,
+        {
+          workspaceId,
+          connectionId: repo!.id,
+          generation: 1,
+          revision,
+          operationId: crypto.randomUUID(),
+        },
+        "index-" + kind,
+        async () => ({
+          revision,
+          files: [],
+          coverage: {
+            totalFileCount: 0,
+            indexedFileCount: 0,
+            excludedFileCount: 0,
+            exclusionCounts: {
+              binary: 0,
+              oversized: 0,
+              generated: 0,
+              ignored: 0,
+              policyDenied: 0,
+              symlink: 0,
+            },
+          },
+        }),
+        encryptionKey,
+      );
+    }
+    const current = await database.db
+      .select()
+      .from(applicationIndexRuns)
+      .where(eq(applicationIndexRuns.current, true));
+    expect(current.map((run) => run.connectionId).sort()).toEqual(ids.sort());
+  });
+
   test("application indexing retains the current run across sanitized failure and fences stale jobs", async () => {
     const firstRevision = "7".repeat(40);
     const nextRevision = "8".repeat(40);

@@ -21,6 +21,7 @@ export function ConfirmDialog({
   cancelLabel = "Cancel",
   variant = "destructive",
   pending = false,
+  confirmDisabled = false,
   error = null,
   onConfirm,
 }: {
@@ -32,6 +33,7 @@ export function ConfirmDialog({
   cancelLabel?: string;
   variant?: "destructive" | "default";
   pending?: boolean;
+  confirmDisabled?: boolean;
   error?: { message: string } | null;
   onConfirm: () => void | Promise<void>;
 }) {
@@ -61,7 +63,7 @@ export function ConfirmDialog({
           <AlertDialogAction
             type="button"
             variant={variant}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
             onClick={() => {
               void onConfirm();
             }}

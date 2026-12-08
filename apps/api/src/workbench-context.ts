@@ -4,8 +4,12 @@ import {
   arrayContained,
   asc,
   eq,
+  gte,
   ilike,
   inArray,
+  isNotNull,
+  isNull,
+  lte,
   or,
   sql,
 } from "drizzle-orm";
@@ -20,6 +24,9 @@ import { loadWorkspaceAccess } from "@concord/auth";
 import { decideWorkspaceAction } from "@concord/policy";
 import {
   createDatabase,
+  applicationIndexRuns,
+  interactiveThreads,
+  repositoryConnections,
   indexedContextArtifacts,
   indexedContextRelationships,
   workspaces,
@@ -30,6 +37,81 @@ import {
 } from "@concord/penpot/design-context";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+
+export async function threadApplicationRun(
+  db: Pick<Database, "select">,
+  workspaceId: string,
+  threadId: string,
+) {
+  const [match] = await db
+    .select({ run: applicationIndexRuns })
+    .from(interactiveThreads)
+    .innerJoin(
+      applicationIndexRuns,
+      and(
+        eq(applicationIndexRuns.workspaceId, interactiveThreads.workspaceId),
+        or(
+          and(
+            eq(
+              applicationIndexRuns.connectionId,
+              interactiveThreads.applicationConnectionId,
+            ),
+            eq(
+              applicationIndexRuns.sourceGeneration,
+              interactiveThreads.applicationSourceGeneration,
+            ),
+          ),
+          and(
+            isNull(interactiveThreads.applicationSourceGeneration),
+            eq(applicationIndexRuns.sourceGeneration, 1),
+            eq(
+              applicationIndexRuns.sourceUrl,
+              interactiveThreads.applicationRepositoryUrl,
+            ),
+          ),
+        ),
+        eq(applicationIndexRuns.revision, interactiveThreads.baseRevision),
+        eq(applicationIndexRuns.status, "completed"),
+      ),
+    )
+    .innerJoin(
+      repositoryConnections,
+      and(
+        eq(repositoryConnections.workspaceId, interactiveThreads.workspaceId),
+        eq(repositoryConnections.id, applicationIndexRuns.connectionId),
+        or(
+          isNotNull(interactiveThreads.applicationSourceGeneration),
+          eq(repositoryConnections.sourceGeneration, 1),
+        ),
+        or(
+          eq(
+            repositoryConnections.id,
+            interactiveThreads.applicationConnectionId,
+          ),
+          and(
+            isNull(interactiveThreads.applicationConnectionId),
+            eq(repositoryConnections.kind, "primary_application"),
+            lte(repositoryConnections.createdAt, interactiveThreads.createdAt),
+            or(
+              isNull(repositoryConnections.deletedAt),
+              gte(
+                repositoryConnections.deletedAt,
+                interactiveThreads.createdAt,
+              ),
+            ),
+          ),
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(interactiveThreads.workspaceId, workspaceId),
+        eq(interactiveThreads.id, threadId),
+      ),
+    )
+    .limit(1);
+  return match?.run;
+}
 
 const MAX_STORY_EXCERPT_CHARS = 4_000;
 const MAX_CONTEXT_PAGE_CHARS = 18_000;
@@ -150,6 +232,7 @@ export async function loadThreadSystemContext(
       id: string;
       branch: string;
       baseBranch: string;
+      applicationRepositoryUrl?: string | null;
       storyArtifactId: string | null;
       storyPath: string | null;
     };
@@ -165,9 +248,13 @@ export async function loadThreadSystemContext(
       `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
       500,
     ),
-    "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
+    "Worktree note: This Git worktree contains the thread's selected application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
   ];
   const storyReference = thread.storyArtifactId || thread.storyPath;
+  if (thread.applicationRepositoryUrl)
+    sections.push(
+      `Application repository: ${JSON.stringify(summarizeContextText(thread.applicationRepositoryUrl, 2048))}`,
+    );
   if (!storyReference) return sections.join("\n\n");
   const storyLabel = JSON.stringify(summarizeContextText(storyReference, 500));
 

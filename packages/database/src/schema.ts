@@ -72,6 +72,7 @@ export const workspaceRole = pgEnum("workspace_role", [
 export const repositoryKind = pgEnum("repository_kind", [
   "context",
   "primary_application",
+  "application",
 ]);
 export const repositoryStatus = pgEnum("repository_status", [
   "current",
@@ -639,6 +640,8 @@ export const repositoryConnections = pgTable(
     kind: repositoryKind("kind").notNull(),
     managed: boolean("managed").notNull().default(false),
     url: text("url"),
+    descriptionUrl: text("description_url"),
+    description: text("description"),
     ref: text("ref"),
     credentialEncrypted: text("credential_encrypted"),
     pendingUrl: text("pending_url"),
@@ -669,10 +672,11 @@ export const repositoryConnections = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("repository_connection_workspace_kind_unique").on(
-      table.workspaceId,
-      table.kind,
-    ),
+    uniqueIndex("repository_connection_singleton_unique")
+      .on(table.workspaceId, table.kind)
+      .where(
+        sql`${table.kind} = 'context' or (${table.kind} = 'primary_application' and ${table.deletedAt} is null)`,
+      ),
     unique("repository_connection_workspace_id_unique").on(
       table.workspaceId,
       table.id,
@@ -1081,8 +1085,8 @@ export const applicationIndexRuns = pgTable(
     uniqueIndex("application_index_run_source_revision_completed_unique")
       .on(table.connectionId, table.revision, table.sourceGeneration)
       .where(sql`${table.status} = 'completed'`),
-    uniqueIndex("application_index_run_workspace_current_unique")
-      .on(table.workspaceId)
+    uniqueIndex("application_index_run_connection_current_unique")
+      .on(table.connectionId)
       .where(sql`${table.current} = true`),
     unique("application_index_run_workspace_id_unique").on(
       table.workspaceId,
@@ -2675,6 +2679,8 @@ export const interactiveThreads = pgTable(
     storyRevision: text("story_revision"),
     deliveredStoryFingerprint: text("delivered_story_fingerprint"),
     applicationRepositoryUrl: text("application_repository_url"),
+    applicationConnectionId: uuid("application_connection_id"),
+    applicationSourceGeneration: integer("application_source_generation"),
     branch: text("branch").notNull(),
     baseBranch: text("base_branch").notNull().default("main"),
     baseRevision: text("base_revision"),

@@ -224,15 +224,37 @@ export function registerWorkspaceImportRoutes(
       const indexRuns = canCode
         ? await db
             .select({
-              revision: applicationIndexRuns.revision,
-              sourceGeneration: applicationIndexRuns.sourceGeneration,
+              importId: repositoryRevisions.operationId,
               status: applicationIndexRuns.status,
               errorCode: applicationIndexRuns.errorCode,
             })
             .from(applicationIndexRuns)
-            .where(eq(applicationIndexRuns.workspaceId, workspaceId))
+            .innerJoin(
+              repositoryRevisions,
+              and(
+                eq(
+                  repositoryRevisions.connectionId,
+                  applicationIndexRuns.connectionId,
+                ),
+                eq(
+                  repositoryRevisions.sourceGeneration,
+                  applicationIndexRuns.sourceGeneration,
+                ),
+                eq(repositoryRevisions.revision, applicationIndexRuns.revision),
+              ),
+            )
+            .where(
+              and(
+                eq(applicationIndexRuns.workspaceId, workspaceId),
+                inArray(
+                  repositoryRevisions.operationId,
+                  rows
+                    .filter((row) => row.kind === "code")
+                    .map((row) => row.id),
+                ),
+              ),
+            )
             .orderBy(desc(applicationIndexRuns.createdAt))
-            .limit(50)
         : [];
 
       const indexMap = new Map<
@@ -243,9 +265,8 @@ export function registerWorkspaceImportRoutes(
         }
       >();
       for (const run of indexRuns) {
-        const key = `${run.sourceGeneration}:${run.revision}`;
-        if (!indexMap.has(key)) {
-          indexMap.set(key, {
+        if (!indexMap.has(run.importId)) {
+          indexMap.set(run.importId, {
             status: run.status as
               "pending" | "running" | "completed" | "failed",
             errorCode: run.errorCode ?? null,
@@ -259,9 +280,7 @@ export function registerWorkspaceImportRoutes(
             row.kind === "code" &&
             row.summary?.revision &&
             row.summary?.sourceGeneration
-              ? (indexMap.get(
-                  `${row.summary.sourceGeneration}:${row.summary.revision}`,
-                ) ?? null)
+              ? (indexMap.get(row.id) ?? null)
               : null;
           return serializeImportRow(row, indexInfo);
         }),

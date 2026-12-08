@@ -43,6 +43,13 @@
       "when": 1796642977637,
       "tag": "0005_review_verification_reason",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796724647172,
+      "tag": "0006_workbench_application_repositories",
+      "breakpoints": true
     }
   ]
 }

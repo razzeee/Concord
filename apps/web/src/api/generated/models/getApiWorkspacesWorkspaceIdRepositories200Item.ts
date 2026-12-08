@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdRepositories200ItemActiveRepository } from './getApiWorkspacesWorkspaceIdRepositories200ItemActiveRepository';
 import type { GetApiWorkspacesWorkspaceIdRepositories200ItemKind } from './getApiWorkspacesWorkspaceIdRepositories200ItemKind';
 import type { GetApiWorkspacesWorkspaceIdRepositories200ItemProvider } from './getApiWorkspacesWorkspaceIdRepositories200ItemProvider';
 import type { GetApiWorkspacesWorkspaceIdRepositories200ItemStatus } from './getApiWorkspacesWorkspaceIdRepositories200ItemStatus';
@@ -16,6 +17,11 @@ export type GetApiWorkspacesWorkspaceIdRepositories200Item = {
   kind: GetApiWorkspacesWorkspaceIdRepositories200ItemKind;
   url: string;
   ref: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  generation: number;
   status: GetApiWorkspacesWorkspaceIdRepositories200ItemStatus;
   /** @nullable */
   revision: string | null;
@@ -25,4 +31,6 @@ export type GetApiWorkspacesWorkspaceIdRepositories200Item = {
   errorCode: string | null;
   provider: GetApiWorkspacesWorkspaceIdRepositories200ItemProvider;
   activeGitHost?: boolean;
+  activeRepository?: GetApiWorkspacesWorkspaceIdRepositories200ItemActiveRepository;
+  description?: string | null;
 };

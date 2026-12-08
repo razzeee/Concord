@@ -12,6 +12,7 @@ import {
 
 export function useComposerMentions({
   workspaceId,
+  threadId,
   value,
   onChange,
   enabled,
@@ -19,6 +20,7 @@ export function useComposerMentions({
   onCursorChange,
 }: {
   workspaceId: string;
+  threadId?: string;
   value: string;
   onChange: (next: string) => void;
   enabled: boolean;
@@ -44,7 +46,7 @@ export function useComposerMentions({
 
   const query = concord.useGetApiWorkspacesWorkspaceIdCodeMentions(
     workspaceId,
-    { q: activeMention?.query || undefined, limit: "12" },
+    { q: activeMention?.query || undefined, limit: "12", threadId },
     {
       query: {
         enabled: Boolean(activeMention),

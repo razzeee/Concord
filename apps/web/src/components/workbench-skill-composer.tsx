@@ -161,6 +161,7 @@ export function ComposerSkillMenu({
 
 export function WorkbenchSkillComposer({
   workspaceId,
+  threadId,
   value,
   onChange,
   images,
@@ -185,6 +186,7 @@ export function WorkbenchSkillComposer({
   onCompact,
 }: {
   workspaceId: string;
+  threadId?: string;
   value: string;
   onChange: (next: string) => void;
   images: readonly StagedWorkbenchImage[];
@@ -251,6 +253,7 @@ export function WorkbenchSkillComposer({
 
   const mentions = useComposerMentions({
     workspaceId,
+    threadId,
     value,
     onChange,
     enabled: !showSkillMenu,

@@ -104,6 +104,7 @@ export const pullRequestsQuerySchema = object({
 });
 
 export const createWorkbenchRequestSchema = object({
+  repositoryId: c.idSchema.optional(),
   title: optionalString,
   prompt: optionalString,
   ...c.workbenchStorySelectionSchema.shape,
@@ -111,6 +112,13 @@ export const createWorkbenchRequestSchema = object({
   model: optionalString,
   branch: optionalString,
   permissionMode: c.workbenchPermissionModeSchema.optional(),
+});
+
+export const continueAnalysisRequestSchema = createWorkbenchRequestSchema.pick({
+  repositoryId: true,
+  prompt: true,
+  agentProfileId: true,
+  permissionMode: true,
 });
 
 export const workbenchThreadListQuerySchema = object({
@@ -404,7 +412,14 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.repositoryConnectionSchema,
     c.saveRepositoryConnectionSchema,
   ),
-  "DELETE /repositories/:kind": noContent,
+  "DELETE /repositories/:kind": {
+    ...noContent,
+    querystring: c.removeRepositoryQuerySchema,
+  },
+  "PUT /repositories/:kind/description": {
+    ...noContent,
+    body: c.updateRepositoryDescriptionSchema,
+  },
   "POST /repositories/:kind/synchronize": response(
     202,
     c.repositoryConnectionSchema,
@@ -418,7 +433,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /code/mentions": read(
     c.codeMentionCollectionSchema,
-    object({ q: optionalString, limit: optionalString }),
+    object({
+      q: optionalString,
+      limit: optionalString,
+      threadId: c.idSchema.optional(),
+    }),
   ),
   "GET /code/file": read(
     c.applicationFileDetailSchema,
@@ -988,11 +1007,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /analysis-sessions/:sessionId/continue": response(
     201,
     c.workbenchThreadSchema,
-    object({
-      prompt: optionalString,
-      agentProfileId: optionalString,
-      permissionMode: c.workbenchPermissionModeSchema.optional(),
-    }).optional(),
+    continueAnalysisRequestSchema.optional(),
   ),
   "POST /agentsview/sync": read(object({ synced: number })),
   "GET /session-analytics": read(c.sessionAnalyticsSchema),

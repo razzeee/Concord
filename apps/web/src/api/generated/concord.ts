@@ -31,6 +31,7 @@ import type {
 import type {
   ApiError,
   DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200,
+  DeleteApiWorkspacesWorkspaceIdRepositoriesKindParams,
   DeleteApiWorkspacesWorkspaceIdSchedulesScheduleId200,
   DeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId200,
   GetApiAccountIdentities200,
@@ -302,7 +303,8 @@ import type {
   PutApiWorkspacesWorkspaceIdPromptsPromptKey200,
   PutApiWorkspacesWorkspaceIdPromptsPromptKeyBody,
   PutApiWorkspacesWorkspaceIdRepositoriesKind202,
-  PutApiWorkspacesWorkspaceIdRepositoriesKindBody
+  PutApiWorkspacesWorkspaceIdRepositoriesKindBody,
+  PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody
 } from './models';
 
 import { concordFetch } from '../../lib/api-client';
@@ -14408,6 +14410,77 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getPostApiWorkspacesWorkspaceIdDraftsDraftIdAbandonMutationOptions(options), queryClient);
     }
 
+export const getPutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionUrl = (workspaceId: string,
+    kind: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/repositories/${kind}/description`
+}
+
+export const putApiWorkspacesWorkspaceIdRepositoriesKindDescription = async (workspaceId: string,
+    kind: string,
+    putApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody: PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionUrl(workspaceId,kind),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationKey = () => ['putApiWorkspacesWorkspaceIdRepositoriesKindDescription'] as const;
+
+export const getPutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdRepositoriesKindDescription>>, TError,PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdRepositoriesKindDescription>>, TError,PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationVariables, TContext> => {
+
+const mutationKey = getPutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdRepositoriesKindDescription>>, PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationVariables> = (props) => {
+          const {workspaceId,kind,data} = props ?? {};
+
+          return  putApiWorkspacesWorkspaceIdRepositoriesKindDescription(workspaceId,kind,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdRepositoriesKindDescription>>>
+    export type PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationBody = PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody
+    export type PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationError = ErrorType<ApiError>
+    export type PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationVariables = {workspaceId: string;kind: string;data: PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionBody}
+
+    export const usePutApiWorkspacesWorkspaceIdRepositoriesKindDescription = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdRepositoriesKindDescription>>, TError,PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdRepositoriesKindDescription>>,
+        TError,
+        PutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiWorkspacesWorkspaceIdRepositoriesKindDescriptionMutationOptions(options), queryClient);
+    }
+
 export const getPutApiWorkspacesWorkspaceIdRepositoriesKindUrl = (workspaceId: string,
     kind: string,) => {
 
@@ -14480,18 +14553,27 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
 
 export const getDeleteApiWorkspacesWorkspaceIdRepositoriesKindUrl = (workspaceId: string,
-    kind: string,) => {
+    kind: string,
+    params?: DeleteApiWorkspacesWorkspaceIdRepositoriesKindParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/workspaces/${workspaceId}/repositories/${kind}`
+  return stringifiedParams.length > 0 ? `/api/workspaces/${workspaceId}/repositories/${kind}?${stringifiedParams}` : `/api/workspaces/${workspaceId}/repositories/${kind}`
 }
 
 export const deleteApiWorkspacesWorkspaceIdRepositoriesKind = async (workspaceId: string,
-    kind: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+    kind: string,
+    params?: DeleteApiWorkspacesWorkspaceIdRepositoriesKindParams, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
 
-  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdRepositoriesKindUrl(workspaceId,kind),
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdRepositoriesKindUrl(workspaceId,kind,params),
   {
     ...options,
     method: 'DELETE'
@@ -14521,9 +14603,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdRepositoriesKind>>, DeleteApiWorkspacesWorkspaceIdRepositoriesKindMutationVariables> = (props) => {
-          const {workspaceId,kind} = props ?? {};
+          const {workspaceId,kind,params} = props ?? {};
 
-          return  deleteApiWorkspacesWorkspaceIdRepositoriesKind(workspaceId,kind,requestOptions)
+          return  deleteApiWorkspacesWorkspaceIdRepositoriesKind(workspaceId,kind,params,requestOptions)
         }
 
 
@@ -14536,7 +14618,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteApiWorkspacesWorkspaceIdRepositoriesKindMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdRepositoriesKind>>>
 
     export type DeleteApiWorkspacesWorkspaceIdRepositoriesKindMutationError = ErrorType<ApiError>
-    export type DeleteApiWorkspacesWorkspaceIdRepositoriesKindMutationVariables = {workspaceId: string;kind: string}
+    export type DeleteApiWorkspacesWorkspaceIdRepositoriesKindMutationVariables = {workspaceId: string;kind: string;params?: DeleteApiWorkspacesWorkspaceIdRepositoriesKindParams}
 
     export const useDeleteApiWorkspacesWorkspaceIdRepositoriesKind = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdRepositoriesKind>>, TError,DeleteApiWorkspacesWorkspaceIdRepositoriesKindMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}

@@ -1,0 +1,294 @@
+import { expect, test } from "@playwright/test";
+
+for (const start of [
+  "new thread",
+  "targeted story",
+  "published story",
+  "disconnected story",
+  "continued analysis",
+] as const) {
+  test(`${start}: choose a repository before starting Workbench`, async ({
+    page,
+  }) => {
+    const workspaceId = "11111111-2222-4333-8444-555555555555";
+    const base = `/api/workspaces/${workspaceId}`;
+    const story = {
+      id: "story-notifications",
+      path: "context/product/stories/notifications.md",
+      title: "Notification preferences",
+      type: "story",
+      status: "approved",
+      owners: ["Engineer"],
+      capabilities: ["product"],
+      markdown:
+        "## Description\nLet people choose which notifications to receive.\n\n## Acceptance criteria\nSaved preferences apply immediately.\n",
+      relationships: [],
+      links: [],
+      errors: [],
+      authoritative: true,
+      properties: {
+        target_repository_id:
+          start === "disconnected story" || start === "continued analysis"
+            ? "44444444-2222-4333-8444-555555555555"
+            : "33333333-2222-4333-8444-555555555555",
+      },
+    };
+    const apps = [
+      {
+        id: "22222222-2222-4333-8444-555555555555",
+        kind: "primary_application",
+        name: "atlas/web",
+        description: "Account settings and the web dashboard.",
+      },
+      {
+        id: "33333333-2222-4333-8444-555555555555",
+        kind: "application",
+        name: "atlas/api",
+        description: "Account data and the API used by both clients.",
+      },
+    ];
+    const analysis = {
+      id: "55555555-2222-4333-8444-555555555555",
+      status: "completed",
+      origin: { kind: "artifact", artifactId: story.id },
+      instruction: "Validate notification preferences",
+      executionProvenance: { model: "fixture" },
+      sources: [
+        {
+          kind: "context",
+          availability: "available",
+          revision: "b".repeat(40),
+        },
+        {
+          kind: "code",
+          availability: "available",
+          connectionId: apps[0]!.id,
+          revision: "a".repeat(40),
+        },
+      ],
+    };
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === `${base}/git-forge`)
+          return route.fulfill({
+            status: 404,
+            json: { error: { message: "No external host" } },
+          });
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: workspaceId,
+              name: "Engineer",
+              email: "engineer@example.test",
+            },
+          },
+          "/api/account/theme": { themePreference: "system" },
+          "/api/workspaces": [
+            {
+              id: workspaceId,
+              slug: "atlas",
+              name: "Atlas",
+              role: "admin",
+              actions: [
+                "workspace.view",
+                "repositories.manage",
+                "engineering.use",
+                "product.use",
+              ],
+              capabilities: ["core", "product"],
+            },
+          ],
+          [`${base}/repositories`]: apps.map((repo) => ({
+            ...repo,
+            workspaceId,
+            ref: "main",
+            revision: "a".repeat(40),
+            status: "current",
+            url: `https://git.example/${repo.name}.git`,
+            provider: {
+              type: "forgejo",
+              fullName: repo.name,
+              connectionId: "host",
+            },
+            ...(start === "targeted story" &&
+              repo.kind === "application" && {
+                activeGitHost: true,
+                activeRepository: {
+                  connectionId: workspaceId,
+                  externalRepositoryId: 2,
+                  fullName: repo.name,
+                  description: repo.description,
+                },
+                provider: {
+                  type: "forgejo",
+                  fullName: "atlas/replacement",
+                  connectionId: "host",
+                },
+                description: "Pending replacement",
+              }),
+          })),
+          [`${base}/agents/models`]: [
+            {
+              agentId: workspaceId,
+              name: "Engineer",
+              provider: "local",
+              defaultModel: "fixture",
+              models: [{ id: "fixture", name: "Fixture" }],
+              allowedCapabilities: ["core"],
+            },
+          ],
+          [`${base}/artifacts`]: {
+            indexStatus: "current",
+            indexedRevision: "b".repeat(40),
+            artifacts: start === "new thread" ? [] : [story],
+          },
+          [`${base}/artifact`]: {
+            artifact: story,
+            indexedRevision: "b".repeat(40),
+            sourceRevision: "b".repeat(40),
+            indexStatus: "current",
+            sourceStatus: "current",
+            backlinks: [],
+            incomingRelationships: [],
+            outgoingRelationships: [],
+          },
+          [`${base}/analysis-sessions`]: {
+            sessions: start === "continued analysis" ? [analysis] : [],
+          },
+          [`${base}/analysis-sessions/${analysis.id}`]: {
+            session: analysis,
+            findings: [],
+            events: [],
+          },
+          [`${base}/analysis-sessions/${analysis.id}/continue`]: {
+            id: workspaceId,
+            number: 1,
+          },
+          [`${base}/pull-requests`]: { pullRequests: [] },
+          [`${base}/drafts`]: { drafts: [] },
+        };
+        if (
+          path === `${base}/workbench/threads` &&
+          route.request().method() === "POST"
+        )
+          return route.fulfill({
+            status: 201,
+            json: { id: workspaceId, number: 1 },
+          });
+        return route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
+    if (start === "new thread") {
+      await page.addInitScript(() =>
+        Object.defineProperty(crypto, "randomUUID", { value: undefined }),
+      );
+      await page.goto("/atlas/repositories");
+      await expect(
+        page.getByRole("article").filter({ hasText: "atlas/api" }),
+      ).toContainText(apps[1]!.description);
+    }
+    if (start === "continued analysis") {
+      await page.goto(`/atlas/artifacts/${story.path}`);
+      const picker = page.getByLabel("Continue analysis in repository");
+      const submit = page.getByRole("button", {
+        name: "Continue in worktree",
+      });
+      await expect(picker).toHaveValue("");
+      await expect(submit).toBeDisabled();
+      await picker.selectOption(apps[1]!.id);
+      const request = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" &&
+          req.url().endsWith(`/analysis-sessions/${analysis.id}/continue`),
+      );
+      await submit.click();
+      expect((await request).postDataJSON()).toEqual({
+        repositoryId: apps[1]!.id,
+      });
+      return;
+    }
+    if (start === "published story") {
+      await page.goto(`/atlas/artifacts/${story.path}`);
+      const picker = page.getByLabel("Workbench repository");
+      await expect(picker).toHaveValue(apps[1]!.id);
+      await picker.selectOption(apps[0]!.id);
+      const request = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" &&
+          new URL(req.url()).pathname === `${base}/workbench/threads`,
+      );
+      await page
+        .getByRole("button", { name: "Start coding", exact: true })
+        .click();
+      expect((await request).postDataJSON()).toMatchObject({
+        repositoryId: apps[0]!.id,
+        storyArtifactId: story.id,
+        storyRevision: "b".repeat(40),
+      });
+      return;
+    }
+    await page.goto(
+      start === "disconnected story" ? "/atlas/product" : "/atlas/workbench",
+    );
+    if (start === "new thread")
+      await page
+        .getByRole("button", { name: "New thread", exact: true })
+        .click();
+    else if (start === "disconnected story")
+      await page
+        .getByRole("button", { name: "Start coding", exact: true })
+        .click();
+    else {
+      const newThread = page.getByRole("button", {
+        name: "New coding thread",
+        exact: true,
+      });
+      await expect(
+        page
+          .getByRole("complementary", { name: "Stories and threads" })
+          .getByText(story.title, { exact: true }),
+      ).toBeVisible();
+      await newThread.click();
+      await page.getByRole("menuitem", { name: story.title }).click();
+    }
+    const dialog = page.getByRole("dialog");
+    const picker = dialog.getByLabel("Application repository");
+    await expect(picker).toHaveValue(
+      start === "new thread"
+        ? apps[0]!.id
+        : start === "targeted story"
+          ? apps[1]!.id
+          : "",
+    );
+    if (start === "disconnected story")
+      await expect(
+        dialog.getByRole("button", { name: "Start thread" }),
+      ).toBeDisabled();
+    if (start === "targeted story") {
+      await expect(picker.locator("option:checked")).toHaveText("atlas/api");
+      await expect(dialog.getByText(apps[1]!.description)).toBeVisible();
+    }
+    const override = start === "new thread" ? apps[1]! : apps[0]!;
+    await picker.selectOption(override.id);
+    await expect(dialog.getByText(override.description)).toBeVisible();
+    await dialog
+      .getByLabel("Prompt", { exact: true })
+      .fill("Implement notification preferences.");
+    const request = page.waitForRequest(
+      (req) =>
+        req.method() === "POST" &&
+        new URL(req.url()).pathname === `${base}/workbench/threads`,
+    );
+    await dialog.getByRole("button", { name: "Start thread" }).click();
+    const payload = (await request).postDataJSON();
+    expect(payload.repositoryId).toBe(override.id);
+    if (start !== "new thread")
+      expect(payload).toMatchObject({
+        storyArtifactId: story.id,
+        storyPath: story.path,
+        storyRevision: "b".repeat(40),
+      });
+  });
+}

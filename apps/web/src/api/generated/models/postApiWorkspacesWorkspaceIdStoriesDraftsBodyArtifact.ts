@@ -8,6 +8,7 @@ import type { PostApiWorkspacesWorkspaceIdStoriesDraftsBodyArtifactRelationships
 import type { PostApiWorkspacesWorkspaceIdStoriesDraftsBodyArtifactStatus } from './postApiWorkspacesWorkspaceIdStoriesDraftsBodyArtifactStatus';
 
 export type PostApiWorkspacesWorkspaceIdStoriesDraftsBodyArtifact = {
+  targetRepositoryId?: string | null;
   title: string;
   status: PostApiWorkspacesWorkspaceIdStoriesDraftsBodyArtifactStatus;
   owners: string[];

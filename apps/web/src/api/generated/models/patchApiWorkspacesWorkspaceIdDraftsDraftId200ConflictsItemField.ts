@@ -10,6 +10,7 @@ export type PatchApiWorkspacesWorkspaceIdDraftsDraftId200ConflictsItemField = ty
 
 export const PatchApiWorkspacesWorkspaceIdDraftsDraftId200ConflictsItemField = {
   artifact: 'artifact',
+  targetRepositoryId: 'targetRepositoryId',
   id: 'id',
   type: 'type',
   title: 'title',

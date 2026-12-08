@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   useWorkbenchReadiness,
+  WorkbenchRepositorySelect,
   WorkspaceSetupHint,
 } from "@/components/workspace-readiness";
 import {
@@ -1330,6 +1331,7 @@ export function DraftAiReviewCard({
 
 export function ImplementStoryCard({
   workspaceId,
+  targetRepositoryId,
   artifactId,
   path,
   title,
@@ -1345,6 +1347,7 @@ export function ImplementStoryCard({
   title: string;
   revision: string;
   activeThreadNumber?: number;
+  targetRepositoryId?: string;
   allowOneShot: boolean;
   relatedPrs: WorkspacePullRequest[];
   provider?: DeliveryPullRequests["provider"];
@@ -1356,7 +1359,20 @@ export function ImplementStoryCard({
     null,
   );
   const [extraInstruction, setExtraInstruction] = useState("");
-  const readiness = useWorkbenchReadiness(workspaceId);
+  const [repositoryId, setRepositoryId] = useState(targetRepositoryId ?? "");
+  const readiness = useWorkbenchReadiness(
+    workspaceId,
+    true,
+    true,
+    repositoryId,
+  );
+  const primaryReadiness = useWorkbenchReadiness(workspaceId, allowOneShot);
+  const canStart =
+    activeThreadNumber === undefined &&
+    !readiness.checking &&
+    !readiness.missing;
+  const canOpenPr =
+    allowOneShot && !primaryReadiness.checking && !primaryReadiness.missing;
   const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
     workspaceId,
     {
@@ -1387,6 +1403,7 @@ export function ImplementStoryCard({
       data: {
         title: `Implement: ${title}`,
         storyArtifactId: artifactId,
+        repositoryId: readiness.application?.id,
         storyPath: path,
         storyRevision: revision,
         prompt: [
@@ -1470,6 +1487,16 @@ export function ImplementStoryCard({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 pt-5">
+        {activeThreadNumber === undefined && (
+          <label className="flex flex-col gap-1 text-sm font-medium">
+            Workbench repository
+            <WorkbenchRepositorySelect
+              readiness={readiness}
+              storyTarget={targetRepositoryId}
+              onChange={setRepositoryId}
+            />
+          </label>
+        )}
         {readiness.missing ? (
           <WorkspaceSetupHint
             workspaceId={workspaceId}
@@ -1477,7 +1504,8 @@ export function ImplementStoryCard({
             onRetry={readiness.retry}
             preserveTask
           />
-        ) : !readiness.checking ? (
+        ) : null}
+        {canStart || canOpenPr ? (
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Input
@@ -1487,7 +1515,7 @@ export function ImplementStoryCard({
                 className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {activeThreadNumber === undefined ? (
+                {canStart ? (
                   <Button
                     type="button"
                     size="default"
@@ -1501,7 +1529,7 @@ export function ImplementStoryCard({
                       : "Start coding"}
                   </Button>
                 ) : null}
-                {allowOneShot ? (
+                {canOpenPr ? (
                   <Button
                     type="button"
                     size="default"
@@ -1512,7 +1540,9 @@ export function ImplementStoryCard({
                     <GitPullRequestIcon data-icon="inline-start" />
                     {implementMutation.isPending
                       ? "Opening PR..."
-                      : "One-shot PR"}
+                      : readiness.application?.kind === "primary_application"
+                        ? "One-shot PR"
+                        : "One-shot PR (primary repository)"}
                   </Button>
                 ) : null}
               </div>

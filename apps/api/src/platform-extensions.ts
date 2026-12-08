@@ -3,6 +3,7 @@ import {
   reviewDiffQuerySchema,
   mergePullRequestRequestSchema,
   createWorkbenchRequestSchema,
+  continueAnalysisRequestSchema,
   workbenchThreadListQuerySchema,
   pullRequestsQuerySchema,
 } from "./http-contracts.js";
@@ -278,6 +279,7 @@ import { DeliveryError, forgeDelivery } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
   loadThreadSystemContext,
+  threadApplicationRun,
 } from "./workbench-context.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
@@ -330,6 +332,7 @@ export type PlatformExtensionOptions = {
     workspaceId: string,
     kind: "code" | "context",
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+    applicationId?: string,
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore;
   internalToken?: string;
@@ -6565,14 +6568,24 @@ export function registerPlatformExtensionRoutes(
                 "context",
                 tx,
               );
+              const worktreeRun = await threadApplicationRun(
+                tx,
+                workspaceId,
+                thread.id,
+              );
+              if (!worktreeRun)
+                throw new Error(
+                  "Workbench source does not have a matching application index.",
+                );
               const codePin = await options.pinnedAnalysisSource(
                 workspaceId,
                 "code",
                 tx,
+                worktreeRun.connectionId,
               );
               if (
                 codePin.availability !== "available" ||
-                codePin.revision !== thread.baseRevision
+                codePin.applicationIndexRunId !== worktreeRun.id
               ) {
                 throw new Error(
                   "Workbench base revision no longer matches the current indexed application revision.",
@@ -7173,6 +7186,8 @@ export function registerPlatformExtensionRoutes(
             : {}),
           branch: r.branch,
           baseBranch: r.baseBranch,
+          applicationRepositoryUrl: r.applicationRepositoryUrl,
+          applicationConnectionId: r.applicationConnectionId,
           pullRequestNumber: r.pullRequestNumber,
           pullRequestUrl: r.pullRequestUrl,
           status: r.status,
@@ -7470,41 +7485,11 @@ export function registerPlatformExtensionRoutes(
       }
     }
 
-    const [codeRepo] = await db
-      .select()
-      .from(repositoryConnections)
-      .where(
-        and(
-          eq(repositoryConnections.workspaceId, ctx.workspaceId),
-          eq(repositoryConnections.kind, "primary_application"),
-          isNull(repositoryConnections.deletedAt),
-        ),
-      )
-      .limit(1);
-    if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
-      throw new ExtensionHttpError(
-        400,
-        "repository_not_configured",
-        "Connect a Git forge primary application repository first",
-      );
-    }
-    const [forgejo] = await db
-      .select()
-      .from(gitForgeConnections)
-      .where(
-        and(
-          eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
-          eq(gitForgeConnections.workspaceId, ctx.workspaceId),
-        ),
-      )
-      .limit(1);
-    if (!forgejo) {
-      throw new ExtensionHttpError(
-        400,
-        "git_forge_connection_missing",
-        "Git forge connection not found",
-      );
-    }
+    const { codeRepo, forgejo } = await selectThreadRepository(
+      ctx.workspaceId,
+      body.repositoryId,
+      story,
+    );
 
     const profiles = await loadEnabledAgentProfiles(
       ctx.workspaceId,
@@ -7563,6 +7548,8 @@ export function registerPlatformExtensionRoutes(
           workspaceId: ctx.workspaceId,
           threadId,
           repoCloneUrl: cloneUrl,
+          additionalRepositoryId:
+            codeRepo.kind === "application" ? codeRepo.id : undefined,
           pinnedRevision: codeRepo.currentRevision,
           baseBranch,
           branch,
@@ -7575,13 +7562,15 @@ export function registerPlatformExtensionRoutes(
         async (_tx, acquireStorage) => {
           const insertThread = await acquireStorage();
           return insertThread({
+            applicationConnectionId: codeRepo.id,
+            applicationSourceGeneration: codeRepo.sourceGeneration,
             createdByUserId: ctx.user.id,
             agentProfileId: profile.id,
             modelOverride,
             parentThreadId: body.parentThreadId ?? null,
             clientRequestId,
             title,
-            ...story,
+            ...story?.pin,
             status: "active",
             permissionMode,
           });
@@ -7792,6 +7781,8 @@ export function registerPlatformExtensionRoutes(
             profileRow?.model ??
             null,
           modelOverride: profileRow?.modelOverride ?? null,
+          applicationRepositoryUrl: thread.applicationRepositoryUrl,
+          applicationConnectionId: thread.applicationConnectionId,
           scheduleId: thread.scheduleId ?? null,
           scheduleName,
           scheduleRunId: thread.scheduleRunId ?? null,
@@ -9419,11 +9410,7 @@ export function registerPlatformExtensionRoutes(
       const sessionId = idSchema.parse(
         (request.params as { sessionId: string }).sessionId,
       );
-      const body = (request.body ?? {}) as {
-        prompt?: string;
-        agentProfileId?: string;
-        permissionMode?: unknown;
-      };
+      const body = continueAnalysisRequestSchema.parse(request.body ?? {});
       const permissionMode = await resolveThreadPermissionMode(
         ctx.workspaceId,
         body.permissionMode,
@@ -9446,7 +9433,7 @@ export function registerPlatformExtensionRoutes(
           "Analysis session not found",
         );
 
-      const [findings, codeRepoRows, profiles] = await Promise.all([
+      const [findings, sources, profiles] = await Promise.all([
         db
           .select()
           .from(analysisSessionFindings)
@@ -9459,14 +9446,13 @@ export function registerPlatformExtensionRoutes(
           .orderBy(asc(analysisSessionFindings.ordinal)),
         db
           .select()
-          .from(repositoryConnections)
+          .from(analysisSessionSources)
           .where(
             and(
-              eq(repositoryConnections.workspaceId, ctx.workspaceId),
-              eq(repositoryConnections.kind, "primary_application"),
+              eq(analysisSessionSources.workspaceId, ctx.workspaceId),
+              eq(analysisSessionSources.analysisSessionId, session.id),
             ),
-          )
-          .limit(1),
+          ),
         db
           .select()
           .from(workspaceAgentProfiles)
@@ -9485,29 +9471,54 @@ export function registerPlatformExtensionRoutes(
           ),
       ]);
 
-      const codeRepo = codeRepoRows[0];
-      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
+      const source = sources.find((pin) => pin.kind === "code");
+      const context = sources.find((pin) => pin.kind === "context");
+      const story =
+        session.origin.kind === "artifact" &&
+        context?.availability === "available" &&
+        context.contextIndexRunId &&
+        context.revision
+          ? await resolveWorkbenchStory(
+              context.contextIndexRunId,
+              context.revision,
+              ctx.access.capabilities,
+              { storyArtifactId: session.origin.artifactId },
+            )
+          : undefined;
+      if (
+        source?.availability !== "available" ||
+        !source.revision ||
+        !source.connectionId
+      )
         throw new ExtensionHttpError(
-          400,
-          "repository_not_configured",
-          "Connect a Git forge primary application repository first",
+          409,
+          "analysis_source_unavailable",
+          "The application source used by this analysis is unavailable",
         );
-      }
-      const [forgejo] = await db
-        .select()
-        .from(gitForgeConnections)
-        .where(
-          and(
-            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
-            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!forgejo)
+      const { codeRepo, forgejo } = await selectThreadRepository(
+        ctx.workspaceId,
+        body.repositoryId,
+        story,
+        source.connectionId,
+      );
+      const sameRepository = source.connectionId === codeRepo.id;
+      if (
+        sameRepository &&
+        source.sourceGeneration !== codeRepo.sourceGeneration
+      )
         throw new ExtensionHttpError(
-          400,
-          "git_forge_connection_missing",
-          "Git forge connection not found",
+          409,
+          "analysis_source_unavailable",
+          "The application source used by this analysis has changed",
+        );
+      const revision = sameRepository
+        ? source.revision
+        : codeRepo.currentRevision;
+      if (!revision || (!sameRepository && codeRepo.status !== "current"))
+        throw new ExtensionHttpError(
+          409,
+          "repository_not_synchronized",
+          "Synchronize the selected application repository first",
         );
 
       const profile = body.agentProfileId
@@ -9540,47 +9551,15 @@ export function registerPlatformExtensionRoutes(
       ).token;
       const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-      const sources = await db
-        .select()
-        .from(analysisSessionSources)
-        .where(
-          and(
-            eq(analysisSessionSources.workspaceId, ctx.workspaceId),
-            eq(analysisSessionSources.analysisSessionId, session.id),
-          ),
-        );
-      const source = sources.find((pin) => pin.kind === "code");
-      const context = sources.find((pin) => pin.kind === "context");
-      const story =
-        session.origin.kind === "artifact" &&
-        context?.availability === "available" &&
-        context.contextIndexRunId &&
-        context.revision
-          ? await resolveWorkbenchStory(
-              context.contextIndexRunId,
-              context.revision,
-              ctx.access.capabilities,
-              { storyArtifactId: session.origin.artifactId },
-            )
-          : undefined;
-      if (
-        !source?.revision ||
-        source.connectionId !== codeRepo.id ||
-        source.sourceGeneration !== codeRepo.sourceGeneration
-      ) {
-        throw new ExtensionHttpError(
-          409,
-          "analysis_source_unavailable",
-          "The application source used by this analysis is unavailable",
-        );
-      }
       const created = await withThreadStorage(
         db,
         {
           workspaceId: ctx.workspaceId,
           threadId,
           repoCloneUrl: cloneUrl,
-          pinnedRevision: source.revision,
+          additionalRepositoryId:
+            codeRepo.kind === "application" ? codeRepo.id : undefined,
+          pinnedRevision: revision,
           baseBranch,
           branch,
           username: gitHttpUsername(
@@ -9592,10 +9571,12 @@ export function registerPlatformExtensionRoutes(
         async (_tx, acquireStorage) => {
           const insertThread = await acquireStorage();
           return insertThread({
+            applicationConnectionId: codeRepo.id,
+            applicationSourceGeneration: codeRepo.sourceGeneration,
             createdByUserId: ctx.user.id,
             agentProfileId: profile.id,
             title,
-            ...story,
+            ...story?.pin,
             status: "active",
             permissionMode,
           });
@@ -9607,7 +9588,10 @@ export function registerPlatformExtensionRoutes(
           ? `\n\nFindings from prior analysis session (${session.id.slice(0, 8)}):\n${findings.map((f) => `- **${f.title}**: ${f.summary}`).join("\n")}`
           : "";
       const initialPrompt = [
-        `Continuing from prior analysis session:\n${session.instruction}${findingsSummary}`,
+        `Prior analysis session ${session.id} (${session.origin.kind}: ${session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}).`,
+        `Analysis sources: application connection ${source.connectionId} at ${source.revision}; canonical context ${context?.revision ?? "unavailable"}.`,
+        `Thread worktree: ${codeRepo.fullName} at ${revision}.`,
+        `${session.instruction}${findingsSummary}`,
         body.prompt?.trim() ||
           "Implement the recommended changes in this git worktree, verify them, and prepare for a pull request.",
       ].join("\n\n");
@@ -9751,7 +9735,15 @@ export function registerPlatformExtensionRoutes(
         .where(
           and(
             eq(repositoryConnections.workspaceId, ctx.workspaceId),
-            eq(repositoryConnections.kind, "primary_application"),
+            thread.applicationConnectionId
+              ? and(
+                  eq(repositoryConnections.id, thread.applicationConnectionId),
+                  inArray(repositoryConnections.kind, [
+                    "primary_application",
+                    "application",
+                  ]),
+                )
+              : eq(repositoryConnections.kind, "primary_application"),
             isNull(repositoryConnections.deletedAt),
           ),
         )
@@ -9793,6 +9785,17 @@ export function registerPlatformExtensionRoutes(
       const commitMessage =
         body.commitMessage?.trim() || `Implement ${thread.title}`;
       const repositoryUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+      if (
+        codeRepo.sourceGeneration !==
+          (thread.applicationSourceGeneration ?? 1) ||
+        (!thread.applicationConnectionId &&
+          codeRepo.createdAt > thread.createdAt)
+      )
+        throw new ExtensionHttpError(
+          409,
+          "workbench_repository_changed",
+          "This thread cannot push to the connected application repository. Start a thread from the current source.",
+        );
       const existingPr =
         thread.pullRequestNumber && thread.pullRequestUrl
           ? await provider.getPullRequest(
@@ -10510,7 +10513,7 @@ export function registerPlatformExtensionRoutes(
     {
       name: "workspace_overview",
       description:
-        "Return workspace capabilities, pinned Git source revisions, and optional Penpot design sources.",
+        "Return workspace capabilities, connected repositories and what they own, pinned Git revisions, and optional Penpot design sources.",
       replay: "safe",
       inputSchema: {
         type: "object",
@@ -10753,6 +10756,11 @@ export function registerPlatformExtensionRoutes(
           },
           title: { type: "string" },
           ...mcpStorySelection,
+          repositoryId: {
+            type: "string",
+            description:
+              "Application repository connection ID from workspace_overview. Defaults to the pinned story's target repository, or the primary application when no target is set.",
+          },
           agentProfileId: { type: "string" },
           model: { type: "string" },
           branch: { type: "string" },
@@ -10824,6 +10832,81 @@ export function registerPlatformExtensionRoutes(
     },
   ];
 
+  async function selectThreadRepository(
+    workspaceId: string,
+    override: string | undefined,
+    story: Awaited<ReturnType<typeof resolveWorkbenchStory>>,
+    fallbackId?: string,
+  ) {
+    const target =
+      override ??
+      (story?.targetRepositoryId === undefined
+        ? fallbackId
+        : story.targetRepositoryId);
+    const repositoryId = idSchema.safeParse(target).data;
+    if (target !== undefined && !repositoryId)
+      throw new ExtensionHttpError(
+        409,
+        "story_repository_unavailable",
+        "Choose a connected application repository for this story.",
+      );
+    const [codeRepo] = await db
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          repositoryId
+            ? and(
+                eq(repositoryConnections.id, repositoryId),
+                inArray(repositoryConnections.kind, [
+                  "primary_application",
+                  "application",
+                ]),
+              )
+            : eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
+      if (story && target !== undefined)
+        throw new ExtensionHttpError(
+          409,
+          "story_repository_unavailable",
+          "The selected repository is unavailable. Choose a connected application repository for this story.",
+        );
+      throw new ExtensionHttpError(
+        400,
+        "repository_not_configured",
+        "Connect the application repository through a Git host first",
+      );
+    }
+    if (codeRepo.kind === "application" && !codeRepo.currentRevision)
+      throw new ExtensionHttpError(
+        409,
+        "repository_not_synchronized",
+        "Synchronize the selected application repository first",
+      );
+    const [forgejo] = await db
+      .select()
+      .from(gitForgeConnections)
+      .where(
+        and(
+          eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+          eq(gitForgeConnections.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!forgejo)
+      throw new ExtensionHttpError(
+        400,
+        "git_forge_connection_missing",
+        "Git forge connection not found",
+      );
+    return { codeRepo, forgejo };
+  }
+
   async function resolveWorkbenchStory(
     runId: string,
     revision: string,
@@ -10834,6 +10917,8 @@ export function registerPlatformExtensionRoutes(
       .select({
         storyArtifactId: indexedContextArtifacts.stableId,
         storyPath: indexedContextArtifacts.path,
+        type: indexedContextArtifacts.type,
+        properties: indexedContextArtifacts.properties,
       })
       .from(indexedContextArtifacts)
       .where(
@@ -10851,7 +10936,18 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .limit(1);
-    return story && { ...story, storyRevision: revision };
+    if (!story) return undefined;
+    return {
+      pin: {
+        storyPath: story.storyPath,
+        storyArtifactId: story.storyArtifactId,
+        storyRevision: revision,
+      },
+      targetRepositoryId:
+        story.type === "story"
+          ? story.properties.target_repository_id
+          : undefined,
+    };
   }
 
   async function retainedContextRun(
@@ -11006,6 +11102,16 @@ export function registerPlatformExtensionRoutes(
   }
 
   async function latestApplicationRun(workspaceId: string) {
+    const connectionIds = db
+      .select({ id: repositoryConnections.id })
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      );
     const [current] = await db
       .select()
       .from(applicationIndexRuns)
@@ -11013,6 +11119,7 @@ export function registerPlatformExtensionRoutes(
         and(
           eq(applicationIndexRuns.workspaceId, workspaceId),
           eq(applicationIndexRuns.current, true),
+          inArray(applicationIndexRuns.connectionId, connectionIds),
         ),
       )
       .limit(1);
@@ -11024,6 +11131,7 @@ export function registerPlatformExtensionRoutes(
         and(
           eq(applicationIndexRuns.workspaceId, workspaceId),
           eq(applicationIndexRuns.status, "completed"),
+          inArray(applicationIndexRuns.connectionId, connectionIds),
         ),
       )
       .orderBy(
@@ -11053,6 +11161,7 @@ export function registerPlatformExtensionRoutes(
     .strict();
   const startWorkbenchThreadArgsSchema = z
     .object({
+      repositoryId: idSchema.optional(),
       prompt: z.string(),
       title: z.string().optional(),
       ...workbenchStorySelectionSchema.shape,
@@ -11120,7 +11229,12 @@ export function registerPlatformExtensionRoutes(
           db
             .select()
             .from(repositoryConnections)
-            .where(eq(repositoryConnections.workspaceId, ctx.workspaceId)),
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, ctx.workspaceId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            ),
           ctx.access.capabilities.includes("design")
             ? db
                 .select({
@@ -11141,7 +11255,10 @@ export function registerPlatformExtensionRoutes(
           workspaceId: ctx.workspaceId,
           capabilities: ctx.access.capabilities,
           repositories: repos.map((r) => ({
+            id: r.id,
             kind: r.kind,
+            fullName: r.fullName,
+            description: r.descriptionUrl === r.url ? r.description : null,
             ref: r.ref,
             status: r.status,
             revision: r.currentRevision,
@@ -11260,7 +11377,10 @@ export function registerPlatformExtensionRoutes(
       }
 
       if (toolName === "search_code") {
-        const run = await latestApplicationRun(ctx.workspaceId);
+        const run =
+          source.kind === "workbench"
+            ? await threadApplicationRun(db, ctx.workspaceId, source.threadId)
+            : await latestApplicationRun(ctx.workspaceId);
         if (!run) return respond({ revision: null, files: [] });
         const q = typeof args.query === "string" ? args.query.trim() : "";
         const conditions = [eq(indexedApplicationFiles.runId, run.id)];
@@ -11573,6 +11693,7 @@ export function registerPlatformExtensionRoutes(
               status: t.status,
               branch: t.branch,
               baseBranch: t.baseBranch,
+              repositoryId: t.applicationConnectionId,
               parentThreadId: t.parentThreadId,
               storyArtifactId: t.storyArtifactId,
               storyPath: t.storyPath,
@@ -11616,6 +11737,7 @@ export function registerPlatformExtensionRoutes(
             status: thread.status,
             branch: thread.branch,
             baseBranch: thread.baseBranch,
+            repositoryId: thread.applicationConnectionId,
             parentThreadId: thread.parentThreadId,
             storyArtifactId: thread.storyArtifactId,
             storyPath: thread.storyPath,
