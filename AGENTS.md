@@ -27,6 +27,10 @@ Build the smallest model that handles the stated constraint instead of preservin
 
 Multiple users work in the same Concord workspace at the same time, especially in Workbench chat threads. Shared views update when other users act. Concurrent edits detect conflicts instead of overwriting earlier changes. Every message and action records which user made it.
 
+## UI motion
+
+Use brief animations to show what changed after a user action, such as advancing to the next question or confirming a copy. Prefer CSS or the Web Animations API for simple effects. Keep controls responsive during playback. When `prefers-reduced-motion` is set to `reduce`, show the same feedback without motion.
+
 ## Ways to hurt yourself
 
 1. **Killing processes by pattern.** Never run `pkill -f`, `pgrep | kill`, or kill a PID matched by name or worktree string. Your own agent process has this worktree path in its argv, and other dev servers may be running. Kill only a PID you captured at spawn, or confirm `/proc/<pid>/cwd` matches this worktree.
