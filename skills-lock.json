@@ -98,6 +98,14 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "no-comments": {
+      "commit": "10a29379878504c75efb8ccefa8a2c06d2376341",
+      "computedHash": "db76bb1fb48014940b1f21d042077e85e0b317427e8184306b224414bd258c98",
+      "ref": "10a29379878504c75efb8ccefa8a2c06d2376341",
+      "skillPath": "skills/no-comments/SKILL.md",
+      "source": "backnotprop/pstack",
+      "sourceType": "github"
+    },
     "pr": {
       "commit": "e4d08bbd9e963d9c2ffabefe892a6b2e7f3d1ed1",
       "computedHash": "a66195583d0f9323004cdd4da169f93449071f29023671f3e31a916e740f6861",

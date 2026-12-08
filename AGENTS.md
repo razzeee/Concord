@@ -81,6 +81,8 @@ Read the matching document before changing code in that area:
 
 Use [Unslop](.agents/skills/unslop/SKILL.md) when writing documentation or UI copy.
 
+Run [no-comments](.agents/skills/no-comments/SKILL.md) to review comments and lint suppressions in a diff.
+
 ### Issue tracker
 
 Issues are local Markdown files under `.scratch/<feature>/`. See [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md).
