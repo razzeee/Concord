@@ -46,6 +46,7 @@ export function QuestionComposer({
   children: ReactNode;
 }) {
   const [step, setStep] = useState(0);
+  const promptRef = useRef<HTMLFieldSetElement>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [answers, setAnswers] = useState<QuestionAnswer[]>(() =>
     pending.questions.map((q) => ({ id: q.id, values: [] })),
@@ -63,12 +64,28 @@ export function QuestionComposer({
     if (!locked)
       mutation.mutate({ workspaceId, threadId, taskId: pending.taskId, data });
   }
+  function showStep(next: number) {
+    setStep(next);
+    const prompt = promptRef.current;
+    if (
+      next !== step &&
+      prompt &&
+      window.matchMedia("(prefers-reduced-motion: no-preference)").matches
+    ) {
+      const forward = next > step;
+      const offset = forward !== prompt.matches(":dir(rtl)") ? 4 : -4;
+      prompt.animate(
+        [{ transform: `translateX(${offset}px)` }, { transform: "none" }],
+        { duration: 240, easing: "ease-out" },
+      );
+    }
+  }
   function advance(next: QuestionAnswer[]) {
-    if (step < next.length - 1) return setStep(step + 1);
+    if (step < next.length - 1) return showStep(step + 1);
     const missing = next.findIndex(
       (a) => !a.values.length && !a.custom?.trim(),
     );
-    if (missing !== -1) return setStep(missing);
+    if (missing !== -1) return showStep(missing);
     respond({
       kind: "answered",
       answers: next.map(({ id, values, custom }) =>
@@ -184,7 +201,7 @@ export function QuestionComposer({
               size="sm"
               variant="ghost"
               disabled={!step || locked}
-              onClick={() => setStep(step - 1)}
+              onClick={() => showStep(step - 1)}
             >
               Previous
             </Button>
@@ -192,7 +209,7 @@ export function QuestionComposer({
               size="sm"
               variant="ghost"
               disabled={step === answers.length - 1 || locked}
-              onClick={() => setStep(step + 1)}
+              onClick={() => showStep(step + 1)}
             >
               Next
             </Button>
@@ -209,6 +226,7 @@ export function QuestionComposer({
       </div>
       {!collapsed && (
         <fieldset
+          ref={promptRef}
           disabled={locked}
           className="max-h-[30dvh] min-w-0 overflow-auto px-3 py-2"
         >

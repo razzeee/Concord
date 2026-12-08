@@ -246,6 +246,7 @@ import {
   BookOpenIcon,
   BotIcon,
   CheckCircle2Icon,
+  CheckIcon,
   CircleIcon,
   Code2Icon,
   FileTextIcon,
@@ -5627,6 +5628,14 @@ function DraftPage() {
     },
   });
   const current = draft.data;
+  const [sawUnpublishedStory, setSawUnpublishedStory] = useState(false);
+  if (
+    !sawUnpublishedStory &&
+    current?.artifact.type === "story" &&
+    current.status !== "published"
+  ) {
+    setSawUnpublishedStory(true);
+  }
   const draftRepositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
@@ -5878,7 +5887,10 @@ function DraftPage() {
               >
                 View published story
               </Link>
-              <PublishedDraft draft={current} />
+              <PublishedDraft
+                draft={current}
+                animateCheck={sawUnpublishedStory}
+              />
             </div>
           ) : current.status === "reviewing" && current.review ? (
             <ReviewDraft draft={current} provider={reviewProvider} />
@@ -7061,12 +7073,24 @@ function DraftPreview({
   );
 }
 
-function PublishedDraft({ draft }: { draft: ContextDraft }) {
+function PublishedDraft({
+  draft,
+  animateCheck = false,
+}: {
+  draft: ContextDraft;
+  animateCheck?: boolean;
+}) {
   const reviewed = draft.review?.state === "merged";
   const noun = draft.artifact.type === "story" ? "story" : "document";
   return (
     <section className="mt-8 flex min-w-0 flex-col gap-5">
       <Alert>
+        {draft.artifact.type === "story" && (
+          <CheckIcon
+            aria-hidden
+            className={animateCheck ? "publication-check" : undefined}
+          />
+        )}
         <AlertTitle>Changes published</AlertTitle>
         <AlertDescription>
           {reviewed

@@ -3,7 +3,7 @@ import * as concord from "@/api/generated/concord";
 import { Link } from "@tanstack/react-router";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { createUuid } from "@/lib/uuid";
-import { lazy, useState } from "react";
+import { lazy, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -124,13 +124,17 @@ function StatusPill({
 }
 
 function CopyButton({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copyFeedbackKey, setCopyFeedbackKey] = useState(0);
+  useEffect(() => {
+    if (!copyFeedbackKey) return;
+    const timer = window.setTimeout(() => setCopyFeedbackKey(0), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copyFeedbackKey]);
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(value);
-      setCopied(true);
+      setCopyFeedbackKey((key) => key + 1);
       toast.add({ title: `Copied ${label}` });
-      window.setTimeout(() => setCopied(false), 1800);
     } catch {
       toast.add({
         title: "Copy failed",
@@ -148,7 +152,11 @@ function CopyButton({ value, label }: { value: string; label: string }) {
       title={`Copy ${label}`}
       className="text-muted-foreground hover:text-foreground"
     >
-      {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+      {copyFeedbackKey ? (
+        <CheckIcon key={copyFeedbackKey} className="copy-check text-success" />
+      ) : (
+        <CopyIcon />
+      )}
     </Button>
   );
 }
