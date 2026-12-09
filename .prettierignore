@@ -6,3 +6,4 @@
 
 # Skills managed by the Skills CLI
 /.agents/skills/
+.pnpm-store/
