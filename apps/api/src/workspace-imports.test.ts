@@ -227,6 +227,35 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     });
   }
 
+  test("import history includes an active story import older than the newest 50 runs", async () => {
+    const [active] = await database.db
+      .insert(workspaceImports)
+      .values({
+        workspaceId,
+        kind: "stories",
+        provider: "github",
+        status: "running",
+        createdAt: new Date(0),
+      })
+      .returning();
+    await database.db.insert(workspaceImports).values(
+      Array.from({ length: 51 }, () => ({
+        workspaceId,
+        kind: "code" as const,
+        provider: "git" as const,
+        status: "succeeded" as const,
+      })),
+    );
+    const response = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/imports`,
+      headers: { cookie: adminCookie },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().imports).toHaveLength(51);
+    expect(response.json().imports.at(-1).id).toBe(active!.id);
+  });
+
   test("import history keeps its index status when a new primary contains the same revision", async () => {
     await seedReadyWorkspaceRepos();
     const [original] = await database.db

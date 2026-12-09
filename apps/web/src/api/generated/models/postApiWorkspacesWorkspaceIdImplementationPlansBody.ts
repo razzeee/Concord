@@ -6,9 +6,9 @@
  */
 
 export type PostApiWorkspacesWorkspaceIdImplementationPlansBody = {
-  /** @pattern ^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$ */
+  /** @pattern ^(?:context\/product\/initiatives|context\/product\/features|context\/product\/stories|context\/product\/requirements|context\/product\/decisions|context\/product\/personas|context\/product\/journeys|context\/design\/flows|context\/design\/screens|context\/design\/components|context\/design\/research|context\/delivery\/plans|context\/delivery\/impact-reviews|context\/delivery\/acceptance-evidence)\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$ */
   requirementPath: string;
-  /** @pattern ^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$ */
+  /** @pattern ^(?:context\/product\/initiatives|context\/product\/features|context\/product\/stories|context\/product\/requirements|context\/product\/decisions|context\/product\/personas|context\/product\/journeys|context\/design\/flows|context\/design\/screens|context\/design\/components|context\/design\/research|context\/delivery\/plans|context\/delivery\/impact-reviews|context\/delivery\/acceptance-evidence)\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$ */
   designPath?: string;
   /** @pattern ^[0-9a-f]{40,64}$ */
   baseRevision: string;

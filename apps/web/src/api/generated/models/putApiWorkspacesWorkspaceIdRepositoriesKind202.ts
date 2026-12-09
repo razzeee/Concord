@@ -31,6 +31,7 @@ export type PutApiWorkspacesWorkspaceIdRepositoriesKind202 = {
   errorCode: string | null;
   provider: PutApiWorkspacesWorkspaceIdRepositoriesKind202Provider;
   activeGitHost?: boolean;
+  activeGitHostCurrent?: boolean;
   activeRepository?: PutApiWorkspacesWorkspaceIdRepositoriesKind202ActiveRepository;
   description?: string | null;
 };

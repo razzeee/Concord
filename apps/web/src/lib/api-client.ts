@@ -11,6 +11,21 @@ export class ApiError extends Error {
 
 export type ErrorType<_Response> = ApiError;
 
+export function isAuthoringReadinessError(error: ApiError) {
+  return (
+    error.status === 401 ||
+    error.status === 403 ||
+    [
+      "not_found",
+      "workspace_not_found",
+      "context_not_synchronized",
+      "context_repository_not_ready",
+      "forge_review_unavailable",
+      "import_already_running",
+    ].includes(error.code ?? "")
+  );
+}
+
 export function isNotIndexedError(error: unknown) {
   return (
     error instanceof ApiError &&

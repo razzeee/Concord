@@ -40880,6 +40880,9 @@
                     "activeGitHost": {
                       "type": "boolean"
                     },
+                    "activeGitHostCurrent": {
+                      "type": "boolean"
+                    },
                     "activeRepository": {
                       "type": "object",
                       "properties": {
@@ -41185,6 +41188,9 @@
                         ]
                       },
                       "activeGitHost": {
+                        "type": "boolean"
+                      },
+                      "activeGitHostCurrent": {
                         "type": "boolean"
                       },
                       "activeRepository": {
@@ -44105,7 +44111,7 @@
                           },
                           "path": {
                             "type": "string",
-                            "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                            "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                           },
                           "baseRevision": {
                             "type": "string",
@@ -44821,7 +44827,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -45403,11 +45409,11 @@
                 "properties": {
                   "requirementPath": {
                     "type": "string",
-                    "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                   },
                   "designPath": {
                     "type": "string",
-                    "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                   },
                   "baseRevision": {
                     "type": "string",
@@ -45463,7 +45469,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -46117,7 +46123,7 @@
                           },
                           "path": {
                             "type": "string",
-                            "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                            "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                           },
                           "baseRevision": {
                             "type": "string",
@@ -46704,7 +46710,7 @@
                 "properties": {
                   "path": {
                     "type": "string",
-                    "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                   },
                   "baseRevision": {
                     "type": "string",
@@ -46880,7 +46886,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -47501,7 +47507,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -48240,7 +48246,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -49041,7 +49047,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -49804,7 +49810,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -50562,7 +50568,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -51183,7 +51189,7 @@
                     },
                     "path": {
                       "type": "string",
-                      "pattern": "^context\\/(?:product\\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\\/(?:flows|screens|components|research)|delivery\\/(?:plans|impact-reviews|acceptance-evidence))\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
                     },
                     "baseRevision": {
                       "type": "string",
@@ -52124,6 +52130,9 @@
                     "activeGitHost": {
                       "type": "boolean"
                     },
+                    "activeGitHostCurrent": {
+                      "type": "boolean"
+                    },
                     "activeRepository": {
                       "type": "object",
                       "properties": {
@@ -52729,6 +52738,9 @@
                       ]
                     },
                     "activeGitHost": {
+                      "type": "boolean"
+                    },
+                    "activeGitHostCurrent": {
                       "type": "boolean"
                     },
                     "activeRepository": {

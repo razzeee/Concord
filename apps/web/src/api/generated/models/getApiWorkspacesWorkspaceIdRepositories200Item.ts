@@ -31,6 +31,7 @@ export type GetApiWorkspacesWorkspaceIdRepositories200Item = {
   errorCode: string | null;
   provider: GetApiWorkspacesWorkspaceIdRepositories200ItemProvider;
   activeGitHost?: boolean;
+  activeGitHostCurrent?: boolean;
   activeRepository?: GetApiWorkspacesWorkspaceIdRepositories200ItemActiveRepository;
   description?: string | null;
 };

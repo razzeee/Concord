@@ -1,4 +1,6 @@
 import { Link } from "@tanstack/react-router";
+import { useEffect, useEffectEvent, useState } from "react";
+import type { RepositoryConnection } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useWorkspace } from "@/lib/page-primitives";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
@@ -11,6 +13,9 @@ import {
 
 type SetupRequirement =
   | "context"
+  | "document-context"
+  | "import-context"
+  | "import-forge"
   | "application"
   | "application-sync"
   | "selected-application"
@@ -18,6 +23,105 @@ type SetupRequirement =
   | "agent"
   | "bot"
   | "check-failed";
+
+export function hasDocumentSource(repo: RepositoryConnection) {
+  return repo.kind === "context" && Boolean(repo.url && repo.revision);
+}
+
+const authoringRefresh = {
+  refetchOnWindowFocus: "always",
+  refetchInterval: 15_000,
+} as const;
+
+export function useAuthoringWorkspace(workspaceId: string) {
+  return concord.useGetApiWorkspaces({
+    query: {
+      ...authoringRefresh,
+      select: (workspaces) =>
+        workspaces.find((workspace) => workspace.id === workspaceId),
+    },
+  });
+}
+
+export function useAuthoringRepositories(
+  workspaceId: string,
+  enabled: boolean,
+) {
+  return concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, {
+    query: {
+      enabled,
+      ...authoringRefresh,
+    },
+  });
+}
+
+export function useConfirmedAuthoringReadiness(
+  eligible: boolean,
+  refresh: () => Promise<unknown>,
+) {
+  const [confirmed, setConfirmed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const check = useEffectEvent(refresh);
+  useEffect(() => {
+    if (!eligible) {
+      setConfirmed(false);
+      return;
+    }
+    let active = true;
+    void check().then(() => {
+      if (active) setConfirmed(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [eligible, attempt]);
+  return {
+    ready: eligible && confirmed,
+    retry: () => {
+      setConfirmed(false);
+      if (eligible) setAttempt((previous) => previous + 1);
+      else void refresh();
+    },
+  };
+}
+
+export function useDocumentReadiness(workspaceId: string) {
+  const workspaceQuery = useAuthoringWorkspace(workspaceId);
+  const repositories = useAuthoringRepositories(
+    workspaceId,
+    Boolean(workspaceQuery.data),
+  );
+  const canEditDrafts = Boolean(
+    workspaceQuery.data?.actions.some(
+      (action) =>
+        action === "product.use" ||
+        action === "design.use" ||
+        action === "delivery.use",
+    ),
+  );
+  const canCreateDraft = canEditDrafts && !workspaceQuery.data?.archivedAt;
+  const eligible = Boolean(
+    canCreateDraft &&
+    workspaceQuery.isSuccess &&
+    repositories.isSuccess &&
+    repositories.data.some(hasDocumentSource),
+  );
+  const { ready, retry } = useConfirmedAuthoringReadiness(eligible, () =>
+    Promise.all([workspaceQuery.refetch(), repositories.refetch()]),
+  );
+  return {
+    workspace: workspaceQuery.data,
+    canEditDrafts,
+    canCreateDraft,
+    ready,
+    checking:
+      workspaceQuery.isPending ||
+      (eligible && !ready) ||
+      (workspaceQuery.isSuccess && repositories.isPending),
+    failed: workspaceQuery.isError || repositories.isError,
+    retry,
+  };
+}
 
 export function useWorkbenchReadiness(
   workspaceId: string,
@@ -119,8 +223,19 @@ export function WorkspaceSetupHint({
   const { data: workspace } = useWorkspace(workspaceId);
   const canManageSources = workspace?.actions.includes("workspace.setup");
   const target = preserveTask ? "_blank" : undefined;
+  const authoringSetup = [
+    "document-context",
+    "import-context",
+    "import-forge",
+  ].includes(missing);
   const message = {
     context: "Connect and synchronize a context repository to write stories.",
+    "document-context":
+      "Synchronize a context repository to create a document draft.",
+    "import-context":
+      "Synchronize the context repository before importing stories.",
+    "import-forge":
+      "Connect the context repository to an active Git host to import stories for review.",
     application:
       "Connect a primary application repository through a Git host to use Workbench.",
     "application-sync":
@@ -163,7 +278,7 @@ export function WorkspaceSetupHint({
           to="/$workspaceSlug/repositories"
           params={{ workspaceSlug }}
           hash={
-            missing === "context"
+            missing === "context" || authoringSetup
               ? "context"
               : missing === "application"
                 ? "git-host"
@@ -179,6 +294,11 @@ export function WorkspaceSetupHint({
       ) : (
         "Ask a workspace admin to update Sources."
       )}
+      {onRetry && authoringSetup ? (
+        <Button type="button" variant="link" size="sm" onClick={onRetry}>
+          Check again
+        </Button>
+      ) : null}
     </p>
   );
 }

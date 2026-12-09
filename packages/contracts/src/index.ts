@@ -523,6 +523,7 @@ export const repositoryConnectionSchema = z
     errorCode: z.string().nullable(),
     provider: repositoryProviderSchema.nullable(),
     activeGitHost: z.boolean().optional(),
+    activeGitHostCurrent: z.boolean().optional(),
     activeRepository: z
       .object({
         connectionId: idSchema,
@@ -983,11 +984,41 @@ export const draftStatusSchema = z.enum([
   "conflicted",
   "abandoned",
 ]);
+export const documentDirectories = {
+  initiative: { folder: "context/product/initiatives", capability: "product" },
+  feature: { folder: "context/product/features", capability: "product" },
+  story: { folder: "context/product/stories", capability: "product" },
+  requirement: {
+    folder: "context/product/requirements",
+    capability: "product",
+  },
+  decision: { folder: "context/product/decisions", capability: "product" },
+  persona: { folder: "context/product/personas", capability: "product" },
+  journey: { folder: "context/product/journeys", capability: "product" },
+  flow: { folder: "context/design/flows", capability: "design" },
+  screen: { folder: "context/design/screens", capability: "design" },
+  component: { folder: "context/design/components", capability: "design" },
+  research: { folder: "context/design/research", capability: "design" },
+  plan: { folder: "context/delivery/plans", capability: "delivery" },
+  "impact-review": {
+    folder: "context/delivery/impact-reviews",
+    capability: "delivery",
+  },
+  "acceptance-evidence": {
+    folder: "context/delivery/acceptance-evidence",
+    capability: "delivery",
+  },
+} as const satisfies Record<
+  ArtifactType,
+  { folder: string; capability: Exclude<Capability, "core"> }
+>;
+
+const draftFolders = Object.values(documentDirectories)
+  .map(({ folder }) => folder)
+  .join("|");
 export const contextDraftPathSchema = z
   .string()
-  .regex(
-    /^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/,
-  );
+  .regex(new RegExp(`^(?:${draftFolders})/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$`));
 export const draftArtifactInputSchema = z
   .object({
     targetRepositoryId: idSchema.nullable().optional(),

@@ -31,6 +31,7 @@ export type PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202 = {
   errorCode: string | null;
   provider: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202Provider;
   activeGitHost?: boolean;
+  activeGitHostCurrent?: boolean;
   activeRepository?: PostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ActiveRepository;
   description?: string | null;
 };

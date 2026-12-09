@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import {
   getSessionUser,
@@ -209,17 +209,29 @@ export function registerWorkspaceImportRoutes(
       if (canCode) allowedKinds.push("code");
       if (canStories) allowedKinds.push("stories");
 
+      const visibleImports = and(
+        eq(workspaceImports.workspaceId, workspaceId),
+        inArray(workspaceImports.kind, allowedKinds),
+      );
+      const recentIds = db
+        .select({ id: workspaceImports.id })
+        .from(workspaceImports)
+        .where(visibleImports)
+        .orderBy(desc(workspaceImports.createdAt), desc(workspaceImports.id))
+        .limit(50);
       const rows = await db
         .select()
         .from(workspaceImports)
         .where(
           and(
-            eq(workspaceImports.workspaceId, workspaceId),
-            inArray(workspaceImports.kind, allowedKinds),
+            visibleImports,
+            or(
+              inArray(workspaceImports.id, recentIds),
+              inArray(workspaceImports.status, ["queued", "running"]),
+            ),
           ),
         )
-        .orderBy(desc(workspaceImports.createdAt))
-        .limit(50);
+        .orderBy(desc(workspaceImports.createdAt), desc(workspaceImports.id));
 
       const indexRuns = canCode
         ? await db

@@ -19,6 +19,7 @@ import {
 import { Kbd } from "@/components/ui/kbd";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 import { encodeRepoPath } from "@/lib/workspace-route";
+import { hasDocumentSource } from "@/components/workspace-readiness";
 
 const destinations: Array<{
   label: string;
@@ -107,7 +108,8 @@ export function CommandPalette({
     workspaceId ?? "",
     {
       query: {
-        enabled: open && Boolean(workspaceId) && canCreateStory,
+        enabled:
+          open && Boolean(workspaceId) && (canCreateStory || canEditDrafts),
         retry: false,
       },
     },
@@ -375,6 +377,14 @@ export function CommandPalette({
                     }}
                   >
                     New document
+                    {repositories.isError ? (
+                      <span className="text-muted-foreground">Check setup</span>
+                    ) : repositories.isSuccess &&
+                      !repositories.data.some(hasDocumentSource) ? (
+                      <span className="text-muted-foreground">
+                        Context repository required
+                      </span>
+                    ) : null}
                   </CommandItem>
                 )}
                 {workspace.actions.includes("schedules.manage") && (

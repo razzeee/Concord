@@ -86,6 +86,7 @@ import {
 } from "@/lib/story-pull-requests";
 import { matchesStoryValidation } from "@/lib/story-validation";
 import {
+  useAuthoringWorkspace,
   useWorkbenchReadiness,
   WorkbenchRepositorySelect,
   WorkspaceSetupHint,
@@ -3315,8 +3316,8 @@ function RepositoriesPage() {
 
 function ImportPage() {
   const { workspaceId } = useWorkspaceRoute();
-  const workspaces = concord.useGetApiWorkspaces();
-  const workspace = workspaces.data?.find((w) => w.id === workspaceId);
+  const workspaces = useAuthoringWorkspace(workspaceId);
+  const workspace = workspaces.data;
   if (!workspace) return null;
   return (
     <Suspense
@@ -3324,7 +3325,12 @@ function ImportPage() {
         <div className="p-6 text-sm text-muted-foreground">Loading import…</div>
       }
     >
-      <ImportPageView key={workspace.id} workspace={workspace} />
+      <ImportPageView
+        key={workspace.id}
+        workspace={workspace}
+        workspaceCheckFailed={workspaces.isError}
+        refreshWorkspace={() => workspaces.refetch()}
+      />
     </Suspense>
   );
 }
