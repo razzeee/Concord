@@ -546,6 +546,229 @@ describe.skipIf(!url)(
       }
     });
 
+    test("returns the application merge and linked story outcomes separately", async () => {
+      const storyPath = "context/product/stories/checkout.md";
+      const storyRevision = "a".repeat(40);
+      const mergeCommitSha = "b".repeat(40);
+      const pullRequestUrl = "https://forge.test/team/app/pulls/7";
+      let rejectMerge = true;
+      let merged = false;
+      let currentBlob = "changed";
+      let rejectWrite = false;
+      let story =
+        "---\nid: story-checkout\ntype: story\ntitle: Checkout\nstatus: proposed\nowners: [Product]\ncapabilities: [product]\n---\n\n## Description\nPay at checkout.\n\n## Acceptance criteria\nCheckout records the payment.\n";
+      story += "\n## Delivery";
+      const original = story;
+      const forge = createServer(async (req, res) => {
+        res.setHeader("content-type", "application/json");
+        if (req.url?.endsWith("/merge")) {
+          if (rejectMerge || merged) res.statusCode = 409;
+          else merged = true;
+          res.end("{}");
+        } else if (req.url?.endsWith("/pulls/7")) {
+          res.end(
+            JSON.stringify({
+              number: 7,
+              title: "Checkout",
+              html_url: pullRequestUrl,
+              merged,
+              merge_commit_sha: merged ? mergeCommitSha : null,
+            }),
+          );
+        } else if (req.method === "PUT") {
+          if (rejectWrite) res.statusCode = 409;
+          else {
+            let body = "";
+            for await (const chunk of req) body += chunk;
+            story = Buffer.from(JSON.parse(body).content, "base64").toString();
+          }
+          res.end("{}");
+        } else {
+          res.end(
+            JSON.stringify({
+              sha: req.url?.endsWith("ref=main") ? currentBlob : "original",
+              content: Buffer.from(story).toString("base64"),
+              encoding: "base64",
+            }),
+          );
+        }
+      });
+      await new Promise<void>((resolve) =>
+        forge.listen(0, "127.0.0.1", resolve),
+      );
+      const encrypted = encryptRepositoryCredential(
+        { token: "fixture" },
+        encryptionKey,
+      );
+      const [ws] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Merge receipt",
+          slug: randomUUID(),
+          capabilities: ["core", "product"],
+          contextPublicationMode: "forge_review",
+        })
+        .returning();
+      const workspaceId = ws!.id;
+      try {
+        const [owner] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, ownerEmail));
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: owner!.id, role: "admin" });
+        const [connection] = await database.db
+          .insert(gitForgeConnections)
+          .values({
+            workspaceId,
+            baseUrl: `http://127.0.0.1:${(forge.address() as { port: number }).port}`,
+            accountId: 7,
+            accountUsername: "test",
+            apiTokenEncrypted: encrypted,
+            webhookSecretEncrypted: encrypted,
+          })
+          .returning();
+        const [repo] = await database.db
+          .insert(repositoryConnections)
+          .values(
+            (["primary_application", "context"] as const).map((kind, i) => ({
+              workspaceId,
+              kind,
+              fullName: i ? "team/context" : "team/app",
+              externalRepositoryId: i + 1,
+              gitForgeConnectionId: connection!.id,
+              defaultBranch: "main",
+            })),
+          )
+          .returning();
+        await database.db.insert(auditEvents).values({
+          workspaceId,
+          targetId: repo!.id,
+          targetType: "repository_connection",
+          action: "story.implementation_pr_opened",
+          requestId: randomUUID(),
+          outcome: "succeeded",
+          metadata: {
+            storyPath,
+            storyRevision,
+            pullRequestNumber: 7,
+            pullRequestUrl,
+          },
+        });
+        const merge = async (expectedStatus = 200) => {
+          const response = await app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/pull-requests/7/merge`,
+            headers: { cookie: ownerCookie },
+            payload: { expectedPullRequestUrl: pullRequestUrl },
+          });
+          expect(response.statusCode, response.body).toBe(expectedStatus);
+          return response.json();
+        };
+        expect((await merge(502)).error.code).toBe("git_forge_merge_failed");
+        rejectMerge = false;
+        expect(await merge()).toMatchObject({
+          merged: true,
+          mergeCommitSha,
+          linkedStoryPath: storyPath,
+          storyOutcome: "requires_review",
+        });
+        expect(story).toBe(original);
+        await database.db
+          .update(workspaces)
+          .set({ contextPublicationMode: "direct" })
+          .where(eq(workspaces.id, workspaceId));
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "story_changed",
+        });
+        expect(story).toBe(original);
+        story = "---\nid: *missing_anchor\n---\n";
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "story_changed",
+        });
+        expect(story).toContain("*missing_anchor");
+        story = original;
+        rejectWrite = true;
+        currentBlob = "original";
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "write_failed",
+        });
+        expect(story).toBe(original);
+        rejectWrite = false;
+        story =
+          original.slice(0, original.lastIndexOf("## Delivery")) +
+          "<!-- internal notes";
+        const hidden = story;
+        expect((await merge()).storyOutcome).toBe("unchanged");
+        expect(story).toBe(hidden);
+        story = original;
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "updated",
+          updatedStoryPath: storyPath,
+        });
+        expect(story).toContain("status: active");
+        expect(story).toContain("Merged PR #7");
+        expect(story).toContain(pullRequestUrl);
+        expect(story).toContain(mergeCommitSha);
+        currentBlob = "recorded";
+        const recorded = story;
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "already_recorded",
+        });
+        expect(story).toBe(recorded);
+        story = recorded.replace(`(\`${mergeCommitSha}\`) `, "");
+        expect((await merge()).storyOutcome).toBe("already_recorded");
+        story = recorded.replace(
+          pullRequestUrl,
+          "https://forge.test/old/app/pulls/7",
+        );
+        currentBlob = "original";
+        expect((await merge()).storyOutcome).toBe("updated");
+        currentBlob = "recorded";
+        story = original + "\n- Merged PR #7 (`cccccccc`) on 2026-01-01\n";
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "story_changed",
+        });
+        const [brokenContextForge] = await database.db
+          .insert(gitForgeConnections)
+          .values({
+            workspaceId,
+            managed: true,
+            baseUrl: "https://context.example.test",
+            accountId: 8,
+            accountUsername: "context",
+            apiTokenEncrypted: "invalid",
+            webhookSecretEncrypted: encrypted,
+          })
+          .returning();
+        await database.db
+          .update(repositoryConnections)
+          .set({ gitForgeConnectionId: brokenContextForge!.id })
+          .where(
+            and(
+              eq(repositoryConnections.workspaceId, workspaceId),
+              eq(repositoryConnections.kind, "context"),
+            ),
+          );
+        expect(await merge()).toMatchObject({
+          merged: true,
+          storyOutcome: "unchanged",
+        });
+      } finally {
+        forge.close();
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+      }
+    });
+
     test("reports CI for the current PR head when Delivery is enabled", async () => {
       const head = "b".repeat(40);
       const forge = createServer((req, res) => {

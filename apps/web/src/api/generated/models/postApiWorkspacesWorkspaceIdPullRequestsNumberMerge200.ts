@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200StoryOutcome } from './postApiWorkspacesWorkspaceIdPullRequestsNumberMerge200StoryOutcome';
 
 export type PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200 = {
   merged: boolean;
@@ -13,5 +14,8 @@ export type PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200 = {
   contextUpdated: boolean;
   /** @nullable */
   updatedStoryPath: string | null;
+  /** @nullable */
+  linkedStoryPath: string | null;
+  storyOutcome: PostApiWorkspacesWorkspaceIdPullRequestsNumberMerge200StoryOutcome;
   storyUpdateRequiresReview?: boolean;
 };
