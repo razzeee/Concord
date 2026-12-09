@@ -18,6 +18,7 @@ RUN pnpm --filter @concord/web... build
 FROM ${NGINX_IMAGE}
 RUN apk add --no-cache util-linux
 COPY apps/web/nginx.conf /etc/nginx/templates/default.conf.template
+ENV AGENTSVIEW_AUTH_TOKEN=""
 ENV NGINX_ENVSUBST_FILTER=^AGENTSVIEW_AUTH_TOKEN$
 RUN chown -R 101:101 /etc/nginx/conf.d
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
