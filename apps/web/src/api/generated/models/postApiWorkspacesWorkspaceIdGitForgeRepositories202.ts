@@ -31,6 +31,7 @@ export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202 = {
   errorCode: string | null;
   provider: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Provider;
   activeGitHost?: boolean;
+  activeGitHostCurrent?: boolean;
   activeRepository?: PostApiWorkspacesWorkspaceIdGitForgeRepositories202ActiveRepository;
   description?: string | null;
 };

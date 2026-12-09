@@ -1,5 +1,10 @@
 import * as concord from "@/api/generated/concord";
 import { browserForgeUrl } from "@/lib/git-forge";
+import {
+  useAuthoringRepositories,
+  useConfirmedAuthoringReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -40,7 +45,7 @@ import {
 } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
-import { ApiError } from "@/lib/api-client";
+import { ApiError, isAuthoringReadinessError } from "@/lib/api-client";
 import { pagePad, pageTitle, WorkspaceShell } from "@/lib/page-primitives";
 import {
   canImportWorkspaceCode,
@@ -86,10 +91,29 @@ function indexStatusLabel(
   return "Indexing code…";
 }
 
-export function ImportPageView({ workspace }: { workspace: Workspace }) {
+export function ImportPageView({
+  workspace,
+  workspaceCheckFailed,
+  refreshWorkspace,
+}: {
+  workspace: Workspace;
+  workspaceCheckFailed: boolean;
+  refreshWorkspace: () => Promise<unknown>;
+}) {
   const queryClient = useQueryClient();
   const canCode = canImportWorkspaceCode(workspace);
   const canStories = canImportWorkspaceStories(workspace);
+  const repositories = useAuthoringRepositories(workspace.id, canStories);
+  const context = repositories.data?.find((repo) => repo.kind === "context");
+  const missing =
+    repositories.isError || workspaceCheckFailed
+      ? "check-failed"
+      : context?.status !== "current" || !context.revision
+        ? "import-context"
+        : workspace.contextPublicationMode === "forge_review" &&
+            !context.activeGitHostCurrent
+          ? "import-forge"
+          : null;
 
   const [sourceUrl, setSourceUrl] = useState("");
   const [codeUsername, setCodeUsername] = useState("");
@@ -105,7 +129,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   const [storyRepo, setStoryRepo] = useState("");
   const [storyProjectKey, setStoryProjectKey] = useState("");
   const [storyEmail, setStoryEmail] = useState("");
-  const [storyToken, setStoryToken] = useState("");
   const [storySubmitting, setStorySubmitting] = useState(false);
   const [storyError, setStoryError] = useState<string | null>(null);
   const storyTokenRef = useRef<HTMLInputElement>(null);
@@ -175,6 +198,16 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   );
 
   const needsReplaceConfirm = preflight?.state === "has_existing_commits";
+  const { ready: storyFormReady, retry: refreshStorySetup } =
+    useConfirmedAuthoringReadiness(
+      canStories && !missing && importsQuery.isSuccess && !activeStoryRun,
+      () =>
+        Promise.all([
+          refreshWorkspace(),
+          repositories.refetch(),
+          importsQuery.refetch(),
+        ]),
+    );
 
   async function handleCodeSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -238,12 +271,14 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   async function handleStorySubmit(event: React.FormEvent) {
     event.preventDefault();
     setStoryError(null);
-    const tokenToSend = storyToken.trim();
+    const tokenInput = storyTokenRef.current;
+    if (!storyFormReady || !tokenInput) return;
+    const tokenToSend = tokenInput.value.trim();
+    tokenInput.value = "";
     if (!tokenToSend) {
       setStoryError("Enter a one-time access token or API token.");
       return;
     }
-    setStoryToken("");
     setStorySubmitting(true);
     try {
       if (storyProvider === "github") {
@@ -295,11 +330,16 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
         ),
       });
     } catch (error) {
-      setStoryError(
-        error instanceof ApiError
-          ? error.message
-          : "Could not start story import.",
-      );
+      if (error instanceof ApiError && isAuthoringReadinessError(error)) {
+        toast.add({ title: error.message });
+        refreshStorySetup();
+      } else {
+        setStoryError(
+          error instanceof ApiError
+            ? error.message
+            : "Could not start story import.",
+        );
+      }
     } finally {
       setStorySubmitting(false);
     }
@@ -346,12 +386,11 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
         setStoryBaseUrl(run.sourceConfig.baseUrl ?? "https://gitlab.com");
         setStoryProjectKey(run.sourceConfig.project ?? "");
       }
-      setStoryToken("");
+      if (storyTokenRef.current) storyTokenRef.current.value = "";
       setStoryError(null);
       storyTokenRef.current?.focus();
       toast.add({
-        title:
-          "Non-secret fields pre-filled. Enter a fresh one-time token to retry.",
+        title: "Previous import details restored.",
       });
     }
   }
@@ -598,150 +637,164 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <form onSubmit={handleStorySubmit} className="space-y-4">
-                  <FieldGroup>
-                    <Field>
-                      <FieldLabel htmlFor="story-provider">
-                        Source tracker
-                      </FieldLabel>
-                      <NativeSelect
-                        id="story-provider"
-                        value={storyProvider}
-                        onChange={(e) =>
-                          handleProviderChange(
-                            e.target.value as StoryProviderOption,
-                          )
-                        }
-                      >
-                        <NativeSelectOption value="github">
-                          GitHub (.com or Enterprise Server)
-                        </NativeSelectOption>
-                        <NativeSelectOption value="jira_cloud">
-                          Jira Cloud (REST API v3)
-                        </NativeSelectOption>
-                        <NativeSelectOption value="jira_dc">
-                          Jira Data Center / Server (REST API v2)
-                        </NativeSelectOption>
-                        <NativeSelectOption value="gitlab">
-                          GitLab (.com or Self-Managed)
-                        </NativeSelectOption>
-                      </NativeSelect>
-                    </Field>
-
-                    <Field>
-                      <FieldLabel htmlFor="story-base-url">
-                        {storyProvider === "jira_cloud"
-                          ? "Atlassian site URL"
-                          : storyProvider === "jira_dc"
-                            ? "Jira base URL"
-                            : "Base URL"}
-                      </FieldLabel>
-                      <Input
-                        id="story-base-url"
-                        type="url"
-                        placeholder={
-                          storyProvider === "github"
-                            ? "https://api.github.com"
-                            : storyProvider === "gitlab"
-                              ? "https://gitlab.com"
-                              : "https://your-site.atlassian.net"
-                        }
-                        value={storyBaseUrl}
-                        onChange={(e) => setStoryBaseUrl(e.target.value)}
-                        required={
-                          storyProvider === "jira_cloud" ||
-                          storyProvider === "jira_dc"
-                        }
-                      />
-                    </Field>
-
-                    {storyProvider === "github" ? (
+                {repositories.isPending ||
+                importsQuery.isPending ||
+                (!missing &&
+                  !importsQuery.isError &&
+                  !activeStoryRun &&
+                  !storyFormReady) ? (
+                  <p role="status">Checking story import setup...</p>
+                ) : missing || importsQuery.isError ? (
+                  <WorkspaceSetupHint
+                    workspaceId={workspace.id}
+                    missing={missing ?? "check-failed"}
+                    preserveTask
+                    onRetry={refreshStorySetup}
+                  />
+                ) : activeStoryRun ? (
+                  <p role="status">
+                    A story import is running. See Recent imports for progress.
+                  </p>
+                ) : (
+                  <form onSubmit={handleStorySubmit} className="space-y-4">
+                    <FieldGroup>
                       <Field>
-                        <FieldLabel htmlFor="story-repo">
-                          Repository (owner/repo)
+                        <FieldLabel htmlFor="story-provider">
+                          Source tracker
                         </FieldLabel>
-                        <Input
-                          id="story-repo"
-                          type="text"
-                          placeholder="acme/web-app"
-                          value={storyRepo}
-                          onChange={(e) => setStoryRepo(e.target.value)}
-                          required
-                        />
-                      </Field>
-                    ) : (
-                      <Field>
-                        <FieldLabel htmlFor="story-project">
-                          {storyProvider === "gitlab"
-                            ? "Project ID or path"
-                            : "Project key"}
-                        </FieldLabel>
-                        <Input
-                          id="story-project"
-                          type="text"
-                          placeholder={
-                            storyProvider === "gitlab"
-                              ? "group/project or 12345"
-                              : "PROJ"
+                        <NativeSelect
+                          id="story-provider"
+                          value={storyProvider}
+                          onChange={(e) =>
+                            handleProviderChange(
+                              e.target.value as StoryProviderOption,
+                            )
                           }
-                          value={storyProjectKey}
-                          onChange={(e) => setStoryProjectKey(e.target.value)}
-                          required
-                        />
+                        >
+                          <NativeSelectOption value="github">
+                            GitHub (.com or Enterprise Server)
+                          </NativeSelectOption>
+                          <NativeSelectOption value="jira_cloud">
+                            Jira Cloud (REST API v3)
+                          </NativeSelectOption>
+                          <NativeSelectOption value="jira_dc">
+                            Jira Data Center / Server (REST API v2)
+                          </NativeSelectOption>
+                          <NativeSelectOption value="gitlab">
+                            GitLab (.com or Self-Managed)
+                          </NativeSelectOption>
+                        </NativeSelect>
                       </Field>
-                    )}
 
-                    {storyProvider === "jira_cloud" && (
                       <Field>
-                        <FieldLabel htmlFor="story-email">
-                          Atlassian account email
+                        <FieldLabel htmlFor="story-base-url">
+                          {storyProvider === "jira_cloud"
+                            ? "Atlassian site URL"
+                            : storyProvider === "jira_dc"
+                              ? "Jira base URL"
+                              : "Base URL"}
                         </FieldLabel>
                         <Input
-                          id="story-email"
-                          type="email"
-                          placeholder="you@company.com"
-                          value={storyEmail}
-                          onChange={(e) => setStoryEmail(e.target.value)}
+                          id="story-base-url"
+                          type="url"
+                          placeholder={
+                            storyProvider === "github"
+                              ? "https://api.github.com"
+                              : storyProvider === "gitlab"
+                                ? "https://gitlab.com"
+                                : "https://your-site.atlassian.net"
+                          }
+                          value={storyBaseUrl}
+                          onChange={(e) => setStoryBaseUrl(e.target.value)}
+                          required={
+                            storyProvider === "jira_cloud" ||
+                            storyProvider === "jira_dc"
+                          }
+                        />
+                      </Field>
+
+                      {storyProvider === "github" ? (
+                        <Field>
+                          <FieldLabel htmlFor="story-repo">
+                            Repository (owner/repo)
+                          </FieldLabel>
+                          <Input
+                            id="story-repo"
+                            type="text"
+                            placeholder="acme/web-app"
+                            value={storyRepo}
+                            onChange={(e) => setStoryRepo(e.target.value)}
+                            required
+                          />
+                        </Field>
+                      ) : (
+                        <Field>
+                          <FieldLabel htmlFor="story-project">
+                            {storyProvider === "gitlab"
+                              ? "Project ID or path"
+                              : "Project key"}
+                          </FieldLabel>
+                          <Input
+                            id="story-project"
+                            type="text"
+                            placeholder={
+                              storyProvider === "gitlab"
+                                ? "group/project or 12345"
+                                : "PROJ"
+                            }
+                            value={storyProjectKey}
+                            onChange={(e) => setStoryProjectKey(e.target.value)}
+                            required
+                          />
+                        </Field>
+                      )}
+
+                      {storyProvider === "jira_cloud" && (
+                        <Field>
+                          <FieldLabel htmlFor="story-email">
+                            Atlassian account email
+                          </FieldLabel>
+                          <Input
+                            id="story-email"
+                            type="email"
+                            placeholder="you@company.com"
+                            value={storyEmail}
+                            onChange={(e) => setStoryEmail(e.target.value)}
+                            required
+                          />
+                        </Field>
+                      )}
+
+                      <Field>
+                        <FieldLabel htmlFor="story-token">
+                          One-time PAT / API token
+                        </FieldLabel>
+                        <Input
+                          ref={storyTokenRef}
+                          key={`${storyProvider}:${storyBaseUrl}`}
+                          id="story-token"
+                          type="password"
+                          placeholder="Token is used once and wiped automatically"
+                          autoComplete="new-password"
                           required
                         />
                       </Field>
+                    </FieldGroup>
+
+                    {storyError && (
+                      <Alert variant="destructive">
+                        <AlertDescription>{storyError}</AlertDescription>
+                      </Alert>
                     )}
 
-                    <Field>
-                      <FieldLabel htmlFor="story-token">
-                        One-time PAT / API token
-                      </FieldLabel>
-                      <Input
-                        ref={storyTokenRef}
-                        id="story-token"
-                        type="password"
-                        placeholder="Token is used once and wiped automatically"
-                        value={storyToken}
-                        onChange={(e) => setStoryToken(e.target.value)}
-                        autoComplete="new-password"
-                        required
-                      />
-                    </Field>
-                  </FieldGroup>
-
-                  {storyError && (
-                    <Alert variant="destructive">
-                      <AlertDescription>{storyError}</AlertDescription>
-                    </Alert>
-                  )}
-
-                  <Button
-                    type="submit"
-                    disabled={storySubmitting || Boolean(activeStoryRun)}
-                  >
-                    {storySubmitting ? (
-                      <Spinner data-icon="inline-start" />
-                    ) : null}
-                    {activeStoryRun
-                      ? "Story import running…"
-                      : "Start story import"}
-                  </Button>
-                </form>
+                    <Button type="submit" disabled={storySubmitting}>
+                      {storySubmitting ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : null}
+                      Start story import
+                    </Button>
+                  </form>
+                )}
               </CardContent>
             </Card>
           )}

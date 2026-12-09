@@ -23,12 +23,215 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
         : role === "product_owner"
           ? ["workspace.view", "product.use"]
           : ["workspace.view"],
-    contextPublicationMode: "forgejo_review",
+    contextPublicationMode: "forge_review",
     archivedAt: null,
   };
 }
 
 test.describe("Workspace Import", () => {
+  test("resumes a document and a story import after the context repository recovers", async ({
+    page,
+  }) => {
+    let revision: string | null = null;
+    let status = "stale";
+    let indexStatus = "failed";
+    let workspaceResponse: Promise<void> | undefined;
+    let isMember = true;
+    await page.clock.install();
+    const workspace = createWorkspacePayload("admin");
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/api/workspaces") await workspaceResponse;
+        if (path === `${BASE}/drafts` && route.request().method() === "POST") {
+          return route.fulfill({
+            status: 404,
+            json: {
+              error: { code: "not_found", message: "Workspace was not found" },
+            },
+          });
+        }
+        if (
+          path === `${BASE}/imports/stories` &&
+          route.request().method() === "POST"
+        ) {
+          return route.fulfill({
+            status: 403,
+            json: {
+              error: {
+                code: "role_forbidden",
+                message: "Your role cannot import stories.",
+              },
+            },
+          });
+        }
+        if (path === `${BASE}/artifacts` && !revision) {
+          return route.fulfill({
+            status: 409,
+            json: {
+              error: {
+                code: "context_not_indexed",
+                message: "Context repository is not indexed",
+              },
+            },
+          });
+        }
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: WORKSPACE_ID,
+              email: "admin@example.com",
+              name: "Admin",
+            },
+          },
+          "/api/workspaces": isMember ? [workspace] : [],
+          [`${BASE}/repositories`]: [
+            {
+              kind: "context",
+              url: "https://git.example/acme/context.git",
+              status,
+              revision,
+              activeGitHostCurrent: false,
+            },
+          ],
+          [`${BASE}/artifacts`]: {
+            artifacts: [],
+            sourceStatus: "current",
+            indexStatus,
+          },
+          [`${BASE}/drafts`]: { drafts: [] },
+          [`${BASE}/imports`]: { imports: [] },
+        };
+        return route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
+    await page.goto("/acme-product/artifacts");
+    const sources = page.getByRole("link", { name: /Open Sources/ });
+    await expect(sources).toHaveAttribute(
+      "href",
+      "/acme-product/repositories#context",
+    );
+    await expect(page.getByRole("link", { name: "New document" })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Control+k");
+    await page
+      .getByRole("option", { name: "New document Context repository required" })
+      .click();
+    await expect(page).toHaveURL(/\/drafts\/new$/);
+    await expect(sources).toHaveAttribute("target", "_blank");
+    await page.getByRole("link", { name: "All documents" }).click();
+    revision = "a".repeat(40);
+    await page.getByRole("button", { name: "Check again" }).click();
+    await expect(page.getByText("No documents match")).toBeVisible();
+    const failedIndex = page.getByText("Context indexing failed");
+    await expect(failedIndex).toBeVisible();
+    indexStatus = "current";
+    await page.clock.fastForward(15_000);
+    await expect(failedIndex).toHaveCount(0);
+    await page.getByRole("link", { name: "New document" }).first().click();
+    const title = page.getByLabel("Title", { exact: true });
+    await title.fill("Partial refunds");
+    revision = null;
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(sources).toHaveAttribute("target", "_blank");
+    await expect(title).toHaveCount(0);
+    revision = "b".repeat(40);
+    workspace.capabilities = ["core", "design"];
+    workspace.actions = ["workspace.view", "design.use"];
+    let releaseWorkspace!: () => void;
+    workspaceResponse = new Promise((resolve) => {
+      releaseWorkspace = resolve;
+    });
+    const repositoryResponse = page.waitForResponse(`**${BASE}/repositories`);
+    await page.getByRole("button", { name: "Check again" }).click();
+    await repositoryResponse;
+    await expect(
+      page.getByText("Checking the context repository..."),
+    ).toBeVisible();
+    await expect(title).toHaveCount(0);
+    releaseWorkspace();
+    await expect(title).toHaveValue("Partial refunds");
+    await expect(page.getByLabel("Document type", { exact: true })).toHaveValue(
+      "flow",
+    );
+
+    Object.assign(workspace, createWorkspacePayload("admin"));
+    await page.goto("/acme-product/repositories/import");
+    const token = page.getByLabel("One-time PAT / API token");
+    await expect(sources).toBeVisible();
+    await expect(token).toHaveCount(0);
+    status = "current";
+    await page.getByRole("button", { name: "Check again" }).click();
+    await expect(
+      page.getByText(/Connect the context repository to an active Git host/),
+    ).toBeVisible();
+    workspace.contextPublicationMode = "direct";
+    await page.getByRole("button", { name: "Check again" }).click();
+    const repository = page.locator("#story-repo");
+    await repository.fill("acme/issues");
+    await token.fill("first-host-test-token");
+    await page.locator("#story-base-url").fill("https://issues.example.com");
+    await expect(token).toHaveValue("");
+    await expect(repository).toHaveValue("acme/issues");
+    await token.fill("temporary-test-value");
+    status = "unavailable";
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    await expect(token).toHaveCount(0);
+    status = "current";
+    await page.getByRole("button", { name: "Check again" }).click();
+    await expect(repository).toHaveValue("acme/issues");
+    await expect(token).toHaveValue("");
+    workspace.capabilities = ["core", "design"];
+    workspace.actions = ["workspace.view", "design.use"];
+    workspaceResponse = new Promise((resolve) => {
+      releaseWorkspace = resolve;
+    });
+    await token.fill("expired-permission-test-token");
+    await page.getByRole("button", { name: "Start story import" }).click();
+    await expect(
+      page.getByText("Checking story import setup..."),
+    ).toBeVisible();
+    await expect(token).toHaveCount(0);
+    releaseWorkspace();
+    await expect(page.getByText("Import not available")).toBeVisible();
+    await page.goto("/acme-product/drafts/new");
+    await expect(page.getByLabel("Document type", { exact: true })).toHaveValue(
+      "flow",
+    );
+    await expect(page.getByRole("button", { name: /^Feature/ })).toHaveCount(0);
+    await title.fill("Refund flow");
+    await page.getByRole("button", { name: /Git metadata/ }).click();
+    await page
+      .getByLabel("Repository path")
+      .fill("context/product/features/refund.md");
+    await expect(
+      page.getByRole("button", { name: "Create draft" }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText(/Use a Markdown file in context\/design\/flows/),
+    ).toBeVisible();
+    await page.getByLabel("Repository path").fill("");
+    workspaceResponse = new Promise((resolve) => {
+      releaseWorkspace = resolve;
+    });
+    isMember = false;
+    await page.getByRole("button", { name: "Create draft" }).click();
+    await expect(
+      page.getByText("Checking the context repository..."),
+    ).toBeVisible();
+    await expect(title).toHaveCount(0);
+    releaseWorkspace();
+    await expect(
+      page.getByRole("link", { name: "Back to workspaces" }),
+    ).toBeVisible();
+  });
+
   test("verifies entry points (Overview callout + dismiss, Sources, Stories, Cmd+K) and RBAC section gating", async ({
     page,
   }) => {
@@ -132,6 +335,13 @@ test.describe("Workspace Import", () => {
     await page.goto(`/acme-product/product`);
     await page.getByRole("link", { name: /Import stories/i }).click();
     await expect(page).toHaveURL(/\/repositories\/import$/);
+    await expect(
+      page.getByText("Import Stories", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("One-time PAT / API token")).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: /Open Sources/ }),
+    ).toHaveAttribute("href", "/acme-product/repositories#context");
 
     for (const name of ["Import code", "Import stories"]) {
       await page.getByRole("link", { name: "Back to Sources" }).click();
@@ -152,6 +362,19 @@ test.describe("Workspace Import", () => {
       page.getByText("Import Stories", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("Import Code", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByText(/Ask a workspace admin to update Sources/),
+    ).toBeVisible();
+    await page.goto("/acme-product/drafts/new");
+    await expect(
+      page.getByRole("heading", { name: "New document draft" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Create draft" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText(/Ask a workspace admin to update Sources/),
+    ).toBeVisible();
 
     role = "viewer";
     await page.goto("/acme-product");
@@ -340,6 +563,15 @@ test.describe("Workspace Import", () => {
           },
           "/api/account/theme": { themePreference: "system" },
           "/api/workspaces": [createWorkspacePayload("admin")],
+          [`${BASE}/repositories`]: [
+            {
+              kind: "context",
+              url: "https://git.example/acme/context.git",
+              revision: "a".repeat(40),
+              status: "current",
+              activeGitHostCurrent: true,
+            },
+          ],
         };
         return route.fulfill({ json: map[path] ?? [] });
       },
@@ -390,12 +622,15 @@ test.describe("Workspace Import", () => {
     await page.locator("#story-repo").fill("acme/cancel-me");
     await page.locator("#story-token").fill("ghp_cancel_token");
     await page.getByRole("button", { name: "Start story import" }).click();
-    await expect(page.locator("#story-token")).toHaveValue("");
+    await expect(page.getByText(/A story import is running/)).toBeVisible();
+    await expect(page.locator("#story-token")).toHaveCount(0);
     const cancelBtn = page.getByRole("button", { name: "Cancel" }).first();
     await expect(cancelBtn).toBeVisible();
     await cancelBtn.click();
     await expect(
       page.getByText("cancelled", { exact: true }).first(),
     ).toBeVisible();
+    await expect(page.locator("#story-repo")).toHaveValue("acme/cancel-me");
+    await expect(page.locator("#story-token")).toHaveValue("");
   });
 });

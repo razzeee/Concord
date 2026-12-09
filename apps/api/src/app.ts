@@ -593,18 +593,23 @@ export async function createApp(options: AppOptions) {
     const gitForgeProviderFactory =
       options.gitForgeProviderFactory ?? createGitForgeProvider;
 
-    async function loadWorkspaceForgeProviderMap(
-      workspaceId: string,
-    ): Promise<Map<string, GitForgeProviderType>> {
+    async function loadWorkspaceForgeProviderMap(workspaceId: string) {
       const forgeRows = await db
         .select({
           id: gitForgeConnections.id,
           provider: gitForgeConnections.provider,
+          status: gitForgeConnections.status,
         })
         .from(gitForgeConnections)
         .where(eq(gitForgeConnections.workspaceId, workspaceId));
-      return new Map<string, GitForgeProviderType>(
-        forgeRows.map((row) => [row.id, parseGitForgeType(row.provider)]),
+      return new Map(
+        forgeRows.map((row) => [
+          row.id,
+          {
+            type: parseGitForgeType(row.provider),
+            current: row.status === "current",
+          },
+        ]),
       );
     }
 
@@ -619,7 +624,7 @@ export async function createApp(options: AppOptions) {
 
     function publicRepository(
       connection: typeof repositoryConnections.$inferSelect,
-      providerTypeByConnectionId?: Map<string, GitForgeProviderType>,
+      providers?: Awaited<ReturnType<typeof loadWorkspaceForgeProviderMap>>,
     ) {
       const displayedForgeConnectionId = connection.pendingUrl
         ? connection.pendingGitForgeConnectionId
@@ -644,7 +649,12 @@ export async function createApp(options: AppOptions) {
         activeGitHost: Boolean(
           connection.fullName &&
           connection.gitForgeConnectionId &&
-          providerTypeByConnectionId?.has(connection.gitForgeConnectionId),
+          providers?.has(connection.gitForgeConnectionId),
+        ),
+        activeGitHostCurrent: Boolean(
+          connection.fullName &&
+          connection.gitForgeConnectionId &&
+          providers?.get(connection.gitForgeConnectionId)?.current,
         ),
         activeRepository:
           connection.pendingUrl &&
@@ -664,8 +674,7 @@ export async function createApp(options: AppOptions) {
         provider: displayedForgeConnectionId
           ? {
               type:
-                providerTypeByConnectionId?.get(displayedForgeConnectionId) ??
-                "forgejo",
+                providers?.get(displayedForgeConnectionId)?.type ?? "forgejo",
               connectionId: displayedForgeConnectionId,
               externalRepositoryId:
                 connection.pendingExternalRepositoryId ??
@@ -3993,7 +4002,7 @@ export async function createApp(options: AppOptions) {
           .send(
             publicRepository(
               saved,
-              new Map([[providerState.connection.id, providerType]]),
+              await loadWorkspaceForgeProviderMap(workspaceId),
             ),
           );
       },

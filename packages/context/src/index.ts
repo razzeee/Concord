@@ -11,6 +11,7 @@ export {
   updateStoryMarkdown,
 } from "./story.js";
 import {
+  documentDirectories,
   artifactRelationshipTypeSchema,
   artifactStatusSchema,
   artifactTypeSchema,
@@ -41,34 +42,12 @@ export type {
   ContextDraftConflict,
 } from "@concord/contracts";
 
-const canonicalDirectories: Record<
-  string,
-  { type: ArtifactType; capability: Exclude<Capability, "core"> }
-> = {
-  "context/product/initiatives": { type: "initiative", capability: "product" },
-  "context/product/features": { type: "feature", capability: "product" },
-  "context/product/stories": { type: "story", capability: "product" },
-  "context/product/requirements": {
-    type: "requirement",
-    capability: "product",
-  },
-  "context/product/decisions": { type: "decision", capability: "product" },
-  "context/product/personas": { type: "persona", capability: "product" },
-  "context/product/journeys": { type: "journey", capability: "product" },
-  "context/design/flows": { type: "flow", capability: "design" },
-  "context/design/screens": { type: "screen", capability: "design" },
-  "context/design/components": { type: "component", capability: "design" },
-  "context/design/research": { type: "research", capability: "design" },
-  "context/delivery/plans": { type: "plan", capability: "delivery" },
-  "context/delivery/impact-reviews": {
-    type: "impact-review",
-    capability: "delivery",
-  },
-  "context/delivery/acceptance-evidence": {
-    type: "acceptance-evidence",
-    capability: "delivery",
-  },
-};
+const canonicalDirectories = new Map(
+  artifactTypeSchema.options.map((type) => {
+    const { folder, capability } = documentDirectories[type];
+    return [String(folder), { type, capability }];
+  }),
+);
 
 const capabilityValues = new Set<string>(capabilitySchema.options);
 const relationshipValues = new Set<string>(
@@ -296,7 +275,7 @@ function unresolvedLinks(markdown: string): ArtifactLink[] {
 
 function pathType(path: string) {
   if (!path.endsWith(".md")) return null;
-  return canonicalDirectories[posix.dirname(path)] ?? null;
+  return canonicalDirectories.get(posix.dirname(path)) ?? null;
 }
 
 function pathCapability(path: string): Exclude<Capability, "core"> | null {

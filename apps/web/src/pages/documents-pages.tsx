@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  contextDraftPathSchema,
+  documentDirectories,
   artifactStatusSchema,
   artifactTypeSchema,
   type ArtifactRelationshipType,
@@ -34,7 +36,11 @@ import {
 } from "@/components/document-pickers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
-import { isNotIndexedError } from "@/lib/api-client";
+import {
+  useDocumentReadiness,
+  WorkspaceSetupHint,
+} from "@/components/workspace-readiness";
+import { isAuthoringReadinessError, isNotIndexedError } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -74,7 +80,6 @@ import {
   SourceNotice,
   studioContainer,
   surfaceCard,
-  useWorkspace,
   WorkspaceShell,
 } from "@/lib/page-primitives";
 import {
@@ -98,8 +103,6 @@ interface DocumentTemplate {
   type: ArtifactType;
   label: string;
   tagline: string;
-  folder: string;
-  capability: Capability;
   markdown: string;
   icon: typeof LayersIcon;
 }
@@ -109,8 +112,6 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
     type: "feature",
     label: "Feature",
     tagline: "Product capability grouping stories, requirements, and designs.",
-    folder: "context/product/features",
-    capability: "product",
     icon: LayersIcon,
     markdown:
       "## Overview\n\nDescribe the user problem and goal this feature addresses.\n\n## Scope\n\n- In scope:\n- Out of scope:\n\n## Success criteria\n\n- ",
@@ -119,8 +120,6 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
     type: "requirement",
     label: "Requirement",
     tagline: "Canonical business rule or constraint stories must respect.",
-    folder: "context/product/requirements",
-    capability: "product",
     icon: ListChecksIcon,
     markdown:
       "## Rule\n\nState the invariant or constraint clearly and unambiguously.\n\n## Rationale\n\nWhy this rule exists.\n\n## Verification\n\nHow compliance is verified.\n",
@@ -130,8 +129,6 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
     label: "Decision (ADR)",
     tagline:
       "Architecture or product decision recording context and trade-offs.",
-    folder: "context/decisions",
-    capability: "core",
     icon: CompassIcon,
     markdown:
       "## Context\n\nWhat problem or force prompted this decision?\n\n## Decision\n\nWhat we decided to do.\n\n## Consequences\n\n- Positive:\n- Trade-offs:\n",
@@ -140,8 +137,6 @@ const PRIMARY_TEMPLATES: readonly DocumentTemplate[] = [
     type: "plan",
     label: "Plan",
     tagline: "Technical rollout, migration, or delivery plan.",
-    folder: "context/delivery/plans",
-    capability: "delivery",
     icon: GitBranchIcon,
     markdown:
       "## Goal\n\nWhat this plan delivers.\n\n## Milestones\n\n1. \n2. \n\n## Risks & rollback\n\n- ",
@@ -153,28 +148,6 @@ function defaultMarkdownForType(type: ArtifactType): string {
   if (match) return match.markdown;
   const label = type.replaceAll("-", " ");
   return `## Overview\n\nDescribe this ${label}.\n\n## Details\n\n- \n`;
-}
-
-function folderForType(type: ArtifactType): {
-  folder: string;
-  capability: Capability;
-} {
-  const match = PRIMARY_TEMPLATES.find((t) => t.type === type);
-  if (match) return { folder: match.folder, capability: match.capability };
-  if (["story", "initiative"].includes(type))
-    return {
-      folder: `context/product/${type === "story" ? "stories" : "initiatives"}`,
-      capability: "product",
-    };
-  if (
-    ["persona", "journey", "flow", "screen", "component", "research"].includes(
-      type,
-    )
-  )
-    return { folder: `context/design/${type}`, capability: "design" };
-  if (["impact-review", "acceptance-evidence"].includes(type))
-    return { folder: `context/delivery/${type}`, capability: "delivery" };
-  return { folder: "context", capability: "core" };
 }
 
 function slugify(value: string): string {
@@ -195,7 +168,15 @@ export function DocumentsPage({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const { data: workspace } = useWorkspace(workspaceId);
+  const {
+    workspace,
+    ready: canStartDocument,
+    checking,
+    failed,
+    retry,
+    canCreateDraft,
+    canEditDrafts,
+  } = useDocumentReadiness(workspaceId);
   const [viewTab, setViewTab] = useState<"published" | "drafts">("published");
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
     null,
@@ -205,16 +186,18 @@ export function DocumentsPage({
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { ...search, q: search.q || undefined },
+    {
+      query: {
+        refetchInterval: (query) =>
+          isNotIndexedError(query.state.error) ||
+          (query.state.data && query.state.data.indexStatus !== "current")
+            ? 15_000
+            : false,
+      },
+    },
   );
 
-  const canEditDrafts = Boolean(
-    workspace?.actions.some(
-      (action) =>
-        action === "product.use" ||
-        action === "design.use" ||
-        action === "delivery.use",
-    ),
-  );
+  const showSetupHint = canCreateDraft && !checking && !canStartDocument;
   const drafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(
     workspaceId,
     undefined,
@@ -283,7 +266,7 @@ export function DocumentsPage({
               as versioned Markdown in Git.
             </p>
           </div>
-          {canEditDrafts ? (
+          {canStartDocument ? (
             <Button
               size="default"
               render={
@@ -298,6 +281,16 @@ export function DocumentsPage({
             </Button>
           ) : null}
         </header>
+        {showSetupHint ? (
+          <WorkspaceSetupHint
+            workspaceId={workspaceId}
+            missing={failed ? "check-failed" : "document-context"}
+            onRetry={() => {
+              retry();
+              void artifacts.refetch();
+            }}
+          />
+        ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <Tabs
@@ -455,10 +448,12 @@ export function DocumentsPage({
 
             {artifacts.isError ? (
               isNotIndexedError(artifacts.error) ? (
-                <SourcesRequiredEmpty
-                  title="No documents yet"
-                  description="Documents appear here once the context repository is connected and indexed."
-                />
+                !showSetupHint && (
+                  <SourcesRequiredEmpty
+                    title="No documents yet"
+                    description="Documents appear here once the context repository is connected and indexed."
+                  />
+                )
               ) : (
                 <ErrorAlert
                   title="Could not load documents"
@@ -542,11 +537,13 @@ export function DocumentsPage({
                           </EmptyTitle>
                           <EmptyDescription>
                             {hasFilters
-                              ? "Try clearing your filters or create a new document."
-                              : "Create your first feature, requirement, decision, or plan."}
+                              ? "Try clearing your filters."
+                              : canStartDocument
+                                ? "Create your first document."
+                                : "This workspace has no published documents."}
                           </EmptyDescription>
                         </EmptyHeader>
-                        {canEditDrafts ? (
+                        {canStartDocument ? (
                           <Button
                             size="sm"
                             render={
@@ -679,23 +676,27 @@ export function DocumentsPage({
                   <Empty variant="outline">
                     <EmptyHeader>
                       <EmptyTitle>No active drafts</EmptyTitle>
-                      <EmptyDescription>
-                        Create a new document or open a published document to
-                        draft an update.
-                      </EmptyDescription>
+                      {canStartDocument && (
+                        <EmptyDescription>
+                          Create a new document or open a published document to
+                          draft an update.
+                        </EmptyDescription>
+                      )}
                     </EmptyHeader>
-                    <Button
-                      size="sm"
-                      render={
-                        <Link
-                          to="/$workspaceSlug/drafts/new"
-                          params={{ workspaceSlug }}
-                        />
-                      }
-                    >
-                      <PlusIcon data-icon="inline-start" />
-                      New document
-                    </Button>
+                    {canStartDocument && (
+                      <Button
+                        size="sm"
+                        render={
+                          <Link
+                            to="/$workspaceSlug/drafts/new"
+                            params={{ workspaceSlug }}
+                          />
+                        }
+                      >
+                        <PlusIcon data-icon="inline-start" />
+                        New document
+                      </Button>
+                    )}
                   </Empty>
                 )}
 
@@ -776,18 +777,32 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const { data: workspace } = useWorkspace(workspaceId);
+  const { workspace, ready, checking, failed, retry, canCreateDraft } =
+    useDocumentReadiness(workspaceId);
   const { currentUserEmail } = useWorkspaceMembersDirectory(workspaceId);
 
-  const [docType, setDocType] = useState<ArtifactType>("feature");
+  const allowedTypes = artifactTypes.filter(
+    (type) =>
+      type !== "story" &&
+      workspace?.actions.includes(
+        `${documentDirectories[type].capability}.use`,
+      ),
+  );
+  const [selectedType, setDocType] = useState<ArtifactType>("feature");
+  const templates = PRIMARY_TEMPLATES.filter((template) =>
+    allowedTypes.includes(template.type),
+  );
+  const docType = allowedTypes.includes(selectedType)
+    ? selectedType
+    : (allowedTypes[0] ?? "feature");
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState<ArtifactStatus>("proposed");
   const [owners, setOwners] = useState<string[]>([]);
   const [relationships, setRelationships] = useState<
     Array<{ type: ArtifactRelationshipType; target: string }>
   >([]);
-  const [markdown, setMarkdown] = useState(PRIMARY_TEMPLATES[0]!.markdown);
-  const [markdownEdited, setMarkdownEdited] = useState(false);
+  const [editedMarkdown, setMarkdown] = useState<string>();
+  const markdown = editedMarkdown ?? defaultMarkdownForType(docType);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customId, setCustomId] = useState("");
@@ -802,7 +817,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
 
   const derivedSlug = slugify(title) || "untitled";
   const effectiveId = customId.trim() || `${docType}-${derivedSlug}`;
-  const defaults = folderForType(docType);
+  const defaults = documentDirectories[docType];
   const effectivePath =
     customPath.trim() || `${defaults.folder}/${derivedSlug}.md`;
   const effectiveCapabilities: Capability[] = customCapabilities.trim()
@@ -816,15 +831,18 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
           : "core",
       ];
 
-  const selectTemplate = (nextType: ArtifactType) => {
-    setDocType(nextType);
-    if (!markdownEdited) {
-      setMarkdown(defaultMarkdownForType(nextType));
-    }
-  };
+  const validPath =
+    contextDraftPathSchema.safeParse(effectivePath).success &&
+    effectivePath.startsWith(`${defaults.folder}/`);
 
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
+      onError: (error) => {
+        if (isAuthoringReadinessError(error)) {
+          toast.add({ title: error.message });
+          retry();
+        }
+      },
       onSuccess: async (draft) => {
         await queryClient.invalidateQueries({
           queryKey:
@@ -837,17 +855,6 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-
-  const canCreateDraft = Boolean(
-    workspace &&
-    !workspace.archivedAt &&
-    workspace.actions.some(
-      (action) =>
-        action === "product.use" ||
-        action === "design.use" ||
-        action === "delivery.use",
-    ),
-  );
 
   return (
     <WorkspaceShell
@@ -875,10 +882,12 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
 
         <header className="space-y-1.5 border-b border-border/80 pb-5">
           <h1 className={pageTitle}>New document draft</h1>
-          <p className="max-w-[68ch] text-sm text-muted-foreground">
-            Start from a template. Concord generates the Git file path, stable
-            ID, and concord_version frontmatter automatically.
-          </p>
+          {ready && canCreateDraft && (
+            <p className="max-w-[68ch] text-sm text-muted-foreground">
+              Concord generates the Git file path and document ID from the
+              title.
+            </p>
+          )}
         </header>
 
         {workspace && !canCreateDraft ? (
@@ -894,224 +903,261 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                 : "Your workspace role or enabled capabilities do not allow creating document drafts."}
             </AlertDescription>
           </Alert>
-        ) : null}
-
-        <div className="space-y-3">
-          <p className="text-xs font-medium text-muted-foreground">
-            Choose a document type
-          </p>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-            {PRIMARY_TEMPLATES.map((tpl) => {
-              const Icon = tpl.icon;
-              const active = docType === tpl.type;
-              return (
-                <button
-                  key={tpl.type}
-                  type="button"
-                  onClick={() => selectTemplate(tpl.type)}
-                  className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition-colors ${
-                    active
-                      ? "border-primary bg-primary/8 ring-1 ring-primary/30"
-                      : `${surfaceCard} hover:bg-muted/40`
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <Icon className="size-4 text-primary" />
-                    <span>{tpl.label}</span>
-                  </div>
-                  <p className="text-xs leading-snug text-muted-foreground">
-                    {tpl.tagline}
+        ) : checking ? (
+          <p role="status">Checking the context repository...</p>
+        ) : !ready ? (
+          <WorkspaceSetupHint
+            workspaceId={workspaceId}
+            missing={failed ? "check-failed" : "document-context"}
+            preserveTask
+            onRetry={retry}
+          />
+        ) : (
+          <>
+            <div className="space-y-3">
+              {templates.length > 0 && (
+                <>
+                  <p className="text-xs font-medium text-muted-foreground">
+                    Choose a document type
                   </p>
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <span>Or pick another type:</span>
-            <NativeSelect
-              aria-label="Other document type"
-              value={docType}
-              onChange={(e) => selectTemplate(e.target.value as ArtifactType)}
-              className="h-8 w-48 text-xs"
-            >
-              {artifactTypes
-                .filter((type) => type !== "story")
-                .map((type) => (
-                  <NativeSelectOption key={type} value={type}>
-                    {type.replaceAll("-", " ")}
-                  </NativeSelectOption>
-                ))}
-            </NativeSelect>
-            <Link
-              to="/$workspaceSlug/product"
-              params={{ workspaceSlug }}
-              search={{}}
-              className="ml-auto inline-flex items-center gap-1 text-xs text-primary hover:underline"
-            >
-              <BookOpenIcon className="size-3.5" />
-              Writing a user story? Use Stories
-            </Link>
-          </div>
-        </div>
-
-        <form
-          className={`space-y-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!canCreateDraft || !title.trim() || owners.length === 0) return;
-            create.mutate({
-              workspaceId,
-              data: {
-                path: effectivePath,
-                artifact: {
-                  id: effectiveId,
-                  type: docType,
-                  title: title.trim(),
-                  status,
-                  owners,
-                  capabilities: effectiveCapabilities,
-                  relationships,
-                  markdown,
-                },
-              },
-            });
-          }}
-        >
-          <FieldGroup>
-            <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
-              <Field>
-                <FieldLabel htmlFor="new-doc-title">Title</FieldLabel>
-                <Input
-                  id="new-doc-title"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder={`e.g. ${docType === "decision" ? "Use local volume for command artifacts" : docType === "requirement" ? "Passwords must be at least 12 characters" : "Checkout flow"}`}
-                  required
-                />
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="new-doc-status">Status</FieldLabel>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    {templates.map((tpl) => {
+                      const Icon = tpl.icon;
+                      const active = docType === tpl.type;
+                      return (
+                        <button
+                          key={tpl.type}
+                          type="button"
+                          onClick={() => setDocType(tpl.type)}
+                          className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition-colors ${
+                            active
+                              ? "border-primary bg-primary/8 ring-1 ring-primary/30"
+                              : `${surfaceCard} hover:bg-muted/40`
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                            <Icon className="size-4 text-primary" />
+                            <span>{tpl.label}</span>
+                          </div>
+                          <p className="text-xs leading-snug text-muted-foreground">
+                            {tpl.tagline}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <label htmlFor="document-type">
+                  {templates.length ? "Other document type" : "Document type"}
+                </label>
                 <NativeSelect
-                  id="new-doc-status"
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as ArtifactStatus)}
+                  id="document-type"
+                  value={docType}
+                  onChange={(e) => setDocType(e.target.value as ArtifactType)}
+                  className="h-8 w-48 text-xs"
                 >
-                  {artifactStatuses.map((s) => (
-                    <NativeSelectOption key={s} value={s}>
-                      {s}
+                  {allowedTypes.map((type) => (
+                    <NativeSelectOption key={type} value={type}>
+                      {type.replaceAll("-", " ")}
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
-              </Field>
-            </FieldGroup>
-
-            <Field>
-              <FieldLabel htmlFor="new-doc-owners">Owners</FieldLabel>
-              <OwnerPicker
-                workspaceId={workspaceId}
-                value={owners}
-                onChange={setOwners}
-                id="new-doc-owners"
-              />
-            </Field>
-
-            <Field>
-              <FieldLabel>Relationships (optional)</FieldLabel>
-              <RelationshipPicker
-                workspaceId={workspaceId}
-                value={relationships}
-                onChange={setRelationships}
-              />
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="new-doc-markdown">
-                Content (Markdown)
-              </FieldLabel>
-              <Textarea
-                id="new-doc-markdown"
-                value={markdown}
-                onChange={(e) => {
-                  setMarkdown(e.target.value);
-                  setMarkdownEdited(true);
-                }}
-                className="min-h-64 font-mono text-sm"
-                required
-              />
-            </Field>
-
-            <div className="rounded-md border bg-muted/20 p-3">
-              <button
-                type="button"
-                onClick={() => setShowAdvanced((v) => !v)}
-                className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground"
-              >
-                <span>
-                  Git metadata:{" "}
-                  <code className="font-mono text-foreground">
-                    {effectivePath}
-                  </code>{" "}
-                  · ID{" "}
-                  <code className="font-mono text-foreground">
-                    {effectiveId}
-                  </code>
-                </span>
-                <ChevronDownIcon
-                  className={`size-4 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
-                />
-              </button>
-              {showAdvanced ? (
-                <div className="mt-3 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-3">
-                  <Field>
-                    <FieldLabel htmlFor="adv-id">Stable ID</FieldLabel>
-                    <Input
-                      id="adv-id"
-                      value={customId}
-                      onChange={(e) => setCustomId(e.target.value)}
-                      placeholder={effectiveId}
-                      pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="adv-path">Repository path</FieldLabel>
-                    <Input
-                      id="adv-path"
-                      value={customPath}
-                      onChange={(e) => setCustomPath(e.target.value)}
-                      placeholder={effectivePath}
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="adv-caps">Capabilities</FieldLabel>
-                    <Input
-                      id="adv-caps"
-                      value={customCapabilities}
-                      onChange={(e) => setCustomCapabilities(e.target.value)}
-                      placeholder={effectiveCapabilities.join(", ")}
-                    />
-                  </Field>
-                </div>
-              ) : null}
+                {workspace?.actions.includes("product.use") && (
+                  <Link
+                    to="/$workspaceSlug/product"
+                    params={{ workspaceSlug }}
+                    search={{}}
+                    className="ml-auto inline-flex items-center gap-1 text-xs text-primary hover:underline"
+                  >
+                    <BookOpenIcon className="size-3.5" />
+                    Writing a user story? Use Stories
+                  </Link>
+                )}
+              </div>
             </div>
-          </FieldGroup>
 
-          {create.isError ? (
-            <ErrorAlert message={create.error.message} />
-          ) : null}
-          <div className="flex items-center gap-3">
-            <Button
-              type="submit"
-              disabled={
-                !canCreateDraft ||
-                create.isPending ||
-                !title.trim() ||
-                owners.length === 0
-              }
+            <form
+              className={`space-y-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (
+                  !validPath ||
+                  !canCreateDraft ||
+                  !title.trim() ||
+                  owners.length === 0
+                )
+                  return;
+                create.mutate({
+                  workspaceId,
+                  data: {
+                    path: effectivePath,
+                    artifact: {
+                      id: effectiveId,
+                      type: docType,
+                      title: title.trim(),
+                      status,
+                      owners,
+                      capabilities: effectiveCapabilities,
+                      relationships,
+                      markdown,
+                    },
+                  },
+                });
+              }}
             >
-              {create.isPending ? "Creating draft..." : "Create draft"}
-            </Button>
-          </div>
-        </form>
+              <FieldGroup>
+                <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_10rem]">
+                  <Field>
+                    <FieldLabel htmlFor="new-doc-title">Title</FieldLabel>
+                    <Input
+                      id="new-doc-title"
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder={`e.g. ${docType === "decision" ? "Use local volume for command artifacts" : docType === "requirement" ? "Passwords must be at least 12 characters" : "Checkout flow"}`}
+                      required
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="new-doc-status">Status</FieldLabel>
+                    <NativeSelect
+                      id="new-doc-status"
+                      value={status}
+                      onChange={(e) =>
+                        setStatus(e.target.value as ArtifactStatus)
+                      }
+                    >
+                      {artifactStatuses.map((s) => (
+                        <NativeSelectOption key={s} value={s}>
+                          {s}
+                        </NativeSelectOption>
+                      ))}
+                    </NativeSelect>
+                  </Field>
+                </FieldGroup>
+
+                <Field>
+                  <FieldLabel htmlFor="new-doc-owners">Owners</FieldLabel>
+                  <OwnerPicker
+                    workspaceId={workspaceId}
+                    value={owners}
+                    onChange={setOwners}
+                    id="new-doc-owners"
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel>Relationships (optional)</FieldLabel>
+                  <RelationshipPicker
+                    workspaceId={workspaceId}
+                    value={relationships}
+                    onChange={setRelationships}
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel htmlFor="new-doc-markdown">
+                    Content (Markdown)
+                  </FieldLabel>
+                  <Textarea
+                    id="new-doc-markdown"
+                    value={markdown}
+                    onChange={(e) => {
+                      setMarkdown(e.target.value);
+                    }}
+                    className="min-h-64 font-mono text-sm"
+                    required
+                  />
+                </Field>
+
+                <div className="rounded-md border bg-muted/20 p-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="flex w-full items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground"
+                  >
+                    <span>
+                      Git metadata:{" "}
+                      <code className="font-mono text-foreground">
+                        {effectivePath}
+                      </code>{" "}
+                      · ID{" "}
+                      <code className="font-mono text-foreground">
+                        {effectiveId}
+                      </code>
+                    </span>
+                    <ChevronDownIcon
+                      className={`size-4 transition-transform ${showAdvanced ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                  {showAdvanced ? (
+                    <div className="mt-3 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-3">
+                      <Field>
+                        <FieldLabel htmlFor="adv-id">Stable ID</FieldLabel>
+                        <Input
+                          id="adv-id"
+                          value={customId}
+                          onChange={(e) => setCustomId(e.target.value)}
+                          placeholder={effectiveId}
+                          pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="adv-path">
+                          Repository path
+                        </FieldLabel>
+                        <Input
+                          id="adv-path"
+                          value={customPath}
+                          onChange={(e) => setCustomPath(e.target.value)}
+                          placeholder={effectivePath}
+                        />
+                      </Field>
+                      <Field>
+                        <FieldLabel htmlFor="adv-caps">Capabilities</FieldLabel>
+                        <Input
+                          id="adv-caps"
+                          value={customCapabilities}
+                          onChange={(e) =>
+                            setCustomCapabilities(e.target.value)
+                          }
+                          placeholder={effectiveCapabilities.join(", ")}
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+                </div>
+              </FieldGroup>
+
+              {!validPath && (
+                <Alert>
+                  <AlertDescription>
+                    Use a Markdown file in {defaults.folder} with a lowercase
+                    filename such as example.md.
+                  </AlertDescription>
+                </Alert>
+              )}
+              {create.isError && !isAuthoringReadinessError(create.error) ? (
+                <ErrorAlert message={create.error.message} />
+              ) : null}
+              <div className="flex items-center gap-3">
+                <Button
+                  type="submit"
+                  disabled={
+                    !validPath ||
+                    !canCreateDraft ||
+                    create.isPending ||
+                    !title.trim() ||
+                    owners.length === 0
+                  }
+                >
+                  {create.isPending ? "Creating draft..." : "Create draft"}
+                </Button>
+              </div>
+            </form>
+          </>
+        )}
       </section>
     </WorkspaceShell>
   );
