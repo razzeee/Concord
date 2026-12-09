@@ -2,7 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
-import { useMergeReceipt } from "./merge-receipt";
+import { DeliveryMergeReceipt, useMergeReceipt } from "./merge-receipt";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -3085,6 +3085,13 @@ export function DeliveryHubView({
               {pr.headRef} into {pr.baseRef}
             </p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
+            {pr.mergeReceipt && (
+              <DeliveryMergeReceipt
+                workspaceId={workspaceId}
+                receipt={pr.mergeReceipt}
+                mergeSha={pr.mergeSha}
+              />
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button

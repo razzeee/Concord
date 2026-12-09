@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
+import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   number: number;
@@ -19,6 +20,7 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   createdAt: string;
   updatedAt: string;
   mergeSha?: string | null;
+  mergeReceipt?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt;
   commitStatus?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus;
   /** @nullable */
   workbenchThreadId?: string | null;

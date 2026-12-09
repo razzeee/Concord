@@ -26,36 +26,6 @@ export const commitStatusSchema = z.enum([
 ]);
 export type CommitStatus = z.infer<typeof commitStatusSchema>;
 
-export const deliveryPullRequestsSchema = z.object({
-  repositoryFullName: z.string().nullable(),
-  repositoryUrl: z.string().nullable(),
-  provider: gitForgeProviderSchema.nullable().optional(),
-  pullRequests: z.array(
-    z.object({
-      number: z.number(),
-      title: z.string(),
-      body: z.string(),
-      state: z.string(),
-      headRef: z.string(),
-      headSha: z.string().nullable(),
-      baseRef: z.string(),
-      url: z.string(),
-      createdAt: z.string(),
-      updatedAt: z.string(),
-      mergeSha: commitShaSchema.nullable().optional(),
-      commitStatus: commitStatusSchema.optional(),
-      workbenchThreadId: z.string().nullable().optional(),
-      workbenchThreadNumber: z.number().int().positive().nullable().optional(),
-      workbenchThreadActive: z.boolean().optional(),
-      storyPath: z.string().nullable().optional(),
-      storyRevision: commitShaSchema.nullable().optional(),
-      storyMatchesCurrent: z.boolean().optional(),
-    }),
-  ),
-  delivery: z.object({ unavailable: z.boolean() }).optional(),
-});
-export type DeliveryPullRequests = z.infer<typeof deliveryPullRequestsSchema>;
-
 export const mergeReceiptSchema = z.object({
   merged: z.boolean(),
   pullRequestNumber: z.number(),
@@ -75,6 +45,37 @@ export const mergeReceiptSchema = z.object({
   storyUpdateRequiresReview: z.boolean().optional(),
 });
 export type MergeReceipt = z.infer<typeof mergeReceiptSchema>;
+
+export const deliveryPullRequestsSchema = z.object({
+  repositoryFullName: z.string().nullable(),
+  repositoryUrl: z.string().nullable(),
+  provider: gitForgeProviderSchema.nullable().optional(),
+  pullRequests: z.array(
+    z.object({
+      number: z.number(),
+      title: z.string(),
+      body: z.string(),
+      state: z.string(),
+      headRef: z.string(),
+      headSha: z.string().nullable(),
+      baseRef: z.string(),
+      url: z.string(),
+      createdAt: z.string(),
+      updatedAt: z.string(),
+      mergeSha: commitShaSchema.nullable().optional(),
+      mergeReceipt: mergeReceiptSchema.optional(),
+      commitStatus: commitStatusSchema.optional(),
+      workbenchThreadId: z.string().nullable().optional(),
+      workbenchThreadNumber: z.number().int().positive().nullable().optional(),
+      workbenchThreadActive: z.boolean().optional(),
+      storyPath: z.string().nullable().optional(),
+      storyRevision: commitShaSchema.nullable().optional(),
+      storyMatchesCurrent: z.boolean().optional(),
+    }),
+  ),
+  delivery: z.object({ unavailable: z.boolean() }).optional(),
+});
+export type DeliveryPullRequests = z.infer<typeof deliveryPullRequestsSchema>;
 
 export const workbenchPermissionModeSchema = z.enum([
   "supervised",

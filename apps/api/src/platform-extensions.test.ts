@@ -565,16 +565,19 @@ describe.skipIf(!url)(
           if (rejectMerge || merged) res.statusCode = 409;
           else merged = true;
           res.end("{}");
-        } else if (req.url?.endsWith("/pulls/7")) {
-          res.end(
-            JSON.stringify({
-              number: 7,
-              title: "Checkout",
-              html_url: pullRequestUrl,
-              merged,
-              merge_commit_sha: merged ? mergeCommitSha : null,
-            }),
-          );
+        } else if (
+          req.url?.endsWith("/pulls/7") ||
+          req.url?.split("?")[0]?.endsWith("/pulls")
+        ) {
+          const pr = {
+            number: 7,
+            title: "Checkout",
+            html_url: pullRequestUrl,
+            state: merged ? "closed" : "open",
+            merged,
+            merge_commit_sha: merged ? mergeCommitSha : null,
+          };
+          res.end(JSON.stringify(req.url.endsWith("/pulls/7") ? pr : [pr]));
         } else if (req.method === "PUT") {
           if (rejectWrite) res.statusCode = 409;
           else {
@@ -605,7 +608,7 @@ describe.skipIf(!url)(
         .values({
           name: "Merge receipt",
           slug: randomUUID(),
-          capabilities: ["core", "product"],
+          capabilities: ["core", "product", "delivery"],
           contextPublicationMode: "forge_review",
         })
         .returning();
@@ -615,9 +618,14 @@ describe.skipIf(!url)(
           .select()
           .from(users)
           .where(eq(users.email, ownerEmail));
-        await database.db
-          .insert(workspaceMemberships)
-          .values({ workspaceId, userId: owner!.id, role: "admin" });
+        const [viewer] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, engineerEmail));
+        await database.db.insert(workspaceMemberships).values([
+          { workspaceId, userId: owner!.id, role: "admin" },
+          { workspaceId, userId: viewer!.id, role: "viewer" },
+        ]);
         const [connection] = await database.db
           .insert(gitForgeConnections)
           .values({
@@ -668,21 +676,37 @@ describe.skipIf(!url)(
         };
         expect((await merge(502)).error.code).toBe("git_forge_merge_failed");
         rejectMerge = false;
-        expect(await merge()).toMatchObject({
+        const reviewReceipt = await merge();
+        expect(reviewReceipt).toMatchObject({
           merged: true,
           mergeCommitSha,
           linkedStoryPath: storyPath,
           storyOutcome: "requires_review",
         });
+        const readDelivery = async () => {
+          const response = await app.inject({
+            url: `/api/workspaces/${workspaceId}/pull-requests?delivery=true`,
+            headers: { cookie: engineerCookie },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json().pullRequests;
+        };
+        expect(await readDelivery()).toMatchObject([
+          { number: 7, mergeReceipt: reviewReceipt },
+        ]);
         expect(story).toBe(original);
         await database.db
           .update(workspaces)
           .set({ contextPublicationMode: "direct" })
           .where(eq(workspaces.id, workspaceId));
-        expect(await merge()).toMatchObject({
+        const changedReceipt = await merge();
+        expect(changedReceipt).toMatchObject({
           merged: true,
           storyOutcome: "story_changed",
         });
+        expect(await readDelivery()).toMatchObject([
+          { number: 7, mergeReceipt: changedReceipt },
+        ]);
         expect(story).toBe(original);
         story = "---\nid: *missing_anchor\n---\n";
         expect(await merge()).toMatchObject({

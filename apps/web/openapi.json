@@ -14643,6 +14643,63 @@
                               }
                             ]
                           },
+                          "mergeReceipt": {
+                            "type": "object",
+                            "properties": {
+                              "merged": {
+                                "type": "boolean"
+                              },
+                              "pullRequestNumber": {
+                                "type": "number"
+                              },
+                              "mergeCommitSha": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "contextUpdated": {
+                                "type": "boolean"
+                              },
+                              "updatedStoryPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "linkedStoryPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "storyOutcome": {
+                                "type": "string",
+                                "enum": [
+                                  "updated",
+                                  "requires_review",
+                                  "story_changed",
+                                  "write_failed",
+                                  "already_recorded",
+                                  "unchanged",
+                                  "not_linked"
+                                ]
+                              },
+                              "storyUpdateRequiresReview": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "merged",
+                              "pullRequestNumber",
+                              "mergeCommitSha",
+                              "contextUpdated",
+                              "updatedStoryPath",
+                              "linkedStoryPath",
+                              "storyOutcome"
+                            ],
+                            "additionalProperties": false
+                          },
                           "commitStatus": {
                             "type": "string",
                             "enum": [
