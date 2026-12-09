@@ -541,6 +541,176 @@ describe.skipIf(!url)(
       expect((await start(randomUUID())).statusCode).toBe(400);
     });
 
+    test("reconciles host merges by repository when another participant opens the thread", async () => {
+      const [primary] = await database.db
+        .select()
+        .from(repositoryConnections)
+        .where(eq(repositoryConnections.id, repoId));
+      const origin = join(tempRoot, "forge", "acme", "mobile.git");
+      await execFileAsync("git", ["clone", "--bare", primary!.url!, origin]);
+      const [mobile] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "application",
+          gitForgeConnectionId: primary!.gitForgeConnectionId,
+          fullName: "acme/mobile",
+          externalRepositoryId: 31,
+          defaultBranch: "main",
+          ref: "main",
+          url: `file://${origin}`,
+          currentRevision: baseRevision,
+        })
+        .returning();
+      const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+      const open = async (id: string) => {
+        const result = await app.inject({
+          url: `${threads}/${id}`,
+          headers: { cookie: teammateCookie },
+        });
+        expect(result.statusCode, result.body).toBe(200);
+        return result.json().thread;
+      };
+      const start = async (repositoryId: string, name: string) => {
+        const result = await app.inject({
+          method: "POST",
+          url: threads,
+          headers: { authorization: `Bearer ${writeToken}` },
+          payload: { repositoryId },
+        });
+        expect(result.statusCode, result.body).toBe(201);
+        const [row] = await database.db
+          .update(interactiveThreads)
+          .set({
+            pullRequestNumber: 7,
+            pullRequestUrl: `https://forge.example/acme/${name}/pulls/7`,
+            storyPath: "context/product/stories/checkout.md",
+            storyRevision: baseRevision,
+          })
+          .where(eq(interactiveThreads.id, result.json().id))
+          .returning();
+        await writeFile(join(row!.worktreePath, "unpushed.txt"), name);
+        await workbench.closeInteractiveSession(row!.id);
+        return row!;
+      };
+      const appThread = await start(repoId, "app");
+      const mobileThread = await start(mobile!.id, "mobile");
+      let mobileMerged = false;
+      const remote = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (input) => {
+          const path = String(input);
+          const name = path.split("/").at(-3);
+          expect(path).toMatch(/\/repos\/acme\/(app|mobile)\/pulls\/7$/);
+          const merged = name === "app" || mobileMerged;
+          return Response.json({
+            number: 7,
+            title: "Checkout",
+            html_url: `https://forge.example/acme/${name}/pulls/7`,
+            state: "closed",
+            merged,
+            merge_commit_sha: merged
+              ? (name === "app" ? "a" : "b").repeat(40)
+              : null,
+          });
+        });
+      try {
+        const hostResponse = remote.getMockImplementation()!;
+        remote.mockImplementationOnce(async (...args) => {
+          await database.db
+            .update(interactiveThreads)
+            .set({ title: "Mobile checkout" })
+            .where(eq(interactiveThreads.id, mobileThread.id));
+          return hostResponse(...args);
+        });
+        expect(await open(mobileThread.id)).toMatchObject({
+          title: "Mobile checkout",
+          status: "active",
+          pullRequestClosed: true,
+          mergeRevision: null,
+        });
+        remote.mockRejectedValueOnce(new Error("Forge unavailable"));
+        expect(await open(mobileThread.id)).toMatchObject({
+          status: "active",
+          pullRequestClosed: true,
+        });
+        for (const [thread, revision] of [
+          [appThread, "a"],
+          [mobileThread, "b"],
+        ] as const) {
+          const push = await app.inject({
+            method: "POST",
+            url: `${threads}/${thread.id}/push-pr`,
+            headers: { cookie: engineerCookie, origin: "http://web.test" },
+            payload: {},
+          });
+          expect(push.statusCode, push.body).toBe(409);
+          expect(push.json().error.code).toBe("pull_request_closed");
+          mobileMerged = thread === mobileThread;
+          remote.mockImplementationOnce(async (...args) => {
+            const response = await hostResponse(...args);
+            return Response.json({
+              ...(await response.json()),
+              merge_commit_sha: "unavailable",
+            });
+          });
+          expect(await open(thread.id)).toMatchObject({
+            status: "merged",
+            mergeRevision: null,
+          });
+          let start!: () => void;
+          let fail!: (error: Error) => void;
+          const started = new Promise<void>((resolve) => {
+            start = resolve;
+          });
+          const outage = new Promise<Response>((_, reject) => {
+            fail = reject;
+          });
+          remote.mockImplementationOnce(() => {
+            start();
+            return outage;
+          });
+          const delayed = open(thread.id);
+          await started;
+          const [merged, concurrent] = await Promise.all([
+            open(thread.id),
+            open(thread.id),
+          ]);
+          fail(new Error("Forge unavailable"));
+          expect(await delayed).toMatchObject({
+            status: "merged",
+            mergeRevision: merged.mergeRevision,
+            updatedAt: merged.updatedAt,
+          });
+          expect(merged).toMatchObject({
+            status: "merged",
+            mergeRevision: revision.repeat(40),
+            pullRequestClosed: false,
+          });
+          expect(concurrent.updatedAt).toBe(merged.updatedAt);
+          expect(await open(thread.id)).toMatchObject({
+            updatedAt: merged.updatedAt,
+            mergeRevision: merged.mergeRevision,
+          });
+          expect(
+            await readFile(join(thread.worktreePath, "unpushed.txt"), "utf8"),
+          ).toBe(thread === appThread ? "app" : "mobile");
+          const [saved] = await database.db
+            .select()
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.id, thread.id));
+          expect(saved).toMatchObject({
+            status: "merged",
+            mergeRevision: merged.mergeRevision,
+            deliveredStoryFingerprint: null,
+            storyRevision: baseRevision,
+          });
+        }
+      } finally {
+        remote.mockRestore();
+      }
+    });
+
     test("creates an idle Workbench thread without a prompt via workbench:write bearer token and rejects read-only tokens", async () => {
       const readReject = await app.inject({
         method: "POST",

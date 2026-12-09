@@ -230,6 +230,8 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
     createdBy: actorSchema.optional(),
     pullRequestNumber: z.number().nullable(),
     pullRequestUrl: z.string().nullable(),
+    mergeRevision: z.string().nullable().optional(),
+    pullRequestClosed: z.boolean().nullable().optional(),
     busy: z.boolean(),
     pendingQuestionCount: z.number().int().nonnegative(),
     pendingApprovalCount: z.number().int().nonnegative(),

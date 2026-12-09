@@ -1,5 +1,104 @@
 import { expect, test } from "@playwright/test";
 
+test("reopening Workbench waits for the host PR status before offering Push", async ({
+  page,
+}) => {
+  const workspaceId = "625d32a1-88c4-4004-ba31-9fc5cfc57149";
+  const thread = {
+    id: "11111111-1111-4111-8111-111111111111",
+    number: 1,
+    title: "Implement checkout",
+    branch: "checkout",
+    baseBranch: "main",
+    storyPath: "context/product/stories/checkout.md",
+    status: "active",
+    pullRequestNumber: 7,
+    pullRequestUrl: "https://forge.example/team/mobile/pulls/7",
+    applicationConnectionId: "22222222-2222-4222-8222-222222222222",
+    updatedAt: new Date().toISOString(),
+  };
+  let detailRequested = Promise.withResolvers<void>();
+  let hostChecked = Promise.withResolvers<void>();
+  let hostState = "closed";
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/artifact"))
+      return route.fulfill({
+        status: 404,
+        json: { error: { message: "Story not found" } },
+      });
+    if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    if (path === "/api/session")
+      return route.fulfill({
+        json: { user: { name: "Teammate", email: "teammate@example.test" } },
+      });
+    if (path === "/api/workspaces")
+      return route.fulfill({
+        json: [
+          {
+            id: workspaceId,
+            slug: "billing",
+            name: "Billing",
+            role: "engineer",
+            capabilities: ["core", "delivery"],
+            actions: ["workspace.view", "engineering.use", "delivery.use"],
+          },
+        ],
+      });
+    if (path.endsWith("/workbench/threads"))
+      return route.fulfill({ json: [thread] });
+    if (path.endsWith(`/threads/${thread.id}`) || path.endsWith("/threads/1")) {
+      detailRequested.resolve();
+      await hostChecked.promise;
+      return route.fulfill({
+        json: {
+          thread: {
+            ...thread,
+            status: hostState === "merged" ? "merged" : "active",
+            pullRequestClosed: hostState === "closed",
+            mergeRevision: hostState === "merged" ? "b".repeat(40) : null,
+          },
+          view: {
+            busy: false,
+            items: [],
+            activeTools: [],
+            pendingQuestions: [],
+            queuedInputs: 0,
+          },
+          diff: { changedFiles: [], diff: "" },
+        },
+      });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.goto("/billing/workbench/1");
+  await detailRequested.promise;
+  const push = page.getByRole("button", { name: "Push to PR" });
+  await expect(push).toHaveCount(0);
+  hostChecked.resolve();
+  await expect(
+    page.getByRole("link", { name: "PR #7 · Closed without merge" }),
+  ).toBeVisible();
+  await expect(push).toHaveCount(0);
+  hostState = "open";
+  await page.reload();
+  await expect(push).toBeVisible();
+  await page.getByRole("link", { name: "Published story" }).click();
+  await expect(page).toHaveURL(/\/artifacts\//);
+  hostState = "merged";
+  detailRequested = Promise.withResolvers<void>();
+  hostChecked = Promise.withResolvers<void>();
+  await page.goBack();
+  await detailRequested.promise;
+  await expect(push).toHaveCount(0);
+  hostChecked.resolve();
+  await expect(
+    page.getByRole("link", { name: "PR #7 · Merged at bbbbbbbb" }),
+  ).toBeVisible();
+  await expect(push).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Merge PR" })).toHaveCount(0);
+});
+
 for (const entry of ["delivery?pr=7", "workbench/1"]) {
   for (const scenario of ["editor", "no edit access", "deleted story"]) {
     test(`${entry} shows the merge receipt for ${scenario}`, async ({

@@ -54,6 +54,10 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   pullRequestNumber: number | null;
   /** @nullable */
   pullRequestUrl: string | null;
+  /** @nullable */
+  mergeRevision?: string | null;
+  /** @nullable */
+  pullRequestClosed?: boolean | null;
   busy: boolean;
   /**
      * @minimum 0
