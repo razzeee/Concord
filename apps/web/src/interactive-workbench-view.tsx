@@ -900,6 +900,8 @@ export function InteractiveWorkbenchPanel({
       {
         query: {
           enabled: Boolean(detailTargetId) && !profileRestriction,
+          refetchOnMount: "always",
+          staleTime: 0,
           refetchInterval: (q) =>
             q.state.data?.view.busy ||
             q.state.data?.view.compacting ||
@@ -1149,6 +1151,13 @@ export function InteractiveWorkbenchPanel({
   const canManageRun =
     canEdit && (canAccessProfile || profileRestriction === "disabled");
   const canEditRun = canEdit && canAccessProfile;
+  const canPush =
+    canEditRun &&
+    thread?.status === "active" &&
+    thread.pullRequestClosed !== null &&
+    !thread.pullRequestClosed &&
+    (!thread.pullRequestNumber ||
+      (detailQuery.isSuccess && detailQuery.isFetchedAfterMount));
   const threadViewers =
     !profileUnavailable && livePresence && livePresence.threadId === activeId
       ? livePresence.viewers
@@ -2755,7 +2764,7 @@ export function InteractiveWorkbenchPanel({
                     ? ` (${diff.changedFiles.length})`
                     : ""}
                 </Button>
-                {canEdit && thread.status === "active" ? (
+                {canPush ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -2824,12 +2833,16 @@ export function InteractiveWorkbenchPanel({
                     className="px-1.5 font-mono text-xs text-primary hover:underline"
                   >
                     PR #{thread.pullRequestNumber}
+                    {thread.status === "merged"
+                      ? ` · Merged${thread.mergeRevision ? ` at ${thread.mergeRevision.slice(0, 8)}` : ""}`
+                      : thread.pullRequestClosed
+                        ? " · Closed without merge"
+                        : thread.pullRequestClosed === null
+                          ? " · Status unavailable"
+                          : ""}
                   </a>
                 ) : null}
-                {canEdit &&
-                thread.status === "active" &&
-                primaryThread &&
-                thread.pullRequestNumber ? (
+                {canPush && primaryThread && thread.pullRequestNumber ? (
                   <>
                     <Button
                       size="sm"

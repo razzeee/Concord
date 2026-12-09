@@ -16436,6 +16436,18 @@
                           "null"
                         ]
                       },
+                      "mergeRevision": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "pullRequestClosed": {
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
                       "busy": {
                         "type": "boolean"
                       },
@@ -17187,6 +17199,18 @@
                         "pullRequestUrl": {
                           "type": [
                             "string",
+                            "null"
+                          ]
+                        },
+                        "mergeRevision": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pullRequestClosed": {
+                          "type": [
+                            "boolean",
                             "null"
                           ]
                         },

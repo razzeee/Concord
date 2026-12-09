@@ -2688,6 +2688,8 @@ export const interactiveThreads = pgTable(
     storagePath: text("storage_path").notNull(),
     pullRequestNumber: integer("pull_request_number"),
     pullRequestUrl: text("pull_request_url"),
+    mergeRevision: text("merge_revision"),
+    pullRequestClosed: boolean("pull_request_closed").notNull().default(false),
     status: text("status")
       .$type<"active" | "merged" | "archived">()
       .notNull()

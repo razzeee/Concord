@@ -5735,6 +5735,8 @@ export function registerPlatformExtensionRoutes(
           .update(interactiveThreads)
           .set({
             status: "merged",
+            mergeRevision: commitShaSchema.safeParse(mergeCommitSha).data,
+            pullRequestClosed: false,
             updatedAt: new Date(),
             deliveredStoryFingerprint,
           })
@@ -5963,6 +5965,7 @@ export function registerPlatformExtensionRoutes(
     thread: typeof interactiveThreads.$inferSelect,
     read: (
       handle: Awaited<ReturnType<typeof getOrOpenInteractiveSession>>,
+      current: typeof interactiveThreads.$inferSelect,
     ) => T | Promise<T>,
   ) {
     return withThreadMutation(thread.id, async () => {
@@ -5979,7 +5982,7 @@ export function registerPlatformExtensionRoutes(
           "Active agent profile is unavailable",
         );
       }
-      return read(handle);
+      return read(handle, current);
     });
   }
 
@@ -6693,6 +6696,8 @@ export function registerPlatformExtensionRoutes(
           applicationConnectionId: r.applicationConnectionId,
           pullRequestNumber: r.pullRequestNumber,
           pullRequestUrl: r.pullRequestUrl,
+          mergeRevision: r.mergeRevision,
+          pullRequestClosed: r.pullRequestClosed,
           status: r.status,
           permissionMode: r.permissionMode,
           busy: liveStatusByThread.get(r.id)?.busy ?? false,
@@ -7169,6 +7174,7 @@ export function registerPlatformExtensionRoutes(
       const [threadRow] = await db
         .select({
           thread: interactiveThreads,
+          threadVersion: sql<string>`${interactiveThreads}.xmin::text`,
           scheduleName: workspaceSchedules.name,
         })
         .from(interactiveThreads)
@@ -7185,21 +7191,29 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      const thread = threadRow?.thread;
+      const openingThread = threadRow?.thread;
       const scheduleName = threadRow?.scheduleName ?? null;
-      if (!thread)
+      if (!openingThread)
         throw new ExtensionHttpError(
           404,
           "thread_not_found",
           "Interactive thread not found",
         );
 
-      const { view, activeModel } = await readThreadSession(
+      if (openingThread.pullRequestNumber && !openingThread.mergeRevision) {
+        await requireReadableThreadProfile(ctx, openingThread);
+      }
+      const observedClosure = await reconcileThreadPullRequest(
+        openingThread,
+        threadRow.threadVersion,
+      );
+      const { view, activeModel, thread } = await readThreadSession(
         ctx,
-        thread,
-        async (handle) => ({
+        openingThread,
+        async (handle, current) => ({
           view: await handle.snapshot(),
           activeModel: handle.getModel(),
+          thread: current,
         }),
       );
       const [
@@ -7212,23 +7226,17 @@ export function registerPlatformExtensionRoutes(
         workspaceSlug,
       ] = await Promise.all([
         readWorktreeDiff(
-          thread.worktreePath,
-          thread.baseBranch,
-          thread.baseRevision,
+          openingThread.worktreePath,
+          openingThread.baseBranch,
+          openingThread.baseRevision,
         ),
         db
           .select({
-            agentProfileId: interactiveThreads.agentProfileId,
-            modelOverride: interactiveThreads.modelOverride,
             provider: workspaceAgentProfiles.provider,
             model: workspaceAgentProfiles.model,
           })
-          .from(interactiveThreads)
-          .leftJoin(
-            workspaceAgentProfiles,
-            eq(workspaceAgentProfiles.id, interactiveThreads.agentProfileId),
-          )
-          .where(eq(interactiveThreads.id, thread.id))
+          .from(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
           .limit(1),
         db
           .select({
@@ -7236,7 +7244,7 @@ export function registerPlatformExtensionRoutes(
             email: users.email,
           })
           .from(users)
-          .where(eq(users.id, thread.createdByUserId))
+          .where(eq(users.id, openingThread.createdByUserId))
           .limit(1),
         db
           .select({ id: analysisSessions.id })
@@ -7244,13 +7252,13 @@ export function registerPlatformExtensionRoutes(
           .where(
             and(
               eq(analysisSessions.workspaceId, ctx.workspaceId),
-              sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${thread.id}`}`,
+              sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${openingThread.id}`}`,
             ),
           )
           .orderBy(desc(analysisSessions.createdAt))
           .limit(10),
-        countPendingWorkbenchApprovals(ctx.workspaceId, thread.id),
-        listThreadCommandGrants(db, ctx.workspaceId, thread.id),
+        countPendingWorkbenchApprovals(ctx.workspaceId, openingThread.id),
+        listThreadCommandGrants(db, ctx.workspaceId, openingThread.id),
         loadWorkspaceSlug(ctx.workspaceId),
       ]);
       const commands: CommandReceipt[] = [];
@@ -7276,14 +7284,14 @@ export function registerPlatformExtensionRoutes(
           number: thread.number,
           workspaceId: thread.workspaceId,
           url: formatWorkbenchThreadUrl(workspaceSlug, thread.number),
-          agentProfileId: profileRow?.agentProfileId ?? thread.agentProfileId,
+          agentProfileId: thread.agentProfileId,
           activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
           activeModel:
             activeModel.model ??
-            profileRow?.modelOverride ??
+            thread.modelOverride ??
             profileRow?.model ??
             null,
-          modelOverride: profileRow?.modelOverride ?? null,
+          modelOverride: thread.modelOverride,
           applicationRepositoryUrl: thread.applicationRepositoryUrl,
           applicationConnectionId: thread.applicationConnectionId,
           scheduleId: thread.scheduleId ?? null,
@@ -7298,6 +7306,19 @@ export function registerPlatformExtensionRoutes(
           baseBranch: thread.baseBranch,
           pullRequestNumber: thread.pullRequestNumber,
           pullRequestUrl: thread.pullRequestUrl,
+          mergeRevision: thread.mergeRevision,
+          pullRequestClosed:
+            (observedClosure === null ||
+              openingThread.pullRequestNumber !== thread.pullRequestNumber ||
+              openingThread.pullRequestUrl !== thread.pullRequestUrl ||
+              openingThread.applicationConnectionId !==
+                thread.applicationConnectionId ||
+              openingThread.applicationSourceGeneration !==
+                thread.applicationSourceGeneration) &&
+            !thread.pullRequestClosed &&
+            thread.status !== "merged"
+              ? null
+              : thread.pullRequestClosed,
           status: thread.status,
           permissionMode: thread.permissionMode,
           busy: view.busy,
@@ -7523,10 +7544,26 @@ export function registerPlatformExtensionRoutes(
           and(
             eq(interactiveThreads.id, thread.id),
             eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            parsed.data.status !== undefined
+              ? ne(interactiveThreads.status, "merged")
+              : undefined,
+            parsed.data.permissionMode !== undefined &&
+              parsed.data.status !== "active"
+              ? eq(interactiveThreads.status, "active")
+              : undefined,
           ),
         )
         .returning()
         .catch(modelUpdate ? evictUnpersistedModel(thread.id) : undefined);
+
+      if (!updated) {
+        if (modelUpdate) await closeInteractiveSession(thread.id);
+        throw new ExtensionHttpError(
+          409,
+          "invalid_state",
+          "The thread changed. Refresh before updating it.",
+        );
+      }
 
       const permissionModeChanged =
         parsed.data.permissionMode !== undefined &&
@@ -9187,6 +9224,170 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  async function threadPullRequestSource(
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const [codeRepo] = await db
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, thread.workspaceId),
+          thread.applicationConnectionId
+            ? and(
+                eq(repositoryConnections.id, thread.applicationConnectionId),
+                inArray(repositoryConnections.kind, [
+                  "primary_application",
+                  "application",
+                ]),
+              )
+            : eq(repositoryConnections.kind, "primary_application"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(
+        400,
+        "repository_not_configured",
+        "Primary application repository is not connected via a Git forge",
+      );
+    }
+    const [forgejo] = await db
+      .select()
+      .from(gitForgeConnections)
+      .where(
+        and(
+          eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+          eq(gitForgeConnections.workspaceId, thread.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!forgejo)
+      throw new ExtensionHttpError(
+        400,
+        "git_forge_connection_missing",
+        "Git forge connection not found",
+      );
+
+    const forgejoToken = decryptRepositoryCredential(
+      forgejo.apiTokenEncrypted,
+      options.encryptionKey,
+    ).token;
+    const provider = createGitForgeProvider(
+      parseGitForgeType(forgejo.provider),
+      forgejo.baseUrl,
+      forgejoToken,
+    );
+
+    const repositoryUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+    if (
+      codeRepo.sourceGeneration !== (thread.applicationSourceGeneration ?? 1) ||
+      (!thread.applicationConnectionId && codeRepo.createdAt > thread.createdAt)
+    )
+      throw new ExtensionHttpError(
+        409,
+        "workbench_repository_changed",
+        "This thread cannot push to the connected application repository. Start a thread from the current source.",
+      );
+    const existingPr =
+      thread.pullRequestNumber && thread.pullRequestUrl
+        ? await provider.getPullRequest(
+            codeRepo.fullName,
+            thread.pullRequestNumber,
+          )
+        : null;
+    if (
+      (thread.applicationRepositoryUrl &&
+        thread.applicationRepositoryUrl !== repositoryUrl) ||
+      (thread.pullRequestNumber &&
+        (!existingPr ||
+          existingPr.number !== thread.pullRequestNumber ||
+          existingPr.url !== thread.pullRequestUrl))
+    ) {
+      throw new ExtensionHttpError(
+        409,
+        "workbench_repository_changed",
+        "This thread cannot push to the connected application repository. Start a thread from the current source.",
+      );
+    }
+    return {
+      codeRepo,
+      forgejo,
+      forgejoToken,
+      provider,
+      repositoryUrl,
+      existingPr,
+    };
+  }
+
+  async function reconcileThreadPullRequest(
+    thread: typeof interactiveThreads.$inferSelect,
+    version: string,
+    retry = true,
+  ): Promise<boolean | null> {
+    if (
+      !thread.pullRequestNumber ||
+      !thread.pullRequestUrl ||
+      thread.mergeRevision
+    )
+      return thread.pullRequestClosed;
+    const source = await threadPullRequestSource(thread).catch(() => null);
+    const pr = source?.existingPr;
+    const closed = pr?.state === "closed" && !pr.merged;
+    if (pr && (pr.merged || closed !== thread.pullRequestClosed)) {
+      const mergeRevision = commitShaSchema.safeParse(pr.mergeRevision).data;
+      const [updated] = await db
+        .update(interactiveThreads)
+        .set({
+          ...(pr.merged ? { status: "merged" as const, mergeRevision } : {}),
+          pullRequestClosed: closed,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(interactiveThreads.id, thread.id),
+            eq(interactiveThreads.pullRequestNumber, pr.number),
+            eq(interactiveThreads.pullRequestUrl, pr.url),
+            isNull(interactiveThreads.mergeRevision),
+            pr.merged
+              ? mergeRevision
+                ? undefined
+                : ne(interactiveThreads.status, "merged")
+              : and(
+                  ne(interactiveThreads.status, "merged"),
+                  sql`xmin::text = ${version}`,
+                ),
+          ),
+        )
+        .returning();
+      if (updated) {
+        notifyThreadUpdated(thread.id);
+        return updated.pullRequestClosed;
+      }
+    }
+    const [current] = await db
+      .select({ thread: interactiveThreads, version: sql<string>`xmin::text` })
+      .from(interactiveThreads)
+      .where(eq(interactiveThreads.id, thread.id))
+      .limit(1);
+    const saved = current?.thread ?? thread;
+    if (
+      retry &&
+      current &&
+      pr &&
+      saved.status !== "merged" &&
+      closed !== saved.pullRequestClosed
+    ) {
+      return reconcileThreadPullRequest(saved, current.version, false);
+    }
+    return (!pr || closed) &&
+      saved.status !== "merged" &&
+      !saved.pullRequestClosed
+      ? null
+      : saved.pullRequestClosed;
+  }
+
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr",
     async (request, reply) => {
@@ -9226,86 +9427,35 @@ export function registerPlatformExtensionRoutes(
           "thread_not_found",
           "Interactive thread not found",
         );
-
+      if (thread.status === "merged") {
+        throw new ExtensionHttpError(
+          409,
+          "pull_request_closed",
+          "This pull request has already merged.",
+        );
+      }
       const body = (request.body ?? {}) as {
         commitMessage?: string;
         prTitle?: string;
         prBody?: string;
       };
-      const [codeRepo] = await db
-        .select()
-        .from(repositoryConnections)
-        .where(
-          and(
-            eq(repositoryConnections.workspaceId, ctx.workspaceId),
-            thread.applicationConnectionId
-              ? and(
-                  eq(repositoryConnections.id, thread.applicationConnectionId),
-                  inArray(repositoryConnections.kind, [
-                    "primary_application",
-                    "application",
-                  ]),
-                )
-              : eq(repositoryConnections.kind, "primary_application"),
-            isNull(repositoryConnections.deletedAt),
-          ),
-        )
-        .limit(1);
-      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
-        throw new ExtensionHttpError(
-          400,
-          "repository_not_configured",
-          "Primary application repository is not connected via a Git forge",
-        );
-      }
-      const [forgejo] = await db
-        .select()
-        .from(gitForgeConnections)
-        .where(
-          and(
-            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
-            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!forgejo)
-        throw new ExtensionHttpError(
-          400,
-          "git_forge_connection_missing",
-          "Git forge connection not found",
-        );
-
-      const forgejoToken = decryptRepositoryCredential(
-        forgejo.apiTokenEncrypted,
-        options.encryptionKey,
-      ).token;
-      const provider = createGitForgeProvider(
-        parseGitForgeType(forgejo.provider),
-        forgejo.baseUrl,
-        forgejoToken,
-      );
-
       const commitMessage =
         body.commitMessage?.trim() || `Implement ${thread.title}`;
-      const repositoryUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
-      if (
-        codeRepo.sourceGeneration !==
-          (thread.applicationSourceGeneration ?? 1) ||
-        (!thread.applicationConnectionId &&
-          codeRepo.createdAt > thread.createdAt)
-      )
+      const {
+        codeRepo,
+        forgejo,
+        forgejoToken,
+        provider,
+        repositoryUrl,
+        existingPr,
+      } = await threadPullRequestSource(thread);
+      if (existingPr?.merged || existingPr?.state === "closed") {
         throw new ExtensionHttpError(
           409,
-          "workbench_repository_changed",
-          "This thread cannot push to the connected application repository. Start a thread from the current source.",
+          "pull_request_closed",
+          "This pull request is closed.",
         );
-      const existingPr =
-        thread.pullRequestNumber && thread.pullRequestUrl
-          ? await provider.getPullRequest(
-              codeRepo.fullName,
-              thread.pullRequestNumber,
-            )
-          : null;
+      }
       const [legacySource] =
         !thread.applicationRepositoryUrl &&
         !thread.pullRequestNumber &&
@@ -9329,11 +9479,9 @@ export function registerPlatformExtensionRoutes(
               .limit(1)
           : [];
       if (
-        (thread.applicationRepositoryUrl &&
-          thread.applicationRepositoryUrl !== repositoryUrl) ||
-        (thread.pullRequestNumber
-          ? !existingPr || existingPr.url !== thread.pullRequestUrl
-          : !thread.applicationRepositoryUrl && !legacySource)
+        !thread.pullRequestNumber &&
+        !thread.applicationRepositoryUrl &&
+        !legacySource
       ) {
         throw new ExtensionHttpError(
           409,
