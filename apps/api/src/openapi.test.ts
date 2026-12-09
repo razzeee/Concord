@@ -69,6 +69,11 @@ test("publishes a valid public OpenAPI contract for every registered operation",
     },
   });
   expect(document.paths["/api/openapi.json"]).toBeUndefined();
+  const retired =
+    document.paths["/api/workspaces/{workspaceId}/stories/implement"].post;
+  expect(retired.deprecated).toBe(true);
+  expect(retired.responses["410"]).toBeDefined();
+  expect(retired.responses["201"]).toBeUndefined();
   const docs = await app.inject("/api/docs");
   expect(docs.statusCode).toBe(200);
   expect(docs.body).toContain("Swagger UI");
@@ -79,7 +84,7 @@ test("publishes a valid public OpenAPI contract for every registered operation",
 
 test("AI submissions have a tighter budget than reads and return retry headers", async () => {
   const path =
-    "/api/workspaces/00000000-0000-4000-8000-000000000001/stories/implement";
+    "/api/workspaces/00000000-0000-4000-8000-000000000001/workbench/threads";
   for (let i = 0; i < 20; i++)
     await app.inject({ method: "POST", url: path, payload: {} });
   const limited = await app.inject({ method: "POST", url: path, payload: {} });

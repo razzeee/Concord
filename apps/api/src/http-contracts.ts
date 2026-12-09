@@ -714,11 +714,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.codeReviewFindingSchema,
     c.decideCodeReviewFindingSchema,
   ),
-  "POST /stories/implement": response(
-    201,
-    c.implementStoryResponseSchema,
-    c.implementStoryRequestSchema,
-  ),
+  "POST /stories/implement": {
+    deprecated: true,
+    body: c.implementStoryRequestSchema,
+    response: { 410: c.errorSchema },
+  },
   "POST /stories/delete": response(
     200,
     deleted.extend({ path: string }),

@@ -4,6 +4,7 @@ for (const start of [
   "new thread",
   "targeted story",
   "published story",
+  "historical published story",
   "disconnected story",
   "continued analysis",
 ] as const) {
@@ -12,6 +13,8 @@ for (const start of [
   }) => {
     const workspaceId = "11111111-2222-4333-8444-555555555555";
     const base = `/api/workspaces/${workspaceId}`;
+    const currentRevision = "b".repeat(40);
+    const historicalRevision = "c".repeat(40);
     const story = {
       id: "story-notifications",
       path: "context/product/stories/notifications.md",
@@ -30,7 +33,9 @@ for (const start of [
         target_repository_id:
           start === "disconnected story" || start === "continued analysis"
             ? "44444444-2222-4333-8444-555555555555"
-            : "33333333-2222-4333-8444-555555555555",
+            : start === "historical published story"
+              ? "22222222-2222-4333-8444-555555555555"
+              : "33333333-2222-4333-8444-555555555555",
       },
     };
     const apps = [
@@ -70,7 +75,10 @@ for (const start of [
     await page.route(
       (url) => url.pathname.startsWith("/api/"),
       async (route) => {
-        const path = new URL(route.request().url()).pathname;
+        const url = new URL(route.request().url());
+        const path = url.pathname;
+        const historical =
+          url.searchParams.get("revision") === historicalRevision;
         if (path === `${base}/git-forge`)
           return route.fulfill({
             status: 404,
@@ -145,9 +153,12 @@ for (const start of [
             artifacts: start === "new thread" ? [] : [story],
           },
           [`${base}/artifact`]: {
-            artifact: story,
-            indexedRevision: "b".repeat(40),
-            sourceRevision: "b".repeat(40),
+            artifact: historical
+              ? { ...story, properties: { target_repository_id: apps[1]!.id } }
+              : story,
+            indexedRevision: historical ? historicalRevision : currentRevision,
+            sourceRevision: currentRevision,
+            historical,
             indexStatus: "current",
             sourceStatus: "current",
             backlinks: [],
@@ -209,11 +220,24 @@ for (const start of [
       });
       return;
     }
-    if (start === "published story") {
-      await page.goto(`/atlas/artifacts/${story.path}`);
+    if (start === "published story" || start === "historical published story") {
+      const historical = start === "historical published story";
+      await page.goto(
+        `/atlas/artifacts/${story.path}${historical ? `?rev=${historicalRevision}` : ""}`,
+      );
+      if (historical)
+        await expect(
+          page.getByText(
+            `Published revision ${historicalRevision.slice(0, 7)}`,
+            { exact: true },
+          ),
+        ).toBeVisible();
       const picker = page.getByLabel("Workbench repository");
       await expect(picker).toHaveValue(apps[1]!.id);
-      await picker.selectOption(apps[0]!.id);
+      await expect(
+        page.getByRole("button", { name: /One-shot PR/ }),
+      ).toHaveCount(0);
+      if (!historical) await picker.selectOption(apps[0]!.id);
       const request = page.waitForRequest(
         (req) =>
           req.method() === "POST" &&
@@ -223,9 +247,10 @@ for (const start of [
         .getByRole("button", { name: "Start coding", exact: true })
         .click();
       expect((await request).postDataJSON()).toMatchObject({
-        repositoryId: apps[0]!.id,
+        repositoryId: apps[historical ? 1 : 0]!.id,
         storyArtifactId: story.id,
-        storyRevision: "b".repeat(40),
+        storyPath: story.path,
+        storyRevision: historical ? historicalRevision : currentRevision,
       });
       return;
     }

@@ -267,7 +267,7 @@ import type {
   PostApiWorkspacesWorkspaceIdStoriesDeleteBody,
   PostApiWorkspacesWorkspaceIdStoriesDrafts201,
   PostApiWorkspacesWorkspaceIdStoriesDraftsBody,
-  PostApiWorkspacesWorkspaceIdStoriesImplement201,
+  PostApiWorkspacesWorkspaceIdStoriesImplement410,
   PostApiWorkspacesWorkspaceIdStoriesImplementBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks201,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksBody,
@@ -4501,10 +4501,13 @@ export const getPostApiWorkspacesWorkspaceIdStoriesImplementUrl = (workspaceId: 
   return `/api/workspaces/${workspaceId}/stories/implement`
 }
 
+/**
+ * @deprecated
+ */
 export const postApiWorkspacesWorkspaceIdStoriesImplement = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdStoriesImplementBody: PostApiWorkspacesWorkspaceIdStoriesImplementBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesImplement201> => {
+    postApiWorkspacesWorkspaceIdStoriesImplementBody: PostApiWorkspacesWorkspaceIdStoriesImplementBody, options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdStoriesImplement201>(getPostApiWorkspacesWorkspaceIdStoriesImplementUrl(workspaceId),
+  return concordFetch<unknown>(getPostApiWorkspacesWorkspaceIdStoriesImplementUrl(workspaceId),
   {
     ...options,
     method: 'POST',
@@ -4519,7 +4522,7 @@ export const postApiWorkspacesWorkspaceIdStoriesImplement = async (workspaceId: 
 
 export const getPostApiWorkspacesWorkspaceIdStoriesImplementMutationKey = () => ['postApiWorkspacesWorkspaceIdStoriesImplement'] as const;
 
-export const getPostApiWorkspacesWorkspaceIdStoriesImplementMutationOptions = <TError = ErrorType<ApiError>,
+export const getPostApiWorkspacesWorkspaceIdStoriesImplementMutationOptions = <TError = ErrorType<ApiError | PostApiWorkspacesWorkspaceIdStoriesImplement410>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesImplement>>, TError,PostApiWorkspacesWorkspaceIdStoriesImplementMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesImplement>>, TError,PostApiWorkspacesWorkspaceIdStoriesImplementMutationVariables, TContext> => {
 
@@ -4548,10 +4551,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type PostApiWorkspacesWorkspaceIdStoriesImplementMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesImplement>>>
     export type PostApiWorkspacesWorkspaceIdStoriesImplementMutationBody = PostApiWorkspacesWorkspaceIdStoriesImplementBody
-    export type PostApiWorkspacesWorkspaceIdStoriesImplementMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdStoriesImplementMutationError = ErrorType<ApiError | PostApiWorkspacesWorkspaceIdStoriesImplement410>
     export type PostApiWorkspacesWorkspaceIdStoriesImplementMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdStoriesImplementBody}
 
-    export const usePostApiWorkspacesWorkspaceIdStoriesImplement = <TError = ErrorType<ApiError>,
+    /** @deprecated */
+export const usePostApiWorkspacesWorkspaceIdStoriesImplement = <TError = ErrorType<ApiError | PostApiWorkspacesWorkspaceIdStoriesImplement410>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesImplement>>, TError,PostApiWorkspacesWorkspaceIdStoriesImplementMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesImplement>>,

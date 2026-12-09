@@ -4129,9 +4129,7 @@ function ArtifactPage() {
                         title={artifact.title ?? artifact.path}
                         revision={detail.data.indexedRevision}
                         activeThreadNumber={activeStoryThread?.number}
-                        allowOneShot={!detail.data.historical}
                         relatedPrs={storyPrs}
-                        provider={storyPrsQuery.data?.provider}
                       />
                     ) : null}
 
