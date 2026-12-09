@@ -315,9 +315,142 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     });
     expect(list.statusCode, list.body).toBe(200);
     expect(list.json().imports).toMatchObject([
-      { id: imported!.id, applicationIndexStatus: "failed" },
+      {
+        id: imported!.id,
+        applicationIndexStatus: "failed",
+        currentIndexErrorCode: null,
+        browsableRevision: null,
+      },
     ]);
   });
+
+  test.each([SEED_SHA, OTHER_SHA])(
+    "synchronizing %s preserves the initial index outcome",
+    async (syncedRevision) => {
+      await seedReadyWorkspaceRepos();
+      const [source] = await database.db
+        .update(repositoryConnections)
+        .set({ sourceGeneration: 2, currentRevision: SEED_SHA })
+        .where(eq(repositoryConnections.kind, "primary_application"))
+        .returning();
+      const [imported] = await database.db
+        .insert(workspaceImports)
+        .values({
+          workspaceId,
+          kind: "code",
+          provider: "git",
+          status: "succeeded",
+          summary: { revision: SEED_SHA, sourceGeneration: 2 },
+        })
+        .returning();
+      await database.db.insert(repositoryRevisions).values({
+        connectionId: source!.id,
+        operationId: imported!.id,
+        revision: SEED_SHA,
+        sourceGeneration: 2,
+        url: source!.url!,
+        ref: "main",
+        sourceTimestamp: new Date(),
+      });
+      const common = {
+        workspaceId,
+        connectionId: source!.id,
+        sourceGeneration: 2,
+        sourceUrl: source!.url!,
+        sourceRef: "main",
+      };
+      await database.db.insert(applicationIndexRuns).values({
+        ...common,
+        revision: SEED_SHA,
+        jobId: "import",
+        status: "failed",
+        errorCode: "application_index_failed",
+      });
+      const receipt = async () => {
+        const response = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/imports`,
+          headers: { cookie: adminCookie },
+        });
+        expect(response.statusCode).toBe(200);
+        return response.json().imports[0];
+      };
+      expect(await receipt()).toMatchObject({
+        currentIndexErrorCode: "application_index_failed",
+        browsableRevision: null,
+      });
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: syncedRevision })
+        .where(eq(repositoryConnections.id, source!.id));
+      await database.db.insert(applicationIndexRuns).values({
+        ...common,
+        revision: syncedRevision,
+        jobId: "oversized",
+        attempts: 2,
+        status: "failed",
+        errorCode: "snapshot_too_large",
+      });
+      expect(await receipt()).toMatchObject({
+        applicationIndexErrorCode: "application_index_failed",
+        currentIndexErrorCode: "snapshot_too_large",
+      });
+      await database.db.insert(applicationIndexRuns).values({
+        ...common,
+        revision: syncedRevision,
+        jobId: "sync",
+        attempts: 3,
+        status: "completed",
+        current: true,
+        coverage: {
+          totalFileCount: 0,
+          indexedFileCount: 0,
+          excludedFileCount: 0,
+          exclusionCounts: {
+            binary: 0,
+            generated: 0,
+            oversized: 0,
+            ignored: 0,
+            policyDenied: 0,
+            symlink: 0,
+          },
+        },
+      });
+      expect(await receipt()).toMatchObject({
+        applicationIndexStatus: "failed",
+        summary: { revision: SEED_SHA },
+        currentIndexErrorCode: null,
+        browsableRevision: syncedRevision,
+      });
+      await database.db
+        .update(repositoryConnections)
+        .set({
+          pendingUrl: "https://git.example/replacement.git",
+          pendingRef: "main",
+        })
+        .where(eq(repositoryConnections.id, source!.id));
+      expect(await receipt()).toMatchObject({
+        currentIndexErrorCode: null,
+        browsableRevision: syncedRevision,
+      });
+      if (syncedRevision !== SEED_SHA) {
+        await database.db
+          .delete(applicationIndexRuns)
+          .where(eq(applicationIndexRuns.jobId, "import"));
+        expect(await receipt()).toMatchObject({
+          applicationIndexStatus: null,
+          browsableRevision: syncedRevision,
+        });
+      }
+      const storyEditor = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/imports`,
+        headers: { cookie: poCookie },
+      });
+      expect(storyEditor.statusCode).toBe(200);
+      expect(storyEditor.json().imports).toEqual([]);
+    },
+  );
 
   test("enforces RBAC and capability gating across Code and Story import endpoints", async () => {
     await seedReadyWorkspaceRepos();

@@ -255,28 +255,34 @@ export function createRunnerRepositorySnapshotReader(
   };
 }
 
+export class ApplicationSnapshotError extends Error {
+  constructor(
+    public readonly code:
+      "snapshot_too_large" | "application_repository_snapshot_unavailable",
+  ) {
+    super(code);
+  }
+}
+
 export function createRunnerApplicationSnapshotReader(
   runnerUrl: string,
   token: string,
 ): ApplicationRepositorySnapshotReader {
-  return async (input) => {
-    const response = await fetch(
-      new URL("/repositories/application-snapshot", runnerUrl),
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(input),
-      },
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/application-snapshot",
+      input,
+      (data) => applicationRepositorySnapshotResponseSchema.parse(data),
+      (code) =>
+        new ApplicationSnapshotError(
+          code === "snapshot_too_large"
+            ? code
+            : "application_repository_snapshot_unavailable",
+        ),
+      "application_repository_snapshot_unavailable",
     );
-    if (!response.ok)
-      throw new Error("application_repository_snapshot_unavailable");
-    return applicationRepositorySnapshotResponseSchema.parse(
-      await response.json(),
-    );
-  };
 }
 
 export type RepositoryRefsInspector = (

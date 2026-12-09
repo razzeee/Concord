@@ -1,5 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import {
+  browsablePrimaryIndex,
+  latestSourceIndex,
+} from "./browsable-application.js";
 import { recordAudit } from "@concord/audit";
 import {
   getSessionUser,
@@ -137,7 +141,7 @@ async function authorize(
 function serializeImportRow(
   row: typeof workspaceImports.$inferSelect,
   indexInfo?: {
-    status: "pending" | "running" | "completed" | "failed";
+    status: WorkspaceImportRun["applicationIndexStatus"];
     errorCode: string | null;
   } | null,
 ): WorkspaceImportRun {
@@ -233,17 +237,23 @@ export function registerWorkspaceImportRoutes(
         )
         .orderBy(desc(workspaceImports.createdAt), desc(workspaceImports.id));
 
+      const browsable = browsablePrimaryIndex(db, workspaceId).as("browsable");
+      const latest = latestSourceIndex(db, workspaceId);
       const indexRuns = canCode
         ? await db
             .select({
               importId: repositoryRevisions.operationId,
               status: applicationIndexRuns.status,
               errorCode: applicationIndexRuns.errorCode,
+              latestStatus: latest.status,
+              latestErrorCode: latest.errorCode,
+              browsableRevision: browsable.revision,
             })
-            .from(applicationIndexRuns)
-            .innerJoin(
-              repositoryRevisions,
+            .from(repositoryRevisions)
+            .leftJoin(
+              applicationIndexRuns,
               and(
+                eq(applicationIndexRuns.workspaceId, workspaceId),
                 eq(
                   repositoryRevisions.connectionId,
                   applicationIndexRuns.connectionId,
@@ -255,34 +265,44 @@ export function registerWorkspaceImportRoutes(
                 eq(repositoryRevisions.revision, applicationIndexRuns.revision),
               ),
             )
-            .where(
+            .leftJoin(
+              repositoryConnections,
               and(
-                eq(applicationIndexRuns.workspaceId, workspaceId),
-                inArray(
-                  repositoryRevisions.operationId,
-                  rows
-                    .filter((row) => row.kind === "code")
-                    .map((row) => row.id),
+                eq(repositoryConnections.id, repositoryRevisions.connectionId),
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.kind, "primary_application"),
+                eq(
+                  repositoryConnections.sourceGeneration,
+                  repositoryRevisions.sourceGeneration,
                 ),
+                isNull(repositoryConnections.pendingUrl),
+                isNull(repositoryConnections.deletedAt),
               ),
             )
-            .orderBy(desc(applicationIndexRuns.createdAt))
+            .leftJoin(
+              browsable,
+              and(
+                eq(browsable.connectionId, repositoryRevisions.connectionId),
+                eq(browsable.sourceUrl, repositoryRevisions.url),
+              ),
+            )
+            .leftJoinLateral(latest, sql`true`)
+            .where(
+              inArray(
+                repositoryRevisions.operationId,
+                rows.filter((row) => row.kind === "code").map((row) => row.id),
+              ),
+            )
+            .orderBy(
+              asc(applicationIndexRuns.attempts),
+              asc(applicationIndexRuns.createdAt),
+            )
         : [];
 
-      const indexMap = new Map<
-        string,
-        {
-          status: "pending" | "running" | "completed" | "failed";
-          errorCode: string | null;
-        }
-      >();
+      const indexMap = new Map<string, (typeof indexRuns)[number]>();
       for (const run of indexRuns) {
         if (!indexMap.has(run.importId)) {
-          indexMap.set(run.importId, {
-            status: run.status as
-              "pending" | "running" | "completed" | "failed",
-            errorCode: run.errorCode ?? null,
-          });
+          indexMap.set(run.importId, run);
         }
       }
 
@@ -294,7 +314,14 @@ export function registerWorkspaceImportRoutes(
             row.summary?.sourceGeneration
               ? (indexMap.get(row.id) ?? null)
               : null;
-          return serializeImportRow(row, indexInfo);
+          return {
+            ...serializeImportRow(row, indexInfo),
+            currentIndexErrorCode:
+              indexInfo?.latestStatus === "failed"
+                ? (indexInfo.latestErrorCode ?? "application_index_failed")
+                : null,
+            browsableRevision: indexInfo?.browsableRevision ?? null,
+          };
         }),
       };
     } catch (error) {

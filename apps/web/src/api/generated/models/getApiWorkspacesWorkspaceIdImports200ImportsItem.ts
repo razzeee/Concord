@@ -37,4 +37,6 @@ export type GetApiWorkspacesWorkspaceIdImports200ImportsItem = {
   cancelRequestedAt: string | null;
   applicationIndexStatus: GetApiWorkspacesWorkspaceIdImports200ImportsItemApplicationIndexStatus;
   applicationIndexErrorCode: string | null;
+  currentIndexErrorCode: string | null;
+  browsableRevision: string | null;
 };

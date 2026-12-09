@@ -146,7 +146,7 @@ After import, `processApplicationIndex` (`apps/worker/src/service.ts:1560-1630`)
 - **Max 1 MiB per file** (excluded as `oversized`, non-fatal, `apps/runner/src/app.ts:410`).
 - **Max 32 MiB total indexed UTF-8 text** (`apps/runner/src/app.ts:422` -> `snapshot_too_large`).
 
-Large imported repositories will succeed at the Git/Forgejo layer, but their `applicationIndexRuns` will fail visibly with `application_index_failed` if they exceed 10,000 tracked files or 32 MiB of indexable text. The import UX/status should distinguish "Git import succeeded" from "application indexing failed / exceeded limits."
+Git can import a repository that exceeds the indexing limits. The index run records `snapshot_too_large`; older runs recorded the generic `application_index_failed`.
 
 ---
 

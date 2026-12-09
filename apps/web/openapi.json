@@ -3526,6 +3526,28 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "currentIndexErrorCode": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "maxLength": 120
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "browsableRevision": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{40,64}$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -3547,7 +3569,9 @@
                           "finishedAt",
                           "cancelRequestedAt",
                           "applicationIndexStatus",
-                          "applicationIndexErrorCode"
+                          "applicationIndexErrorCode",
+                          "currentIndexErrorCode",
+                          "browsableRevision"
                         ],
                         "additionalProperties": false
                       }

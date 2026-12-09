@@ -209,6 +209,10 @@ import {
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
 import { threadApplicationRun } from "./workbench-context.js";
 import { registerWorkspaceImportRoutes } from "./workspace-imports.js";
+import {
+  browsablePrimaryIndex,
+  latestSourceIndex,
+} from "./browsable-application.js";
 import { registerScheduleRoutes } from "./schedules.js";
 import {
   authenticateWorkspaceAccessToken,
@@ -1205,34 +1209,7 @@ export async function createApp(options: AppOptions) {
     }
 
     async function indexedApplication(workspaceId: string) {
-      const [run] = await db
-        .select()
-        .from(applicationIndexRuns)
-        .where(
-          and(
-            eq(applicationIndexRuns.workspaceId, workspaceId),
-            inArray(
-              applicationIndexRuns.connectionId,
-              db
-                .select({ id: repositoryConnections.id })
-                .from(repositoryConnections)
-                .where(
-                  and(
-                    eq(repositoryConnections.workspaceId, workspaceId),
-                    eq(repositoryConnections.kind, "primary_application"),
-                    isNull(repositoryConnections.deletedAt),
-                  ),
-                ),
-            ),
-            eq(applicationIndexRuns.status, "completed"),
-            eq(applicationIndexRuns.current, true),
-          ),
-        )
-        .orderBy(
-          desc(applicationIndexRuns.completedAt),
-          desc(applicationIndexRuns.createdAt),
-        )
-        .limit(1);
+      const [run] = await browsablePrimaryIndex(db, workspaceId).limit(1);
       if (!run)
         throw new HttpError(
           409,
@@ -1246,9 +1223,14 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
       run: typeof applicationIndexRuns.$inferSelect,
     ) {
-      const [connection] = await db
-        .select()
+      const latest = latestSourceIndex(db, workspaceId);
+      const [source] = await db
+        .select({
+          connection: repositoryConnections,
+          latestStatus: latest.status,
+        })
         .from(repositoryConnections)
+        .leftJoinLateral(latest, sql`true`)
         .where(
           and(
             eq(repositoryConnections.id, run.connectionId),
@@ -1261,35 +1243,15 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .limit(1);
+      const connection = source?.connection;
       if (!connection?.url || connection.url !== run.sourceUrl || !run.coverage)
         throw new HttpError(
           409,
           "application_not_indexed",
           "The indexed application source is unavailable",
         );
-      const [latestSourceRun] = connection.currentRevision
-        ? await db
-            .select({ status: applicationIndexRuns.status })
-            .from(applicationIndexRuns)
-            .where(
-              and(
-                eq(applicationIndexRuns.workspaceId, workspaceId),
-                eq(applicationIndexRuns.connectionId, connection.id),
-                eq(applicationIndexRuns.revision, connection.currentRevision),
-                eq(
-                  applicationIndexRuns.sourceGeneration,
-                  connection.sourceGeneration,
-                ),
-              ),
-            )
-            .orderBy(
-              desc(applicationIndexRuns.updatedAt),
-              desc(applicationIndexRuns.createdAt),
-            )
-            .limit(1)
-        : [];
       const indexStatus =
-        latestSourceRun?.status === "failed"
+        source?.latestStatus === "failed"
           ? ("failed" as const)
           : connection.currentRevision === run.revision &&
               connection.sourceGeneration === run.sourceGeneration &&
