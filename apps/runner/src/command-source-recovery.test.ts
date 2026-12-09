@@ -289,13 +289,16 @@ test.each(["lock", "recovery", "second-recovery", "publication"])(
       deadline,
     );
     try {
-      await blocked;
-      controller.abort();
-      await held?.close();
-      await expect(pending).rejects.toMatchObject({
-        reason: "source_deadline_exceeded",
-        retryable: true,
-      });
+      await Promise.all([
+        expect(pending).rejects.toMatchObject({
+          reason: "source_deadline_exceeded",
+          retryable: true,
+        }),
+        blocked.then(async () => {
+          controller.abort();
+          await held?.close();
+        }),
+      ]);
       if (phase === "second-recovery") expect(manifests).toBe(2);
     } finally {
       await pending.catch(() => {});
