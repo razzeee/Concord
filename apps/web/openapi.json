@@ -16031,6 +16031,24 @@
                         "null"
                       ]
                     },
+                    "linkedStoryPath": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "storyOutcome": {
+                      "type": "string",
+                      "enum": [
+                        "updated",
+                        "requires_review",
+                        "story_changed",
+                        "write_failed",
+                        "already_recorded",
+                        "unchanged",
+                        "not_linked"
+                      ]
+                    },
                     "storyUpdateRequiresReview": {
                       "type": "boolean"
                     }
@@ -16040,7 +16058,9 @@
                     "pullRequestNumber",
                     "mergeCommitSha",
                     "contextUpdated",
-                    "updatedStoryPath"
+                    "updatedStoryPath",
+                    "linkedStoryPath",
+                    "storyOutcome"
                   ],
                   "additionalProperties": false
                 }

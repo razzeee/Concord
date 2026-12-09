@@ -231,6 +231,7 @@ import {
   type TranscriptPaginationState,
 } from "@/lib/workbench-transcript";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
+import { useMergeReceipt } from "./merge-receipt";
 import {
   getWorkbenchThreadUnreadState,
   markWorkbenchThreadSeen,
@@ -2016,6 +2017,7 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
+  const showMergeReceipt = useMergeReceipt(workspaceId);
   const mergePr =
     concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
       mutation: {
@@ -2026,12 +2028,7 @@ export function InteractiveWorkbenchPanel({
             description: error.message,
           }),
         onSuccess: async (res) => {
-          toast.add({
-            title:
-              res.contextUpdated && res.updatedStoryPath
-                ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-                : `Merged PR #${res.pullRequestNumber}.`,
-          });
+          void showMergeReceipt(res);
           await Promise.all([
             client.invalidateQueries({ queryKey: threadsKey }),
             client.invalidateQueries({ queryKey: detailKey }),
@@ -2873,11 +2870,7 @@ export function InteractiveWorkbenchPanel({
                       ) : (
                         <GitMergeIcon data-icon="inline-start" />
                       )}
-                      {mergePr.isPending
-                        ? "Merging..."
-                        : thread.storyPath
-                          ? "Merge PR and update story"
-                          : "Merge PR"}
+                      {mergePr.isPending ? "Merging..." : "Merge PR"}
                     </Button>
                   </>
                 ) : null}

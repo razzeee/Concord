@@ -1118,6 +1118,7 @@ export * from './postApiWorkspacesWorkspaceIdPenpotTest200Account';
 export * from './postApiWorkspacesWorkspaceIdPenpotTestBody';
 export * from './postApiWorkspacesWorkspaceIdPenpotWebhook200';
 export * from './postApiWorkspacesWorkspaceIdPullRequestsNumberMerge200';
+export * from './postApiWorkspacesWorkspaceIdPullRequestsNumberMerge200StoryOutcome';
 export * from './postApiWorkspacesWorkspaceIdPullRequestsNumberMergeBody';
 export * from './postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202';
 export * from './postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize202ActiveRepository';

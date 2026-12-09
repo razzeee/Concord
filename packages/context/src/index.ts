@@ -5,7 +5,11 @@ import { isMap, isSeq, parseDocument } from "yaml";
 import { projectStoryMarkdown } from "./story.js";
 import { createContextTargetResolver } from "./targets.js";
 export { createContextTargetResolver } from "./targets.js";
-export { projectStoryMarkdown, updateStoryMarkdown } from "./story.js";
+export {
+  projectStoryMarkdown,
+  recordStoryDelivery,
+  updateStoryMarkdown,
+} from "./story.js";
 import {
   artifactRelationshipTypeSchema,
   artifactStatusSchema,

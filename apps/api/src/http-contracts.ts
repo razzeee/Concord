@@ -830,14 +830,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "POST /pull-requests/:number/merge": response(
     200,
-    object({
-      merged: boolean,
-      pullRequestNumber: number,
-      mergeCommitSha: nullableString,
-      contextUpdated: boolean,
-      updatedStoryPath: nullableString,
-      storyUpdateRequiresReview: boolean.optional(),
-    }),
+    c.mergeReceiptSchema,
     mergePullRequestRequestSchema.optional(),
   ),
   "GET /activity": read(

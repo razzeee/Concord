@@ -8,6 +8,72 @@ const headings = {
 } as const;
 type StoryField = keyof typeof headings;
 
+type DeliveryPullRequest = {
+  number: number;
+  url: string;
+  revision: string | null;
+};
+
+function findStoryDelivery(markdown: string, pr: DeliveryPullRequest) {
+  const nodes = fromMarkdown(markdown).children;
+  const index = nodes.findIndex(
+    (node) =>
+      node.type === "heading" &&
+      node.depth === 2 &&
+      node.children.length === 1 &&
+      node.children[0]?.type === "text" &&
+      node.children[0].value === "Delivery",
+  );
+  let ambiguous = false;
+  for (const node of index >= 0 ? nodes.slice(index + 1) : []) {
+    if (node.type === "heading" && node.depth <= 2) break;
+    if (node.type === "list") {
+      for (const item of node.children) {
+        const line = markdown.slice(
+          item.position!.start.offset!,
+          item.position!.end.offset!,
+        );
+        const record =
+          /^- Merged PR #(\d+) (?:\(`([a-f0-9]+)`\) )?(?:(\S+) )?on \d{4}-\d{2}-\d{2}$/.exec(
+            line,
+          );
+        if (!record || Number(record[1]) !== pr.number) continue;
+        const [, , revision, url] = record;
+        if (
+          url === pr.url &&
+          (!revision || !pr.revision || revision === pr.revision)
+        )
+          return { outcome: "already_recorded" } as const;
+        if (!url || url === pr.url) ambiguous = true;
+      }
+    }
+  }
+  if (ambiguous) return { outcome: "unchanged" } as const;
+  return {
+    outcome: "absent",
+    start: nodes[index]?.position?.end.offset,
+  } as const;
+}
+
+export function recordStoryDelivery(
+  markdown: string,
+  pr: DeliveryPullRequest,
+  date: string,
+) {
+  const found = findStoryDelivery(markdown, pr);
+  if (found.outcome !== "absent") return found;
+  const newline = markdown.includes("\r\n") ? "\r\n" : "\n";
+  const entry = `- Merged PR #${pr.number} ${pr.revision ? `(\`${pr.revision}\`) ` : ""}${pr.url} on ${date}`;
+  const { start } = found;
+  const updated =
+    start === undefined
+      ? `${markdown.trimEnd()}${newline}${newline}## Delivery${newline}${entry}${newline}`
+      : `${markdown.slice(0, start)}${newline}${newline}${entry}${newline}${markdown.slice(start)}`;
+  if (findStoryDelivery(updated, pr).outcome !== "already_recorded")
+    return { outcome: "unchanged" } as const;
+  return { outcome: "new", markdown: updated } as const;
+}
+
 /** Offsets refer to the original Markdown, including its original line endings. */
 export function projectStoryMarkdown(markdown: string) {
   const nodes = fromMarkdown(markdown).children;

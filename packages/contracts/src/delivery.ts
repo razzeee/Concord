@@ -56,6 +56,26 @@ export const deliveryPullRequestsSchema = z.object({
 });
 export type DeliveryPullRequests = z.infer<typeof deliveryPullRequestsSchema>;
 
+export const mergeReceiptSchema = z.object({
+  merged: z.boolean(),
+  pullRequestNumber: z.number(),
+  mergeCommitSha: z.string().nullable(),
+  contextUpdated: z.boolean(),
+  updatedStoryPath: z.string().nullable(),
+  linkedStoryPath: z.string().nullable(),
+  storyOutcome: z.enum([
+    "updated",
+    "requires_review",
+    "story_changed",
+    "write_failed",
+    "already_recorded",
+    "unchanged",
+    "not_linked",
+  ]),
+  storyUpdateRequiresReview: z.boolean().optional(),
+});
+export type MergeReceipt = z.infer<typeof mergeReceiptSchema>;
+
 export const workbenchPermissionModeSchema = z.enum([
   "supervised",
   "full_access",

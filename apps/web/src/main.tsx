@@ -44,6 +44,7 @@ import {
   applicationRepositoryPathSchema,
   artifactSearchFiltersSchema,
   artifactTypeSchema,
+  commitShaSchema,
   type CustomTheme,
   type UpdateThemePreference,
   idSchema,
@@ -653,6 +654,7 @@ const artifactRoute = createRoute({
           : undefined;
     return {
       ...productNavigation(search),
+      ...mergeReference(search),
       ...(rev ? { rev } : {}),
     };
   },
@@ -686,7 +688,10 @@ const newDraftRoute = createRoute({
 const draftRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/drafts/$draftNumber",
-  validateSearch: productNavigation,
+  validateSearch: (search) => ({
+    ...productNavigation(search),
+    ...mergeReference(search),
+  }),
   beforeLoad: ({ params: { draftNumber } }) => {
     if (!/^[1-9]\d*$/.test(draftNumber)) throw notFound();
   },
@@ -732,6 +737,15 @@ function productSearch(search: Record<string, unknown>) {
     ...(feature ? { feature } : {}),
     ...(search.tab === "drafts" ? { tab: "drafts" as const } : {}),
   };
+}
+function mergeReference(search: Record<string, unknown>) {
+  const mergePr = parsePrSearchParam(search.mergePr);
+  return mergePr
+    ? {
+        mergePr,
+        mergeRevision: commitShaSchema.safeParse(search.mergeRevision).data,
+      }
+    : {};
 }
 function moduleSearch(search: Record<string, unknown>) {
   const pr = parsePrSearchParam(search.pr);
@@ -4840,7 +4854,10 @@ function StartDraftButton({
         await router.navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",
           params: { workspaceSlug, draftNumber: String(draft.number) },
-          search: productSearch(router.state.location.search),
+          search: {
+            ...productSearch(router.state.location.search),
+            ...mergeReference(router.state.location.search),
+          },
         });
       },
     },
@@ -5805,6 +5822,20 @@ function DraftPage() {
           <PageHeading description={draftGuidance(current, reviewProvider)}>
             {(liveArtifact?.title ?? current.artifact.title) || "New story"}
           </PageHeading>
+          {returnFilters.mergePr && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              Merge reference: PR #{returnFilters.mergePr}
+              {returnFilters.mergeRevision && (
+                <>
+                  {" "}
+                  at{" "}
+                  <code className="break-all">
+                    {returnFilters.mergeRevision}
+                  </code>
+                </>
+              )}
+            </p>
+          )}
           {error || saveStory.error || previewStory.error ? (
             <div className="mt-4">
               <ErrorAlert
@@ -7944,7 +7975,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
         : {
             title: "Delivery",
             description:
-              "Review pull requests by story and merge code together with story status.",
+              "Review application pull requests by story and see whether each merge updated the linked story.",
           };
   const capabilityEnabled = Boolean(
     workspace?.capabilities.includes(

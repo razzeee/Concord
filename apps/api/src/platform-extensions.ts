@@ -96,6 +96,7 @@ import {
   workspacePromptKeySchema,
   type AgentSkillUseCase,
   type Capability,
+  type MergeReceipt,
   type RepositoryKind,
   reviewCitationSideSchema,
   type WorkbenchPermissionMode,
@@ -257,6 +258,7 @@ import {
 import {
   createContextTargetResolver,
   editableArtifact,
+  recordStoryDelivery,
   parseContextSnapshot,
   renderContextArtifact,
 } from "@concord/context";
@@ -5997,10 +5999,7 @@ export function registerPlatformExtensionRoutes(
         .getPullRequest(codeRepo.fullName, prNumber)
         .catch(() => null);
       const mergeCommitSha =
-        mergedPrDetail?.mergeRevision ??
-        prDetail.mergeRevision ??
-        prDetail.headSha ??
-        null;
+        mergedPrDetail?.mergeRevision ?? prDetail.mergeRevision ?? null;
 
       const [matchingThread] = await db
         .select()
@@ -6024,175 +6023,194 @@ export function registerPlatformExtensionRoutes(
       const linkedStoryPath = linkedStory?.storyPath;
       const storyRevision = linkedStory?.storyRevision;
 
-      let contextUpdated = false;
-      let updatedStoryPath: string | null = null;
       let deliveredStoryFingerprint: string | undefined;
-      const storyUpdateRequiresReview = await db.transaction(async (tx) => {
-        const access = await loadWorkspaceAccess(
-          tx,
-          ctx.user.id,
-          ctx.workspaceId,
-          { forUpdate: true },
-        );
-        const canRecordDelivery = (
-          ["reviews.manage", "engineering.use"] as const
-        ).some(
-          (action) =>
-            decideWorkspaceAction(
-              access?.role ?? null,
-              access?.capabilities ?? [],
-              action,
-              access?.archived,
-            ).outcome === "allow",
-        );
-        const [workspace] = await tx
-          .select({ publicationMode: workspaces.contextPublicationMode })
-          .from(workspaces)
-          .where(eq(workspaces.id, ctx.workspaceId))
-          .limit(1)
-          .for("update");
-        const storyUpdateRequiresReview = Boolean(
-          linkedStoryPath && workspace?.publicationMode === "forge_review",
-        );
-        if (
-          workspace?.publicationMode === "direct" &&
-          canRecordDelivery &&
-          access?.capabilities.includes("product") &&
-          storyRevision &&
-          linkedStoryPath?.startsWith("context/")
-        ) {
-          const [contextRepo] = await tx
-            .select()
-            .from(repositoryConnections)
-            .where(
-              and(
-                eq(repositoryConnections.workspaceId, ctx.workspaceId),
-                eq(repositoryConnections.kind, "context"),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
-            .limit(1);
-          if (contextRepo?.gitForgeConnectionId && contextRepo.fullName) {
-            const [ctxForgejo] = await tx
+      const storyOutcome = await db.transaction(
+        async (tx): Promise<MergeReceipt["storyOutcome"]> => {
+          const access = await loadWorkspaceAccess(
+            tx,
+            ctx.user.id,
+            ctx.workspaceId,
+            { forUpdate: true },
+          );
+          const canRecordDelivery = (
+            ["reviews.manage", "engineering.use"] as const
+          ).some(
+            (action) =>
+              decideWorkspaceAction(
+                access?.role ?? null,
+                access?.capabilities ?? [],
+                action,
+                access?.archived,
+              ).outcome === "allow",
+          );
+          const [workspace] = await tx
+            .select({ publicationMode: workspaces.contextPublicationMode })
+            .from(workspaces)
+            .where(eq(workspaces.id, ctx.workspaceId))
+            .limit(1)
+            .for("update");
+          if (!linkedStoryPath) return "not_linked";
+          if (workspace?.publicationMode === "forge_review")
+            return "requires_review";
+          if (
+            workspace?.publicationMode === "direct" &&
+            canRecordDelivery &&
+            access?.capabilities.includes("product") &&
+            storyRevision &&
+            linkedStoryPath?.startsWith("context/")
+          ) {
+            const [contextRepo] = await tx
               .select()
-              .from(gitForgeConnections)
-              .where(
-                and(
-                  eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId),
-                  eq(gitForgeConnections.workspaceId, ctx.workspaceId),
-                ),
-              )
-              .limit(1)
-              .for("update");
-            const [source] = await tx
-              .select({ id: repositoryConnections.id })
               .from(repositoryConnections)
               .where(
                 and(
-                  eq(repositoryConnections.id, contextRepo.id),
-                  eq(repositoryConnections.generation, contextRepo.generation),
-                  eq(
-                    repositoryConnections.gitForgeConnectionId,
-                    contextRepo.gitForgeConnectionId,
-                  ),
+                  eq(repositoryConnections.workspaceId, ctx.workspaceId),
+                  eq(repositoryConnections.kind, "context"),
                   isNull(repositoryConnections.deletedAt),
                 ),
               )
-              .limit(1)
-              .for("update");
-            if (ctxForgejo && source) {
-              const ctxProvider = forgeProviderFor(
-                ctxForgejo,
-                options.encryptionKey,
-              );
-              const ctxBranch =
-                contextRepo.ref || contextRepo.defaultBranch || "main";
-              const fileInfo = await ctxProvider
-                .getFileContent(
-                  contextRepo.fullName,
-                  linkedStoryPath,
-                  ctxBranch,
+              .limit(1);
+            if (contextRepo?.gitForgeConnectionId && contextRepo.fullName) {
+              const [ctxForgejo] = await tx
+                .select()
+                .from(gitForgeConnections)
+                .where(
+                  and(
+                    eq(
+                      gitForgeConnections.id,
+                      contextRepo.gitForgeConnectionId,
+                    ),
+                    eq(gitForgeConnections.workspaceId, ctx.workspaceId),
+                  ),
                 )
-                .catch(() => null);
-              const pinnedFile = fileInfo?.sha
-                ? await ctxProvider
-                    .getFileContent(
-                      contextRepo.fullName,
+                .limit(1)
+                .for("update");
+              const [source] = await tx
+                .select({ id: repositoryConnections.id })
+                .from(repositoryConnections)
+                .where(
+                  and(
+                    eq(repositoryConnections.id, contextRepo.id),
+                    eq(
+                      repositoryConnections.generation,
+                      contextRepo.generation,
+                    ),
+                    eq(
+                      repositoryConnections.gitForgeConnectionId,
+                      contextRepo.gitForgeConnectionId,
+                    ),
+                    isNull(repositoryConnections.deletedAt),
+                  ),
+                )
+                .limit(1)
+                .for("update");
+              if (ctxForgejo && source) {
+                let ctxProvider;
+                try {
+                  ctxProvider = forgeProviderFor(
+                    ctxForgejo,
+                    options.encryptionKey,
+                  );
+                } catch {
+                  return "unchanged";
+                }
+                const ctxBranch =
+                  contextRepo.ref || contextRepo.defaultBranch || "main";
+                const fileInfo = await ctxProvider
+                  .getFileContent(
+                    contextRepo.fullName,
+                    linkedStoryPath,
+                    ctxBranch,
+                  )
+                  .catch(() => null);
+                const pinnedFile = fileInfo?.sha
+                  ? await ctxProvider
+                      .getFileContent(
+                        contextRepo.fullName,
+                        linkedStoryPath,
+                        storyRevision,
+                      )
+                      .catch(() => null)
+                  : null;
+                if (fileInfo?.sha && fileInfo.content && pinnedFile?.sha) {
+                  const original = fileInfo.content;
+                  const changed = pinnedFile.sha !== fileInfo.sha;
+                  let editable;
+                  try {
+                    editable = editableArtifact(
                       linkedStoryPath,
-                      storyRevision,
-                    )
-                    .catch(() => null)
-                : null;
-              if (
-                fileInfo?.sha &&
-                fileInfo.content &&
-                pinnedFile?.sha === fileInfo.sha &&
-                (ctxProvider.type !== "gitlab" || fileInfo.lastCommitId)
-              ) {
-                const original = fileInfo.content;
-                const editable = editableArtifact(
-                  linkedStoryPath,
-                  original,
-                  ctx.access.capabilities,
-                );
-                if (!editable || editable.type !== "story")
-                  return storyUpdateRequiresReview;
-                const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
-                const markdown = /^## Delivery\s*$/m.test(editable.markdown)
-                  ? editable.markdown.replace(
-                      /^## Delivery[^\S\n]*\n/m,
-                      `$&\n${deliveryLine}\n`,
-                    )
-                  : `${editable.markdown.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
-                const updated = renderContextArtifact(original, {
-                  ...editable,
-                  markdown,
-                  status:
-                    editable.status === "proposed" ? "active" : editable.status,
-                });
-                const [artifact] = parseContextSnapshot(
-                  [{ path: linkedStoryPath, content: updated }],
-                  ctx.access.capabilities,
-                ).artifacts;
-                if (
-                  artifact?.id === editable.id &&
-                  artifact.errors.length === 0 &&
-                  !editable.markdown
-                    .split("\n")
-                    .some((line) =>
-                      line.startsWith(`- Merged PR #${prNumber} `),
-                    )
-                ) {
-                  const written = await ctxProvider
-                    .writeFileContent(contextRepo.fullName, {
-                      path: linkedStoryPath,
-                      branch: ctxBranch,
-                      sha: fileInfo.sha,
-                      lastCommitId: fileInfo.lastCommitId,
-                      content: updated,
-                      message: `Mark story active after merging PR #${prNumber}`,
-                    })
-                    .then(
-                      () => true,
-                      () => false,
+                      original,
+                      ctx.access.capabilities,
                     );
-                  if (written) {
-                    contextUpdated = true;
-                    updatedStoryPath = linkedStoryPath;
-                    const {
-                      rows: [row],
-                    } = await tx.execute<{ fingerprint: string }>(
-                      sql`select ${storyFingerprint(sql`${JSON.stringify(artifact.properties)}::jsonb`, sql`${artifact.markdown}::text`)} as fingerprint`,
-                    );
-                    deliveredStoryFingerprint = row?.fingerprint;
+                  } catch {
+                    return changed ? "story_changed" : "unchanged";
+                  }
+                  if (!editable || editable.type !== "story")
+                    return changed ? "story_changed" : "unchanged";
+                  const delivery = recordStoryDelivery(
+                    editable.markdown,
+                    {
+                      number: prNumber,
+                      url: prDetail.url,
+                      revision: mergeCommitSha,
+                    },
+                    new Date().toISOString().slice(0, 10),
+                  );
+                  if (delivery.outcome === "already_recorded")
+                    return "already_recorded";
+                  if (changed) return "story_changed";
+                  if (delivery.outcome === "unchanged") return "unchanged";
+                  if (ctxProvider.type === "gitlab" && !fileInfo.lastCommitId)
+                    return "unchanged";
+                  const updated = renderContextArtifact(original, {
+                    ...editable,
+                    markdown: delivery.markdown,
+                    status:
+                      editable.status === "proposed"
+                        ? "active"
+                        : editable.status,
+                  });
+                  const [artifact] = parseContextSnapshot(
+                    [{ path: linkedStoryPath, content: updated }],
+                    ctx.access.capabilities,
+                  ).artifacts;
+                  if (
+                    artifact?.id === editable.id &&
+                    artifact.errors.length === 0
+                  ) {
+                    const written = await ctxProvider
+                      .writeFileContent(contextRepo.fullName, {
+                        path: linkedStoryPath,
+                        branch: ctxBranch,
+                        sha: fileInfo.sha,
+                        lastCommitId: fileInfo.lastCommitId,
+                        content: updated,
+                        message: `Mark story active after merging PR #${prNumber}`,
+                      })
+                      .then(
+                        () => true,
+                        () => false,
+                      );
+                    if (written) {
+                      const {
+                        rows: [row],
+                      } = await tx.execute<{ fingerprint: string }>(
+                        sql`select ${storyFingerprint(sql`${JSON.stringify(artifact.properties)}::jsonb`, sql`${artifact.markdown}::text`)} as fingerprint`,
+                      );
+                      deliveredStoryFingerprint = row?.fingerprint;
+                      return "updated";
+                    }
+                    return "write_failed";
                   }
                 }
               }
             }
           }
-        }
-        return storyUpdateRequiresReview;
-      });
+          return "unchanged";
+        },
+      );
+      const contextUpdated = storyOutcome === "updated";
+      const updatedStoryPath = contextUpdated ? linkedStoryPath : null;
 
       // 4. Clean up any associated interactive thread & worktree
       if (matchingThread) {
@@ -6238,7 +6256,9 @@ export function registerPlatformExtensionRoutes(
         mergeCommitSha,
         contextUpdated,
         updatedStoryPath,
-        storyUpdateRequiresReview,
+        linkedStoryPath: linkedStoryPath ?? null,
+        storyOutcome,
+        storyUpdateRequiresReview: storyOutcome === "requires_review",
       };
     },
   );

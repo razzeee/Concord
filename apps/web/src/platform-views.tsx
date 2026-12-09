@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
+import { useMergeReceipt } from "./merge-receipt";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -2804,6 +2805,7 @@ export function DeliveryHubView({
     });
   }
   const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
+  const showMergeReceipt = useMergeReceipt(workspaceId);
   const mergePrMutation =
     concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
       mutation: {
@@ -2814,17 +2816,7 @@ export function DeliveryHubView({
             description: error.message,
           }),
         onSuccess: async (res) => {
-          toast.add({
-            title:
-              res.contextUpdated && res.updatedStoryPath
-                ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-                : deliveryForgeName
-                  ? `Merged PR #${res.pullRequestNumber} in ${deliveryForgeName}.`
-                  : `Merged PR #${res.pullRequestNumber}.`,
-            description: res.storyUpdateRequiresReview
-              ? "The story was left unchanged because this workspace requires context review."
-              : undefined,
-          });
+          void showMergeReceipt(res);
           await Promise.all([
             client.invalidateQueries({
               queryKey:
