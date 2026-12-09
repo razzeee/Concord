@@ -170,6 +170,24 @@ for (const theme of ["light", "dark"] as const) {
       findings,
       createdAt: now,
     };
+    const olderReviewId = "88c0e444-1f42-4d30-a7e3-288b55d1c003";
+    const applicationReviews = [
+      review,
+      {
+        ...review,
+        id: olderReviewId,
+        createdAt: "2026-12-02T16:45:00.000Z",
+        headRevision: "f".repeat(40),
+        findings: [
+          {
+            ...findings[1]!,
+            id: "11111111-1111-4111-8111-111111111104",
+            reviewId: olderReviewId,
+            title: "Receipt dispatch has no timeout",
+          },
+        ],
+      },
+    ];
 
     await page.context().route(
       (url) => url.pathname.startsWith("/api/"),
@@ -214,7 +232,9 @@ for (const theme of ["light", "dark"] as const) {
           /\/code-reviews\/findings\/([^/]+)\/decision$/.exec(path);
         if (decisionMatch && method === "POST") {
           const body = route.request().postDataJSON() as { decision: string };
-          const target = findings.find((f) => f.id === decisionMatch[1]);
+          const target = applicationReviews
+            .flatMap((review) => review.findings)
+            .find((finding) => finding.id === decisionMatch[1]);
           if (target) target.decision = body.decision;
           return route.fulfill({ json: target ?? {} });
         }
@@ -319,7 +339,7 @@ for (const theme of ["light", "dark"] as const) {
             commands: [],
           },
           [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]: [
-            review,
+            ...applicationReviews,
             {
               ...review,
               id: "73c94429-c4b5-4588-a797-0e07173c645b",
@@ -390,7 +410,9 @@ for (const theme of ["light", "dark"] as const) {
 
     // 1. Workbench integrated diff + inline review findings
     await page.goto(`/acme-billing/workbench/42`);
-    await page.getByRole("button", { name: /Review \(2 open\)/ }).click();
+    await page
+      .getByRole("button", { name: "2 open findings at bbbbbbbb" })
+      .click();
 
     await expect(
       page.getByText(
@@ -473,6 +495,28 @@ for (const theme of ["light", "dark"] as const) {
     await observer.close();
     await test.info().attach("Recheck in Workbench", {
       body: await firstFinding.screenshot(),
+      contentType: "image/png",
+    });
+
+    const reviewPicker = page.getByRole("combobox", {
+      name: "Review findings",
+    });
+    await reviewPicker.selectOption(olderReviewId);
+    await page.keyboard.press("Escape");
+    const olderReviewButton = page.getByRole("button", {
+      name: "1 open finding at ffffffff",
+      exact: true,
+    });
+    await expect(olderReviewButton).toBeVisible();
+    await olderReviewButton.click();
+    await expect(reviewPicker).toHaveValue(olderReviewId);
+    await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("button", { name: "0 open findings at ffffffff" }),
+    ).toBeVisible();
+    await test.info().attach("Selected review after dismissal", {
+      body: await page.screenshot(),
       contentType: "image/png",
     });
 

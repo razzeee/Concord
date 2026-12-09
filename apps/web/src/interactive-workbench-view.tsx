@@ -2859,9 +2859,7 @@ export function InteractiveWorkbenchPanel({
                       {reviewPr.isPending
                         ? "Reviewing..."
                         : selectedPrReview
-                          ? openReviewFindings > 0
-                            ? `Review (${openReviewFindings} open)`
-                            : "Review passed"
+                          ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
                           : "Review PR"}
                     </Button>
                     <Button
