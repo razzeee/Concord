@@ -29,6 +29,137 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
 }
 
 test.describe("Workspace Import", () => {
+  test("opens indexed Code and recovers the primary source from a reloaded import receipt", async ({
+    page,
+  }) => {
+    const revision = "a".repeat(40);
+    const newerRevision = "b".repeat(40);
+    const primary = {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      kind: "primary_application",
+      url: "https://git.example/acme/app.git",
+      ref: "main",
+      revision,
+      generation: 2,
+      status: "current",
+    };
+    const run = {
+      id: WORKSPACE_ID,
+      kind: "code",
+      status: "succeeded",
+      stage: "completed",
+      sourceConfig: { sourceUrl: "https://git.example/upstream.git" },
+      summary: { revision },
+      progress: {},
+      warnings: [],
+      applicationIndexStatus: "failed",
+      applicationIndexErrorCode: "application_index_failed",
+      currentIndexErrorCode: "application_index_failed" as string | null,
+      browsableRevision: null as string | null,
+    };
+    const posts: string[] = [];
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() === "POST") {
+          posts.push(path);
+          if (path === `${BASE}/repositories/primary_application/synchronize`) {
+            run.browsableRevision = newerRevision;
+            run.currentIndexErrorCode = null;
+            return route.fulfill({ status: 202, json: primary });
+          }
+        }
+        if (path === `${BASE}/events`)
+          return route.fulfill({ contentType: "text/event-stream", body: "" });
+        if (path === `${BASE}/git-forge`)
+          return route.fulfill({
+            status: 404,
+            json: { error: { code: "not_found" } },
+          });
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: WORKSPACE_ID,
+              name: "Admin",
+              email: "admin@example.com",
+            },
+          },
+          "/api/workspaces": [createWorkspacePayload("admin")],
+          [`${BASE}/repositories`]: [
+            primary,
+            { ...primary, kind: "application", id: WORKSPACE_ID },
+          ],
+          [`${BASE}/imports`]: { imports: [run] },
+          [`${BASE}/imports/code/preflight`]: {
+            ready: true,
+            state: "has_existing_commits",
+          },
+          [`${BASE}/code`]: {
+            repository: { connectionId: primary.id, ref: "main" },
+            indexedRevision: run.browsableRevision,
+            sourceStatus: "current",
+            indexStatus: "current",
+            coverage: { indexedFileCount: 1, excludedFileCount: 0 },
+            fileMatchCount: 1,
+            files: [{ path: "src/main.ts", byteCount: 10 }],
+          },
+        };
+        return route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
+    const receiptUrl = "/acme-product/repositories/import";
+    await page.goto(receiptUrl);
+    await page.reload();
+    const receipt = page.getByTestId(`import-run-${WORKSPACE_ID}`);
+    const recover = receipt.getByRole("link", {
+      name: "Open primary application source",
+    });
+    await expect(receipt.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await recover.click();
+    await expect(page).toHaveURL(/repositories#primary_application$/);
+    await page
+      .locator("#primary_application")
+      .getByRole("button", { name: "Synchronize" })
+      .click();
+    await expect
+      .poll(() => posts)
+      .toEqual([`${BASE}/repositories/primary_application/synchronize`]);
+    await page.goto(receiptUrl);
+    await page.reload();
+    await expect(receipt).toContainText("Indexing failed");
+    await expect(receipt).toContainText("Imported revision: aaaaaaaa");
+    await expect(receipt).toContainText("Currently indexed: bbbbbbbb");
+    await expect(recover).toHaveCount(0);
+    await receipt.getByRole("link", { name: "Browse Code" }).click();
+    await expect(page.getByText("src/main.ts")).toBeVisible();
+    run.applicationIndexStatus = "completed";
+    run.browsableRevision = revision;
+    await page.goto(receiptUrl);
+    await page.reload();
+    await expect(receipt).toContainText(
+      "Concord indexed the imported revision",
+    );
+    await receipt.getByRole("link", { name: "Browse Code" }).click();
+    await expect(page.getByText("src/main.ts")).toBeVisible();
+    run.applicationIndexStatus = "failed";
+    run.applicationIndexErrorCode = "snapshot_too_large";
+    run.browsableRevision = null;
+    run.currentIndexErrorCode = "snapshot_too_large";
+    await page.goto(receiptUrl);
+    await page.reload();
+    await expect(receipt).toContainText(
+      "Push a smaller revision to the managed branch",
+    );
+    await expect(
+      receipt.getByRole("link", { name: "Browse Code" }),
+    ).toHaveCount(0);
+    await expect(recover).toBeVisible();
+    expect(posts).toEqual([
+      `${BASE}/repositories/primary_application/synchronize`,
+    ]);
+  });
+
   test("resumes a document and a story import after the context repository recovers", async ({
     page,
   }) => {
@@ -458,6 +589,7 @@ test.describe("Workspace Import", () => {
             cancelRequestedAt: null,
             applicationIndexStatus: "failed",
             applicationIndexErrorCode: "snapshot_too_large",
+            currentIndexErrorCode: "snapshot_too_large",
           };
           imports.unshift(created);
           return route.fulfill({ status: 202, json: created });
@@ -600,7 +732,7 @@ test.describe("Workspace Import", () => {
 
     await expect(page.locator("#code-token")).toHaveValue("");
     await expect(
-      page.getByText(/exceeds size limit \(code import succeeded\)/i),
+      page.getByText(/10,000 tracked files and 32 MiB/i),
     ).toBeVisible();
 
     await page.locator("#story-repo").fill("acme/app");

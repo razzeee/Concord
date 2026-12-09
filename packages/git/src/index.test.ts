@@ -7,6 +7,29 @@ import {
 describe("runner application snapshot reader", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  test.each([
+    ["snapshot_too_large", "snapshot_too_large"],
+    ["private_runner_detail", "application_repository_snapshot_unavailable"],
+  ])("reports %s safely", async (code, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(Response.json({ error: { code } }, { status: 422 })),
+    );
+    const reader = createRunnerApplicationSnapshotReader(
+      "https://runner.example.test",
+      "token",
+    );
+    await expect(
+      reader({
+        url: "https://git.example/app.git",
+        revision: "a".repeat(40),
+        isolationKey: "11111111-1111-4111-8111-111111111111",
+      }),
+    ).rejects.toThrow(expected);
+  });
+
   test("sends the isolation key and parses the aggregate-only snapshot", async () => {
     const revision = "a".repeat(40);
     const isolationKey = "11111111-1111-4111-8111-111111111111";

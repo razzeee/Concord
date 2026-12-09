@@ -262,7 +262,12 @@ export const workspaceImportRunSchema = z
 
 export const workspaceImportListResponseSchema = z
   .object({
-    imports: z.array(workspaceImportRunSchema),
+    imports: z.array(
+      workspaceImportRunSchema.extend({
+        currentIndexErrorCode: z.string().max(120).nullable(),
+        browsableRevision: revisionSchema.nullable(),
+      }),
+    ),
   })
   .strict();
 

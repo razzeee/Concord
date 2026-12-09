@@ -124,6 +124,7 @@ import {
   getGitForgeWebhookAdapter,
   parseGitForgeType,
   RepositoryPublicationError,
+  ApplicationSnapshotError,
   type ApplicationRepositorySnapshotReader,
   type GitForgeCoreProvider,
   type GitForgeProviderType,
@@ -5527,6 +5528,11 @@ export async function processApplicationIndex(
         .for("update");
       if (run?.status !== "pending") return false;
       const failedAt = new Date();
+      const errorCode =
+        error instanceof ApplicationSnapshotError &&
+        error.code === "snapshot_too_large"
+          ? error.code
+          : "application_index_failed";
       const retryAt = new Date(
         failedAt.getTime() + contextIndexRetryDelaySeconds * 1_000,
       );
@@ -5535,7 +5541,7 @@ export async function processApplicationIndex(
         .set({
           status: "failed",
           current: false,
-          errorCode: "application_index_failed",
+          errorCode,
           retryAt,
           updatedAt: failedAt,
         })
@@ -5550,7 +5556,7 @@ export async function processApplicationIndex(
             connectionId: data.connectionId,
             revision: data.revision,
             attempt: run.attempts,
-            errorCode: "application_index_failed",
+            errorCode,
             retryAt: retryAt.toISOString(),
           },
         })
@@ -5566,7 +5572,7 @@ export async function processApplicationIndex(
         metadata: {
           revision: data.revision,
           attempt: run.attempts,
-          errorCode: "application_index_failed",
+          errorCode,
         },
       });
       return true;

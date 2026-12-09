@@ -82,11 +82,11 @@ function indexStatusLabel(
   errorCode: string | null,
 ) {
   if (!status) return null;
-  if (status === "completed") return "Code index ready";
+  if (status === "completed") return "Concord indexed the imported revision.";
   if (status === "failed") {
     return errorCode === "snapshot_too_large"
-      ? "Indexing skipped: repository exceeds size limit (code import succeeded)"
-      : `Indexing failed (${errorCode ?? "error"}) — code import succeeded`;
+      ? "Code import succeeded. The imported snapshot exceeded the indexing limit."
+      : `Code import succeeded. Indexing failed (${errorCode ?? "error"}).`;
   }
   return "Indexing code…";
 }
@@ -908,7 +908,10 @@ export function ImportPageView({
                       )}
                     </div>
 
-                    {idxLabel && (
+                    {(idxLabel ||
+                      (canCode &&
+                        (run.browsableRevision ||
+                          run.currentIndexErrorCode))) && (
                       <div className="text-xs text-muted-foreground">
                         <Badge
                           variant={
@@ -918,9 +921,51 @@ export function ImportPageView({
                           }
                           className="mr-2"
                         >
-                          Indexing
+                          Initial index
                         </Badge>
-                        {idxLabel}
+                        {idxLabel ??
+                          "No indexing attempt recorded for this revision."}
+                        {run.summary?.revision && (
+                          <p className="mt-2">
+                            Imported revision:{" "}
+                            <code title={run.summary.revision}>
+                              {run.summary.revision.slice(0, 8)}
+                            </code>
+                          </p>
+                        )}
+                        {canCode && run.browsableRevision && (
+                          <p className="mt-2">
+                            Currently indexed:{" "}
+                            <code title={run.browsableRevision}>
+                              {run.browsableRevision.slice(0, 8)}
+                            </code>
+                            .{" "}
+                            <Link
+                              to="/$workspaceSlug/code"
+                              params={{ workspaceSlug: workspace.slug }}
+                              search={{ q: "" }}
+                              className="text-primary underline"
+                            >
+                              Browse Code
+                            </Link>
+                          </p>
+                        )}
+                        {canCode && run.currentIndexErrorCode && (
+                          <p className="mt-2">
+                            {run.currentIndexErrorCode === "snapshot_too_large"
+                              ? "Push a smaller revision to the managed branch before synchronizing. The limits are 10,000 tracked files and 32 MiB of indexable text. "
+                              : "The primary application still needs indexing. "}
+                            <Link
+                              to="/$workspaceSlug/repositories"
+                              params={{ workspaceSlug: workspace.slug }}
+                              hash="primary_application"
+                              className="text-primary underline"
+                            >
+                              Open primary application source
+                            </Link>{" "}
+                            to synchronize it without repeating the import.
+                          </p>
+                        )}
                       </div>
                     )}
 

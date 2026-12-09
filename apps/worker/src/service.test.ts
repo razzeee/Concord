@@ -49,6 +49,7 @@ import {
   type RepositoryDraftPublisher,
   type RepositoryResolver,
   type RepositorySnapshotReader,
+  ApplicationSnapshotError,
 } from "@concord/git";
 import {
   createDeterministicFakeAnalysisAdapter,
@@ -5152,6 +5153,26 @@ integration("workspace worker durability", () => {
       }),
     ).not.toContain(secret);
 
+    await expect(
+      processApplicationIndex(
+        database.db,
+        nextInput,
+        "oversized",
+        async () => {
+          throw new ApplicationSnapshotError("snapshot_too_large");
+        },
+        encryptionKey,
+      ),
+    ).rejects.toThrow("snapshot_too_large");
+    const [oversized] = await database.db
+      .select()
+      .from(applicationIndexRuns)
+      .where(eq(applicationIndexRuns.jobId, "oversized"));
+    expect(oversized).toMatchObject({
+      status: "failed",
+      errorCode: "snapshot_too_large",
+    });
+
     await processApplicationIndex(
       database.db,
       nextInput,
@@ -5166,7 +5187,7 @@ integration("workspace worker durability", () => {
           revision: nextRevision,
           status: "completed",
           current: true,
-          attempts: 2,
+          attempts: 3,
         }),
       ]),
     );
