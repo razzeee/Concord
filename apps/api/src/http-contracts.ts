@@ -726,6 +726,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /stories/:storyArtifactId/design-links": read(
     object({
+      sources: z.array(
+        object({ sourceId: string, sourceName: string, fileId: string }),
+      ),
       reviewedMappings: z.array(
         c.penpotReviewObjectSchema.extend({
           target: string,
@@ -741,6 +744,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
           currentSnapshotId: nullableString,
           unavailable: boolean,
           stale: boolean,
+          mockupSnapshotPending: boolean,
+          mockupWriteUnconfirmed: boolean,
           createdByUserId: string,
           createdAt: string,
           updatedAt: string,
@@ -766,9 +771,14 @@ export const workspaceContracts: Record<string, HttpContract> = {
       artifactRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     }),
   ),
+  "POST /stories/:storyArtifactId/penpot-mockup/:resultId/complete": read(
+    object({ snapshotId: string }),
+  ),
   "POST /stories/:storyArtifactId/penpot-mockup": response(
     201,
     object({
+      resultId: string,
+      boardWriteConfirmed: boolean,
       boardId: string,
       boardName: string,
       fileId: string,
@@ -785,13 +795,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
         model: optionalString,
       }),
     }),
-    object({
-      instruction: optionalString,
-      replaceBoardId: optionalString,
-      sourceId: optionalString,
-      agentProfileId: optionalString,
-      board: jsonObject.optional(),
-    }).optional(),
+    c.storyMockupRequestSchema,
   ),
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
   "GET /pull-requests": read(

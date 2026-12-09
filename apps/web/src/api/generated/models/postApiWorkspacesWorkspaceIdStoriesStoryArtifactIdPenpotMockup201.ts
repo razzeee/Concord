@@ -8,6 +8,8 @@ import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201B
 import type { PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201Generator } from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201Generator';
 
 export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201 = {
+  resultId: string;
+  boardWriteConfirmed: boolean;
   boardId: string;
   boardName: string;
   fileId: string;

@@ -483,6 +483,7 @@ export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200LinksItem';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200ReviewedMappingsItem';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200ReviewedMappingsItemKind';
+export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200SourcesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreads200Item';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreads200ItemPermissionMode';
@@ -1253,6 +1254,7 @@ export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup2
 export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201GeneratorMode';
 export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody';
 export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBodyBoard';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreads201';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreads201PermissionMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsBody';

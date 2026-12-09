@@ -57,6 +57,13 @@
       "when": 1796820065284,
       "tag": "0007_workbench_merge_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796837617576,
+      "tag": "0008_mockup_snapshot_recovery",
+      "breakpoints": true
     }
   ]
 }

@@ -1318,6 +1318,381 @@ describe.skipIf(!url)(
         .where(eq(analysisSessions.id, runId));
     });
 
+    test("a second member can read the recovered mockup after snapshot storage fails", async () => {
+      const artifactRevision = "c".repeat(40);
+      const storyArtifactId = "mockup-story";
+      const root = `/api/workspaces/${workspaceId}/stories/${storyArtifactId}`;
+      const headers = { cookie: ownerCookie };
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          currentRevision: artifactRevision,
+          status: "current",
+        })
+        .returning();
+      const [run] = await database.db
+        .insert(contextIndexRuns)
+        .values({
+          workspaceId,
+          connectionId: repo!.id,
+          revision: artifactRevision,
+          status: "completed",
+          current: true,
+          jobId: randomUUID(),
+        })
+        .returning();
+      await database.db.insert(indexedContextArtifacts).values({
+        runId: run!.id,
+        path: "stories/mockup-story.md",
+        type: "story",
+        stableId: storyArtifactId,
+        markdown: "A refund",
+        authoritative: true,
+        searchDocument: "refund",
+      });
+      const [connection] = await database.db
+        .insert(penpotConnections)
+        .values({
+          workspaceId,
+          baseUrl: "https://design.test",
+          accountId: randomUUID(),
+          accountName: "Designer",
+          apiTokenEncrypted: encryptRepositoryCredential(
+            { token: "fixture" },
+            encryptionKey,
+          ),
+        })
+        .returning();
+      const sources = await database.db
+        .insert(penpotSources)
+        .values(
+          ["First", "Second"].map((name) => ({
+            connectionId: connection!.id,
+            fileId: randomUUID(),
+            name,
+          })),
+        )
+        .returning();
+      const target = sources[1]!;
+      const pageId = randomUUID();
+      const objects: Record<
+        string,
+        { id: string; type: string; name: string }
+      > = {};
+      const pathRoot = `/api/workspaces/${workspaceId}/stories/${encodeURIComponent("stories/mockup-story.md")}`;
+      let rejectWrite = false;
+      let loseWriteResponse = false;
+      const writes: string[] = [];
+      const rpc = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (url, init) => {
+          const body = JSON.parse(String(init?.body));
+          expect(body.id).toBe(target.fileId);
+          if (String(url).endsWith("/update-file")) {
+            if (rejectWrite) return Response.json({}, { status: 403 });
+            writes.push(body.id);
+            for (const change of body.changes) {
+              if (change.type === "del-obj") delete objects[change.id];
+              else objects[change.id] = change.obj;
+            }
+            if (loseWriteResponse)
+              throw new Error("connection closed after update");
+            return Response.json({ revn: 2 });
+          }
+          return Response.json({
+            id: target.fileId,
+            name: target.name,
+            projectId: target.fileId,
+            revn: writes.length + 1,
+            vern: 1,
+            version: 1,
+            modifiedAt: "2026-01-01T00:00:00Z",
+            data: {
+              pages: [pageId],
+              pagesIndex: { [pageId]: { id: pageId, name: "Page", objects } },
+            },
+          });
+        });
+      const dir = await mkdtemp(join(tmpdir(), "mockup-storage-"));
+      try {
+        const blocked = join(dir, "file");
+        await writeFile(blocked, "blocked");
+        vi.stubEnv("CONCORD_ARTIFACT_DIR", blocked);
+        const generate = (revision: string, replaceBoardId?: string) =>
+          app.inject({
+            method: "POST",
+            url: `${pathRoot}/penpot-mockup`,
+            headers,
+            payload: {
+              sourceId: target.id,
+              artifactRevision: revision,
+              replaceBoardId,
+              board: {
+                name: "Refund confirmation",
+                width: 400,
+                height: 300,
+                fill: "#ffffff",
+                elements: [
+                  {
+                    kind: "text",
+                    name: "Title",
+                    text: "Refund",
+                    x: 20,
+                    y: 20,
+                    width: 100,
+                    height: 30,
+                    fill: "#000000",
+                  },
+                ],
+              },
+            },
+          });
+        expect((await generate("b".repeat(40))).statusCode).toBe(409);
+        expect(rpc).not.toHaveBeenCalled();
+        const created = await generate(artifactRevision);
+        expect(created.statusCode, created.body).toBe(201);
+        const { boardId, resultId } = created.json();
+        expect(created.json()).toMatchObject({
+          sourceId: target.id,
+          fileId: target.fileId,
+          snapshotId: null,
+          linkId: null,
+        });
+        const read = async () =>
+          (
+            await app.inject({
+              url: `${root}/design-links`,
+              headers: { cookie: engineerCookie },
+            })
+          ).json();
+        expect((await read()).links).toMatchObject([
+          {
+            id: resultId,
+            penpotObjectId: boardId,
+            artifactRevision,
+            mockupSnapshotPending: true,
+          },
+        ]);
+        vi.stubEnv("CONCORD_ARTIFACT_DIR", dir);
+        const complete = () =>
+          app.inject({
+            method: "POST",
+            url: `${pathRoot}/penpot-mockup/${resultId}/complete`,
+            headers,
+          });
+        const completed = await complete();
+        expect(completed.statusCode, completed.body).toBe(200);
+        const { snapshotId } = completed.json();
+        expect((await complete()).json()).toEqual({ snapshotId });
+        expect((await read()).links).toMatchObject([
+          {
+            penpotSourceId: target.id,
+            penpotObjectId: boardId,
+            pinnedSnapshotId: snapshotId,
+            artifactRevision,
+            mockupSnapshotPending: false,
+          },
+        ]);
+        expect(writes).toEqual([target.fileId]);
+        await database.db
+          .update(storyDesignLinks)
+          .set({
+            storyArtifactId: "stories/mockup-story.md",
+            mockupSourceGeneration: null,
+          })
+          .where(eq(storyDesignLinks.id, resultId));
+        const history = await app.inject({
+          url: `/api/workspaces/${workspaceId}/penpot/sources/${target.id}/snapshots`,
+          headers,
+        });
+        expect(history.statusCode, history.body).toBe(200);
+        expect(history.json().linkedArtifacts).toContainEqual(
+          expect.objectContaining({
+            artifactId: storyArtifactId,
+            objectId: boardId,
+            snapshotId,
+          }),
+        );
+        const designs = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/mcp`,
+          headers,
+          payload: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "list_penpot_designs",
+              arguments: { storyArtifactId },
+            },
+          },
+        });
+        expect(
+          JSON.parse(designs.json().result.content[0].text).storyLinks,
+        ).toMatchObject([{ id: resultId, pinnedSnapshotId: snapshotId }]);
+        const repinLatest = () =>
+          app.inject({
+            method: "POST",
+            url: `${root}/design-links`,
+            headers,
+            payload: {
+              artifactRevision,
+              penpotSourceId: target.id,
+              penpotObjectId: boardId,
+              snapshotId,
+            },
+          });
+        const repin = await repinLatest();
+        expect(repin.statusCode, repin.body).toBe(201);
+        expect(repin.json().id).toBe(resultId);
+        expect((await read()).links).toHaveLength(1);
+        const [original] = await database.db
+          .select()
+          .from(storyDesignLinks)
+          .where(eq(storyDesignLinks.id, resultId));
+        await database.db.insert(storyDesignLinks).values({
+          ...original!,
+          id: randomUUID(),
+          storyArtifactId: "stories/mockup-story.md",
+          pinnedSnapshotId: null,
+        });
+        expect((await repinLatest()).json().id).toBe(resultId);
+        expect((await read()).links).toMatchObject([
+          { id: resultId, pinnedSnapshotId: snapshotId },
+        ]);
+        await database.db
+          .update(storyDesignLinks)
+          .set({ mockupSourceGeneration: 1000 })
+          .where(eq(storyDesignLinks.id, resultId));
+        const staleReceipt = await repinLatest();
+        expect(staleReceipt.statusCode).toBe(409);
+        expect(staleReceipt.json().error.code).toBe("penpot_source_changed");
+        const staleReplacement = await generate(artifactRevision, boardId);
+        expect(staleReplacement.statusCode).toBe(409);
+        expect(staleReplacement.json().error.code).toBe(
+          "penpot_source_changed",
+        );
+        expect(writes).toEqual([target.fileId]);
+        expect((await read()).links).toMatchObject([
+          { id: resultId, pinnedSnapshotId: snapshotId },
+        ]);
+        await database.db
+          .update(storyDesignLinks)
+          .set({ mockupSourceGeneration: null })
+          .where(eq(storyDesignLinks.id, resultId));
+        const replacement = await generate(artifactRevision, boardId);
+        expect(replacement.statusCode, replacement.body).toBe(201);
+        const next = replacement.json();
+        expect(next.boardId).not.toBe(boardId);
+        expect(next.snapshotId).toBeTruthy();
+        expect((await read()).links).toMatchObject([
+          {
+            penpotObjectId: next.boardId,
+            pinnedSnapshotId: next.snapshotId,
+            unavailable: false,
+          },
+        ]);
+        expect(
+          (
+            await app.inject({ url: `${pathRoot}/design-links`, headers })
+          ).json().links,
+        ).toMatchObject([{ penpotObjectId: next.boardId }]);
+        expect(writes).toEqual([target.fileId, target.fileId]);
+        loseWriteResponse = true;
+        vi.stubEnv("CONCORD_ARTIFACT_DIR", blocked);
+        const ambiguous = await generate(artifactRevision);
+        expect(ambiguous.json()).toMatchObject({
+          boardWriteConfirmed: false,
+          snapshotId: null,
+        });
+        const uncertain = ambiguous.json();
+        expect((await read()).links).toContainEqual(
+          expect.objectContaining({
+            id: uncertain.resultId,
+            penpotObjectId: uncertain.boardId,
+            mockupWriteUnconfirmed: true,
+          }),
+        );
+        vi.stubEnv("CONCORD_ARTIFACT_DIR", dir);
+        const recovered = await app.inject({
+          method: "POST",
+          url: `${root}/penpot-mockup/${uncertain.resultId}/complete`,
+          headers,
+        });
+        expect(recovered.statusCode, recovered.body).toBe(200);
+        expect((await read()).links).toContainEqual(
+          expect.objectContaining({
+            id: uncertain.resultId,
+            pinnedSnapshotId: recovered.json().snapshotId,
+            mockupWriteUnconfirmed: false,
+          }),
+        );
+        expect(writes).toHaveLength(3);
+        rejectWrite = true;
+        const rejected = await generate(artifactRevision);
+        expect(rejected.statusCode).toBe(409);
+        expect(rejected.json().error.code).toBe("penpot_write_rejected");
+        expect((await read()).links).toHaveLength(2);
+        const unlink = () =>
+          app.inject({
+            method: "DELETE",
+            url: `${pathRoot}/design-links/${uncertain.resultId}`,
+            headers,
+          });
+        expect((await unlink()).json()).toEqual({ deleted: true });
+        expect((await read()).links).toHaveLength(1);
+        expect((await unlink()).statusCode).toBe(404);
+        const unlinkAudits = await database.db
+          .select({ email: users.email })
+          .from(auditEvents)
+          .innerJoin(users, eq(users.id, auditEvents.actorId))
+          .where(
+            and(
+              eq(auditEvents.targetId, uncertain.resultId),
+              eq(auditEvents.action, "design_mapping.unlinked"),
+            ),
+          );
+        expect(unlinkAudits).toEqual([{ email: ownerEmail }]);
+        rejectWrite = false;
+        loseWriteResponse = false;
+        const unlinked = await generate(artifactRevision, uncertain.boardId);
+        expect(unlinked.statusCode, unlinked.body).toBe(409);
+        expect(unlinked.json().error.code).toBe("mockup_predecessor_unlinked");
+        expect(writes).toHaveLength(3);
+        const overview = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/mcp`,
+          headers,
+          payload: {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "workspace_overview", arguments: {} },
+          },
+        });
+        expect(
+          JSON.parse(overview.json().result.content[0].text).designSources,
+        ).toContainEqual(
+          expect.objectContaining({
+            fileId: target.fileId,
+            sourceId: target.id,
+          }),
+        );
+      } finally {
+        rpc.mockRestore();
+        vi.unstubAllEnvs();
+        await rm(dir, { recursive: true, force: true });
+        await database.db
+          .delete(penpotConnections)
+          .where(eq(penpotConnections.id, connection!.id));
+        await database.db
+          .delete(repositoryConnections)
+          .where(eq(repositoryConnections.id, repo!.id));
+      }
+    });
+
     test("mapping a requirement binds the displayed artifact revision and design object snapshot", async () => {
       const [ws] = await database.db
         .insert(workspaces)

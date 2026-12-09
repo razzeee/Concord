@@ -285,6 +285,20 @@ describe("Penpot native board authoring program", () => {
     expect((updateChanges[0]!.obj as Record<string, unknown>).x).toBe(570);
 
     calls.length = 0;
+    await expect(
+      applyPenpotBoardRpc(
+        {
+          baseUrl: "http://penpot.test",
+          token: "tok-1",
+          fileId: target.fileId,
+          board: design,
+          replaceBoardId: crypto.randomUUID(),
+        },
+        fakeFetch,
+      ),
+    ).rejects.toThrow("penpot_board_missing");
+    expect(calls).toHaveLength(1);
+    calls.length = 0;
     await applyPenpotBoardRpc(
       {
         baseUrl: "http://penpot.test",

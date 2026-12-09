@@ -273,6 +273,7 @@ import type {
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody,
+  PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete200,
   PostApiWorkspacesWorkspaceIdWorkbenchThreads201,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200,
@@ -5112,6 +5113,78 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkIdMutationOptions(options), queryClient);
+    }
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteUrl = (workspaceId: string,
+    storyArtifactId: string,
+    resultId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/penpot-mockup/${resultId}/complete`
+}
+
+export const postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete = async (workspaceId: string,
+    storyArtifactId: string,
+    resultId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete200>(getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteUrl(workspaceId,storyArtifactId,resultId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationKey = () => ['postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete>>, TError,PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete>>, TError,PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete>>, PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationVariables> = (props) => {
+          const {workspaceId,storyArtifactId,resultId} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete(workspaceId,storyArtifactId,resultId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete>>>
+
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationVariables = {workspaceId: string;storyArtifactId: string;resultId: string}
+
+    export const usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete>>, TError,PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdCompleteMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupUrl = (workspaceId: string,

@@ -4135,6 +4135,7 @@ function ArtifactPage() {
 
                     {showDesignLinksCard && artifact.id && workspace ? (
                       <StoryDesignLinksCard
+                        key={`${workspaceId}:${artifact.id}`}
                         workspaceId={workspaceId}
                         storyArtifactId={artifact.id}
                         artifactPath={artifact.path}
