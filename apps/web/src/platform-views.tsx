@@ -1340,9 +1340,7 @@ export function ImplementStoryCard({
   title,
   revision,
   activeThreadNumber,
-  allowOneShot,
   relatedPrs,
-  provider,
 }: {
   workspaceId: string;
   artifactId: string;
@@ -1351,11 +1349,8 @@ export function ImplementStoryCard({
   revision: string;
   activeThreadNumber?: number;
   targetRepositoryId?: string;
-  allowOneShot: boolean;
   relatedPrs: WorkspacePullRequest[];
-  provider?: DeliveryPullRequests["provider"];
 }) {
-  const client = useQueryClient();
   const navigate = useNavigate();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
@@ -1369,13 +1364,10 @@ export function ImplementStoryCard({
     true,
     repositoryId,
   );
-  const primaryReadiness = useWorkbenchReadiness(workspaceId, allowOneShot);
   const canStart =
     activeThreadNumber === undefined &&
     !readiness.checking &&
     !readiness.missing;
-  const canOpenPr =
-    allowOneShot && !primaryReadiness.checking && !primaryReadiness.missing;
   const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
     workspaceId,
     {
@@ -1424,40 +1416,6 @@ export function ImplementStoryCard({
       },
     });
   }
-  const implementMutation =
-    concord.usePostApiWorkspacesWorkspaceIdStoriesImplement({
-      mutation: {
-        onSuccess: async () => {
-          await client.invalidateQueries({
-            queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
-                workspaceId,
-              ),
-          });
-        },
-      },
-    });
-  function submitImplementMutation() {
-    implementMutation.mutate({
-      workspaceId,
-      data: {
-        artifactId,
-        path,
-        storyRevision: revision,
-        ...(extraInstruction.trim()
-          ? { instruction: extraInstruction.trim() }
-          : {}),
-        ...(selectedModel
-          ? {
-              agentProfileId: selectedModel.agentProfileId,
-              model: selectedModel.model,
-            }
-          : {}),
-      },
-    });
-  }
-  const result = implementMutation.data;
-
   return (
     <Card className={surfaceCard}>
       <CardHeader className={cardHeaderBorder}>
@@ -1470,9 +1428,7 @@ export function ImplementStoryCard({
               Implementation &amp; pull requests
             </CardTitle>
             <CardDescription className="text-xs">
-              {allowOneShot
-                ? "Start an interactive coding thread in a worktree or open a one-shot pull request."
-                : "Start an interactive coding thread for this published revision."}
+              Start a Workbench thread for this published revision.
             </CardDescription>
           </div>
           {readiness.hasModels ? (
@@ -1481,10 +1437,7 @@ export function ImplementStoryCard({
 
               value={selectedModel}
               onChange={setSelectedModel}
-              disabled={
-                startInteractiveMutation.isPending ||
-                implementMutation.isPending
-              }
+              disabled={startInteractiveMutation.isPending}
             />
           ) : null}
         </div>
@@ -1508,7 +1461,7 @@ export function ImplementStoryCard({
             preserveTask
           />
         ) : null}
-        {canStart || canOpenPr ? (
+        {canStart ? (
           <div className="flex flex-col gap-2.5">
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Input
@@ -1517,90 +1470,24 @@ export function ImplementStoryCard({
                 placeholder="Optional guidance (target module, test style, constraints)..."
                 className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {canStart ? (
-                  <Button
-                    type="button"
-                    size="default"
-                    variant="secondary"
-                    disabled={startInteractiveMutation.isPending}
-                    onClick={submitStartInteractiveMutation}
-                  >
-                    <TerminalSquareIcon data-icon="inline-start" />
-                    {startInteractiveMutation.isPending
-                      ? "Creating worktree..."
-                      : "Start coding"}
-                  </Button>
-                ) : null}
-                {canOpenPr ? (
-                  <Button
-                    type="button"
-                    size="default"
-                    variant="outline"
-                    disabled={implementMutation.isPending}
-                    onClick={submitImplementMutation}
-                  >
-                    <GitPullRequestIcon data-icon="inline-start" />
-                    {implementMutation.isPending
-                      ? "Opening PR..."
-                      : readiness.application?.kind === "primary_application"
-                        ? "One-shot PR"
-                        : "One-shot PR (primary repository)"}
-                  </Button>
-                ) : null}
-              </div>
+              <Button
+                type="button"
+                size="default"
+                variant="secondary"
+                disabled={startInteractiveMutation.isPending}
+                onClick={submitStartInteractiveMutation}
+              >
+                <TerminalSquareIcon data-icon="inline-start" />
+                {startInteractiveMutation.isPending
+                  ? "Creating worktree..."
+                  : "Start coding"}
+              </Button>
             </div>
             {startInteractiveMutation.isError ? (
               <p className="text-xs text-destructive">
                 {startInteractiveMutation.error.message}
               </p>
             ) : null}
-          </div>
-        ) : null}
-
-        {implementMutation.isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>Implementation failed</AlertTitle>
-            <AlertDescription>
-              {implementMutation.error.message}
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        {result ? (
-          <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Badge>PR #{result.pullRequestNumber} opened</Badge>
-              <span className="font-mono text-xs text-muted-foreground">
-                {result.branch} → {result.baseBranch}
-              </span>
-            </div>
-            <p className="text-foreground/90">{result.summary}</p>
-            <div>
-              <p className={`${eyebrow} mb-1.5`}>
-                Changed files ({result.changedFiles.length})
-              </p>
-              <ul className="space-y-1 text-xs">
-                {result.changedFiles.map((f) => (
-                  <li
-                    key={f.path}
-                    className="flex items-center gap-2 font-mono"
-                  >
-                    <Badge variant="outline">{f.action}</Badge>
-                    <span className="truncate">{f.path}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <a
-              href={browserForgeUrl(result.pullRequestUrl)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-            >
-              {openInForgeLabel(provider, `PR #${result.pullRequestNumber}`)}
-              <ExternalLinkIcon className="size-3" />
-            </a>
           </div>
         ) : null}
 

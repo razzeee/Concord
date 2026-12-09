@@ -10,7 +10,6 @@ export type GetApiWorkspacesWorkspaceIdPrompts200ItemKey = typeof GetApiWorkspac
 
 export const GetApiWorkspacesWorkspaceIdPrompts200ItemKey = {
   implement_workbench: 'implement_workbench',
-  implement_pr: 'implement_pr',
   story_review: 'story_review',
   code_review: 'code_review',
   penpot_mockup: 'penpot_mockup',

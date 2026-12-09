@@ -17,6 +17,18 @@ In Sources, use **Add application repository** to connect another codebase. Each
 
 To set a story's default, choose **Target repository** in its draft and publish the change. Workbench uses the target from the published revision you open. You can override it for one thread. Stories without a target use the primary application. If the target is no longer connected, choose a replacement before starting.
 
+The retired `POST /api/workspaces/:workspaceId/stories/implement` endpoint returns `410 Gone`. To implement a published story, send a request like this to `POST /api/workspaces/:workspaceId/workbench/threads`. Use the story's path and published commit:
+
+```json
+{
+  "storyPath": "context/product/stories/receipts.md",
+  "storyRevision": "0123456789abcdef0123456789abcdef01234567",
+  "prompt": "Implement the receipts story and verify its acceptance criteria."
+}
+```
+
+The old endpoint always used the primary application. To keep that behavior, include its connection ID as `repositoryId`. Otherwise, Workbench uses the story's target repository when one is set. Without `prompt`, the thread waits for your first message. Review the changes in the thread and use **Push PR**. Existing pull requests keep their story links.
+
 ## Penpot
 
 1. Enable the workspace's Design capability.

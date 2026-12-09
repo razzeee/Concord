@@ -2,7 +2,6 @@ import { z } from "zod";
 
 export const workspacePromptKeySchema = z.enum([
   "implement_workbench",
-  "implement_pr",
   "story_review",
   "code_review",
   "penpot_mockup",
@@ -34,22 +33,6 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
         "- Satisfy every acceptance criterion and match any linked Penpot boards (layout, colors, copy, and interactive states).",
         "- Keep changes focused, idiomatic, and well-structured; add or update tests where applicable.",
         "- Verify your work (typecheck, tests, build, or runtime check) before finishing, then summarize what changed, how each acceptance criterion is met, and what you verified.",
-      ].join("\n"),
-    },
-    {
-      key: "implement_pr",
-      label: "One-shot PR implementation",
-      description:
-        "Instructions used when generating an automated pull request directly from a story.",
-      variables: [],
-      defaultContent: [
-        "You are implementing a product story on a dedicated branch of the application repository.",
-        "",
-        "Guidelines:",
-        "- Produce complete, production-ready file contents (never emit truncated snippets or `// ...` placeholders).",
-        "- Satisfy every acceptance criterion, handle empty/loading/error states cleanly, and match any linked or workspace Penpot design boards (layout, labels, copy, and colors).",
-        "- Follow the repository's existing stack, naming, and test patterns. If the repository is empty or only contains a starter README, scaffold a clean, self-contained working implementation rather than returning zero files.",
-        "- Keep the diff minimal, focused, and easy to review.",
       ].join("\n"),
     },
     {

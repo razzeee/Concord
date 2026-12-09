@@ -8812,7 +8812,6 @@
                         "type": "string",
                         "enum": [
                           "implement_workbench",
-                          "implement_pr",
                           "story_review",
                           "code_review",
                           "penpot_mockup"
@@ -9009,7 +9008,6 @@
                       "type": "string",
                       "enum": [
                         "implement_workbench",
-                        "implement_pr",
                         "story_review",
                         "code_review",
                         "penpot_mockup"
@@ -9182,7 +9180,6 @@
                       "type": "string",
                       "enum": [
                         "implement_workbench",
-                        "implement_pr",
                         "story_review",
                         "code_review",
                         "penpot_mockup"
@@ -14186,101 +14183,13 @@
             "required": true
           }
         ],
+        "deprecated": true,
         "security": [
           {
             "session": []
           }
         ],
         "responses": {
-          "201": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "branch": {
-                      "type": "string"
-                    },
-                    "baseBranch": {
-                      "type": "string"
-                    },
-                    "pullRequestNumber": {
-                      "type": "integer",
-                      "exclusiveMinimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    "pullRequestUrl": {
-                      "type": "string",
-                      "format": "uri"
-                    },
-                    "summary": {
-                      "type": "string"
-                    },
-                    "commitMessage": {
-                      "type": "string"
-                    },
-                    "changedFiles": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "path": {
-                            "type": "string"
-                          },
-                          "action": {
-                            "type": "string",
-                            "enum": [
-                              "create",
-                              "update",
-                              "delete"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "path",
-                          "action"
-                        ],
-                        "additionalProperties": false
-                      }
-                    },
-                    "provider": {
-                      "type": "string"
-                    },
-                    "model": {
-                      "type": "string"
-                    },
-                    "contextRevision": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "codeRevision": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    }
-                  },
-                  "required": [
-                    "branch",
-                    "baseBranch",
-                    "pullRequestNumber",
-                    "pullRequestUrl",
-                    "summary",
-                    "commitMessage",
-                    "changedFiles",
-                    "provider",
-                    "model",
-                    "contextRevision",
-                    "codeRevision"
-                  ],
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
           "400": {
             "description": "Default Response",
             "content": {
@@ -14317,6 +14226,42 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }

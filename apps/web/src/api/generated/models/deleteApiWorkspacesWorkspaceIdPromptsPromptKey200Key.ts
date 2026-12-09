@@ -10,7 +10,6 @@ export type DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200Key = typeof Delete
 
 export const DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200Key = {
   implement_workbench: 'implement_workbench',
-  implement_pr: 'implement_pr',
   story_review: 'story_review',
   code_review: 'code_review',
   penpot_mockup: 'penpot_mockup',

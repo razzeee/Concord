@@ -2553,7 +2553,6 @@ export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema
       .optional(),
   });
 
-// In-App Story Implementation (Branch + Commits + Forgejo PR)
 export const implementStoryRequestSchema = z
   .object({
     storyRevision: runnerCheckoutSchema.shape.revision.optional(),
@@ -2564,32 +2563,7 @@ export const implementStoryRequestSchema = z
     model: z.string().trim().min(1).max(160).optional(),
   })
   .strict();
-export const implementStoryResponseSchema = z
-  .object({
-    branch: z.string(),
-    baseBranch: z.string(),
-    pullRequestNumber: z.number().int().positive(),
-    pullRequestUrl: z.string().url(),
-    summary: z.string(),
-    commitMessage: z.string(),
-    changedFiles: z.array(
-      z
-        .object({
-          path: z.string(),
-          action: z.enum(["create", "update", "delete"]),
-        })
-        .strict(),
-    ),
-    provider: z.string(),
-    model: z.string(),
-    contextRevision: z.string().nullable(),
-    codeRevision: z.string().nullable(),
-  })
-  .strict();
 export type ImplementStoryRequest = z.infer<typeof implementStoryRequestSchema>;
-export type ImplementStoryResponse = z.infer<
-  typeof implementStoryResponseSchema
->;
 
 // Workspace Agent Skills (multi-use-case: PO, Implementation, Review, Analysis, Design)
 export const agentSkillUseCaseSchema = z.enum([
