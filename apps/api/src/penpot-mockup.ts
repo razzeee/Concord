@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
-import { and, desc, eq, or } from "drizzle-orm";
+import { and, arrayContained, eq, or } from "drizzle-orm";
 import { generateModelText } from "@concord/agents/pi-durable";
 import { recordAudit } from "@concord/audit";
 import {
@@ -11,38 +11,40 @@ import {
   penpotSnapshots,
   penpotSources,
   recordProfileUsage,
+  repositoryConnections,
   storyDesignLinks,
   workspaceAgentProfiles,
   type createDatabase,
 } from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
 import {
-  applyPenpotBoardRpc,
+  PenpotAuthoringError,
+  preparePenpotBoardRpc,
   createPenpotProvider,
   sanitizeDesignBoard,
   type DesignBoard,
 } from "@concord/penpot";
-import { loadWorkspaceDesignContext } from "@concord/penpot/design-context";
-import { connectBuiltInPenpotForWorkspace } from "./penpot.js";
+import {
+  storyDesignLinkForArtifact,
+  loadWorkspaceDesignContext,
+} from "@concord/penpot/design-context";
+import type { Capability, StoryMockupRequest } from "@concord/contracts";
 import { getWorkspacePrompt } from "./workspace-prompts.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
-export interface StoryMockupInput {
+export interface StoryMockupInput extends StoryMockupRequest {
   workspaceId: string;
   user: { id: string; email: string; name: string };
   requestId: string;
   storyArtifactId: string;
-  instruction?: string;
-  replaceBoardId?: string;
-  sourceId?: string;
-  agentProfileId?: string;
-  board?: DesignBoard;
+  capabilities: Capability[];
   encryptionKey: string;
-  penpotBaseUrl?: string;
 }
 
 export interface StoryMockupResult {
+  resultId: string;
+  boardWriteConfirmed: boolean;
   boardId: string;
   boardName: string;
   fileId: string;
@@ -361,19 +363,20 @@ async function savePenpotDocumentLocally(
     (process.env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim(),
   );
   const targetPath = resolve(rootDir, key.replace(/^\/+/, ""));
-  if (!targetPath.startsWith(`${rootDir}${sep}`)) return;
+  if (!targetPath.startsWith(`${rootDir}${sep}`))
+    throw new Error("Invalid snapshot path");
   await mkdir(dirname(targetPath), { recursive: true });
   const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmpPath, document, "utf8");
     await rename(tmpPath, targetPath);
-  } catch {
+  } finally {
     await rm(tmpPath, { force: true }).catch(() => {});
   }
 }
 
 async function syncPenpotSourceSnapshotNow(
-  db: Database,
+  db: Transaction,
   connection: typeof penpotConnections.$inferSelect,
   source: typeof penpotSources.$inferSelect,
   token: string,
@@ -393,165 +396,260 @@ async function syncPenpotSourceSnapshotNow(
   const documentChecksum = createHash("sha256").update(document).digest("hex");
   const documentKey = `penpot/${connection.workspaceId}/${source.id}/${documentChecksum}.json`;
 
-  await savePenpotDocumentLocally(documentKey, document).catch(() => {});
+  await savePenpotDocumentLocally(documentKey, document);
 
-  const snapshotId = await db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(penpotSnapshots)
-      .where(
-        and(
-          eq(penpotSnapshots.sourceId, source.id),
-          eq(penpotSnapshots.sourceGeneration, connection.sourceGeneration),
-          eq(penpotSnapshots.sourceRevision, sourceRevision),
-        ),
-      )
-      .limit(1);
+  const [existing] = await db
+    .select()
+    .from(penpotSnapshots)
+    .where(
+      and(
+        eq(penpotSnapshots.sourceId, source.id),
+        eq(penpotSnapshots.sourceGeneration, connection.sourceGeneration),
+        eq(penpotSnapshots.sourceRevision, sourceRevision),
+      ),
+    )
+    .limit(1);
 
-    const row =
-      existing ??
-      (
-        await tx
-          .insert(penpotSnapshots)
-          .values({
-            sourceId: source.id,
-            sourceGeneration: connection.sourceGeneration,
-            sourceRevision,
-            externalSnapshotId: null,
-            checksum: snapshot.checksum,
-            sourceUrl: snapshot.sourceUrl,
-            sourceModifiedAt: new Date(snapshot.sourceModifiedAt),
-            objects: snapshot.objects,
-            documentKey,
-            documentChecksum,
-            documentBytes: Buffer.byteLength(document),
-          })
-          .returning()
-      )[0]!;
+  if (existing && existing.checksum !== snapshot.checksum)
+    throw new Error("penpot_revision_conflict");
+  const row =
+    existing ??
+    (
+      await db
+        .insert(penpotSnapshots)
+        .values({
+          sourceId: source.id,
+          sourceGeneration: connection.sourceGeneration,
+          sourceRevision,
+          externalSnapshotId: null,
+          checksum: snapshot.checksum,
+          sourceUrl: snapshot.sourceUrl,
+          sourceModifiedAt: new Date(snapshot.sourceModifiedAt),
+          objects: snapshot.objects,
+          documentKey,
+          documentChecksum,
+          documentBytes: Buffer.byteLength(document),
+        })
+        .returning()
+    )[0]!;
 
-    await tx
-      .update(penpotSources)
-      .set({
-        name: snapshot.name,
-        status: "current",
-        errorCode: null,
-        sourceUrl: snapshot.sourceUrl,
-        currentSnapshotId: row.id,
-        synchronizedAt: new Date(),
-      })
-      .where(eq(penpotSources.id, source.id));
-
-    return row.id;
-  });
+  await db
+    .update(penpotSources)
+    .set({
+      name: snapshot.name,
+      status: "current",
+      errorCode: null,
+      sourceUrl: snapshot.sourceUrl,
+      currentSnapshotId: row.id,
+      synchronizedAt: new Date(),
+    })
+    .where(eq(penpotSources.id, source.id));
 
   return {
-    snapshotId,
-    objects: snapshot.objects.map((o) => ({
-      id: o.id,
-      kind: o.kind,
-      name: o.name,
-      sourceUrl: o.sourceUrl,
-    })),
+    snapshotId: row.id,
+    objects: snapshot.objects,
   };
+}
+
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+export function pinnedArtifact(
+  db: Database | Transaction,
+  input: Pick<
+    StoryMockupInput,
+    "workspaceId" | "artifactRevision" | "storyArtifactId" | "capabilities"
+  >,
+) {
+  return db
+    .select({
+      title: indexedContextArtifacts.title,
+      path: indexedContextArtifacts.path,
+      markdown: indexedContextArtifacts.markdown,
+      stableId: indexedContextArtifacts.stableId,
+    })
+    .from(indexedContextArtifacts)
+    .innerJoin(
+      contextIndexRuns,
+      eq(indexedContextArtifacts.runId, contextIndexRuns.id),
+    )
+    .innerJoin(
+      repositoryConnections,
+      eq(repositoryConnections.id, contextIndexRuns.connectionId),
+    )
+    .where(
+      and(
+        eq(contextIndexRuns.workspaceId, input.workspaceId),
+        eq(contextIndexRuns.current, true),
+        eq(contextIndexRuns.revision, input.artifactRevision),
+        eq(repositoryConnections.currentRevision, input.artifactRevision),
+        eq(repositoryConnections.status, "current"),
+        eq(indexedContextArtifacts.authoritative, true),
+        arrayContained(
+          indexedContextArtifacts.capabilities,
+          input.capabilities,
+        ),
+        or(
+          eq(indexedContextArtifacts.stableId, input.storyArtifactId),
+          eq(indexedContextArtifacts.path, input.storyArtifactId),
+        ),
+      ),
+    )
+    .limit(1)
+    .for("share");
+}
+
+export function hasObsoleteMockupReceipt(
+  links: Pick<typeof storyDesignLinks.$inferSelect, "mockupSourceGeneration">[],
+  sourceGeneration: number,
+) {
+  return links.some(
+    (link) =>
+      link.mockupSourceGeneration !== null &&
+      link.mockupSourceGeneration !== sourceGeneration,
+  );
+}
+
+export async function lockedPenpotDestination(
+  tx: Transaction,
+  workspaceId: string,
+  sourceId: string,
+) {
+  const [connection] = await tx
+    .select({ connection: penpotConnections })
+    .from(penpotSources)
+    .innerJoin(
+      penpotConnections,
+      eq(penpotSources.connectionId, penpotConnections.id),
+    )
+    .where(
+      and(
+        eq(penpotConnections.workspaceId, workspaceId),
+        eq(penpotConnections.status, "current"),
+        eq(penpotSources.id, sourceId),
+      ),
+    )
+    .for("update", { of: penpotConnections });
+  if (!connection) return;
+  const [source] = await tx
+    .select()
+    .from(penpotSources)
+    .where(
+      and(
+        eq(penpotSources.id, sourceId),
+        eq(penpotSources.connectionId, connection.connection.id),
+      ),
+    )
+    .for("update");
+  if (source) return { connection: connection.connection, source };
+}
+
+export async function removeReplacedBoardLink(
+  tx: Transaction,
+  replacement: typeof storyDesignLinks.$inferSelect,
+) {
+  if (!replacement.mockupReplacesBoardId) return;
+  await tx
+    .delete(storyDesignLinks)
+    .where(
+      and(
+        storyDesignLinkForArtifact(
+          tx,
+          replacement.workspaceId,
+          replacement.storyArtifactId,
+        ),
+        eq(storyDesignLinks.penpotSourceId, replacement.penpotSourceId),
+        eq(storyDesignLinks.penpotObjectId, replacement.mockupReplacesBoardId),
+      ),
+    );
+}
+
+export async function completeStoryMockup(
+  db: Database,
+  input: {
+    workspaceId: string;
+    storyArtifactId: string;
+    resultId: string;
+    encryptionKey: string;
+    actorId: string;
+    requestId: string;
+  },
+) {
+  return db.transaction(async (tx) => {
+    const receipt = and(
+      eq(storyDesignLinks.id, input.resultId),
+      storyDesignLinkForArtifact(tx, input.workspaceId, input.storyArtifactId),
+    );
+    const [locator] = await tx
+      .select({ sourceId: storyDesignLinks.penpotSourceId })
+      .from(storyDesignLinks)
+      .where(receipt);
+    if (!locator) throw new Error("mockup_not_found");
+    const target = await lockedPenpotDestination(
+      tx,
+      input.workspaceId,
+      locator.sourceId,
+    );
+    const [result] = await tx
+      .select()
+      .from(storyDesignLinks)
+      .where(receipt)
+      .for("update");
+    if (!result?.mockupSourceGeneration) throw new Error("mockup_not_found");
+    if (result.pinnedSnapshotId) return result.pinnedSnapshotId;
+    if (
+      !target ||
+      target.connection.sourceGeneration !== result.mockupSourceGeneration
+    )
+      throw new Error("penpot_source_changed");
+    const { token } = decryptRepositoryCredential(
+      target.connection.apiTokenEncrypted,
+      input.encryptionKey,
+    );
+    const synced = await syncPenpotSourceSnapshotNow(
+      tx,
+      target.connection,
+      target.source,
+      token,
+    );
+    const object = synced.objects.find(
+      (o) => o.id === result.penpotObjectId && o.kind === "board",
+    );
+    if (!object) throw new Error("mockup_board_missing");
+    await removeReplacedBoardLink(tx, result);
+    await tx
+      .update(storyDesignLinks)
+      .set({
+        pinnedSnapshotId: synced.snapshotId,
+        mockupWriteUnconfirmed: false,
+        mockupReplacesBoardId: null,
+        sourceUrl: object.sourceUrl,
+        updatedAt: new Date(),
+      })
+      .where(eq(storyDesignLinks.id, result.id));
+    await recordAudit(tx, {
+      workspaceId: input.workspaceId,
+      actorId: input.actorId,
+      requestId: input.requestId,
+      action: "penpot.mockup_linked",
+      targetType: "story_design_link",
+      targetId: result.id,
+      outcome: "succeeded",
+      metadata: { snapshotId: synced.snapshotId },
+    });
+    return synced.snapshotId;
+  });
 }
 
 export async function createOrIterateStoryPenpotMockup(
   db: Database,
   input: StoryMockupInput,
 ): Promise<StoryMockupResult> {
-  // 1. Load story artifact (if present in latest context run)
-  const [currentRun] = await db
-    .select()
-    .from(contextIndexRuns)
-    .where(
-      and(
-        eq(contextIndexRuns.workspaceId, input.workspaceId),
-        eq(contextIndexRuns.current, true),
-      ),
-    )
-    .limit(1);
-  const latestRun =
-    currentRun ??
-    (
-      await db
-        .select()
-        .from(contextIndexRuns)
-        .where(
-          and(
-            eq(contextIndexRuns.workspaceId, input.workspaceId),
-            eq(contextIndexRuns.status, "completed"),
-          ),
-        )
-        .orderBy(
-          desc(contextIndexRuns.completedAt),
-          desc(contextIndexRuns.updatedAt),
-        )
-        .limit(1)
-    )[0];
-
-  let storyTitle = input.storyArtifactId;
-  let storyPath = "";
-  let storyMarkdown = "";
-  let artifactRevision: string | null = latestRun?.revision ?? null;
-
-  if (latestRun) {
-    const [artifact] = await db
-      .select()
-      .from(indexedContextArtifacts)
-      .where(
-        and(
-          eq(indexedContextArtifacts.runId, latestRun.id),
-          or(
-            eq(indexedContextArtifacts.stableId, input.storyArtifactId),
-            eq(indexedContextArtifacts.path, input.storyArtifactId),
-          ),
-        ),
-      )
-      .limit(1);
-    if (artifact) {
-      storyTitle = artifact.title ?? input.storyArtifactId;
-      storyPath = artifact.path;
-      storyMarkdown = artifact.markdown;
-    }
-  }
-
-  // 2. Ensure Penpot connection + source file exist (auto-connect built-in Penpot if available)
-  let [connection] = await db
-    .select()
-    .from(penpotConnections)
-    .where(eq(penpotConnections.workspaceId, input.workspaceId))
-    .limit(1);
-
-  if (!connection && input.penpotBaseUrl) {
-    await connectBuiltInPenpotForWorkspace(db, {
-      workspaceId: input.workspaceId,
-      user: input.user,
-      requestId: input.requestId,
-      encryptionKey: input.encryptionKey,
-    });
-    [connection] = await db
-      .select()
-      .from(penpotConnections)
-      .where(eq(penpotConnections.workspaceId, input.workspaceId))
-      .limit(1);
-  }
-  if (!connection) {
-    throw new Error("penpot_not_connected");
-  }
-
-  const sources = await db
-    .select()
-    .from(penpotSources)
-    .where(eq(penpotSources.connectionId, connection.id));
-  const targetSource =
-    (input.sourceId
-      ? sources.find((s) => s.id === input.sourceId)
-      : sources[0]) ?? null;
-  if (!targetSource) {
-    throw new Error("penpot_source_not_found");
-  }
-
-  // 3. Build or generate DesignBoard
+  const [artifact] = await pinnedArtifact(db, input);
+  if (!artifact) throw new Error("artifact_revision_unavailable");
+  const storyTitle = artifact.title ?? input.storyArtifactId;
+  const storyPath = artifact.path;
+  const storyMarkdown = artifact.markdown;
+  const storyArtifactId = artifact.stableId ?? storyPath;
   let board: DesignBoard;
   let generator: StoryMockupResult["generator"];
 
@@ -641,117 +739,177 @@ export async function createOrIterateStoryPenpotMockup(
     }
   }
 
-  // 4. Write board directly to Penpot via RPC
-  const { token } = decryptRepositoryCredential(
-    connection.apiTokenEncrypted,
-    input.encryptionKey,
-  );
-  const applied = await applyPenpotBoardRpc({
-    baseUrl: connection.baseUrl,
-    token,
-    fileId: targetSource.fileId,
-    board,
-    replaceBoardId: input.replaceBoardId,
-  });
-
-  // 5. Immediately sync snapshot so Concord & Workbench see the new board right away
-  let snapshotId: string | null = null;
-  let linkId: string | null = null;
-  let boardSourceUrl = applied.sourceUrl;
-
-  try {
-    const synced = await syncPenpotSourceSnapshotNow(
-      db,
-      connection,
-      targetSource,
-      token,
-    );
-    snapshotId = synced.snapshotId;
-    const matchedBoard = synced.objects.find((o) => o.id === applied.boardId);
-    if (matchedBoard?.sourceUrl) boardSourceUrl = matchedBoard.sourceUrl;
-
-    // 6. Auto-link the newly created board to this story (replacing old link if iterating in-place)
-    const now = new Date();
-    linkId = await db.transaction(async (tx) => {
-      if (input.replaceBoardId) {
-        await tx
-          .delete(storyDesignLinks)
-          .where(
-            and(
-              eq(storyDesignLinks.workspaceId, input.workspaceId),
-              eq(storyDesignLinks.storyArtifactId, input.storyArtifactId),
-              eq(storyDesignLinks.penpotSourceId, targetSource.id),
-              eq(storyDesignLinks.penpotObjectId, input.replaceBoardId),
-            ),
-          );
-      }
-      const [link] = await tx
+  const { prepared, resultId, connectionGeneration } = await db.transaction(
+    async (tx) => {
+      if (!(await pinnedArtifact(tx, input)).length)
+        throw new Error("artifact_revision_unavailable");
+      const target = await lockedPenpotDestination(
+        tx,
+        input.workspaceId,
+        input.sourceId,
+      );
+      if (!target) throw new Error("penpot_source_not_found");
+      const { token } = decryptRepositoryCredential(
+        target.connection.apiTokenEncrypted,
+        input.encryptionKey,
+      );
+      const prepared = await preparePenpotBoardRpc({
+        baseUrl: target.connection.baseUrl,
+        token,
+        fileId: target.source.fileId,
+        board,
+        replaceBoardId: input.replaceBoardId,
+      });
+      const applied = prepared.board;
+      const [result] = await tx
         .insert(storyDesignLinks)
         .values({
           workspaceId: input.workspaceId,
-          storyArtifactId: input.storyArtifactId,
-          artifactRevision,
-          penpotSourceId: targetSource.id,
+          storyArtifactId,
+          artifactRevision: input.artifactRevision,
+          penpotSourceId: target.source.id,
+          mockupSourceGeneration: target.connection.sourceGeneration,
+          mockupWriteUnconfirmed: true,
+          mockupReplacesBoardId: input.replaceBoardId,
           penpotObjectId: applied.boardId,
           objectKind: "board",
           objectName: applied.boardName,
-          sourceUrl: boardSourceUrl,
-          pinnedSnapshotId: snapshotId,
+          sourceUrl: applied.sourceUrl,
           createdByUserId: input.user.id,
-          createdAt: now,
-          updatedAt: now,
         })
-        .onConflictDoUpdate({
-          target: [
-            storyDesignLinks.workspaceId,
-            storyDesignLinks.storyArtifactId,
-            storyDesignLinks.penpotSourceId,
-            storyDesignLinks.penpotObjectId,
-          ],
-          set: {
-            artifactRevision,
-            objectKind: "board",
-            objectName: applied.boardName,
-            sourceUrl: boardSourceUrl,
-            pinnedSnapshotId: snapshotId,
-            createdByUserId: input.user.id,
-            updatedAt: now,
-          },
-        })
-        .returning();
-
+        .returning({ id: storyDesignLinks.id });
       await recordAudit(tx, {
         workspaceId: input.workspaceId,
         actorId: input.user.id,
-        action: "penpot.mockup_generated",
-        targetType: "story_design_link",
-        targetId: link!.id,
         requestId: input.requestId,
+        action: "penpot.mockup_requested",
+        targetType: "story_design_link",
+        targetId: result!.id,
         outcome: "succeeded",
         metadata: {
-          storyArtifactId: input.storyArtifactId,
+          storyArtifactId,
+          artifactRevision: input.artifactRevision,
           fileId: applied.fileId,
           boardId: applied.boardId,
-          boardName: applied.boardName,
           replaceBoardId: input.replaceBoardId ?? null,
           generatorMode: generator.mode,
         },
       });
-      return link!.id;
+      return {
+        prepared,
+        resultId: result!.id,
+        connectionGeneration: target.connection.generation,
+      };
+    },
+  );
+  const applied = prepared.board;
+  let writeAttempted = false;
+  const writeError = await db
+    .transaction(async (tx) => {
+      const [current] = await pinnedArtifact(tx, input);
+      const target = await lockedPenpotDestination(
+        tx,
+        input.workspaceId,
+        input.sourceId,
+      );
+      const [intent] = await tx
+        .select()
+        .from(storyDesignLinks)
+        .where(eq(storyDesignLinks.id, resultId))
+        .for("update");
+      if (!intent) return "mockup_cancelled";
+      if (!current || target?.connection.generation !== connectionGeneration) {
+        await tx
+          .delete(storyDesignLinks)
+          .where(eq(storyDesignLinks.id, resultId));
+        return current
+          ? "penpot_source_not_found"
+          : "artifact_revision_unavailable";
+      }
+      if (intent.mockupReplacesBoardId) {
+        const predecessors = await tx
+          .select({
+            pending: storyDesignLinks.mockupWriteUnconfirmed,
+            mockupSourceGeneration: storyDesignLinks.mockupSourceGeneration,
+          })
+          .from(storyDesignLinks)
+          .where(
+            and(
+              eq(storyDesignLinks.penpotSourceId, intent.penpotSourceId),
+              eq(storyDesignLinks.penpotObjectId, intent.mockupReplacesBoardId),
+              storyDesignLinkForArtifact(
+                tx,
+                input.workspaceId,
+                input.storyArtifactId,
+              ),
+            ),
+          )
+          .for("update");
+        let conflict: string | undefined;
+        if (!predecessors.length) conflict = "mockup_predecessor_unlinked";
+        else if (
+          hasObsoleteMockupReceipt(
+            predecessors,
+            target.connection.sourceGeneration,
+          )
+        )
+          conflict = "penpot_source_changed";
+        else if (predecessors.some((link) => link.pending))
+          conflict = "mockup_predecessor_unconfirmed";
+        if (conflict) {
+          await tx
+            .delete(storyDesignLinks)
+            .where(eq(storyDesignLinks.id, resultId));
+          return conflict;
+        }
+      }
+      writeAttempted = true;
+      try {
+        await prepared.write();
+      } catch (error) {
+        if (
+          !(error instanceof PenpotAuthoringError) ||
+          error.code !== "penpot_write_rejected"
+        )
+          throw error;
+        await tx
+          .delete(storyDesignLinks)
+          .where(eq(storyDesignLinks.id, resultId));
+        return error.code;
+      }
+      await removeReplacedBoardLink(tx, intent);
+      await tx
+        .update(storyDesignLinks)
+        .set({
+          mockupWriteUnconfirmed: false,
+          mockupReplacesBoardId: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(storyDesignLinks.id, resultId));
+      return null;
+    })
+    .catch((error: unknown) => {
+      if (!writeAttempted) throw error;
+      return "unconfirmed";
     });
-  } catch {
-    // Penpot write succeeded even if immediate snapshot sync failed; worker will sync shortly
-  }
-
+  if (writeError && writeError !== "unconfirmed") throw new Error(writeError);
+  const snapshotId = await completeStoryMockup(db, {
+    ...input,
+    storyArtifactId,
+    resultId,
+    actorId: input.user.id,
+  }).catch(() => null);
   return {
+    resultId,
+    boardWriteConfirmed: !writeError || snapshotId !== null,
     boardId: applied.boardId,
     boardName: applied.boardName,
     fileId: applied.fileId,
     pageId: applied.pageId,
-    sourceId: targetSource.id,
+    sourceId: input.sourceId,
     snapshotId,
-    linkId,
-    sourceUrl: boardSourceUrl,
+    linkId: snapshotId ? resultId : null,
+    sourceUrl: applied.sourceUrl,
     shapeCount: applied.shapeIds.length,
     board,
     generator,

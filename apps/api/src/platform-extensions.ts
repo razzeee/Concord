@@ -58,6 +58,7 @@ import {
   createAgentProfileSchema,
   createAgentSkillSchema,
   commitShaSchema,
+  storyMockupRequestSchema,
   workbenchStorySelectionSchema,
   createCodeReviewSchema,
   createdMcpTokenSchema,
@@ -144,12 +145,20 @@ import {
   workspaceSchedules,
   workspaces,
 } from "@concord/database";
-import type { DesignBoard, PenpotObject } from "@concord/penpot";
+import type { PenpotObject } from "@concord/penpot";
 import {
   loadWorkspaceDesignContext,
   reviewedDesignMappings,
+  storyDesignLinkForArtifact,
 } from "@concord/penpot/design-context";
-import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
+import {
+  completeStoryMockup,
+  lockedPenpotDestination,
+  hasObsoleteMockupReceipt,
+  pinnedArtifact,
+  removeReplacedBoardLink,
+  createOrIterateStoryPenpotMockup,
+} from "./penpot-mockup.js";
 import {
   bulkImportWorkspaceSkills,
   discoverUpstreamSkills,
@@ -4931,10 +4940,7 @@ export function registerPlatformExtensionRoutes(
           .select()
           .from(storyDesignLinks)
           .where(
-            and(
-              eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-              eq(storyDesignLinks.storyArtifactId, storyArtifactId),
-            ),
+            storyDesignLinkForArtifact(db, ctx.workspaceId, storyArtifactId),
           ),
         db
           .select({
@@ -4954,6 +4960,7 @@ export function registerPlatformExtensionRoutes(
         db
           .select({
             revision: contextIndexRuns.revision,
+            stableId: indexedContextArtifacts.stableId,
             artifactId: indexedContextArtifacts.id,
             path: indexedContextArtifacts.path,
             connectionId: repositoryConnections.id,
@@ -4976,7 +4983,10 @@ export function registerPlatformExtensionRoutes(
                 repositoryConnections.currentRevision,
               ),
               eq(repositoryConnections.status, "current"),
-              eq(indexedContextArtifacts.stableId, storyArtifactId),
+              or(
+                eq(indexedContextArtifacts.stableId, storyArtifactId),
+                eq(indexedContextArtifacts.path, storyArtifactId),
+              ),
               eq(indexedContextArtifacts.authoritative, true),
               arrayContained(
                 indexedContextArtifacts.capabilities,
@@ -5045,15 +5055,24 @@ export function registerPlatformExtensionRoutes(
             {
               ...currentArtifact,
               workspaceId: ctx.workspaceId,
-              stableId: storyArtifactId,
+              stableId: currentArtifact.stableId ?? storyArtifactId,
             },
             indexedLinks.map((link) => link.target),
           )
         : [];
       const confirmedKeys = new Set(
-        links.map((link) => `${link.penpotSourceId}:${link.penpotObjectId}`),
+        links
+          .filter((link) => link.mockupSourceGeneration === null)
+          .map((link) => `${link.penpotSourceId}:${link.penpotObjectId}`),
       );
       return {
+        sources: sources
+          .filter((s) => s.connectionStatus === "current")
+          .map(({ sourceId, sourceName, fileId }) => ({
+            sourceId,
+            sourceName,
+            fileId,
+          })),
         reviewedMappings: reviewed
           .filter(
             (pin) => !confirmedKeys.has(`${pin.sourceId}:${pin.objectId}`),
@@ -5084,6 +5103,9 @@ export function registerPlatformExtensionRoutes(
             objectKind: link.objectKind,
             objectName: link.objectName,
             sourceUrl: link.sourceUrl,
+            mockupWriteUnconfirmed: link.mockupWriteUnconfirmed,
+            mockupSnapshotPending:
+              link.mockupSourceGeneration !== null && !link.pinnedSnapshotId,
             pinnedSnapshotId: link.pinnedSnapshotId,
             currentSnapshotId,
             unavailable: !availableObjects.some(
@@ -5130,61 +5152,25 @@ export function registerPlatformExtensionRoutes(
         );
 
       const saved = await db.transaction(async (tx) => {
-        const [artifact] = await tx
-          .select({ id: indexedContextArtifacts.id })
-          .from(indexedContextArtifacts)
-          .innerJoin(
-            contextIndexRuns,
-            eq(indexedContextArtifacts.runId, contextIndexRuns.id),
-          )
-          .innerJoin(
-            repositoryConnections,
-            eq(contextIndexRuns.connectionId, repositoryConnections.id),
-          )
-          .where(
-            and(
-              eq(contextIndexRuns.workspaceId, ctx.workspaceId),
-              eq(contextIndexRuns.current, true),
-              eq(contextIndexRuns.revision, body.artifactRevision),
-              eq(repositoryConnections.currentRevision, body.artifactRevision),
-              eq(repositoryConnections.status, "current"),
-              eq(indexedContextArtifacts.stableId, storyArtifactId),
-              eq(indexedContextArtifacts.authoritative, true),
-              arrayContained(
-                indexedContextArtifacts.capabilities,
-                ctx.access.capabilities,
-              ),
-            ),
-          )
-          .limit(1)
-          .for("share");
+        const [artifact] = await pinnedArtifact(tx, {
+          workspaceId: ctx.workspaceId,
+          storyArtifactId,
+          artifactRevision: body.artifactRevision,
+          capabilities: ctx.access.capabilities,
+        });
         if (!artifact)
           throw new ExtensionHttpError(
             409,
             "artifact_revision_unavailable",
             "Reload the current canonical artifact before mapping a design",
           );
-        const [src] = await tx
-          .select({
-            sourceId: penpotSources.id,
-            currentSnapshotId: penpotSources.currentSnapshotId,
-          })
-          .from(penpotSources)
-          .innerJoin(
-            penpotConnections,
-            eq(penpotSources.connectionId, penpotConnections.id),
-          )
-          .where(
-            and(
-              eq(penpotSources.id, penpotSourceId),
-              eq(penpotConnections.workspaceId, ctx.workspaceId),
-              eq(penpotConnections.status, "current"),
-              eq(penpotSources.status, "current"),
-            ),
-          )
-          .limit(1)
-          .for("share");
-        if (!src || !src.currentSnapshotId) {
+        const destination = await lockedPenpotDestination(
+          tx,
+          ctx.workspaceId,
+          penpotSourceId,
+        );
+        const src = destination?.source;
+        if (src?.status !== "current" || !src.currentSnapshotId) {
           throw new ExtensionHttpError(
             404,
             "penpot_source_not_found",
@@ -5214,41 +5200,77 @@ export function registerPlatformExtensionRoutes(
           );
         }
 
-        const now = new Date();
-        const [link] = await tx
-          .insert(storyDesignLinks)
-          .values({
-            workspaceId: ctx.workspaceId,
-            storyArtifactId,
-            artifactRevision: body.artifactRevision,
-            penpotSourceId: src.sourceId,
-            penpotObjectId: matched.id,
-            objectKind: matched.kind,
-            objectName: matched.name,
-            sourceUrl: matched.sourceUrl,
-            pinnedSnapshotId: src.currentSnapshotId,
-            createdByUserId: ctx.user.id,
-            createdAt: now,
-            updatedAt: now,
+        const matchingLinks = await tx
+          .select({
+            id: storyDesignLinks.id,
+            storyArtifactId: storyDesignLinks.storyArtifactId,
+            mockupSourceGeneration: storyDesignLinks.mockupSourceGeneration,
           })
-          .onConflictDoUpdate({
-            target: [
-              storyDesignLinks.workspaceId,
-              storyDesignLinks.storyArtifactId,
-              storyDesignLinks.penpotSourceId,
-              storyDesignLinks.penpotObjectId,
-            ],
-            set: {
-              artifactRevision: body.artifactRevision,
-              createdByUserId: ctx.user.id,
-              objectKind: matched.kind,
-              objectName: matched.name,
-              sourceUrl: matched.sourceUrl,
-              pinnedSnapshotId: src.currentSnapshotId,
-              updatedAt: now,
-            },
-          })
-          .returning();
+          .from(storyDesignLinks)
+          .where(
+            and(
+              storyDesignLinkForArtifact(tx, ctx.workspaceId, storyArtifactId),
+              eq(storyDesignLinks.penpotSourceId, src.id),
+              eq(storyDesignLinks.penpotObjectId, matched.id),
+            ),
+          )
+          .for("update");
+        if (
+          hasObsoleteMockupReceipt(
+            matchingLinks,
+            destination!.connection.sourceGeneration,
+          )
+        )
+          throw new ExtensionHttpError(
+            409,
+            "penpot_source_changed",
+            "The Penpot connection changed. Unlink the old mapping before confirming this board.",
+          );
+        const canonicalId = artifact.stableId ?? artifact.path;
+        const existing =
+          matchingLinks.find((link) => link.mockupSourceGeneration !== null) ??
+          matchingLinks.find((link) => link.storyArtifactId === canonicalId) ??
+          matchingLinks[0];
+        const duplicates = matchingLinks
+          .filter((link) => link !== existing)
+          .map((link) => link.id);
+        if (duplicates.length)
+          await tx
+            .delete(storyDesignLinks)
+            .where(inArray(storyDesignLinks.id, duplicates));
+        const values = {
+          storyArtifactId: canonicalId,
+          artifactRevision: body.artifactRevision,
+          createdByUserId: ctx.user.id,
+          objectKind: matched.kind,
+          objectName: matched.name,
+          sourceUrl: matched.sourceUrl,
+          pinnedSnapshotId: src.currentSnapshotId,
+          mockupWriteUnconfirmed: false,
+          updatedAt: new Date(),
+        };
+        const [link] = existing
+          ? await tx
+              .update(storyDesignLinks)
+              .set(values)
+              .where(eq(storyDesignLinks.id, existing.id))
+              .returning()
+          : await tx
+              .insert(storyDesignLinks)
+              .values({
+                ...values,
+                workspaceId: ctx.workspaceId,
+                penpotSourceId: src.id,
+                penpotObjectId: matched.id,
+              })
+              .returning();
+        if (link!.mockupReplacesBoardId) {
+          await removeReplacedBoardLink(tx, link!);
+          await tx
+            .update(storyDesignLinks)
+            .set({ mockupReplacesBoardId: null })
+            .where(eq(storyDesignLinks.id, link!.id));
+        }
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
@@ -5283,16 +5305,70 @@ export function registerPlatformExtensionRoutes(
         linkId: string;
       };
       const parsedLinkId = idSchema.parse(linkId);
-      await db
-        .delete(storyDesignLinks)
-        .where(
-          and(
-            eq(storyDesignLinks.id, parsedLinkId),
-            eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-            eq(storyDesignLinks.storyArtifactId, storyArtifactId),
-          ),
-        );
+      await db.transaction(async (tx) => {
+        const deleted = await tx
+          .delete(storyDesignLinks)
+          .where(
+            and(
+              eq(storyDesignLinks.id, parsedLinkId),
+              storyDesignLinkForArtifact(tx, ctx.workspaceId, storyArtifactId),
+            ),
+          )
+          .returning({ id: storyDesignLinks.id });
+        if (!deleted.length)
+          throw new ExtensionHttpError(
+            404,
+            "design_link_not_found",
+            "Design link not found",
+          );
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "design_mapping.unlinked",
+          targetType: "design_mapping",
+          targetId: parsedLinkId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { artifactId: storyArtifactId },
+        });
+      });
       return { deleted: true };
+    },
+  );
+
+  app.post(
+    "/api/workspaces/:workspaceId/stories/:storyArtifactId/penpot-mockup/:resultId/complete",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      authorizeDesignMapping(ctx.access, true);
+      const { storyArtifactId, resultId } = request.params as {
+        storyArtifactId: string;
+        resultId: string;
+      };
+      try {
+        const snapshotId = await completeStoryMockup(db, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          requestId: request.id,
+          storyArtifactId,
+          resultId: idSchema.parse(resultId),
+          encryptionKey: options.encryptionKey,
+        });
+        return { snapshotId };
+      } catch (error) {
+        if (error instanceof Error && error.message === "mockup_not_found")
+          throw new ExtensionHttpError(
+            404,
+            "mockup_not_found",
+            "Mockup not found on this story.",
+          );
+        throw new ExtensionHttpError(
+          409,
+          "mockup_snapshot_unavailable",
+          "Could not retain a snapshot containing this board. Check that the file is connected and the board still exists, then retry.",
+        );
+      }
     },
   );
 
@@ -5303,38 +5379,16 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       authorizeDesignMapping(ctx.access, true);
       const { storyArtifactId } = request.params as { storyArtifactId: string };
-      const body = (
-        request.body && typeof request.body === "object" ? request.body : {}
-      ) as {
-        instruction?: string;
-        replaceBoardId?: string;
-        sourceId?: string;
-        agentProfileId?: string;
-        board?: DesignBoard;
-      };
+      const body = storyMockupRequestSchema.parse(request.body);
       try {
         const result = await createOrIterateStoryPenpotMockup(db, {
           workspaceId: ctx.workspaceId,
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId: request.id,
           storyArtifactId,
-          instruction:
-            typeof body.instruction === "string" ? body.instruction : undefined,
-          replaceBoardId:
-            typeof body.replaceBoardId === "string" && body.replaceBoardId
-              ? body.replaceBoardId
-              : undefined,
-          sourceId:
-            typeof body.sourceId === "string" && body.sourceId
-              ? body.sourceId
-              : undefined,
-          agentProfileId:
-            typeof body.agentProfileId === "string" && body.agentProfileId
-              ? body.agentProfileId
-              : undefined,
-          board: body.board,
+          ...body,
+          capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
-          penpotBaseUrl: process.env.PENPOT_BASE_URL,
         });
         return reply.code(201).send(result);
       } catch (error) {
@@ -5342,18 +5396,53 @@ export function registerPlatformExtensionRoutes(
           error instanceof Error
             ? error.message
             : "Could not generate Penpot mockup";
-        if (message === "penpot_not_connected") {
+        if (message === "artifact_revision_unavailable")
           throw new ExtensionHttpError(
-            400,
-            "penpot_not_connected",
-            "Connect Penpot on the Sources page before generating mockups.",
+            409,
+            message,
+            "The story revision changed or is unavailable. Reload the story and review its input before generating a board.",
           );
-        }
+        if (message === "penpot_source_changed")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "The Penpot connection changed. Unlink the old mapping, then link the board from the current file before retrying. You can also generate a new board.",
+          );
+        if (message === "mockup_predecessor_unlinked")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "This board is no longer linked to the story.",
+          );
+        if (message === "mockup_predecessor_unconfirmed")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "Complete the snapshot link before replacing this board.",
+          );
+        if (message === "penpot_write_rejected")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "Penpot rejected the board write. Check the file and your write access before retrying.",
+          );
+        if (message === "mockup_cancelled")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "The mockup request was removed before the board was written.",
+          );
+        if (message === "penpot_board_missing")
+          throw new ExtensionHttpError(
+            409,
+            message,
+            "The selected board no longer exists in this file. Reload before replacing it.",
+          );
         if (message === "penpot_source_not_found") {
           throw new ExtensionHttpError(
             404,
             "penpot_source_not_found",
-            "No Penpot design file is connected to this workspace.",
+            "The selected Penpot design file is no longer connected to this workspace.",
           );
         }
         throw new ExtensionHttpError(502, "penpot_mockup_failed", message);
@@ -10321,6 +10410,10 @@ export function registerPlatformExtensionRoutes(
             description:
               "Story stableId or path (e.g. story-... or context/product/stories/story.md).",
           },
+          artifactRevision: {
+            type: "string",
+            description: "Reviewed canonical story revision.",
+          },
           instruction: {
             type: "string",
             description:
@@ -10334,7 +10427,7 @@ export function registerPlatformExtensionRoutes(
           sourceId: {
             type: "string",
             description:
-              "Optional Concord Penpot source UUID (defaults to the workspace's primary Penpot file).",
+              "Destination sourceId from workspace_overview.designSources.",
           },
           board: {
             type: "object",
@@ -10342,7 +10435,7 @@ export function registerPlatformExtensionRoutes(
               "Optional explicit DesignBoard spec ({ name, width, height, fill, elements: [{ kind: 'rectangle'|'text', name, x, y, width, height, fill, text?, fontSize?, fontWeight?, borderRadius?, stroke?, strokeWidth? }] }).",
           },
         },
-        required: ["storyArtifactId"],
+        required: ["storyArtifactId", "sourceId", "artifactRevision"],
         additionalProperties: false,
       },
     },
@@ -10889,6 +10982,7 @@ export function registerPlatformExtensionRoutes(
           ctx.access.capabilities.includes("design")
             ? db
                 .select({
+                  sourceId: penpotSources.id,
                   fileId: penpotSources.fileId,
                   name: penpotSources.name,
                   status: penpotSources.status,
@@ -11237,8 +11331,15 @@ export function registerPlatformExtensionRoutes(
                 .from(storyDesignLinks)
                 .where(
                   and(
-                    eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-                    eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+                    or(
+                      isNull(storyDesignLinks.mockupSourceGeneration),
+                      isNotNull(storyDesignLinks.pinnedSnapshotId),
+                    ),
+                    storyDesignLinkForArtifact(
+                      db,
+                      ctx.workspaceId,
+                      storyArtifactId,
+                    ),
                   ),
                 )
             : Promise.resolve([]),
@@ -11279,22 +11380,9 @@ export function registerPlatformExtensionRoutes(
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId,
           storyArtifactId,
-          instruction:
-            typeof args.instruction === "string" ? args.instruction : undefined,
-          replaceBoardId:
-            typeof args.replaceBoardId === "string" && args.replaceBoardId
-              ? args.replaceBoardId
-              : undefined,
-          sourceId:
-            typeof args.sourceId === "string" && args.sourceId
-              ? args.sourceId
-              : undefined,
-          board:
-            args.board && typeof args.board === "object"
-              ? (args.board as DesignBoard)
-              : undefined,
+          ...storyMockupRequestSchema.parse(args),
+          capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
-          penpotBaseUrl: process.env.PENPOT_BASE_URL,
         });
         return respond(result);
       }

@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import { and, asc, eq } from "drizzle-orm";
+import { sql, or, isNull, isNotNull, and, asc, eq } from "drizzle-orm";
 import {
   type createDatabase,
+  contextIndexRuns,
+  indexedContextArtifacts,
+  repositoryConnections,
   penpotConnections,
   penpotSnapshots,
   penpotSources,
@@ -17,6 +20,55 @@ import {
 export { reviewedDesignMappings } from "./reviewed-design-mappings.js";
 
 type Database = Pick<ReturnType<typeof createDatabase>["db"], "select">;
+
+function indexedStory(db: Database) {
+  return db
+    .select({ id: indexedContextArtifacts.stableId })
+    .from(indexedContextArtifacts)
+    .innerJoin(
+      contextIndexRuns,
+      eq(indexedContextArtifacts.runId, contextIndexRuns.id),
+    )
+    .innerJoin(
+      repositoryConnections,
+      eq(contextIndexRuns.connectionId, repositoryConnections.id),
+    );
+}
+export function designLinkArtifactId(db: Database, workspaceId: string) {
+  const originalId = indexedStory(db)
+    .where(
+      and(
+        eq(contextIndexRuns.workspaceId, workspaceId),
+        eq(contextIndexRuns.revision, storyDesignLinks.artifactRevision),
+        eq(indexedContextArtifacts.authoritative, true),
+        eq(indexedContextArtifacts.path, storyDesignLinks.storyArtifactId),
+      ),
+    )
+    .limit(1);
+  return sql<string>`coalesce((${originalId}), ${storyDesignLinks.storyArtifactId})`;
+}
+export function storyDesignLinkForArtifact(
+  db: Database,
+  workspaceId: string,
+  artifactId: string,
+) {
+  const currentId = indexedStory(db)
+    .where(
+      and(
+        eq(contextIndexRuns.workspaceId, workspaceId),
+        eq(contextIndexRuns.current, true),
+        eq(repositoryConnections.status, "current"),
+        eq(repositoryConnections.currentRevision, contextIndexRuns.revision),
+        eq(indexedContextArtifacts.authoritative, true),
+        eq(indexedContextArtifacts.path, artifactId),
+      ),
+    )
+    .limit(1);
+  return and(
+    eq(storyDesignLinks.workspaceId, workspaceId),
+    sql`${designLinkArtifactId(db, workspaceId)} = coalesce((${currentId}), ${artifactId})`,
+  );
+}
 
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 
@@ -100,8 +152,15 @@ export async function loadWorkspaceDesignContext(
         .from(storyDesignLinks)
         .where(
           and(
-            eq(storyDesignLinks.workspaceId, workspaceId),
-            eq(storyDesignLinks.storyArtifactId, options.storyArtifactId),
+            or(
+              isNull(storyDesignLinks.mockupSourceGeneration),
+              isNotNull(storyDesignLinks.pinnedSnapshotId),
+            ),
+            storyDesignLinkForArtifact(
+              db,
+              workspaceId,
+              options.storyArtifactId,
+            ),
           ),
         )
         .orderBy(
@@ -126,7 +185,7 @@ export async function loadWorkspaceDesignContext(
         `Mapped Penpot source unavailable for snapshot ${link.pinnedSnapshotId}.`,
       );
   }
-  const briefs: PenpotDesignBrief[] = [];
+  const briefs: (PenpotDesignBrief & { sourceId: string })[] = [];
   const objects: LoadedWorkspaceDesignContext["objects"] = [];
   const confirmedObjects: LoadedWorkspaceDesignContext["confirmedObjects"] = [];
   for (const src of sources) {
@@ -206,8 +265,9 @@ export async function loadWorkspaceDesignContext(
             : `The current revision of ${src.sourceName} is unavailable. Only the accepted snapshot ${snap.id} was supplied.`,
         );
       }
-      briefs.push(
-        extractPenpotDesignBrief({
+      briefs.push({
+        sourceId: src.sourceId,
+        ...extractPenpotDesignBrief({
           sourceName: src.sourceName,
           fileId: src.fileId,
           snapshotId: snap.id,
@@ -219,7 +279,7 @@ export async function loadWorkspaceDesignContext(
             .filter((link) => link.pinnedSnapshotId === snap.id)
             .map((link) => link.penpotObjectId),
         }),
-      );
+      });
     }
   }
   if (options?.storyArtifactId && !links.length)

@@ -882,6 +882,7 @@ export async function provisionWorkspacePenpotProject(
 
 export {
   applyPenpotBoardRpc,
+  preparePenpotBoardRpc,
   connectPenpotAuthoring,
   designBoardCode,
   PenpotAuthoringError,

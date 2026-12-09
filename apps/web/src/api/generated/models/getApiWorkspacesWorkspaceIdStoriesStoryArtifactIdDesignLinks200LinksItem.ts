@@ -21,6 +21,8 @@ export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200Links
   currentSnapshotId: string | null;
   unavailable: boolean;
   stale: boolean;
+  mockupSnapshotPending: boolean;
+  mockupWriteUnconfirmed: boolean;
   createdByUserId: string;
   createdAt: string;
   updatedAt: string;

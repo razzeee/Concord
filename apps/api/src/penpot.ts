@@ -1,6 +1,18 @@
+import { designLinkArtifactId } from "@concord/penpot/design-context";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, arrayContained, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import {
+  or,
+  isNull,
+  isNotNull,
+  and,
+  arrayContained,
+  asc,
+  desc,
+  eq,
+  inArray,
+  sql,
+} from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import {
   getSessionUser,
@@ -498,11 +510,15 @@ export function registerPenpotRoutes(
         .select({
           objectId: storyDesignLinks.penpotObjectId,
           snapshotId: storyDesignLinks.pinnedSnapshotId,
-          storyArtifactId: storyDesignLinks.storyArtifactId,
+          storyArtifactId: designLinkArtifactId(db, access.workspaceId),
         })
         .from(storyDesignLinks)
         .where(
           and(
+            or(
+              isNull(storyDesignLinks.mockupSourceGeneration),
+              isNotNull(storyDesignLinks.pinnedSnapshotId),
+            ),
             eq(storyDesignLinks.workspaceId, access.workspaceId),
             eq(storyDesignLinks.penpotSourceId, sourceId),
           ),

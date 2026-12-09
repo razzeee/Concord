@@ -2566,6 +2566,11 @@ export const storyDesignLinks = pgTable(
       .references(() => workspaces.id, { onDelete: "cascade" }),
     storyArtifactId: text("story_artifact_id").notNull(),
     artifactRevision: text("artifact_revision"),
+    mockupReplacesBoardId: text("mockup_replaces_board_id"),
+    mockupWriteUnconfirmed: boolean("mockup_write_unconfirmed")
+      .notNull()
+      .default(false),
+    mockupSourceGeneration: integer("mockup_source_generation"),
     penpotSourceId: uuid("penpot_source_id")
       .notNull()
       .references(() => penpotSources.id, { onDelete: "cascade" }),

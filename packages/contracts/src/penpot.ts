@@ -1,5 +1,17 @@
 import { z } from "zod";
 
+import { commitShaSchema } from "./delivery.js";
+
+export const storyMockupRequestSchema = z.object({
+  instruction: z.string().optional(),
+  replaceBoardId: z.string().optional(),
+  sourceId: z.string().uuid(),
+  artifactRevision: commitShaSchema,
+  agentProfileId: z.string().optional(),
+  board: z.record(z.string(), z.unknown()).optional(),
+});
+export type StoryMockupRequest = z.infer<typeof storyMockupRequestSchema>;
+
 export const penpotErrorCodeSchema = z.enum([
   "penpot_credential_revoked",
   "penpot_rate_limited",

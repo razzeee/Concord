@@ -597,10 +597,7 @@ function penpotBoxGeometry(
   };
 }
 
-/** Creates (or replaces) an editable board with shapes and text directly via Penpot's
- * `/api/rpc/command/update-file` endpoint. Works headlessly with the workspace's
- * existing Penpot token without requiring an open browser plugin tab. */
-export async function applyPenpotBoardRpc(
+export async function preparePenpotBoardRpc(
   input: {
     baseUrl: string;
     token: string;
@@ -610,7 +607,7 @@ export async function applyPenpotBoardRpc(
     replaceBoardId?: string;
   },
   fetchImplementation: typeof fetch = fetch,
-): Promise<AppliedPenpotRpcBoard> {
+): Promise<{ board: AppliedPenpotRpcBoard; write: () => Promise<void> }> {
   const base = input.baseUrl.replace(/\/+$/, "");
   const headers = {
     Authorization: `Token ${input.token}`,
@@ -628,9 +625,14 @@ export async function applyPenpotBoardRpc(
       },
     );
     if (!response.ok) {
-      const detail = await response.text().catch(() => "");
+      await response.body?.cancel().catch(() => {});
+      if (
+        command === "update-file" &&
+        [400, 401, 403, 404, 409, 422, 429].includes(response.status)
+      )
+        throw new PenpotAuthoringError("penpot_write_rejected");
       throw new PenpotAuthoringError(
-        `penpot_rpc_${command}_failed_${response.status}:${detail.slice(0, 200)}`,
+        `penpot_rpc_${command}_failed_${response.status}`,
       );
     }
     return response.json() as Promise<Record<string, unknown>>;
@@ -643,15 +645,27 @@ export async function applyPenpotBoardRpc(
   const pages = Array.isArray(data.pages)
     ? data.pages.filter((p): p is string => typeof p === "string")
     : [];
-  const pageId =
-    input.pageId && pages.includes(input.pageId) ? input.pageId : pages[0];
-  if (!pageId) throw new PenpotAuthoringError("penpot_page_missing");
-
   const pagesIndex = (
     data.pagesIndex && typeof data.pagesIndex === "object"
       ? data.pagesIndex
       : {}
   ) as Record<string, Record<string, unknown>>;
+  const pageId = input.replaceBoardId
+    ? pages.find((id) => {
+        const objects = pagesIndex[id]?.objects as
+          Record<string, { type?: string }> | undefined;
+        return (
+          input.replaceBoardId !== PENPOT_ROOT_FRAME_ID &&
+          objects?.[input.replaceBoardId!]?.type === "frame"
+        );
+      })
+    : input.pageId && pages.includes(input.pageId)
+      ? input.pageId
+      : pages[0];
+  if (!pageId)
+    throw new PenpotAuthoringError(
+      input.replaceBoardId ? "penpot_board_missing" : "penpot_page_missing",
+    );
   const page = pagesIndex[pageId] ?? {};
   const objects = (
     page.objects && typeof page.objects === "object" ? page.objects : {}
@@ -802,27 +816,39 @@ export async function applyPenpotBoardRpc(
 
   const revn = typeof file.revn === "number" ? file.revn : 0;
   const vern = typeof file.vern === "number" ? file.vern : 0;
-  await rpc("update-file", {
-    id: input.fileId,
-    sessionId: crypto.randomUUID(),
-    revn,
-    vern,
-    changes,
-  });
-
   const projectId = typeof file.projectId === "string" ? file.projectId : null;
   const sourceUrl = projectId
     ? `${base}/#/workspace?project-id=${encodeURIComponent(projectId)}&file-id=${encodeURIComponent(input.fileId)}&page-id=${encodeURIComponent(pageId)}`
     : `${base}/#/workspace?file-id=${encodeURIComponent(input.fileId)}&page-id=${encodeURIComponent(pageId)}`;
 
   return {
-    fileId: input.fileId,
-    projectId,
-    pageId,
-    boardId,
-    boardName: board.name,
-    shapeIds,
-    revn: revn + 1,
-    sourceUrl,
+    write: async () => {
+      await rpc("update-file", {
+        id: input.fileId,
+        sessionId: crypto.randomUUID(),
+        revn,
+        vern,
+        changes,
+      });
+    },
+    board: {
+      fileId: input.fileId,
+      projectId,
+      pageId,
+      boardId,
+      boardName: board.name,
+      shapeIds,
+      revn: revn + 1,
+      sourceUrl: `${sourceUrl}&selection=${encodeURIComponent(boardId)}`,
+    },
   };
+}
+
+export async function applyPenpotBoardRpc(
+  input: Parameters<typeof preparePenpotBoardRpc>[0],
+  fetchImplementation: typeof fetch = fetch,
+) {
+  const prepared = await preparePenpotBoardRpc(input, fetchImplementation);
+  await prepared.write();
+  return prepared.board;
 }

@@ -1704,17 +1704,8 @@ export function StoryDesignLinksCard({
   const [mockupOpen, setMockupOpen] = useState(false);
   const [mockupPrompt, setMockupPrompt] = useState("");
   const [replaceBoardId, setReplaceBoardId] = useState("");
-  const [lastMockup, setLastMockup] = useState<{
-    boardId: string;
-    boardName: string;
-    sourceUrl: string;
-    shapeCount: number;
-    generator: {
-      mode: "explicit" | "ai" | "wireframe";
-      provider?: string;
-      model?: string;
-    };
-  } | null>(null);
+  const [mockupSourceId, setMockupSourceId] = useState("");
+  const [mockupRevision, setMockupRevision] = useState("");
   const queryKey =
     concord.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksQueryKey(
       workspaceId,
@@ -1724,24 +1715,51 @@ export function StoryDesignLinksCard({
     concord.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks(
       workspaceId,
       storyArtifactId,
+      { query: { refetchInterval: 15_000 } },
     );
 
+  const sources = linksQuery.data?.sources ?? [];
+  const destination = sources.find(
+    (source) => source.sourceId === mockupSourceId,
+  );
+  const completeMockup =
+    concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupResultIdComplete(
+      { mutation: { onSuccess: () => client.invalidateQueries({ queryKey }) } },
+    );
   const generateMockupMutation =
     concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({
       mutation: {
         onSuccess: async (result) => {
-          setLastMockup(result);
+          toast.add({
+            description: result.boardWriteConfirmed
+              ? `${result.boardName}: ${result.shapeCount} editable elements. ${result.generator.mode === "wireframe" ? "Starter wireframe." : (result.generator.model ?? "")}`.trim()
+              : undefined,
+            title: result.snapshotId
+              ? "Board created and snapshot linked"
+              : result.boardWriteConfirmed
+                ? "Board created. Complete the snapshot link below."
+                : "Board write unconfirmed. Check the board below.",
+          });
           setMockupPrompt("");
-          setReplaceBoardId(result.boardId);
+          setReplaceBoardId("");
           await client.invalidateQueries({ queryKey });
         },
       },
     });
   function submitGenerateMockupMutation() {
+    if (
+      !destination ||
+      replacementUnavailable ||
+      mockupRevision !== artifactRevision ||
+      generateMockupMutation.isPending
+    )
+      return;
     generateMockupMutation.mutate({
       workspaceId,
       storyArtifactId,
       data: {
+        sourceId: destination.sourceId,
+        artifactRevision: mockupRevision,
         instruction: mockupPrompt.trim() || undefined,
         replaceBoardId: replaceBoardId || undefined,
       },
@@ -1865,7 +1883,17 @@ export function StoryDesignLinksCard({
   );
 
   const linkedBoards = links.filter(
-    (l) => l.objectKind === "board" && !l.unavailable,
+    (l) =>
+      l.objectKind === "board" && !l.unavailable && !l.mockupWriteUnconfirmed,
+  );
+
+  const replacementUnavailable = Boolean(
+    replaceBoardId &&
+    !linkedBoards.some(
+      (board) =>
+        board.penpotObjectId === replaceBoardId &&
+        board.penpotSourceId === destination?.sourceId,
+    ),
   );
 
   if (linksQuery.isError)
@@ -1883,7 +1911,12 @@ export function StoryDesignLinksCard({
   )
     return null;
 
-  const totalMapped = links.length + reviewed.length;
+  const totalMapped = new Set([
+    ...links
+      .filter((link) => !link.mockupSnapshotPending)
+      .map((link) => `${link.penpotSourceId}:${link.penpotObjectId}`),
+    ...reviewed.map((pin) => `${pin.sourceId}:${pin.objectId}`),
+  ]).size;
 
   return (
     <Card className={surfaceCard}>
@@ -1908,7 +1941,14 @@ export function StoryDesignLinksCard({
               size="sm"
               variant={mockupOpen ? "secondary" : "outline"}
               aria-expanded={mockupOpen}
-              onClick={() => setMockupOpen((open) => !open)}
+              onClick={() => {
+                setMockupRevision(artifactRevision);
+                setMockupSourceId(
+                  sources.length === 1 ? sources[0]!.sourceId : "",
+                );
+                setReplaceBoardId("");
+                setMockupOpen(!mockupOpen);
+              }}
             >
               <SparklesIcon data-icon="inline-start" />
               {linkedBoards.length > 0 ? "Iterate mockup" : "Generate mockup"}
@@ -2016,9 +2056,9 @@ export function StoryDesignLinksCard({
                 key={link.id}
                 role="group"
                 aria-label={`Mapping: ${link.objectName}`}
-                className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm"
+                className="flex flex-col items-start justify-between gap-3 p-3.5 text-sm sm:flex-row"
               >
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 w-full sm:flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="capitalize">
                       {link.objectKind}
@@ -2032,17 +2072,28 @@ export function StoryDesignLinksCard({
                       <span className="truncate">{link.objectName}</span>
                       <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
                     </a>
-                    <DesignMappingStatusBadge
-                      unavailable={link.unavailable}
-                      stale={link.stale}
-                    />
+                    {!link.mockupSnapshotPending && (
+                      <DesignMappingStatusBadge
+                        unavailable={link.unavailable}
+                        stale={link.stale}
+                      />
+                    )}
                   </div>
-                  <p className="mt-1 font-mono text-[0.7rem] text-muted-foreground">
-                    Confirmed mapping · artifact{" "}
-                    {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} ·
-                    design{" "}
-                    {link.pinnedSnapshotId?.slice(0, 8) ??
-                      "snapshot unavailable"}
+                  <p className="mt-1 break-all font-mono text-[0.7rem] text-muted-foreground">
+                    {link.mockupWriteUnconfirmed
+                      ? "Board write unconfirmed"
+                      : link.mockupSnapshotPending
+                        ? "Board created. Snapshot link incomplete"
+                        : "Confirmed mapping"}{" "}
+                    · artifact{" "}
+                    {link.artifactRevision?.slice(0, 8) ?? "revision unknown"}
+                    {link.pinnedSnapshotId &&
+                      ` · Snapshot ${link.pinnedSnapshotId}`}
+                  </p>
+                  <p className="break-all text-xs text-muted-foreground">
+                    {sources.find((s) => s.sourceId === link.penpotSourceId)
+                      ?.sourceName ?? "Design file"}{" "}
+                    · Object {link.penpotObjectId}
                   </p>
                   <MappingHistory
                     workspaceId={workspaceId}
@@ -2066,7 +2117,24 @@ export function StoryDesignLinksCard({
                 </div>
                 {canEdit ? (
                   <div className="flex shrink-0 items-center gap-1.5">
-                    {link.stale && !link.unavailable ? (
+                    {link.mockupSnapshotPending ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={completeMockup.isPending}
+                        onClick={() =>
+                          completeMockup.mutate({
+                            workspaceId,
+                            storyArtifactId,
+                            resultId: link.id,
+                          })
+                        }
+                      >
+                        {link.mockupWriteUnconfirmed
+                          ? "Check board and link"
+                          : "Complete snapshot link"}
+                      </Button>
+                    ) : link.stale && !link.unavailable ? (
                       <Button
                         size="sm"
                         variant="outline"
@@ -2134,17 +2202,48 @@ export function StoryDesignLinksCard({
           )
         )}
 
+        {completeMockup.isError && (
+          <Alert variant="destructive">
+            <AlertTitle>Snapshot link incomplete</AlertTitle>
+            <AlertDescription>{completeMockup.error.message}</AlertDescription>
+          </Alert>
+        )}
         {canEdit && mockupOpen ? (
           <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4">
             <div className="space-y-0.5">
               <p className="text-xs font-semibold text-foreground">
                 Generate or iterate mockup in Penpot
               </p>
-              <p className="text-xs text-muted-foreground">
-                Creates an editable board from this specification, syncs its
-                snapshot, and pins it above.
+              <p className="break-all text-xs text-muted-foreground">
+                Story revision {mockupRevision}.{" "}
+                {mockupRevision !== artifactRevision &&
+                  "The story changed. Review the new revision and reopen this form."}
               </p>
             </div>
+            <Field>
+              <FieldLabel htmlFor="mockup-destination">
+                Destination file
+              </FieldLabel>
+              <RichCombobox
+                id="mockup-destination"
+                value={destination?.sourceId ?? ""}
+                onValueChange={(id) => {
+                  setMockupSourceId(id);
+                  setReplaceBoardId("");
+                }}
+                options={sources.map((source) => ({
+                  value: source.sourceId,
+                  label: source.sourceName,
+                  subtitle: `File ${source.fileId}`,
+                }))}
+                placeholder="Choose a design file"
+                popupLabel="Choose a design file"
+                searchLabel="Search design files"
+                listLabel="Design files"
+                searchPlaceholder="Search files…"
+                emptyText="No connected design files."
+              />
+            </Field>
             <Field className="min-w-0">
               <FieldLabel htmlFor="story-penpot-mockup-prompt">
                 Prompt (optional)
@@ -2179,15 +2278,20 @@ export function StoryDesignLinksCard({
                     onValueChange={setReplaceBoardId}
                     options={[
                       { value: "", label: "New board (side-by-side)" },
-                      ...linkedBoards.map((board): RichComboboxOption => ({
-                        value: board.penpotObjectId,
-                        label: board.objectName,
-                        badge: "Replace",
-                        subtitle: board.penpotObjectId,
-                        keywords: [board.objectName, board.penpotObjectId]
-                          .filter(Boolean)
-                          .join(" "),
-                      })),
+                      ...linkedBoards
+                        .filter(
+                          (board) =>
+                            board.penpotSourceId === destination?.sourceId,
+                        )
+                        .map((board): RichComboboxOption => ({
+                          value: board.penpotObjectId,
+                          label: board.objectName,
+                          badge: "Replace",
+                          subtitle: board.penpotObjectId,
+                          keywords: [board.objectName, board.penpotObjectId]
+                            .filter(Boolean)
+                            .join(" "),
+                        })),
                     ]}
                     popupLabel="Choose a target board"
                     searchLabel="Search target boards"
@@ -2205,7 +2309,12 @@ export function StoryDesignLinksCard({
                 size="default"
                 variant="secondary"
                 className="shrink-0"
-                disabled={generateMockupMutation.isPending}
+                disabled={
+                  !destination ||
+                  replacementUnavailable ||
+                  mockupRevision !== artifactRevision ||
+                  generateMockupMutation.isPending
+                }
                 onClick={submitGenerateMockupMutation}
               >
                 <SparklesIcon data-icon="inline-start" />
@@ -2221,33 +2330,19 @@ export function StoryDesignLinksCard({
                 <AlertTitle>Could not generate Penpot mockup</AlertTitle>
                 <AlertDescription>
                   {generateMockupMutation.error.message}
+                  {generateMockupMutation.error.code ===
+                    "artifact_revision_unavailable" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => window.location.reload()}
+                    >
+                      Reload story
+                    </Button>
+                  )}
                 </AlertDescription>
               </Alert>
             ) : null}
-          </div>
-        ) : null}
-
-        {lastMockup ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-xs">
-            <span>
-              Created <strong>{lastMockup.boardName}</strong> (
-              {lastMockup.shapeCount} editable elements
-              {lastMockup.generator.mode === "ai" && lastMockup.generator.model
-                ? ` · ${lastMockup.generator.model}`
-                : lastMockup.generator.mode === "wireframe"
-                  ? " · starter wireframe"
-                  : ""}
-              ).
-            </span>
-            <a
-              href={browserPenpotUrl(lastMockup.sourceUrl)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-            >
-              Open in Penpot
-              <ExternalLinkIcon className="size-3" />
-            </a>
           </div>
         ) : null}
 
