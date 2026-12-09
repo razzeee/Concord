@@ -857,7 +857,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
           ? 400
           : 500;
     if (status >= 500) reportException(error, { requestId: request.id });
-    reply.code(status).send({
+    return reply.code(status).send({
       error: {
         code,
         message:

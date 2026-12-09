@@ -4,7 +4,7 @@
   "packageManager": "pnpm@10.33.2",
   "scripts": {
     "build": "pnpm -r build",
-    "check": "pnpm -r check",
+    "check": "pnpm -r check && tsc -p tests/isolation/tsconfig.json",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "node scripts/check-changed-files.mjs lint",

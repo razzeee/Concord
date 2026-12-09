@@ -48,6 +48,7 @@ export default defineConfig(({ mode }) => ({
             id.includes("/packages/contracts/")
           )
             return "contracts";
+          return undefined;
         },
       },
     },

@@ -6,6 +6,7 @@ type UsageSink = (report: ProviderUsageReport) => Promise<void>;
 function record(value: unknown): Record<string, unknown> | undefined {
   if (typeof value === "object" && value !== null)
     return value as Record<string, unknown>;
+  return undefined;
 }
 function tokens(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
