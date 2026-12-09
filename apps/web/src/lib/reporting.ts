@@ -25,6 +25,7 @@ if (dsn) {
       /^\/src\/(?:[\w-]+\/)*[\w.-]+\.tsx?$/.test(url.pathname)
     )
       return url.pathname;
+    return undefined;
   });
   init({
     ...privacyOptions,

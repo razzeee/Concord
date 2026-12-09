@@ -756,7 +756,7 @@ function penpotRpc(
       try {
         return JSON.parse(chunks.join("") + decoder.decode()) as unknown;
       } catch {
-        invalid();
+        return invalid();
       }
     } catch (error) {
       controller.abort();

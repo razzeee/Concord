@@ -24,6 +24,7 @@ export async function initReporting(service: "api" | "worker" | "runner") {
       )
     )
       return relative;
+    return undefined;
   });
   sentry.initWithoutDefaultIntegrations({
     ...privacyOptions,

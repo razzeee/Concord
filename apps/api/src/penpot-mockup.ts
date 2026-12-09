@@ -540,7 +540,7 @@ export async function lockedPenpotDestination(
       ),
     )
     .for("update");
-  if (source) return { connection: connection.connection, source };
+  return source ? { connection: connection.connection, source } : undefined;
 }
 
 export async function removeReplacedBoardLink(

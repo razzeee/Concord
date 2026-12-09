@@ -1108,6 +1108,7 @@ async function readExportHeader(path: string) {
     )
       throw error;
   }
+  return undefined;
 }
 
 async function updateExportTitle(
