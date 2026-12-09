@@ -189,7 +189,22 @@ test("retained history refreshes while open without changing the current live sn
   );
   await page.route(`**${base}/sources/${source.id}/snapshots`, (route) =>
     route.fulfill({
-      json: { snapshots: imported ? [snapshot, historical] : [snapshot] },
+      json: {
+        snapshots: imported ? [snapshot, historical] : [snapshot],
+        linkedArtifacts: imported
+          ? [
+              {
+                snapshotId: historical.id,
+                objectId: historical.objects[0]!.id,
+                artifactId: "checkout",
+                path: "context/features/checkout.md",
+                title: "Checkout feature",
+                type: "feature",
+                source: "reviewed",
+              },
+            ]
+          : [],
+      },
     }),
   );
   await page.goto(`/design-workspace/design`);
@@ -217,6 +232,15 @@ test("retained history refreshes while open without changing the current live sn
   await expect(
     card.getByRole("link", { name: "Earlier checkout board", exact: true }),
   ).toHaveAttribute("href", source.sourceUrl!);
+  await expect(
+    card.getByRole("link", { name: "feature Checkout feature" }),
+  ).toBeVisible();
+  await live.click();
+  const liveBoard = card.locator("li").filter({
+    has: page.getByRole("link", { name: "Checkout board", exact: true }),
+  });
+  await expect(liveBoard).toBeVisible();
+  await expect(liveBoard.getByText("Linked to:")).toHaveCount(0);
 });
 
 test("readers inspect all source health states and retained objects without owner controls or overflow", async ({

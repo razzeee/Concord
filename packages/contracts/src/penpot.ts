@@ -81,6 +81,7 @@ export const penpotSnapshotSchema = z.object({
   externalSnapshotId: z.string().uuid().nullable(),
 });
 export const penpotLinkedArtifactSchema = z.object({
+  snapshotId: z.string().uuid().nullable(),
   objectId: z.string().min(1),
   artifactId: z.string().min(1),
   path: z.string().min(1),

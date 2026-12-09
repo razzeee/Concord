@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
+import { penpotReviewTarget } from "@concord/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as workbench from "./interactive-workbench.js";
 import { openInteractivePiSession } from "@concord/agents/interactive";
@@ -22,9 +23,11 @@ import {
   auditEvents,
   contextIndexRuns,
   indexedContextArtifacts,
+  indexedContextRelationships,
   penpotConnections,
   penpotSources,
   penpotSnapshots,
+  storyDesignLinks,
   proposalReviewInputs,
 } from "@concord/database";
 import {
@@ -1107,15 +1110,18 @@ describe.skipIf(!url)(
             jobId: randomUUID(),
           })
           .returning();
-        await database.db.insert(indexedContextArtifacts).values({
-          runId: run!.id,
-          path: "context/design/refunds.md",
-          type: "requirement",
-          stableId: "refunds",
-          markdown: "Refund dialog",
-          authoritative: true,
-          searchDocument: "refunds",
-        });
+        const [artifact] = await database.db
+          .insert(indexedContextArtifacts)
+          .values({
+            runId: run!.id,
+            path: "context/design/refunds.md",
+            type: "requirement",
+            stableId: "refunds",
+            markdown: "Refund dialog",
+            authoritative: true,
+            searchDocument: "refunds",
+          })
+          .returning();
         const [conn] = await database.db
           .insert(penpotConnections)
           .values({
@@ -1190,6 +1196,17 @@ describe.skipIf(!url)(
           createdByUserId: owner!.id,
         });
         const second = await snapshot("2", [board]);
+        const getLinkedArtifacts = async () => {
+          const response = await app.inject({
+            url: `/api/workspaces/${workspaceId}/penpot/sources/${source!.id}/snapshots`,
+            headers,
+          });
+          expect(response.statusCode, response.body).toBe(200);
+          return response.json().linkedArtifacts;
+        };
+        expect(await getLinkedArtifacts()).toMatchObject([
+          { source: "confirmed", objectId: board.id, snapshotId: first },
+        ]);
         expect((await link(first)).statusCode).toBe(409);
         expect((await app.inject({ url, headers })).json().links).toMatchObject(
           [{ pinnedSnapshotId: first, stale: true, unavailable: false }],
@@ -1198,9 +1215,42 @@ describe.skipIf(!url)(
           id: added.json().id,
           pinnedSnapshotId: second,
         });
+        await database.db.insert(indexedContextRelationships).values({
+          runId: run!.id,
+          sourceArtifactId: artifact!.id,
+          key: "refund-screen",
+          type: "represented-by",
+          target: penpotReviewTarget(randomUUID(), {
+            snapshotId: first,
+            objectId: board.id,
+          }),
+        });
+        const repinnedLinks = await getLinkedArtifacts();
+        expect(repinnedLinks).toHaveLength(2);
+        expect(repinnedLinks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              source: "confirmed",
+              snapshotId: second,
+            }),
+            expect.objectContaining({ source: "reviewed", snapshotId: first }),
+          ]),
+        );
         await snapshot("3", []);
         expect((await app.inject({ url, headers })).json().links).toMatchObject(
           [{ pinnedSnapshotId: second, unavailable: true }],
+        );
+        await database.db
+          .update(storyDesignLinks)
+          .set({ pinnedSnapshotId: null })
+          .where(eq(storyDesignLinks.id, added.json().id));
+        const legacyLinks = await getLinkedArtifacts();
+        expect(legacyLinks).toHaveLength(2);
+        expect(legacyLinks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ source: "confirmed", snapshotId: null }),
+            expect.objectContaining({ source: "reviewed", snapshotId: first }),
+          ]),
         );
         await database.db
           .update(repositoryConnections)

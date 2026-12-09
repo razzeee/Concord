@@ -13,6 +13,7 @@ import {
   parsePenpotReviewTarget,
   penpotConnectionSchema,
   penpotLinkedArtifactSchema,
+  type PenpotLinkedArtifact,
   penpotSnapshotSchema,
   penpotSourceSchema,
   provisionUserPenpotSchema,
@@ -496,6 +497,7 @@ export function registerPenpotRoutes(
       db
         .select({
           objectId: storyDesignLinks.penpotObjectId,
+          snapshotId: storyDesignLinks.pinnedSnapshotId,
           storyArtifactId: storyDesignLinks.storyArtifactId,
         })
         .from(storyDesignLinks)
@@ -548,25 +550,35 @@ export function registerPenpotRoutes(
         .map((a) => [a.stableId, a]),
     );
     const artifactByRowId = new Map(currentArtifacts.map((a) => [a.id, a]));
-    const linkedMap = new Map<
-      string,
-      ReturnType<typeof penpotLinkedArtifactSchema.parse>
-    >();
+    const linkedMap = new Map<string, PenpotLinkedArtifact>();
 
-    for (const link of directLinks) {
-      const artifact = artifactByStableId.get(link.storyArtifactId);
-      if (!artifact) continue;
-      const key = `${link.objectId}:${artifact.path}`;
+    function addLinkedArtifact(
+      artifact: (typeof currentArtifacts)[number] | undefined,
+      pin: Pick<PenpotLinkedArtifact, "snapshotId" | "objectId">,
+      source: PenpotLinkedArtifact["source"],
+    ) {
+      if (!artifact?.stableId) return;
+      const key = JSON.stringify([pin.snapshotId, pin.objectId, artifact.path]);
+      if (linkedMap.has(key)) return;
       linkedMap.set(
         key,
         penpotLinkedArtifactSchema.parse({
-          objectId: link.objectId,
+          objectId: pin.objectId,
+          snapshotId: pin.snapshotId,
           artifactId: artifact.stableId,
           path: artifact.path,
           title: artifact.title ?? artifact.path,
           type: artifact.type ?? "document",
-          source: "confirmed",
+          source,
         }),
+      );
+    }
+
+    for (const link of directLinks) {
+      addLinkedArtifact(
+        artifactByStableId.get(link.storyArtifactId),
+        link,
+        "confirmed",
       );
     }
 
@@ -590,22 +602,11 @@ export function registerPenpotRoutes(
       for (const rel of reviewedRels) {
         const parsed = parsePenpotReviewTarget(rel.target);
         if (!parsed || !snapshotIds.has(parsed.snapshotId)) continue;
-        const artifact = artifactByRowId.get(rel.sourceArtifactId);
-        if (!artifact?.stableId) continue;
-        const key = `${parsed.objectId}:${artifact.path}`;
-        if (!linkedMap.has(key)) {
-          linkedMap.set(
-            key,
-            penpotLinkedArtifactSchema.parse({
-              objectId: parsed.objectId,
-              artifactId: artifact.stableId,
-              path: artifact.path,
-              title: artifact.title ?? artifact.path,
-              type: artifact.type ?? "document",
-              source: "reviewed",
-            }),
-          );
-        }
+        addLinkedArtifact(
+          artifactByRowId.get(rel.sourceArtifactId),
+          parsed,
+          "reviewed",
+        );
       }
     }
 
