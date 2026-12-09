@@ -764,6 +764,7 @@ function groupTranscriptItems(
 export type WorkbenchRouteSearch = {
   thread?: string;
   draft?: string;
+  findingDraft?: string;
   newThread?: "1";
   title?: string;
 };
@@ -1339,24 +1340,28 @@ export function InteractiveWorkbenchPanel({
       onClearDraft();
       return;
     }
-    if (!search.draft) return;
+    const draft = search.findingDraft ?? search.draft;
+    if (!draft) return;
     if (search.thread) {
       if (!thread) return;
       if (thread.status === "active") {
-        setComposer(search.draft);
-      } else if (canEdit) {
-        openNewThreadDialog({
-          title: thread.title,
-          prompt: search.draft,
+        setComposer(draft);
+      } else if (search.findingDraft) {
+        toast.add({
+          title: "This thread is no longer active.",
+          description: "Return to Delivery to copy the finding.",
         });
+      } else if (canEdit) {
+        openNewThreadDialog({ title: thread.title, prompt: draft });
       }
       onClearDraft();
       return;
     }
-    setComposer(search.draft);
+    setComposer(draft);
     onClearDraft();
   }, [
     search.draft,
+    search.findingDraft,
     search.newThread,
     search.title,
     search.thread,
@@ -4233,7 +4238,7 @@ export function InteractiveWorkbenchPanel({
                         submitDecideReviewFinding({ findingId, decision })
                       }
                       onSelectFinding={setActiveFindingId}
-                      renderRecheck={
+                      renderFindingActions={
                         canEdit && selectedPrReview
                           ? (finding) => (
                               <FindingRecheck

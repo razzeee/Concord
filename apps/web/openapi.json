@@ -14692,6 +14692,9 @@
                               }
                             ]
                           },
+                          "workbenchThreadActive": {
+                            "type": "boolean"
+                          },
                           "storyPath": {
                             "type": [
                               "string",

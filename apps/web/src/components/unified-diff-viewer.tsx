@@ -8,6 +8,7 @@ import {
 } from "react";
 import { parsePatchFiles } from "@pierre/diffs";
 import { FindingEvidence } from "@/components/finding-evidence";
+import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
 import {
   FileDiff,
   type DiffLineAnnotation,
@@ -21,7 +22,6 @@ import {
   MinusCircleIcon,
   RotateCcwIcon,
   ShieldCheckIcon,
-  SparklesIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CodeBlockCopyButton } from "@/components/ui/code-block";
@@ -91,7 +91,7 @@ function InlineDiffFindingCard({
   onSelect,
   onDecide,
   onAskAgent,
-  renderRecheck,
+  renderFindingActions,
 }: {
   item: AnchoredDiffFinding;
   isActive: boolean;
@@ -100,7 +100,7 @@ function InlineDiffFindingCard({
   onSelect?: (findingId: string) => void;
   onDecide?: (findingId: string, decision: ReviewFindingDecision) => void;
   onAskAgent?: (finding: DiffReviewFinding) => void;
-  renderRecheck?: (finding: DiffReviewFinding) => ReactNode;
+  renderFindingActions?: (finding: DiffReviewFinding) => ReactNode;
 }) {
   const { finding, outsideHunk } = item;
   const isResolved = finding.decision !== "open";
@@ -290,18 +290,9 @@ function InlineDiffFindingCard({
               ) : null
             ) : (
               <>
-                {renderRecheck?.(finding)}
+                {renderFindingActions?.(finding)}
                 {onAskAgent ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-6 gap-1 px-2 text-[11px]"
-                    onClick={() => onAskAgent(finding)}
-                  >
-                    <SparklesIcon className="size-3 text-primary" />
-                    Ask agent to fix
-                  </Button>
+                  <AskAgentToFixButton onClick={() => onAskAgent(finding)} />
                 ) : null}
                 {canDecide && onDecide ? (
                   <>
@@ -348,7 +339,7 @@ export default function UnifiedDiffViewer({
   onDecideFinding,
   onSelectFinding,
   onAskAgent,
-  renderRecheck,
+  renderFindingActions,
 }: {
   diff: string;
   selectedFile?: string | null;
@@ -364,7 +355,7 @@ export default function UnifiedDiffViewer({
   ) => void;
   onSelectFinding?: (findingId: string) => void;
   onAskAgent?: (finding: DiffReviewFinding) => void;
-  renderRecheck?: (finding: DiffReviewFinding) => ReactNode;
+  renderFindingActions?: (finding: DiffReviewFinding) => ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const files = useMemo(() => {
@@ -519,7 +510,7 @@ export default function UnifiedDiffViewer({
                   onSelect={onSelectFinding}
                   onDecide={onDecideFinding}
                   onAskAgent={onAskAgent}
-                  renderRecheck={renderRecheck}
+                  renderFindingActions={renderFindingActions}
                 />
               </div>
             ))}
@@ -621,7 +612,7 @@ export default function UnifiedDiffViewer({
                             onSelect={onSelectFinding}
                             onDecide={onDecideFinding}
                             onAskAgent={onAskAgent}
-                            renderRecheck={renderRecheck}
+                            renderFindingActions={renderFindingActions}
                           />
                         ))}
                       </div>

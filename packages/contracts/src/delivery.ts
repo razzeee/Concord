@@ -46,6 +46,7 @@ export const deliveryPullRequestsSchema = z.object({
       commitStatus: commitStatusSchema.optional(),
       workbenchThreadId: z.string().nullable().optional(),
       workbenchThreadNumber: z.number().int().positive().nullable().optional(),
+      workbenchThreadActive: z.boolean().optional(),
       storyPath: z.string().nullable().optional(),
       storyRevision: commitShaSchema.nullable().optional(),
       storyMatchesCurrent: z.boolean().optional(),

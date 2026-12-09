@@ -5287,6 +5287,7 @@ export function registerPlatformExtensionRoutes(
                 url: pr.url,
                 workbenchThreadId: linkedThread?.id ?? null,
                 workbenchThreadNumber: linkedThread?.number ?? null,
+                workbenchThreadActive: linkedThread?.status === "active",
                 storyPath:
                   story?.storyPath ??
                   (linkedThread?.storyArtifactId

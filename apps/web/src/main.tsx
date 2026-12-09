@@ -871,10 +871,16 @@ const schedulesRoute = createRoute({
 const workbenchThreadRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench/$threadNumber",
-  validateSearch: (search: Record<string, unknown>): { draft?: string } =>
-    typeof search.draft === "string" && search.draft
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { draft?: string; findingDraft?: string } => ({
+    ...(typeof search.draft === "string" && search.draft
       ? { draft: search.draft }
-      : {},
+      : {}),
+    ...(typeof search.findingDraft === "string" && search.findingDraft
+      ? { findingDraft: search.findingDraft }
+      : {}),
+  }),
   beforeLoad: ({ params: { threadNumber } }) => {
     if (!/^[1-9]\d*$/.test(threadNumber)) throw notFound();
   },
@@ -3238,7 +3244,7 @@ function WorkbenchPage() {
 function WorkbenchThreadPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { threadNumber } = workbenchThreadRoute.useParams();
-  const { draft } = workbenchThreadRoute.useSearch();
+  const { draft, findingDraft } = workbenchThreadRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3255,7 +3261,7 @@ function WorkbenchThreadPage() {
         key={threadNumber}
         workspace={workspace}
         workspaceId={workspaceId}
-        search={{ thread: threadNumber, draft }}
+        search={{ thread: threadNumber, draft, findingDraft }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
       />

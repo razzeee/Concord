@@ -1,6 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
+import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -81,6 +82,7 @@ import {
   Link2Icon,
   RefreshCwIcon,
   RotateCcwIcon,
+  CopyIcon,
   SparklesIcon,
   TerminalSquareIcon,
 } from "lucide-react";
@@ -2428,8 +2430,7 @@ function DeliveryPrDiffPanel({
   canEdit,
   decisionPending,
   onDecideFinding,
-  onAskAgent,
-  renderRecheck,
+  renderFindingActions,
 }: {
   workspaceId: string;
   repositoryKind: RepositoryKind;
@@ -2439,8 +2440,7 @@ function DeliveryPrDiffPanel({
   canEdit: boolean;
   decisionPending: boolean;
   onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
-  onAskAgent?: (finding: DiffReviewFinding) => void;
-  renderRecheck?: (finding: DiffReviewFinding) => React.ReactNode;
+  renderFindingActions: (finding: DiffReviewFinding) => React.ReactNode;
 }) {
   const [split, setSplit] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -2647,8 +2647,7 @@ function DeliveryPrDiffPanel({
                   deciding={decisionPending}
                   onDecideFinding={onDecideFinding}
                   onSelectFinding={setActiveFindingId}
-                  onAskAgent={onAskAgent}
-                  renderRecheck={renderRecheck}
+                  renderFindingActions={renderFindingActions}
                 />
               </Suspense>
             ) : (
@@ -2902,37 +2901,56 @@ export function DeliveryHubView({
   );
   const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
 
-  const askAgentToFixFinding = (
+  function findingAction(
     pr: WorkspacePullRequest,
     finding: Pick<
       DiffReviewFinding,
       "severity" | "title" | "filePath" | "startLine" | "endLine" | "body"
     >,
-  ) => {
+  ) {
+    if (!canUseEngineering || contextRepository) return null;
     const prompt = formatFindingFixPrompt(finding);
-    if (pr.workbenchThreadNumber) {
-      void navigate({
-        to: "/$workspaceSlug/workbench/$threadNumber",
-        params: {
-          workspaceSlug,
-          threadNumber: String(pr.workbenchThreadNumber),
-        },
-        search: {
-          draft: prompt,
-        },
-      });
-    } else {
-      void navigate({
-        to: "/$workspaceSlug/workbench",
-        params: { workspaceSlug },
-        search: {
-          newThread: "1",
-          title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 120),
-          draft: `In PR #${pr.number} (${pr.headRef}):\n${prompt}`,
-        },
-      });
+    const threadNumber = pr.workbenchThreadActive
+      ? pr.workbenchThreadNumber
+      : null;
+    if (threadNumber) {
+      return (
+        <AskAgentToFixButton
+          onClick={() =>
+            void navigate({
+              to: "/$workspaceSlug/workbench/$threadNumber",
+              params: {
+                workspaceSlug,
+                threadNumber: String(threadNumber),
+              },
+              search: {
+                findingDraft: prompt,
+              },
+            })
+          }
+        />
+      );
     }
-  };
+    async function copyFinding() {
+      try {
+        await navigator.clipboard.writeText(
+          `${pr.url} (${pr.headRef})\n${prompt}`,
+        );
+        toast.add({ title: "You copied the finding." });
+      } catch {
+        toast.add({
+          type: "error",
+          title: "Concord could not copy the finding.",
+        });
+      }
+    }
+    return (
+      <Button type="button" size="xs" variant="outline" onClick={copyFinding}>
+        <CopyIcon data-icon="inline-start" />
+        Copy finding
+      </Button>
+    );
+  }
 
   function recheckButton(
     finding: DiffReviewFinding,
@@ -3039,21 +3057,9 @@ export function DeliveryHubView({
                       <Badge variant="outline" className="capitalize">
                         {finding.decision}
                       </Badge>
-                      {canUseEngineering &&
-                      !contextRepository &&
-                      pr &&
-                      finding.decision === "open" ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-6 gap-1 px-2 text-xs"
-                          onClick={() => askAgentToFixFinding(pr, finding)}
-                        >
-                          <SparklesIcon className="size-3 text-primary" />
-                          Ask agent to fix
-                        </Button>
-                      ) : null}
+                      {pr && finding.decision === "open"
+                        ? findingAction(pr, finding)
+                        : null}
                       {recheckButton(finding, review, pr)}
                       {canEdit ? (
                         finding.decision === "open" ? (
@@ -3260,14 +3266,12 @@ export function DeliveryHubView({
             onDecideFinding={(findingId, decision) =>
               submitDecideFindingMutation({ findingId, decision })
             }
-            onAskAgent={
-              canUseEngineering && !contextRepository
-                ? (finding) => askAgentToFixFinding(pr, finding)
-                : undefined
-            }
-            renderRecheck={(finding) =>
-              recheckButton(finding, latestReview, pr)
-            }
+            renderFindingActions={(finding) => (
+              <>
+                {recheckButton(finding, latestReview, pr)}
+                {findingAction(pr, finding)}
+              </>
+            )}
           />
         ) : latestReview ? (
           renderReviewBlock(latestReview, pr)
