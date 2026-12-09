@@ -395,6 +395,8 @@ export * from './getApiWorkspacesWorkspaceIdPullRequests200Delivery';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200Provider';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
+export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt';
+export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceiptStoryOutcome';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsDelivery';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsHistorical';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsNumberDiff200';

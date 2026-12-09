@@ -97,6 +97,7 @@ import {
   type AgentSkillUseCase,
   type Capability,
   type MergeReceipt,
+  mergeReceiptSchema,
   type RepositoryKind,
   reviewCitationSideSchema,
   type WorkbenchPermissionMode,
@@ -4945,14 +4946,15 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
-  async function recordedImplementationStories(
+  async function loadPullRequestStoriesAndReceipts(
     workspaceId: string,
     repositoryId: string,
     urls: string[],
     selection?: { paths: string[]; exactRevision?: string },
     stories = new Map<string, ImplementationStory>(),
   ) {
-    if (!urls.length && !selection) return stories;
+    const receipts = new Map<string, MergeReceipt>();
+    if (!urls.length && !selection) return { stories, receipts };
     const url = sql<string>`${auditEvents.metadata}->>'pullRequestUrl'`;
     const repositoryScope = and(
       eq(auditEvents.workspaceId, workspaceId),
@@ -4980,7 +4982,7 @@ export function registerPlatformExtensionRoutes(
           ),
         );
     const rows = await db
-      .select({ metadata: auditEvents.metadata })
+      .select({ metadata: auditEvents.metadata, action: auditEvents.action })
       .from(auditEvents)
       .where(
         and(
@@ -4996,8 +4998,13 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .orderBy(asc(auditEvents.id));
-    for (const { metadata } of rows) {
+    for (const { action, metadata } of rows) {
       if (typeof metadata.pullRequestUrl !== "string") continue;
+      if (action === "pull_request.merged_in_tandem") {
+        const receipt = mergeReceiptSchema.safeParse(metadata);
+        if (receipt.success)
+          receipts.set(metadata.pullRequestUrl, receipt.data);
+      }
       const existing = stories.get(metadata.pullRequestUrl);
       if (existing && typeof metadata.deliveredStoryFingerprint === "string") {
         existing.deliveredStoryFingerprint = metadata.deliveredStoryFingerprint;
@@ -5021,7 +5028,7 @@ export function registerPlatformExtensionRoutes(
         });
       }
     }
-    return stories;
+    return { stories, receipts };
   }
 
   async function legacyImplementationBranches(
@@ -5194,20 +5201,21 @@ export function registerPlatformExtensionRoutes(
             (!t.applicationRepositoryUrl ||
               t.applicationRepositoryUrl === `${repositoryUrl}.git`),
         );
-        const implementationStories = await recordedImplementationStories(
-          ctx.workspaceId,
-          repository.id,
-          [...raw.map((pr) => pr.url), ...legacyStories.keys()],
-          query.storyPath?.length && query.storyRevision
-            ? {
-                paths: query.storyPath,
-                exactRevision: query.historical
-                  ? query.storyRevision
-                  : undefined,
-              }
-            : undefined,
-          legacyStories,
-        );
+        const { stories: implementationStories, receipts } =
+          await loadPullRequestStoriesAndReceipts(
+            ctx.workspaceId,
+            repository.id,
+            [...raw.map((pr) => pr.url), ...legacyStories.keys()],
+            query.storyPath?.length && query.storyRevision
+              ? {
+                  paths: query.storyPath,
+                  exactRevision: query.historical
+                    ? query.storyRevision
+                    : undefined,
+                }
+              : undefined,
+            legacyStories,
+          );
         const currentStories = await findThreadsWithUnchangedStories(
           ctx.workspaceId,
           [...sortedThreads, ...implementationStories.values()],
@@ -5301,6 +5309,7 @@ export function registerPlatformExtensionRoutes(
                   ? { storyMatchesCurrent: currentStories.has(story.id) }
                   : {}),
                 ...(detailed && {
+                  mergeReceipt: receipts.get(pr.url),
                   commitStatus: await client.commitStatus(pr.headSha),
                   mergeSha:
                     pr.merged &&
@@ -6016,10 +6025,12 @@ export function registerPlatformExtensionRoutes(
       const linkedStory =
         matchingThread ??
         (
-          await recordedImplementationStories(ctx.workspaceId, codeRepo.id, [
-            prDetail.url,
-          ])
-        ).get(prDetail.url);
+          await loadPullRequestStoriesAndReceipts(
+            ctx.workspaceId,
+            codeRepo.id,
+            [prDetail.url],
+          )
+        ).stories.get(prDetail.url);
       const linkedStoryPath = linkedStory?.storyPath;
       const storyRevision = linkedStory?.storyRevision;
 
@@ -6211,8 +6222,35 @@ export function registerPlatformExtensionRoutes(
       );
       const contextUpdated = storyOutcome === "updated";
       const updatedStoryPath = contextUpdated ? linkedStoryPath : null;
+      const receipt: MergeReceipt = {
+        merged: true,
+        pullRequestNumber: prNumber,
+        mergeCommitSha,
+        contextUpdated,
+        updatedStoryPath: updatedStoryPath ?? null,
+        linkedStoryPath: linkedStoryPath ?? null,
+        storyOutcome,
+        storyUpdateRequiresReview: storyOutcome === "requires_review",
+      };
 
-      // 4. Clean up any associated interactive thread & worktree
+      await db.transaction(async (tx) => {
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "pull_request.merged_in_tandem",
+          targetType: "repository_connection",
+          targetId: codeRepo.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            ...receipt,
+            strategy,
+            pullRequestUrl: prDetail.url,
+            ...(deliveredStoryFingerprint ? { deliveredStoryFingerprint } : {}),
+          },
+        });
+      });
+
       if (matchingThread) {
         await closeInteractiveSession(matchingThread.id);
         await removeSessionWorktree(
@@ -6229,37 +6267,7 @@ export function registerPlatformExtensionRoutes(
           .where(eq(interactiveThreads.id, matchingThread.id));
       }
 
-      await db.transaction(async (tx) => {
-        await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: "pull_request.merged_in_tandem",
-          targetType: "repository_connection",
-          targetId: codeRepo.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            pullRequestNumber: prNumber,
-            strategy,
-            mergeCommitSha,
-            contextUpdated,
-            updatedStoryPath,
-            pullRequestUrl: prDetail.url,
-            ...(deliveredStoryFingerprint ? { deliveredStoryFingerprint } : {}),
-          },
-        });
-      });
-
-      return {
-        merged: true,
-        pullRequestNumber: prNumber,
-        mergeCommitSha,
-        contextUpdated,
-        updatedStoryPath,
-        linkedStoryPath: linkedStoryPath ?? null,
-        storyOutcome,
-        storyUpdateRequiresReview: storyOutcome === "requires_review",
-      };
+      return receipt;
     },
   );
 

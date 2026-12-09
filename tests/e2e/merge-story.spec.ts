@@ -7,6 +7,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
     }) => {
       const workspaceId = "625d32a1-88c4-4004-ba31-9fc5cfc57149";
       const editor = scenario !== "no edit access";
+      let reopened = false;
       const storyLookup = Promise.withResolvers<void>();
       await page.emulateMedia({
         colorScheme: entry.startsWith("workbench") ? "dark" : "light",
@@ -49,6 +50,17 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         relationships: [],
         errors: [],
       };
+      const mergeReceipt = {
+        merged: true,
+        pullRequestNumber: 7,
+        mergeCommitSha: entry.startsWith("delivery") ? "b".repeat(40) : null,
+        contextUpdated: false,
+        updatedStoryPath: null,
+        linkedStoryPath: storyPath,
+        storyOutcome: entry.startsWith("delivery")
+          ? "requires_review"
+          : "story_changed",
+      };
       await page.route(
         (url) => url.pathname.startsWith("/api/"),
         async (route) => {
@@ -60,13 +72,21 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               status: 404,
               json: { error: { message: "Story not found" } },
             });
-          if (path === `${base}/drafts` && route.request().method() === "POST")
+          if (
+            path === `${base}/drafts` &&
+            route.request().method() === "POST"
+          ) {
+            expect(route.request().postDataJSON()).toMatchObject({
+              path: storyPath,
+              baseRevision: "a".repeat(40),
+            });
             return route.fulfill({
               status: 201,
               json: { id: thread.id, number: 2 },
             });
+          }
           if (path === `${base}/pull-requests/7/merge`) {
-            pr.state = "closed";
+            pr.state = "merged";
             thread.status = "merged";
           }
           if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
@@ -83,19 +103,24 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           };
           const responses: Record<string, unknown> = {
             "/api/session": {
-              user: { name: "Engineer", email: "eng@example.test" },
+              user: reopened
+                ? { name: "Another member", email: "member@example.test" }
+                : { name: "Engineer", email: "eng@example.test" },
             },
             "/api/workspaces": [
               {
                 id: workspaceId,
                 slug: "billing",
                 name: "Billing",
-                role: "engineer",
+                role: reopened
+                  ? editor
+                    ? "product_owner"
+                    : "viewer"
+                  : "engineer",
                 capabilities: ["core", "product", "delivery"],
                 actions: [
                   "workspace.view",
-                  "engineering.use",
-                  "delivery.use",
+                  ...(!reopened ? ["engineering.use", "delivery.use"] : []),
                   ...(editor ? ["product.use"] : []),
                 ],
               },
@@ -105,7 +130,13 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
             [`${base}/workbench/threads/${thread.id}`]: detail,
             [`${base}/pull-requests`]: {
               pullRequests: [
-                pr,
+                {
+                  ...pr,
+                  ...(pr.state === "merged" && {
+                    mergeReceipt,
+                    mergeSha: "b".repeat(40),
+                  }),
+                },
                 {
                   ...pr,
                   number: 8,
@@ -119,15 +150,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               repositoryUrl: "https://forge.example/team/app",
             },
             [`${base}/pull-requests/7/diff`]: { changedFiles: [], diff: "" },
-            [`${base}/pull-requests/7/merge`]: {
-              merged: true,
-              pullRequestNumber: 7,
-              mergeCommitSha: "b".repeat(40),
-              contextUpdated: false,
-              updatedStoryPath: null,
-              linkedStoryPath: storyPath,
-              storyOutcome: "story_changed",
-            },
+            [`${base}/pull-requests/7/merge`]: mergeReceipt,
             [`${base}/artifacts`]: {
               artifacts: [story],
               indexedRevision: "a".repeat(40),
@@ -169,9 +192,16 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         .click();
       const receipt = page.locator('[data-slot="toast"]');
       await expect(receipt).toContainText("Merged PR #7");
-      await expect(receipt).toContainText("The story changed");
-      await expect(receipt).toContainText("bbbbbbbb");
-      const action = receipt.getByRole("button", { name: "Open story" });
+      const reason =
+        mergeReceipt.storyOutcome === "requires_review"
+          ? "This workspace requires context review."
+          : "The story changed";
+      await expect(receipt).toContainText(reason);
+      if (mergeReceipt.mergeCommitSha)
+        await expect(receipt).toContainText("bbbbbbbb");
+      const action = receipt.getByRole("button", {
+        name: "Open current story",
+      });
       if (scenario === "editor") {
         if (entry.startsWith("delivery"))
           await expect(
@@ -185,12 +215,36 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await page.getByRole("button", { name: "Edit draft" }).click();
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await expect(
-          page.getByText("b".repeat(40), { exact: true }),
+          page.getByText("Merge reference: PR #7", { exact: false }),
         ).toBeVisible();
+        if (mergeReceipt.mergeCommitSha)
+          await expect(
+            page.getByText(mergeReceipt.mergeCommitSha, { exact: true }),
+          ).toBeVisible();
       } else {
         if (scenario === "deleted story")
           await expect(receipt).toContainText("unavailable for editing");
         await expect(action).toHaveCount(0);
+      }
+      reopened = true;
+      await page.goto("/billing/delivery?pr=7");
+      await page.reload();
+      const row = page.locator("#delivery-pr-7");
+      await expect(row).toContainText(reason);
+      const followUp = row.getByRole("link", { name: "Open current story" });
+      if (scenario === "editor") {
+        await followUp.click();
+        await expect(page).not.toHaveURL(/[?&]rev=/);
+        await page.getByRole("button", { name: "Edit draft" }).click();
+        await expect(page).toHaveURL(/\/billing\/drafts\/2/);
+        await page.reload();
+        await expect(
+          page.getByText("Merge reference: PR #7", { exact: false }),
+        ).toContainText("b".repeat(40));
+      } else {
+        if (scenario === "deleted story")
+          await expect(row).toContainText("unavailable for editing");
+        await expect(followUp).toHaveCount(0);
       }
     });
   }
