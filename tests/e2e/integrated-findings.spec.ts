@@ -34,20 +34,20 @@ const SAMPLE_CODE_DIFF = [
   "+  return next;",
   " }",
   "diff --git a/src/refunds/receipt.ts b/src/refunds/receipt.ts",
-  "--- a/src/refunds/receipt.ts",
+  "new file mode 100644",
+  "--- /dev/null",
   "+++ b/src/refunds/receipt.ts",
-  "@@ -1,6 +1,11 @@",
-  ' import type { RefundRecord } from "./types";',
-  " ",
-  " export async function dispatchRefundReceipt(refund: RefundRecord) {",
-  "-  return null;",
+  "@@ -0,0 +1,10 @@",
+  '+import type { RefundRecord } from "./types";',
+  "+",
+  "+export async function dispatchRefundReceipt(refund: RefundRecord) {",
   "+  const subject = `Refund receipt for payment ${refund.paymentId}`;",
   "+  await fetch(process.env.MAILER_URL!, {",
   '+    method: "POST",',
   "+    body: JSON.stringify({ to: refund.customerEmail, subject, amount: refund.amountCents }),",
   "+  });",
   "+  return { dispatched: true };",
-  " }",
+  "+}",
 ].join("\n");
 
 const SAMPLE_STORY_DIFF = [
@@ -68,8 +68,11 @@ for (const theme of ["light", "dark"] as const) {
   test(`integrated code review findings in workbench diff and delivery hub (${theme})`, async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     await page.emulateMedia({ colorScheme: theme });
     const now = "2026-12-03T16:45:00.000Z";
+    let linked = false;
+    let sentMessages = 0;
     const thread = {
       id: THREAD_ID,
       number: 42,
@@ -220,6 +223,7 @@ for (const theme of ["light", "dark"] as const) {
           path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) &&
           method === "POST"
         ) {
+          sentMessages++;
           return route.fulfill({
             status: 202,
             json: {
@@ -307,7 +311,7 @@ for (const theme of ["light", "dark"] as const) {
             diff: {
               changedFiles: [
                 { status: "M", path: "src/refunds/balance.ts" },
-                { status: "M", path: "src/refunds/receipt.ts" },
+                { status: "A", path: "src/refunds/receipt.ts" },
               ],
               diff: SAMPLE_CODE_DIFF,
               headSha: BASE_REV,
@@ -336,6 +340,8 @@ for (const theme of ["light", "dark"] as const) {
                 headRef: "feat/refund-cap-receipts",
                 headSha: CODE_REV,
                 baseRef: "main",
+                workbenchThreadNumber: linked ? thread.number : null,
+                workbenchThreadActive: linked && thread.status === "active",
                 url:
                   url.searchParams.get("repositoryKind") === "context"
                     ? "http://localhost:3000/acme/context/pulls/42"
@@ -360,10 +366,10 @@ for (const theme of ["light", "dark"] as const) {
                 deletions: 3,
               },
               {
-                status: "M",
+                status: "A",
                 path: "src/refunds/receipt.ts",
-                additions: 6,
-                deletions: 1,
+                additions: 10,
+                deletions: 0,
               },
             ],
           },
@@ -472,7 +478,23 @@ for (const theme of ["light", "dark"] as const) {
 
     // 2. Delivery Hub PR diff with inline findings
     await page.goto(`/acme-billing/delivery`);
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.getByRole("button", { name: "Inspect diff & findings" }).click();
+    await historicalFinding.screenshot({
+      path: test.info().outputPath("copy-finding.png"),
+    });
+    await historicalFinding
+      .getByRole("button", { name: "Copy finding" })
+      .click({ timeout: 5000 });
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain(thread.pullRequestUrl);
+    expect(copied).toContain("src/refunds/receipt.ts");
+    expect(copied).toContain(
+      "Unchecked mailer response and missing request timeout",
+    );
+    await expect(page).toHaveURL(/\/delivery$/);
     await expect(page.getByText("PR #42 diff (2 files)")).toBeVisible();
     await expect(
       page.getByText(
@@ -527,6 +549,51 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       deliveryFirstFinding.getByRole("button", { name: "Ask agent to fix" }),
     ).toHaveCount(0);
+    await expect(
+      deliveryFirstFinding.getByRole("button", { name: "Copy finding" }),
+    ).toHaveCount(0);
+    linked = true;
+    thread.status = "archived";
+    await page.goto("/acme-billing/delivery");
+    await page.getByText("Show 3 review findings as list").click();
+    await page
+      .getByRole("button", { name: "Copy finding" })
+      .first()
+      .click({ timeout: 5000 });
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+      findings[0]!.title,
+    );
+    await expect(page).toHaveURL(/\/delivery$/);
+    thread.status = "active";
+    await page.reload();
+    await page.getByText("Show 3 review findings as list").click();
+    await page
+      .getByRole("button", { name: "Ask agent to fix" })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/workbench\/42$/);
+    await expect(page.getByPlaceholder(/^Ask a follow-up/)).toHaveValue(
+      /Negative remaining balance bypasses guard/,
+    );
+    thread.status = "archived";
+    await page.goto(
+      "/acme-billing/workbench/42?findingDraft=Address%20the%20finding",
+    );
+    await expect(
+      page.getByText("Return to Delivery to copy the finding."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("dialog", { name: "New coding thread" }),
+    ).toHaveCount(0);
+    await page.goto(
+      "/acme-billing/workbench/42?draft=Continue%20the%20discussion",
+    );
+    const dialog = page.getByRole("dialog", { name: "New coding thread" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator("textarea")).toHaveValue(
+      "Continue the discussion",
+    );
+    expect(sentMessages).toBe(0);
   });
 
   test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({

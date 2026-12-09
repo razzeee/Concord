@@ -23,6 +23,7 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   /** @nullable */
   workbenchThreadId?: string | null;
   workbenchThreadNumber?: number | null;
+  workbenchThreadActive?: boolean;
   /** @nullable */
   storyPath?: string | null;
   storyRevision?: string | null;
