@@ -1428,7 +1428,11 @@ function Source({
               {snapshot.objects.map((object, index) => {
                 const backlinks = (
                   snapshots.data?.linkedArtifacts ?? []
-                ).filter((item) => item.objectId === object.id);
+                ).filter(
+                  (item) =>
+                    item.snapshotId === snapshot.id &&
+                    item.objectId === object.id,
+                );
                 return (
                   <li
                     key={`${object.kind}-${object.id}-${index}`}

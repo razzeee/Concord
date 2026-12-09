@@ -7,6 +7,7 @@
 import type { GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItemSource } from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItemSource';
 
 export type GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItem = {
+  snapshotId: string | null;
   /** @minLength 1 */
   objectId: string;
   /** @minLength 1 */
