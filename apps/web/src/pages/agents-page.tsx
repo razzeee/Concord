@@ -155,10 +155,12 @@ function CopyTextButton({
   value,
   label,
   text,
+  onCopyError,
 }: {
   value: string;
   label: string;
   text?: string;
+  onCopyError?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
@@ -168,6 +170,7 @@ function CopyTextButton({
       toast({ title: `Copied ${label}` });
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
+      onCopyError?.();
       toast({
         title: "Copy failed",
         description: "Select and copy the value manually.",
@@ -2866,8 +2869,18 @@ function McpServerTab({
   });
   const session = concord.useGetApiSession();
   const isImpersonating = Boolean(session.data?.impersonation);
+  const agentInstructions = [
+    `Add a remote Model Context Protocol server named "concord" to this client. Use this endpoint: ${mcpUrl}`,
+    "Send my personal Bearer token in the Authorization header as Bearer <token>. Read the token from the client's secret store or the CONCORD_MCP_TOKEN environment variable.",
+    isArchived || isImpersonating
+      ? "Token creation is unavailable in this session. If I have no token, pause setup."
+      : "If I need a token, tell me to open Agents & skills, select MCP server, and create one under Personal Bearer tokens.",
+    "Show me how to set the token locally. Keep it out of chat and version control.",
+    "Connect to the server and list its tools to verify the setup.",
+  ].join("\n\n");
   const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
   const [showSnippet, setShowSnippet] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(false);
 
   const createMcpToken = concord.usePostApiWorkspacesWorkspaceIdMcpTokens({
     mutation: {
@@ -2966,8 +2979,13 @@ function McpServerTab({
             </div>
           </div>
 
-          {/* Diagnostics */}
           <div className="flex flex-wrap items-center gap-3">
+            <CopyTextButton
+              value={agentInstructions}
+              label="agent instructions"
+              text="Copy agent instructions"
+              onCopyError={() => setShowInstructions(true)}
+            />
             <Button
               type="button"
               variant="outline"
@@ -2997,6 +3015,25 @@ function McpServerTab({
               </span>
             ) : null}
           </div>
+
+          {showInstructions ? (
+            <div className="flex flex-col items-start gap-2">
+              <Textarea
+                aria-label="Agent instructions"
+                readOnly
+                value={agentInstructions}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowInstructions(false)}
+              >
+                Hide instructions
+              </Button>
+            </div>
+          ) : null}
 
           {/* Exposed Tools */}
           <div className="space-y-2.5 border-t border-border/70 pt-4">
