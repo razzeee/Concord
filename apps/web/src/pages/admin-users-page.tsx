@@ -646,7 +646,7 @@ export function AdminUsersPage() {
 
   return (
     <main className={`mx-auto max-w-5xl ${pagePad}`}>
-      <AdminNav active="users" />
+      <AdminNav showSystemSettings={isAdministrator} />
 
       <header className="flex flex-col gap-4 pb-7 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">

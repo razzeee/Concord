@@ -353,6 +353,11 @@ const AdminAuthPageView = lazy(() =>
     default: m.AdminAuthPage,
   })),
 );
+const AdminSettingsPageView = lazy(() =>
+  import("@/pages/admin-settings-page").then((m) => ({
+    default: m.AdminSettingsPage,
+  })),
+);
 const MembersPageView = lazy(() =>
   import("@/pages/members-page").then((m) => ({ default: m.MembersPage })),
 );
@@ -463,9 +468,10 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: async () => {
     try {
-      await queryClient.ensureQueryData(
+      const session = await queryClient.ensureQueryData(
         concord.getGetApiSessionQueryOptions(sessionOptions),
       );
+      return { session };
     } catch {
       themeController.apply("system");
       throw redirect({ to: "/login" });
@@ -490,6 +496,16 @@ const adminAuthRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/admin/auth",
   component: AdminAuthPage,
+});
+const adminSettingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/settings",
+  beforeLoad: ({ context: { session } }) => {
+    if (!session.user.isAdministrator) {
+      throw redirect({ to: "/", replace: true });
+    }
+  },
+  component: AdminSettingsPage,
 });
 const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -947,6 +963,7 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminUsersRoute,
     adminAuthRoute,
+    adminSettingsRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
@@ -1037,6 +1054,14 @@ function AdminAuthPage() {
   return (
     <Suspense fallback={<PageSkeleton />}>
       <AdminAuthPageView />
+    </Suspense>
+  );
+}
+
+function AdminSettingsPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminSettingsPageView />
     </Suspense>
   );
 }
@@ -1205,6 +1230,14 @@ function AppLayout() {
                           >
                             <ShieldCheckIcon />
                             Authentication
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              void router.navigate({ to: "/admin/settings" })
+                            }
+                          >
+                            <SettingsIcon />
+                            System settings
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
                       </>

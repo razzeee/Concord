@@ -286,7 +286,7 @@ export function AdminAuthPage() {
 
   return (
     <main className={`mx-auto max-w-4xl ${pagePad}`}>
-      <AdminNav active="auth" />
+      <AdminNav showSystemSettings={isAdministrator} />
 
       <header className="pb-7">
         <div className="mb-1 text-xs font-medium text-muted-foreground">

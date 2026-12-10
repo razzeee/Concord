@@ -1,32 +1,36 @@
 import { Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, ShieldCheckIcon, UsersIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  SettingsIcon,
+  ShieldCheckIcon,
+  UsersIcon,
+} from "lucide-react";
 
-export function AdminNav({ active }: { active: "users" | "auth" }) {
+const adminLinkClass =
+  "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground";
+
+export function AdminNav({
+  showSystemSettings,
+}: {
+  showSystemSettings: boolean;
+}) {
   return (
     <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-3">
-      <div className="flex items-center gap-1">
-        <Link
-          to="/admin/users"
-          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            active === "users"
-              ? "bg-muted text-foreground"
-              : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-          }`}
-        >
+      <div className="flex flex-wrap items-center gap-1">
+        <Link to="/admin/users" className={adminLinkClass}>
           <UsersIcon className="size-3.5" />
           Users
         </Link>
-        <Link
-          to="/admin/auth"
-          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-            active === "auth"
-              ? "bg-muted text-foreground"
-              : "text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-          }`}
-        >
+        <Link to="/admin/auth" className={adminLinkClass}>
           <ShieldCheckIcon className="size-3.5" />
           Authentication
         </Link>
+        {showSystemSettings ? (
+          <Link to="/admin/settings" className={adminLinkClass}>
+            <SettingsIcon className="size-3.5" />
+            System settings
+          </Link>
+        ) : null}
       </div>
       <Link
         to="/"

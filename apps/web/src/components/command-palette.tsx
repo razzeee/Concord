@@ -336,6 +336,16 @@ export function CommandPalette({
                 >
                   Authentication
                 </CommandItem>
+                <CommandItem
+                  key="/admin/settings"
+                  value="Admin System settings version commit build /admin/settings"
+                  onSelect={() => {
+                    setOpen(false);
+                    void navigate({ to: "/admin/settings" });
+                  }}
+                >
+                  System settings
+                </CommandItem>
               </CommandGroup>
             ) : null}
             {workspace && (
