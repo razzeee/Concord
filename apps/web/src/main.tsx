@@ -1877,6 +1877,10 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const openPrs = (prsSummary.data?.pullRequests ?? []).filter(
     (pr) => pr.state === "open",
   );
+  const prsUnavailable =
+    prsSummary.isError || prsSummary.data?.delivery?.unavailable;
+  const noPullRequestRepository =
+    prsSummary.isSuccess && prsSummary.data.repositoryFullName === null;
   const hasDeliveryCapability = Boolean(
     workspace?.capabilities.includes("delivery"),
   );
@@ -1916,6 +1920,13 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       agentsSummary.isError ||
       (hasDesignCapability && penpotConnection.isError));
   const repoList = repositoriesSummary.data ?? [];
+  const primaryApplication = repoList.find(
+    (repo) => repo.kind === "primary_application",
+  );
+  const primaryRepositoryName =
+    prsSummary.data?.repositoryFullName ??
+    primaryApplication?.activeRepository?.fullName ??
+    primaryApplication?.provider?.fullName;
   const contextReady = repoList.some(
     (repo) => repo.kind === "context" && repo.revision,
   );
@@ -2202,18 +2213,34 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 <CardHeader className="pb-2">
                   <CardDescription className="flex items-center gap-1.5">
                     <GitPullRequestIcon className="size-3.5" />
-                    Open PRs
+                    Recent open pull requests
                   </CardDescription>
                   <CardTitle className="text-3xl font-semibold tabular-nums">
                     {prsSummary.isPending ? (
                       <Skeleton className="h-9 w-12" />
+                    ) : prsUnavailable ? (
+                      <span className="text-lg">Unavailable</span>
+                    ) : noPullRequestRepository ? (
+                      <span className="text-lg">Not connected</span>
                     ) : (
                       openPrs.length
                     )}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className="hidden text-xs text-muted-foreground sm:block">
-                  Review and merge code with stories
+                <CardContent>
+                  <CardDescription>
+                    This count covers the latest 30 pull requests in the primary
+                    application repository
+                    {primaryRepositoryName && (
+                      <>
+                        {" "}
+                        <span className="break-all">
+                          {primaryRepositoryName}
+                        </span>
+                      </>
+                    )}
+                    .
+                  </CardDescription>
                 </CardContent>
               </Card>
             </Link>
@@ -2522,11 +2549,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   </div>
                 ) : !hasAttentionItems ? (
                   <p className="py-4 text-sm text-muted-foreground">
-                    {showOnboardingChecklist
-                      ? "Complete the workspace setup checklist above to get started."
-                      : onboardingError
-                        ? "Could not check workspace setup status. Refresh to try again."
-                        : "You\u2019re all caught up. Nothing needs your attention right now."}
+                    {(canDeliver || canReview) && prsUnavailable
+                      ? "Could not check pull requests for the primary application. Refresh to try again."
+                      : showOnboardingChecklist
+                        ? "Complete the workspace setup checklist above to get started."
+                        : onboardingError
+                          ? "Could not check workspace setup status. Refresh to try again."
+                          : (canDeliver || canReview) && noPullRequestRepository
+                            ? "Pull requests are unavailable because the primary application repository is not connected."
+                            : "You\u2019re all caught up. Nothing needs your attention right now."}
                   </p>
                 ) : null}
               </CardContent>
