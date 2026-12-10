@@ -2,6 +2,12 @@
 
 Status: ready-for-agent
 
+## Implementation status
+
+- [PR #94](https://github.com/razzeee/Concord/pull/94) shipped reviews of pinned application and context changes, independent verifier passes, checked diff anchors, reviewer-initiated rechecks, and AgentsView records. Its verification used real GitLab merge requests and disposable Forgejo pull requests with deterministic model responses.
+- [PR #155](https://github.com/razzeee/Concord/pull/155) shipped review history scoped to the pull request and repository version. Earlier open findings stay visible when a later review reports none, and saved history remains available for pinned requests during forge outages.
+- [Issue #01](issues/01-link-finding-requests-and-record-decision-notes.md) tracks the remaining Workbench handoff and decision notes. The end-to-end acceptance flow below stays open until those steps can be verified.
+
 ## Problem Statement
 
 A reviewer needs to know what a proposed change gets wrong, which revision contains the problem and whether the next change fixes it. Concord can display findings and prepare a Workbench request, but the reviewer cannot reliably follow a finding through the sent message, updated diff and final decision. A later review can mark an earlier finding fixed simply because it did not report it again.

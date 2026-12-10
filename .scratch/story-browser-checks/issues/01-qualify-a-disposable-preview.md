@@ -9,4 +9,9 @@
 - [ ] Start one pinned preview and browser inside the runner boundary. Confirm readiness before interacting. Use a synthetic contributor account, with no live credentials or external target.
 - [ ] At 390 × 844, submit a named draft and reload. Record **Passed** when it persists and **Failed** when the application loses it. Record the observed state, tested revision, viewport, and screenshot from the disposable preview.
 - [ ] Exercise the missing contributor fixture and missing preview configuration. Record **Blocked** with a reason; neither case contacts a live URL or launches the browser in the API process.
-- [ ] Extend the existing real-runner acceptance and isolation coverage. Record a successful qualification on the configured host; a mocked browser or dependency readiness probe alone does not qualify the preview.
+- [x] Add real-runner [acceptance](../../../tests/e2e/command-runtime.acceptance.ts#L292) and [isolation](../../../tests/isolation/command-runtime.test.ts#L351) coverage.
+- [ ] Run `pnpm test:isolation` and `pnpm test:acceptance` on the designated runner. Record the host, tested revision, and results, including the authorized screenshot view and the outcomes when optional or required capture fails.
+
+## Recorded evidence
+
+[PR #117](https://github.com/razzeee/Concord/pull/117) records Passed, Failed, and Blocked outcomes with pinned Chromium in local Bubblewrap. Its designated-runner suites stopped at host preflight because the rootless XFS test pool was unavailable. The API test used a fixture receipt. Neither result qualifies the designated runner.
