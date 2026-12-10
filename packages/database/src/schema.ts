@@ -973,6 +973,7 @@ export const storyBrowserChecks = pgTable(
     storyId: text("story_id").notNull(),
     capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
     proposal: jsonb("proposal").$type<BrowserCheckProposal>().notNull(),
+    confirmationId: uuid("confirmation_id"),
     confirmedBy: uuid("confirmed_by").notNull(),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true })
       .defaultNow()
@@ -990,6 +991,12 @@ export const storyBrowserChecks = pgTable(
       table.workspaceId,
       table.storyId,
       table.confirmedAt,
+    ),
+    uniqueIndex("story_browser_checks_confirmation_idx").on(
+      table.workspaceId,
+      table.storyId,
+      table.confirmedBy,
+      table.confirmationId,
     ),
   ],
 );

@@ -22,6 +22,19 @@ export const browserCheckProposalSchema = z.strictObject({
 
 export type BrowserCheckProposal = z.infer<typeof browserCheckProposalSchema>;
 
+export const browserCheckConfirmationSchema = browserCheckProposalSchema.extend(
+  {
+    confirmationId: z.uuid(),
+    expectedActorId: z.uuid(),
+  },
+);
+export type BrowserCheckConfirmation = z.infer<
+  typeof browserCheckConfirmationSchema
+>;
+export const legacyBrowserCheckIdSchema = z.uuid({ version: "v5" });
+export const ambiguousBrowserCheckMessage =
+  "This older proposal cannot be matched to your check history. Review the history and use Retry check to start another attempt.";
+
 export function matchesCheckApplication(
   application: BrowserCheckProposal["application"] | null,
   pin: BrowserCheckProposal["application"],
@@ -46,6 +59,24 @@ export function matchesCheckCriterion(
         item.offset === proposal.criterion.offset &&
         item.text === proposal.criterion.text,
     )
+  );
+}
+
+export function matchesCheckProposal(
+  recorded: BrowserCheckProposal,
+  submitted: BrowserCheckProposal,
+) {
+  return (
+    matchesCheckApplication(recorded.application, submitted.application) &&
+    matchesCheckCriterion(
+      recorded.storyRevision,
+      [recorded.criterion],
+      submitted,
+    ) &&
+    recorded.action === submitted.action &&
+    recorded.expected === submitted.expected &&
+    recorded.width === submitted.width &&
+    recorded.height === submitted.height
   );
 }
 
@@ -112,7 +143,9 @@ export const storyChecksSchema = z.object({
     .object({ action: z.string(), expected: z.string() })
     .nullable()
     .optional(),
-  attempts: z.array(browserCheckSchema),
+  attempts: z.array(
+    browserCheckSchema.extend({ confirmationId: z.uuid().optional() }),
+  ),
 });
 
 export type BrowserCheck = z.infer<typeof browserCheckSchema>;

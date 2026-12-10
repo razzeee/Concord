@@ -393,6 +393,10 @@ test("a reviewer opens Chromium evidence from a confirmed story check", async ({
             .toEqual([pins.get("context"), pins.get(kind), null]);
           const history = await (await page.request.get(checks)).json();
           const blocked = await post(page.request, baseURL, checks, {
+            confirmationId: crypto.randomUUID(),
+            expectedActorId: (
+              await (await page.request.get("/api/session")).json()
+            ).user.id,
             storyRevision: history.storyRevision,
             application: history.application,
             criterion: history.criteria[0],

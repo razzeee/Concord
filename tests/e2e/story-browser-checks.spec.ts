@@ -1,5 +1,8 @@
 import { expect, test } from "@playwright/test";
-import type { BrowserCheck, BrowserCheckProposal } from "@concord/contracts";
+import {
+  browserCheckConfirmationSchema,
+  type BrowserCheck,
+} from "@concord/contracts";
 
 test("review one criterion before each attempt and keep the original evidence after archival", async ({
   page,
@@ -22,6 +25,12 @@ test("review one criterion before each attempt and keep the original evidence af
   let canRun = true;
   let reordered = false;
   const attempts: BrowserCheck[] = [];
+  const confirmations = new Map<string, BrowserCheck>();
+  const linkedConfirmationId = crypto.randomUUID();
+  let loseResponse = true;
+  let skipHistoryOnce = false;
+  let rateLimitReplay = false;
+  let preUpgradeHistory = false;
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -56,13 +65,35 @@ test("review one criterion before each attempt and keep the original evidence af
         });
       if (url.endsWith("/stories/draft/browser-checks")) {
         if (route.request().method() === "POST") {
-          const proposal = route
-            .request()
-            .postDataJSON() as BrowserCheckProposal;
+          if (preUpgradeHistory)
+            return route.fulfill({
+              status: 409,
+              json: {
+                error: {
+                  code: "legacy_confirmation_unknown",
+                  message:
+                    "This older proposal cannot be matched to your check history.",
+                },
+              },
+            });
+          const { confirmationId, expectedActorId, ...proposal } =
+            browserCheckConfirmationSchema.parse(
+              route.request().postDataJSON(),
+            );
+          const existing = confirmations.get(confirmationId);
+          if (existing && rateLimitReplay) {
+            rateLimitReplay = false;
+            skipHistoryOnce = true;
+            return route.fulfill({
+              status: 429,
+              json: { error: { message: "Too many requests" } },
+            });
+          }
+          if (existing) return route.fulfill({ status: 201, json: existing });
           attempts.unshift({
             ...proposal,
             id: crypto.randomUUID(),
-            confirmedBy: workspaceId,
+            confirmedBy: expectedActorId,
             confirmedAt: new Date().toISOString(),
             outcome: reordered ? "Pending" : "Blocked",
             observation: reordered
@@ -70,15 +101,29 @@ test("review one criterion before each attempt and keep the original evidence af
               : "This application has no configured preview.",
             hasScreenshot: false,
           });
+          confirmations.set(confirmationId, attempts[0]!);
+          if (loseResponse) {
+            loseResponse = false;
+            skipHistoryOnce = true;
+            return route.abort("connectionreset");
+          }
           return route.fulfill({ status: 201, json: attempts[0] });
         }
+        const history =
+          skipHistoryOnce || preUpgradeHistory
+            ? []
+            : Array.from(confirmations, ([confirmationId, attempt]) => ({
+                ...attempt,
+                confirmationId,
+              })).reverse();
+        skipHistoryOnce = false;
         return route.fulfill({
           json: {
             storyRevision,
             storyCurrent: !archived,
             criteria,
             application,
-            attempts,
+            attempts: history,
           },
         });
       }
@@ -152,7 +197,8 @@ test("review one criterion before each attempt and keep the original evidence af
     width: 412,
     height: 844,
   };
-  const reviewUrl = `/drafts/artifacts/${path}#${new URLSearchParams({ browserCheck: JSON.stringify(linkedProposal) })}`;
+  const legacyLink = testInfo.project.name === "narrow";
+  const reviewUrl = `/drafts/artifacts/${path}#${new URLSearchParams({ browserCheck: JSON.stringify(linkedProposal), ...(legacyLink ? {} : { confirmationId: linkedConfirmationId }) })}`;
   await page.goto(reviewUrl, { waitUntil: "domcontentloaded" });
   const card = page.getByLabel("Browser checks", { exact: true });
   const select = card.getByLabel("Acceptance criterion");
@@ -166,7 +212,9 @@ test("review one criterion before each attempt and keep the original evidence af
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card.getByText("No confirmed checks yet.")).toBeVisible();
   await expect(page).not.toHaveURL(/#browserCheck=/);
+  application.revision = "f".repeat(40);
   await page.goto(reviewUrl);
+  await card.getByRole("button", { name: "Review current revision" }).click();
   await card
     .getByLabel("Expected outcome")
     .fill("My named draft remains in the list.");
@@ -176,6 +224,15 @@ test("review one criterion before each attempt and keep the original evidence af
     .fill("Submit a named draft.\nReload the page.");
   expect(attempts).toHaveLength(0);
   await card.getByRole("button", { name: "Confirm browser check" }).click();
+  await expect(card.getByRole("alert")).toBeVisible();
+  await expect(select).toBeDisabled();
+  await expect(card.getByLabel("Expected outcome")).toBeDisabled();
+  if (!legacyLink) expect(confirmations.has(linkedConfirmationId)).toBe(true);
+  await card.getByRole("button", { name: "Confirm browser check" }).click();
+  await expect(
+    card.getByRole("button", { name: "Confirm browser check" }),
+  ).toHaveCount(0);
+  expect(attempts).toHaveLength(1);
   await expect(
     card.getByRole("heading", {
       name: "Blocked This application has no configured preview.",
@@ -189,6 +246,13 @@ test("review one criterion before each attempt and keep the original evidence af
     storyRevision: revision,
     application,
   });
+  application.revision = "e".repeat(40);
+  await page.goto(reviewUrl);
+  await expect(
+    card.getByText("You already confirmed this check."),
+  ).toBeVisible();
+  await card.getByRole("button", { name: "Dismiss proposal" }).click();
+  expect(attempts).toHaveLength(1);
   await select.selectOption(String(criterion.offset));
   reordered = true;
   await expect(card.getByRole("button", { name: "Reload story" })).toBeVisible({
@@ -216,7 +280,27 @@ test("review one criterion before each attempt and keep the original evidence af
     "Give the draft a title.",
   );
   await card.getByRole("button", { name: "Retry check" }).click();
+  loseResponse = true;
   await card.getByRole("button", { name: "Confirm browser check" }).click();
+  await expect(card.getByRole("alert")).toBeVisible();
+  rateLimitReplay = true;
+  await card.getByRole("button", { name: "Confirm browser check" }).click();
+  await expect(card.getByText("Too many requests")).toBeVisible();
+  await expect(select).toBeDisabled();
+  if (legacyLink) attempts[0]!.expected = "The list is empty after reload.";
+  await page.reload();
+  await expect(
+    card.getByText(
+      legacyLink
+        ? "This check was already confirmed with different details. Use Retry check to run another attempt."
+        : "You already confirmed this check.",
+    ),
+  ).toBeVisible();
+  expect(attempts).toHaveLength(2);
+  await card.screenshot({
+    path: testInfo.outputPath("recovered-confirmation.png"),
+  });
+  await card.getByRole("button", { name: "Dismiss proposal" }).click();
   const pending = card.getByRole("article").filter({
     hasText: "The confirmed check is waiting for its runner result.",
   });
@@ -253,6 +337,26 @@ test("review one criterion before each attempt and keep the original evidence af
         name: `${outcome} ${attempts[0]!.observation}`,
       }),
     ).toBeVisible();
+  }
+  if (legacyLink) {
+    preUpgradeHistory = true;
+    reordered = false;
+    application.revision = "b".repeat(40);
+    await page.goto(reviewUrl);
+    await card.getByRole("button", { name: "Confirm browser check" }).click();
+    await expect(
+      card.getByText(/^This older proposal cannot be matched/),
+    ).toBeVisible();
+    await page.reload();
+    await expect(
+      card.getByText(/^This older proposal cannot be matched/),
+    ).toBeVisible();
+    await expect(
+      card.getByRole("button", { name: "Confirm browser check" }),
+    ).toBeDisabled();
+    await card.getByRole("button", { name: "Cancel", exact: true }).click();
+    preUpgradeHistory = false;
+    reordered = true;
   }
   canRun = false;
   await page.reload();

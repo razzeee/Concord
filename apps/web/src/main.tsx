@@ -3603,6 +3603,7 @@ function ContextEvidencePage() {
 }
 
 function ArtifactPage() {
+  const { data: session } = concord.useGetApiSession(sessionOptions);
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const hash = useRouterState({ select: (state) => state.location.hash });
   const { _splat } = artifactRoute.useParams();
@@ -4156,11 +4157,13 @@ function ArtifactPage() {
                 </article>
 
                 {artifact.type === "story" &&
+                  session &&
                   artifact.authoritative &&
                   artifact.id &&
                   workspace?.capabilities.includes("product") && (
                     <StoryBrowserChecks
-                      key={`${workspaceId}:${artifact.id}:${detail.data.indexedRevision}:${hash}`}
+                      key={`${session.user.id}:${workspaceId}:${artifact.id}:${detail.data.indexedRevision}:${hash}`}
+                      userId={session.user.id}
                       proposalFragment={hash}
                       workspaceId={workspaceId}
                       storyId={artifact.id}

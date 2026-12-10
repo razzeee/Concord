@@ -1,0 +1,2 @@
+ALTER TABLE "story_browser_checks" ADD COLUMN "confirmation_id" uuid;--> statement-breakpoint
+CREATE UNIQUE INDEX "story_browser_checks_confirmation_idx" ON "story_browser_checks" USING btree ("workspace_id","story_id","confirmed_by","confirmation_id");

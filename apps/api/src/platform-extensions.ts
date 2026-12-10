@@ -60,8 +60,12 @@ import {
   omitUndefined,
   agentProfileSchema,
   browserCheckProposalSchema,
+  browserCheckConfirmationSchema,
+  legacyBrowserCheckIdSchema,
+  ambiguousBrowserCheckMessage,
   matchesCheckApplication,
   matchesCheckCriterion,
+  matchesCheckProposal,
   browserPreviewConfigSchema,
   draftPreviewAction,
   draftPreviewExpectation,
@@ -5319,7 +5323,12 @@ export function registerPlatformExtensionRoutes(
         ).config
           ? { action: draftPreviewAction, expected: draftPreviewExpectation }
           : null,
-        attempts: rows.map(publicCheck),
+        attempts: rows.map((row) => ({
+          ...publicCheck(row),
+          ...(row.confirmedBy === ctx.user.id && row.confirmationId
+            ? { confirmationId: row.confirmationId }
+            : {}),
+        })),
       };
     });
   }
@@ -5328,7 +5337,14 @@ export function registerPlatformExtensionRoutes(
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const { storyArtifactId } = request.params as { storyArtifactId: string };
-    const proposal = browserCheckProposalSchema.parse(request.body);
+    const { confirmationId, expectedActorId, ...proposal } =
+      browserCheckConfirmationSchema.parse(request.body);
+    if (expectedActorId !== ctx.user.id)
+      throw new ExtensionHttpError(
+        409,
+        "actor_changed",
+        "The signed-in member changed. Reload the story before confirming.",
+      );
     const attempt = await db.transaction(async (tx) => {
       const access = await loadWorkspaceAccess(
         tx,
@@ -5360,6 +5376,52 @@ export function registerPlatformExtensionRoutes(
         storyArtifactId,
         access,
       );
+      const actorChecks = and(
+        eq(storyBrowserChecks.workspaceId, ctx.workspaceId),
+        eq(storyBrowserChecks.storyId, storyArtifactId),
+        eq(storyBrowserChecks.confirmedBy, ctx.user.id),
+      );
+      const [existing] = await tx
+        .select()
+        .from(storyBrowserChecks)
+        .where(
+          and(
+            actorChecks,
+            eq(storyBrowserChecks.confirmationId, confirmationId),
+          ),
+        );
+      if (existing) {
+        if (
+          !existing.capabilities.every((capability) =>
+            access.capabilities.includes(capability),
+          )
+        )
+          throw new ExtensionHttpError(
+            404,
+            "not_found",
+            "Browser check not found",
+          );
+        if (!matchesCheckProposal(existing.proposal, proposal))
+          throw new ExtensionHttpError(
+            409,
+            "confirmation_conflict",
+            "This check was already confirmed with different details. Use Retry check to run another attempt.",
+          );
+        return publicCheck(existing);
+      }
+      if (legacyBrowserCheckIdSchema.safeParse(confirmationId).success) {
+        const [unidentified] = await tx
+          .select({ id: storyBrowserChecks.id })
+          .from(storyBrowserChecks)
+          .where(and(actorChecks, isNull(storyBrowserChecks.confirmationId)))
+          .limit(1);
+        if (unidentified)
+          throw new ExtensionHttpError(
+            409,
+            "legacy_confirmation_unknown",
+            ambiguousBrowserCheckMessage,
+          );
+      }
       if (
         story.status === "archived" ||
         story.sourceStatus !== "current" ||
@@ -5437,6 +5499,7 @@ export function registerPlatformExtensionRoutes(
           storyId: storyArtifactId,
           capabilities: story.capabilities,
           confirmedBy: ctx.user.id,
+          confirmationId,
           proposal,
           outcome: queued ? "Pending" : "Blocked",
           requireScreenshot: config?.requireScreenshot ?? false,
@@ -11809,6 +11872,7 @@ export function registerPlatformExtensionRoutes(
         const slug = await loadWorkspaceSlug(ctx.workspaceId);
         const fragment = new URLSearchParams({
           browserCheck: JSON.stringify(proposal),
+          confirmationId: crypto.randomUUID(),
         });
         const reviewUrl = new URL(
           `/${encodeURIComponent(slug)}/artifacts/${checks.path.split("/").map(encodeURIComponent).join("/")}`,
