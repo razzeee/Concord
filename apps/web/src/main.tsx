@@ -41,6 +41,7 @@ import {
   createRoute,
   createRouter,
   Link,
+  Navigate,
   Outlet,
   notFound,
   redirect,
@@ -468,10 +469,9 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: async () => {
     try {
-      const session = await queryClient.ensureQueryData(
+      await queryClient.ensureQueryData(
         concord.getGetApiSessionQueryOptions(sessionOptions),
       );
-      return { session };
     } catch {
       themeController.apply("system");
       throw redirect({ to: "/login" });
@@ -500,11 +500,6 @@ const adminAuthRoute = createRoute({
 const adminSettingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/admin/settings",
-  beforeLoad: ({ context: { session } }) => {
-    if (!session.user.isAdministrator) {
-      throw redirect({ to: "/", replace: true });
-    }
-  },
   component: AdminSettingsPage,
 });
 const workspaceLayoutRoute = createRoute({
@@ -1059,6 +1054,10 @@ function AdminAuthPage() {
 }
 
 function AdminSettingsPage() {
+  const { data: session, isPending } = concord.useGetApiSession(sessionOptions);
+  if (isPending) return <PageSkeleton />;
+  if (!session?.user.isAdministrator) return <Navigate to="/" replace />;
+
   return (
     <Suspense fallback={<PageSkeleton />}>
       <AdminSettingsPageView />
