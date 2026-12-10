@@ -892,7 +892,7 @@ describe("mergeContextDraft", () => {
     expect(result.markdown).toContain("Contributor body.");
   });
 
-  test("reports overlapping Markdown and relationship changes without choosing a side", () => {
+  test("reports overlapping Markdown while retaining independent relationship replacements", () => {
     const parsed = parseContextSnapshot(
       [{ path, content: base }],
       ["core", "product"],
@@ -920,23 +920,55 @@ describe("mergeContextDraft", () => {
 
     expect(result.artifact).toMatchObject({
       title: "Upstream title",
-      relationships: [{ target: "requirement-draft" }],
+      relationships: [
+        { target: "requirement-draft" },
+        { target: "requirement-upstream" },
+      ],
       markdown: "Contributor body.\n",
     });
     expect(result.markdown).toBeNull();
     expect(result.conflicts).toMatchObject([
-      {
-        field: "relationships",
-        base: [{ target: "requirement-old" }],
-        draft: [{ target: "requirement-draft" }],
-        current: [{ target: "requirement-upstream" }],
-      },
       {
         field: "markdown",
         base: "Original body.\n\n",
         draft: "Contributor body.\n",
         current: "Upstream body.\n",
       },
+    ]);
+  });
+
+  test("keeps independent relationship additions from both editors", () => {
+    const original = parseContextSnapshot(
+      [{ path, content: base }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    const result = mergeContextDraft(
+      path,
+      base,
+      {
+        id: original.id!,
+        type: original.type!,
+        title: original.title!,
+        status: original.status!,
+        owners: original.owners,
+        capabilities: original.capabilities,
+        markdown: original.markdown,
+        relationships: [
+          ...original.relationships,
+          { type: "implements", target: "requirement-draft" },
+        ],
+      },
+      base.replace(
+        "target: requirement-old",
+        "target: requirement-old\n  - type: implements\n    target: requirement-current",
+      ),
+      ["core", "product"],
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.artifact.relationships.map((edge) => edge.target)).toEqual([
+      "requirement-old",
+      "requirement-draft",
+      "requirement-current",
     ]);
   });
 

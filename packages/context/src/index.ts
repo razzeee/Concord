@@ -713,6 +713,43 @@ export function mergeContextDraft(
       !same(current[field], base[field]) &&
       !same(draft[field], current[field])
     ) {
+      if (field === "relationships" && !resolvedFields.includes(field)) {
+        const includes = (
+          edges: typeof draft.relationships,
+          edge: (typeof edges)[number],
+        ) =>
+          edges.some(
+            (other) => other.type === edge.type && other.target === edge.target,
+          );
+        const combined = [
+          ...draft.relationships.filter(
+            (edge) =>
+              !includes(base.relationships, edge) ||
+              includes(current.relationships, edge),
+          ),
+          ...current.relationships.filter(
+            (edge) =>
+              !includes(base.relationships, edge) &&
+              !includes(draft.relationships, edge),
+          ),
+        ];
+        if (combined.filter((edge) => edge.type === "part-of").length <= 1) {
+          merged.relationships = combined;
+        } else {
+          const withParentFrom = (edges: typeof combined) =>
+            combined.filter(
+              (edge) => edge.type !== "part-of" || includes(edges, edge),
+            );
+          merged.relationships = withParentFrom(draft.relationships);
+          conflicts.push({
+            field,
+            base: base.relationships,
+            draft: merged.relationships,
+            current: withParentFrom(current.relationships),
+          });
+        }
+        continue;
+      }
       if (field === "markdown" && !resolvedFields.includes(field)) {
         const passages = diff3Merge(
           draft.markdown.split("\n"),
