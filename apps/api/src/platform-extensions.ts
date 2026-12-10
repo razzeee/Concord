@@ -4986,7 +4986,7 @@ export function registerPlatformExtensionRoutes(
           repositoryUrl,
           provider,
           pullRequests: [],
-          delivery: delivery && { ...delivery, unavailable: true },
+          delivery: { unavailable: true },
         };
       }
     },

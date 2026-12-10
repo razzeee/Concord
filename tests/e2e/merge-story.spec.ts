@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 
 test("reopening Workbench waits for the host PR status before offering Push", async ({
   page,
@@ -108,9 +108,12 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
     "deleted story",
     "host merge",
   ]) {
-    test(`${entry} shows the merge receipt for ${scenario}`, async ({
-      page,
-    }) => {
+    const checkStoryRecovery =
+      entry.startsWith("delivery") && scenario === "no edit access";
+    const title = checkStoryRecovery
+      ? "Delivery shows partial story PR counts, recovery and the merge receipt without edit access"
+      : `${entry} shows the merge receipt for ${scenario}`;
+    test(title, async ({ page }) => {
       const workspaceId = "625d32a1-88c4-4004-ba31-9fc5cfc57149";
       const connectionId = "22222222-2222-4222-8222-222222222222";
       let head = "c".repeat(40);
@@ -373,11 +376,60 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         },
       );
       const deliveryPath = `/billing/delivery?pr=7&connectionId=${connectionId}&sourceGeneration=3`;
-      if (entry.startsWith("delivery") && scenario === "no edit access") {
-        await page.goto(`/billing/artifacts/${storyPath}`);
-        await page.reload();
+      if (checkStoryRecovery) {
         const header = page.locator("header").filter({ hasText: "Checkout" });
-        await expect(header).toContainText("Pull requests: 1 merged, 1 open");
+        let primaryResponse: "empty" | "disconnected" | "merged" = "empty";
+        const failedSources = async (route: Route) => {
+          if (new URL(route.request().url()).searchParams.has("connectionId"))
+            return route.fulfill({
+              json: {
+                repositoryFullName:
+                  primaryResponse === "merged" ? null : "team/app",
+                pullRequests: [],
+                delivery: { unavailable: primaryResponse !== "merged" },
+              },
+            });
+          if (primaryResponse !== "merged")
+            return route.fulfill({
+              json: {
+                repositoryFullName:
+                  primaryResponse === "empty" ? "team/primary" : null,
+                pullRequests: [],
+              },
+            });
+          return route.fallback();
+        };
+        const prRoute = `**${base}/pull-requests?**`;
+        await page.route(prRoute, failedSources);
+        await page.clock.install();
+        await page.goto(`/billing/artifacts/${storyPath}`);
+        await expect(
+          header.getByText("No pull requests found in available repositories", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        primaryResponse = "disconnected";
+        await page.clock.fastForward(30_000);
+        await expect(
+          header.getByText("Pull requests unavailable", { exact: true }),
+        ).toBeVisible();
+        primaryResponse = "merged";
+        await page.clock.fastForward(30_000);
+        await expect(
+          header.getByText("Partial pull request count: 1 merged", {
+            exact: true,
+          }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("link", { name: "PR #7: Other change" }),
+        ).toBeVisible();
+        await page.unroute(prRoute, failedSources);
+        await page.clock.fastForward(30_000);
+        await expect(
+          header.getByText("Pull requests: 1 merged, 1 open", {
+            exact: true,
+          }),
+        ).toBeVisible();
         const link = header.getByRole("link", { name: "Review PR #7" });
         const sidebarLink = page.getByRole("link", { name: "PR #7 open" });
         for (const [title, repo] of [

@@ -3748,9 +3748,6 @@ function ArtifactPage() {
   );
   const openStoryPr = storyPrs.find((pr) => pr.state === "open");
   const mergedStoryPr = storyPrs.find((pr) => pr.state === "merged");
-  const storyPrForgeName = gitForgeDisplayName(
-    openStoryPr?.provider ?? storyList?.provider,
-  );
   const hasCompletedValidation = currentValidations.some(
     ({ session }) => session.status === "completed",
   );
@@ -3765,14 +3762,21 @@ function ArtifactPage() {
     .join(", ");
   const lifecycle = pullRequestSummary
     ? {
-        stage: `Pull requests: ${pullRequestSummary}`,
+        stage: `${storyList?.hasUnavailableSource ? "Partial pull request count" : "Pull requests"}: ${pullRequestSummary}`,
         dotClass: openStoryPr ? "bg-primary" : "bg-muted-foreground/70",
       }
-    : activeStoryThread
-      ? { stage: "In progress", dotClass: "bg-warning" }
-      : hasCompletedValidation
-        ? { stage: "Validated", dotClass: "bg-success/80" }
-        : { stage: "Published", dotClass: "bg-muted-foreground/70" };
+    : storyList?.hasUnavailableSource
+      ? {
+          stage: storyList.hasAvailableSource
+            ? "No pull requests found in available repositories"
+            : "Pull requests unavailable",
+          dotClass: "bg-muted-foreground/70",
+        }
+      : activeStoryThread
+        ? { stage: "In progress", dotClass: "bg-warning" }
+        : hasCompletedValidation
+          ? { stage: "Validated", dotClass: "bg-success/80" }
+          : { stage: "Published", dotClass: "bg-muted-foreground/70" };
 
   const owners = Array.isArray(artifact?.properties?.owners)
     ? (artifact.properties.owners as string[])
@@ -4368,10 +4372,10 @@ function ArtifactPage() {
                       </div>
                     ) : null}
 
-                    {showDelivery && storyList?.unavailable && (
+                    {showDelivery && storyList?.hasUnavailableSource && (
                       <p role="status">
-                        {storyPrForgeName
-                          ? `${storyPrForgeName} pull requests are unavailable.`
+                        {storyList.hasAvailableSource
+                          ? "Pull requests from some repositories are unavailable."
                           : "Pull requests are unavailable."}
                       </p>
                     )}
