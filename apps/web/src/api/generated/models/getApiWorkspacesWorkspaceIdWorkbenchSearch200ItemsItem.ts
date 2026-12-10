@@ -9,6 +9,8 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemThread } fro
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItem = {
   entryId: string;
+  /** @pattern ^\d+(?:\.[a-f0-9]{64})?$ */
+  linkId: string;
   kind: GetApiWorkspacesWorkspaceIdWorkbenchSearch200ItemsItemKind;
   passage: string;
   prompt?: string;

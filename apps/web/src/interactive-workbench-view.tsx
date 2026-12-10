@@ -939,7 +939,7 @@ export function InteractiveWorkbenchPanel({
       detailQuery.error.code === "agent_profile_required"),
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
-  const linkedMessageId = search.message;
+  const linkedMessageId = search.message?.split(".")[0];
   const [messageLink, setMessageLink] = useState<{
     entryId: string;
     url: string;
@@ -948,7 +948,7 @@ export function InteractiveWorkbenchPanel({
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId(
       workspaceId,
       activeId ?? "",
-      linkedMessageId ?? "",
+      search.message ?? "",
       {
         query: {
           enabled: Boolean(
@@ -989,7 +989,10 @@ export function InteractiveWorkbenchPanel({
   }
   async function copyMessageLink(entryId: string) {
     const url = new URL(window.location.pathname, window.location.origin);
-    url.searchParams.set("message", entryId);
+    url.searchParams.set(
+      "message",
+      linkedMessagePage?.linkId ?? search.message ?? entryId,
+    );
     try {
       await navigator.clipboard.writeText(url.href);
       toast.success("Message link copied");
@@ -1230,7 +1233,7 @@ export function InteractiveWorkbenchPanel({
   const thread = accessibleDetail?.thread ?? matchedThread ?? null;
   const transcriptView = linkedMessageId ? (linkedMessagePage ?? null) : view;
   const transcriptWindowId =
-    activeId && linkedMessageId ? `${activeId}:${linkedMessageId}` : activeId;
+    activeId && search.message ? `${activeId}:${search.message}` : activeId;
   const liveTranscriptActivity = linkedMessageId ? null : view;
   const canAccessProfile = Boolean(accessibleDetail);
   const canManageRun =
@@ -3345,7 +3348,7 @@ export function InteractiveWorkbenchPanel({
                   <TranscriptSkeleton label="Loading linked message" />
                 ) : (
                   <MessageScrollerProvider
-                    key={linkedMessageId ?? ""}
+                    key={search.message ?? ""}
                     autoScroll={!linkedMessageId}
                   >
                     <MessageScroller>

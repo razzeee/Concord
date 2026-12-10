@@ -831,6 +831,60 @@ function stripAttachedFilePromptLines(text: string): string {
 
 export type NormalizedTranscriptItem = InteractiveTranscriptItem;
 
+export function workbenchSearchEntry(
+  item: NormalizedTranscriptItem,
+  startedBySchedule: boolean,
+) {
+  if (
+    item.kind !== "user" &&
+    item.kind !== "assistant" &&
+    item.kind !== "question"
+  )
+    return null;
+  const text = (
+    item.questionAnswers?.map(({ answer }) => answer).join("\n") ?? item.text
+  )
+    .replaceAll("\0", "")
+    .trim();
+  const timestamp = new Date(item.timestamp ?? 0);
+  if (!text || Number.isNaN(timestamp.getTime())) return null;
+  return {
+    entryId: Number(item.id),
+    kind: item.kind,
+    text,
+    prompt: item.questionAnswers
+      ?.map(({ prompt }) => prompt.replaceAll("\0", ""))
+      .join("\n"),
+    speaker:
+      item.author?.name.replaceAll("\0", "") ??
+      (item.kind === "assistant"
+        ? "Assistant"
+        : item.kind === "user" && startedBySchedule
+          ? "Schedule"
+          : "Participant"),
+    timestamp,
+  };
+}
+
+export function workbenchMessageLinkId(
+  entry: Pick<
+    NonNullable<ReturnType<typeof workbenchSearchEntry>>,
+    "entryId" | "kind" | "text" | "timestamp"
+  > & { prompt?: string | null | undefined },
+) {
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify([
+        entry.kind,
+        entry.text,
+        entry.prompt ?? null,
+        entry.timestamp.toISOString(),
+      ]),
+    )
+    .digest("hex");
+  return `${entry.entryId}.${fingerprint}`;
+}
+
 export type {
   InteractiveCompactionFailure,
   InteractiveRunFailure,
@@ -1531,7 +1585,12 @@ type LegacyQuestionAttribution = (
 
 type JournalRow = { id: number; record?: string };
 type JournalDatabase = Awaited<ReturnType<typeof openNodeSqliteDatabase>>;
-type VerifiedJournal = { version: string; cursor: number; hash: Hash };
+type VerifiedJournal = {
+  version: string;
+  cursor: number;
+  hash: Hash;
+  identity?: string;
+};
 const verifiedJournalVersions = new Map<string, VerifiedJournal>();
 
 async function journalVersion(file: string) {
@@ -1581,6 +1640,12 @@ async function journalPrefixIdentity(
   verified: VerifiedJournal,
   lastEntryId: number,
 ) {
+  if (
+    verified.cursor === lastEntryId &&
+    verified.identity &&
+    (await journalVersion(file)) === verified.version
+  )
+    return verified.identity;
   const canResume = verified.cursor <= lastEntryId;
   let cursor = canResume ? verified.cursor : -1;
   const hash = canResume
@@ -1599,14 +1664,51 @@ async function journalPrefixIdentity(
       cursor = id;
     }
   }
+  const tables = await tx.all<{ name: string }>(
+    "SELECT name FROM sqlite_schema WHERE name IN ('submissions', 'tasks') AND type = 'table'",
+  );
+  const accepted = tables.some(({ name }) => name === "submissions")
+    ? await tx.all<{ entry: number }>(
+        `SELECT DISTINCT json_extract(record, '$.entry') AS entry FROM submissions
+         WHERE conversation_id = ? AND CASE WHEN json_valid(record) THEN
+           json_extract(record, '$.type') = 'input'
+           AND json_type(record, '$.entry') = 'integer'
+           AND json_extract(record, '$.entry') <= ?
+         END ORDER BY entry`,
+        ROOT_CONVERSATION_ID,
+        lastEntryId,
+      )
+    : [];
+  const questionInputs = tables.some(({ name }) => name === "tasks")
+    ? await tx.all<{ id: number; assistant: number }>(
+        `SELECT entries.id, CASE WHEN json_valid(tasks.record) THEN
+           json_extract(tasks.record, '$.input.assistant') END AS assistant
+         FROM entries JOIN tasks
+           ON tasks.conversation_id = entries.conversation_id
+           AND tasks.id = CASE WHEN json_valid(entries.record) THEN
+             json_extract(entries.record, '$.byTaskId') END
+         WHERE entries.conversation_id = ? AND entries.id <= ?
+           AND CASE WHEN json_valid(entries.record) THEN
+             json_extract(entries.record, '$.kind') = 'pi.tool-result'
+             AND json_extract(entries.record, '$.model[0].toolName') = 'question'
+           END ORDER BY entries.id`,
+        ROOT_CONVERSATION_ID,
+        lastEntryId,
+      )
+    : [];
+  const identity = hash
+    .copy()
+    .update(JSON.stringify([accepted, questionInputs]))
+    .digest("hex");
   if ((await journalVersion(file)) !== verified.version) {
     throw new Error("Workbench journal changed during verification");
   }
   if (verified.cursor <= lastEntryId) {
     verified.cursor = lastEntryId;
     verified.hash = hash.copy();
+    verified.identity = identity;
   }
-  return hash.digest("hex");
+  return identity;
 }
 
 async function withReadableInteractiveJournal<T>(
@@ -1920,6 +2022,7 @@ export async function readInteractiveEntryContext(
   storageDir: string,
   entryId: number,
   attributeQuestion: LegacyQuestionAttribution,
+  startedBySchedule = false,
 ): Promise<WorkbenchThreadEntriesPage | null> {
   return withReadableInteractiveJournal(storageDir, (db) =>
     db.transaction(async (tx) => {
@@ -1935,7 +2038,9 @@ export async function readInteractiveEntryContext(
         true,
         attributeQuestion,
       );
-      if (!searchableTarget?.text) return null;
+      if (!searchableTarget) return null;
+      const entry = workbenchSearchEntry(searchableTarget, startedBySchedule);
+      if (!entry) return null;
       async function readSide(earlier: boolean) {
         let cursor = entryId;
         let items: NormalizedTranscriptItem[] = [];
@@ -1988,6 +2093,7 @@ export async function readInteractiveEntryContext(
           : readJournalTranscript(tx, [target], false, attributeQuestion),
       ]);
       return {
+        linkId: workbenchMessageLinkId(entry),
         items: [...before.items, ...displayTarget, ...after.items],
         beforeEntryId: before.beforeEntryId,
         hasEarlier: before.beforeEntryId !== null,

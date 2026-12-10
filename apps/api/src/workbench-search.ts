@@ -1,6 +1,8 @@
 import {
   readInteractiveJournalIdentity,
   readInteractiveSearchBatch,
+  workbenchMessageLinkId,
+  workbenchSearchEntry,
 } from "@concord/agents/interactive";
 import type {
   WorkbenchSearchPage,
@@ -155,38 +157,15 @@ async function indexJournal(db: Database, thread: ThreadJournal) {
     if (!claimed) return;
     const entries: SearchEntry[] = [];
     for (const item of batch.items) {
-      if (
-        item.kind !== "user" &&
-        item.kind !== "assistant" &&
-        item.kind !== "question"
-      )
-        continue;
-      const visibleText =
-        item.questionAnswers?.map(({ answer }) => answer).join("\n") ??
-        item.text;
-      const text = visibleText.replaceAll("\0", "").trim();
-      const timestamp = new Date(item.timestamp ?? 0);
-      if (!text || Number.isNaN(timestamp.getTime())) continue;
-      const prompt = item.questionAnswers
-        ?.map(({ prompt }) => prompt.replaceAll("\0", ""))
-        .join("\n");
+      const entry = workbenchSearchEntry(item, thread.startedBySchedule);
+      if (!entry) continue;
+      const { text, prompt } = entry;
       entries.push({
+        ...entry,
         threadId: thread.id,
-        entryId: Number(item.id),
-        kind: item.kind,
-        text,
-        prompt,
         foldedText: normalizeWord(text),
         foldedPrompt: prompt ? normalizeWord(prompt) : undefined,
         terms: searchTerms(prompt ? `${prompt}\n${text}` : text),
-        speaker:
-          item.author?.name.replaceAll("\0", "") ??
-          (item.kind === "assistant"
-            ? "Assistant"
-            : item.kind === "user" && thread.startedBySchedule
-              ? "Schedule"
-              : "Participant"),
-        timestamp,
       });
     }
     if (entries.length > 0)
@@ -406,6 +385,7 @@ export async function searchWorkbench(
       return {
         items: rows.map(({ entry, thread }) => ({
           entryId: String(entry.entryId),
+          linkId: workbenchMessageLinkId(entry),
           kind: entry.kind,
           speaker: entry.speaker,
           passage: excerpt(entry.text, terms, excerptPhrase),

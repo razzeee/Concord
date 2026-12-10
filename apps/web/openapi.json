@@ -18239,6 +18239,10 @@
                           "entryId": {
                             "type": "string"
                           },
+                          "linkId": {
+                            "type": "string",
+                            "pattern": "^\\d+(?:\\.[a-f0-9]{64})?$"
+                          },
                           "kind": {
                             "type": "string",
                             "enum": [
@@ -18296,6 +18300,7 @@
                         },
                         "required": [
                           "entryId",
+                          "linkId",
                           "kind",
                           "passage",
                           "speaker",
@@ -23191,6 +23196,9 @@
                     },
                     "hasEarlier": {
                       "type": "boolean"
+                    },
+                    "linkId": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -23479,6 +23487,9 @@
                     },
                     "hasEarlier": {
                       "type": "boolean"
+                    },
+                    "linkId": {
+                      "type": "string"
                     }
                   },
                   "required": [

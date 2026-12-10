@@ -166,7 +166,7 @@ export function WorkbenchSearchView({
                         ...params,
                         threadNumber: String(item.thread.number),
                       }}
-                      search={{ message: item.entryId }}
+                      search={{ message: item.linkId }}
                       preload={false}
                       className="block rounded-md px-2 py-3 hover:bg-muted/60 focus-visible:outline-ring"
                     >
