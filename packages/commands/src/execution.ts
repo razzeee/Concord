@@ -1088,7 +1088,7 @@ export async function finishUnstartedCommandExecution(
   });
 }
 
-export async function blockQueuedBrowserChecks(db: Database) {
+export async function expireQueuedBrowserChecks(db: Database) {
   const pending = await db
     .select({
       id: storyBrowserChecks.id,
@@ -1102,6 +1102,7 @@ export async function blockQueuedBrowserChecks(db: Database) {
     .where(
       and(
         eq(storyBrowserChecks.outcome, "Pending"),
+        sql`${storyBrowserChecks.confirmedAt} < now() - interval '15 minutes'`,
         eq(commandExecutions.state, "queued"),
       ),
     )
@@ -1124,7 +1125,7 @@ export async function blockQueuedBrowserChecks(db: Database) {
         completedAt: now,
         updatedAt: now,
         errorCode: "command_runtime_unavailable",
-        errorMessage: "The sandboxed command runner is unavailable.",
+        errorMessage: "No runner started this check within 15 minutes.",
         errorRetryable: false,
       };
       await tx

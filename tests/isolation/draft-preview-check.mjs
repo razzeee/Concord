@@ -24,10 +24,15 @@ try {
       "utf8",
     ),
   );
+  observation =
+    "The installed browser QA runtime does not match the pinned version.";
   assert.equal(manifest.version, "0.3.0");
   observation = "The pinned Chromium browser could not start.";
   browser = await playwright.chromium.launch();
+  observation =
+    "The installed Chromium browser does not match the pinned version.";
   assert.equal(browser.version(), "151.0.7922.34");
+  observation = "Chromium could not open the preview viewport.";
   const page = await browser.newPage({ viewport });
   const url = `http://127.0.0.1:${server.address().port}/`;
   observation = "The disposable preview did not become ready.";
@@ -46,11 +51,17 @@ try {
       "This preview cannot test the confirmed action or expectation.";
   } else if (await page.getByLabel("Draft name").isVisible()) {
     const name = process.argv[7] || "Disposable contributor draft";
-    observation =
-      "The browser could not observe the submitted draft before reload.";
+    observation = "The disposable preview did not confirm draft submission.";
     await page.getByLabel("Draft name").fill(name);
-    await page.getByRole("button", { name: "Submit draft" }).click();
-    await page.getByRole("listitem").filter({ hasText: name }).waitFor();
+    const [submission] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url() === new URL("/drafts", url).href &&
+          response.request().method() === "POST",
+      ),
+      page.getByRole("button", { name: "Submit draft" }).click(),
+    ]);
+    assert.ok(submission.ok());
     observation = "The browser could not read the draft list after reload.";
     await page.reload();
     await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
