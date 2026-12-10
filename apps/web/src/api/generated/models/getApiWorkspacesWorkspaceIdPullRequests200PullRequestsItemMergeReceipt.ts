@@ -7,6 +7,11 @@
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceiptStoryOutcome } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceiptStoryOutcome';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt = {
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  receiptId?: number;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   connectionId?: string;
   /**
@@ -27,6 +32,7 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeRecei
   updatedStoryPath: string | null;
   /** @nullable */
   linkedStoryPath: string | null;
+  linkedStoryId?: string;
   storyOutcome: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceiptStoryOutcome;
   storyUpdateRequiresReview?: boolean;
 };

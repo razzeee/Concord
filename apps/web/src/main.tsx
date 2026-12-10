@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
+import { DraftMergeReceipt } from "./merge-receipt";
 import { SchedulesView } from "./schedules-view";
 import {
   browserForgeUrl,
@@ -47,7 +48,6 @@ import {
   applicationRepositoryPathSchema,
   artifactSearchFiltersSchema,
   artifactTypeSchema,
-  commitShaSchema,
   type CustomTheme,
   type UpdateThemePreference,
   idSchema,
@@ -663,7 +663,10 @@ const artifactRoute = createRoute({
           : undefined;
     return {
       ...productNavigation(search),
-      ...mergeReference(search),
+      ...omitUndefined({
+        mergeReceiptId:
+          positiveIntegerSearch(search.mergeReceiptId) || undefined,
+      }),
       ...(rev ? { rev } : {}),
     };
   },
@@ -697,10 +700,7 @@ const newDraftRoute = createRoute({
 const draftRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/drafts/$draftNumber",
-  validateSearch: (search) => ({
-    ...productNavigation(search),
-    ...mergeReference(search),
-  }),
+  validateSearch: productNavigation,
   beforeLoad: ({ params: { draftNumber } }) => {
     if (!/^[1-9]\d*$/.test(draftNumber)) throw notFound();
   },
@@ -746,15 +746,6 @@ function productSearch(search: Record<string, unknown>) {
     ...(feature ? { feature } : {}),
     ...(search.tab === "drafts" ? { tab: "drafts" as const } : {}),
   };
-}
-function mergeReference(search: Record<string, unknown>) {
-  const mergePr = parsePrSearchParam(search.mergePr);
-  return mergePr
-    ? {
-        mergePr,
-        mergeRevision: commitShaSchema.safeParse(search.mergeRevision).data,
-      }
-    : {};
 }
 function moduleSearch(search: Record<string, unknown>) {
   const pr = parsePrSearchParam(search.pr);
@@ -3606,7 +3597,7 @@ function ArtifactPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { _splat } = artifactRoute.useParams();
   const path = _splat ?? "";
-  const { rev: revision, product } = artifactRoute.useSearch();
+  const { rev: revision, product, mergeReceiptId } = artifactRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
@@ -4008,6 +3999,7 @@ function ArtifactPage() {
                     workspaceId={workspaceId}
                     path={artifact.path}
                     baseRevision={detail.data.indexedRevision}
+                    mergeReceiptId={mergeReceiptId}
                     variant={hasPrimaryWorkflowAction ? "outline" : "default"}
                   />
                 ) : null}
@@ -4842,11 +4834,13 @@ function StartDraftButton({
   workspaceId,
   path,
   baseRevision,
+  mergeReceiptId,
   variant = "default",
 }: {
   workspaceId: string;
   path: string;
   baseRevision?: string;
+  mergeReceiptId?: number | undefined;
   variant?: "default" | "outline";
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -4868,10 +4862,7 @@ function StartDraftButton({
         await router.navigate({
           to: "/$workspaceSlug/drafts/$draftNumber",
           params: { workspaceSlug, draftNumber: String(draft.number) },
-          search: {
-            ...productSearch(router.state.location.search),
-            ...mergeReference(router.state.location.search),
-          },
+          search: productSearch(router.state.location.search),
         });
       },
     },
@@ -4884,7 +4875,7 @@ function StartDraftButton({
         onClick={() =>
           start.mutate({
             workspaceId,
-            data: omitUndefined({ path, baseRevision }),
+            data: omitUndefined({ path, baseRevision, mergeReceiptId }),
           })
         }
       >
@@ -5915,6 +5906,9 @@ function DraftPage() {
             draft={current}
             returnFilters={returnFilters}
           />
+          {current.mergeReceipt && (
+            <DraftMergeReceipt receipt={current.mergeReceipt} />
+          )}
         </section>
       </WorkspaceShell>
     );
@@ -5938,19 +5932,8 @@ function DraftPage() {
           <PageHeading description={draftGuidance(current, reviewProvider)}>
             {(liveArtifact?.title ?? current.artifact.title) || "New story"}
           </PageHeading>
-          {returnFilters.mergePr && (
-            <p className="mt-2 text-sm text-muted-foreground">
-              Merge reference: PR #{returnFilters.mergePr}
-              {returnFilters.mergeRevision && (
-                <>
-                  {" "}
-                  at{" "}
-                  <code className="break-all">
-                    {returnFilters.mergeRevision}
-                  </code>
-                </>
-              )}
-            </p>
+          {current.mergeReceipt && (
+            <DraftMergeReceipt receipt={current.mergeReceipt} />
           )}
           {error || saveStory.error || previewStory.error ? (
             <div className="mt-4">
@@ -7941,6 +7924,22 @@ function ProductStories({
                         </div>
                         <CardDescription>
                           {draftGuidance(draft)}
+                          {draft.mergeReceipt && (
+                            <Link
+                              to="/$workspaceSlug/drafts/$draftNumber"
+                              params={{
+                                workspaceSlug,
+                                draftNumber: String(draft.number),
+                              }}
+                              search={filters}
+                              hash={`merge-receipt-${draft.mergeReceipt.receiptId}`}
+                              className="block text-primary hover:underline"
+                            >
+                              Merge receipt:{" "}
+                              {draft.mergeReceipt.repositoryFullName} #
+                              {draft.mergeReceipt.pullRequestNumber}
+                            </Link>
+                          )}
                         </CardDescription>
                       </CardHeader>
                       <CardFooter className="border-t pt-3">

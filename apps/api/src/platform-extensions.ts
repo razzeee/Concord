@@ -1,4 +1,10 @@
 import {
+  auditRepositoryGeneration,
+  verifiedDraftReceipt,
+  pinnedStoryId,
+  threadRepositorySource,
+} from "./draft-merge-receipt.js";
+import {
   reviewRunRequestSchema,
   reviewDiffQuerySchema,
   type ReviewSource,
@@ -100,6 +106,7 @@ import {
   type Capability,
   type MergeReceipt,
   mergeReceiptSchema,
+  followUpStoryPath,
   reviewCitationSideSchema,
   type WorkbenchPermissionMode,
   type WorkspaceAccessTokenScope,
@@ -309,6 +316,7 @@ function implementationSlug(value: string) {
 }
 
 type ImplementationStory = {
+  storyArtifactId?: string | null;
   id: string;
   storyPath: string;
   storyRevision: string;
@@ -4474,17 +4482,12 @@ export function registerPlatformExtensionRoutes(
   function threadReviewSource(
     repository: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>,
   ) {
-    return and(
-      or(
-        eq(interactiveThreads.applicationConnectionId, repository.id),
-        repository.pin.kind === "primary_application"
-          ? and(
-              isNull(interactiveThreads.applicationConnectionId),
-              gte(interactiveThreads.createdAt, repository.createdAt),
-            )
-          : undefined,
-      ),
-      sql`coalesce(${interactiveThreads.applicationSourceGeneration}, 1) = ${repository.pin.sourceGeneration}`,
+    return threadRepositorySource(
+      repository.id,
+      repository.pin.sourceGeneration,
+      repository.pin.kind === "primary_application"
+        ? gte(interactiveThreads.createdAt, repository.createdAt)
+        : undefined,
     );
   }
 
@@ -4529,13 +4532,10 @@ export function registerPlatformExtensionRoutes(
     if (!urls.length && !selection)
       return { stories, receipts, unverifiedReceipts };
     const url = sql<string>`${auditEvents.metadata}->>'pullRequestUrl'`;
-    const eventGeneration = sql<string | null>`coalesce(
-      ${auditEvents.metadata}->>'sourceGeneration',
-      (select ${repositoryRevisions.sourceGeneration}::text from ${repositoryRevisions}
-       where ${repositoryRevisions.connectionId} = ${repositoryId}
-         and ${repositoryRevisions.synchronizedAt} <= ${auditEvents.createdAt}
-       order by ${repositoryRevisions.synchronizedAt} desc, ${repositoryRevisions.sourceGeneration} desc limit 1),
-      ${sourceGeneration === 1 ? "1" : null}::text)`;
+    const eventGeneration = auditRepositoryGeneration(
+      repositoryId,
+      sourceGeneration,
+    );
     const repositoryScope = and(
       eq(auditEvents.workspaceId, workspaceId),
       eq(auditEvents.targetId, repositoryId),
@@ -4570,6 +4570,8 @@ export function registerPlatformExtensionRoutes(
         );
     const rows = await reader
       .select({
+        receiptId: auditEvents.id,
+        createdAt: auditEvents.createdAt,
         metadata: auditEvents.metadata,
         action: auditEvents.action,
         eventGeneration,
@@ -4589,7 +4591,17 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .orderBy(asc(auditEvents.id));
-    for (const { action, metadata, eventGeneration } of rows) {
+    const latestMerges = new Map<
+      string,
+      { receipt: MergeReceipt; createdAt: Date; id: number }
+    >();
+    for (const {
+      action,
+      metadata,
+      eventGeneration,
+      receiptId,
+      createdAt,
+    } of rows) {
       if (typeof metadata.pullRequestUrl !== "string") continue;
       if (eventGeneration === null) {
         unverifiedReceipts.add(metadata.pullRequestUrl);
@@ -4598,7 +4610,11 @@ export function registerPlatformExtensionRoutes(
       if (action === "pull_request.merged_in_tandem") {
         const receipt = mergeReceiptSchema.safeParse(metadata);
         if (receipt.success)
-          receipts.set(metadata.pullRequestUrl, receipt.data);
+          latestMerges.set(metadata.pullRequestUrl, {
+            receipt: receipt.data,
+            createdAt,
+            id: receiptId,
+          });
       }
       const existing = stories.get(metadata.pullRequestUrl);
       if (existing && typeof metadata.deliveredStoryFingerprint === "string") {
@@ -4613,6 +4629,7 @@ export function registerPlatformExtensionRoutes(
       ) {
         stories.set(metadata.pullRequestUrl, {
           id: metadata.pullRequestUrl,
+          storyArtifactId: selection.data.storyArtifactId ?? null,
           pullRequestNumber:
             typeof metadata.pullRequestNumber === "number"
               ? metadata.pullRequestNumber
@@ -4623,6 +4640,17 @@ export function registerPlatformExtensionRoutes(
         });
       }
     }
+    await Promise.all(
+      Array.from(latestMerges, async ([url, { receipt, createdAt, id }]) => {
+        const verified = await verifiedDraftReceipt(reader, workspaceId, {
+          id,
+          createdAt,
+          targetId: repositoryId,
+          metadata: receipt,
+        });
+        receipts.set(url, verified ?? { ...receipt, receiptId: id });
+      }),
+    );
     return { stories, receipts, unverifiedReceipts };
   }
 
@@ -6005,11 +6033,22 @@ export function registerPlatformExtensionRoutes(
           contextUpdated,
           updatedStoryPath: updatedStoryPath ?? null,
           linkedStoryPath: linkedStoryPath ?? null,
+          ...(linkedStory?.storyArtifactId && {
+            linkedStoryId: linkedStory.storyArtifactId,
+          }),
           storyOutcome,
           storyUpdateRequiresReview: storyOutcome === "requires_review",
         };
+        if (
+          linkedStory &&
+          !receipt.linkedStoryId &&
+          followUpStoryPath(receipt)
+        ) {
+          const id = await pinnedStoryId(tx, ctx.workspaceId, linkedStory);
+          if (id) receipt.linkedStoryId = id;
+        }
 
-        await recordAudit(tx, {
+        const [event] = await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
           action: "pull_request.merged_in_tandem",
@@ -6023,8 +6062,8 @@ export function registerPlatformExtensionRoutes(
             pullRequestUrl: prDetail.url,
             ...(deliveredStoryFingerprint ? { deliveredStoryFingerprint } : {}),
           },
-        });
-        return receipt;
+        }).returning({ id: auditEvents.id });
+        return { ...receipt, receiptId: event!.id };
       });
 
       if (matchingThread) {

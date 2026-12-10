@@ -1220,6 +1220,9 @@ export const contextDrafts = pgTable(
     baseRevision: text("base_revision").notNull(),
     baseGeneration: integer("base_generation").notNull().default(1),
     baseContent: text("base_content"),
+    mergeReceiptId: bigint("merge_receipt_id", { mode: "number" }).references(
+      () => auditEvents.id,
+    ),
     artifact: jsonb("artifact").$type<DraftArtifactInput>().notNull(),
     renderedMarkdown: text("rendered_markdown").notNull(),
     conflictRevision: text("conflict_revision"),
