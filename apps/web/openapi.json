@@ -43280,6 +43280,38 @@
             "schema": {
               "type": "string"
             },
+            "in": "query",
+            "name": "directory",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "connectionId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "sourceGeneration",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "revision",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
             "in": "path",
             "name": "workspaceId",
             "required": true
@@ -43474,7 +43506,6 @@
                       "maximum": 9007199254740991
                     },
                     "files": {
-                      "maxItems": 500,
                       "type": "array",
                       "items": {
                         "type": "object",
@@ -43531,6 +43562,19 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "folders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4096
+                      }
+                    },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     }
                   },
                   "required": [
@@ -43543,7 +43587,9 @@
                     "coverage",
                     "filters",
                     "fileMatchCount",
-                    "files"
+                    "files",
+                    "folders",
+                    "sourceGeneration"
                   ],
                   "additionalProperties": false
                 }

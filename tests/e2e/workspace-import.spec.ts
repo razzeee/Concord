@@ -61,7 +61,9 @@ test.describe("Workspace Import", () => {
     await page.route(
       (url) => url.pathname.startsWith("/api/"),
       async (route) => {
-        const path = new URL(route.request().url()).pathname;
+        const url = new URL(route.request().url());
+        const path = url.pathname;
+        const inSrc = url.searchParams.get("directory") === "src";
         if (route.request().method() === "POST") {
           posts.push(path);
           if (path === `${BASE}/repositories/primary_application/synchronize`) {
@@ -99,10 +101,33 @@ test.describe("Workspace Import", () => {
             repository: { connectionId: primary.id, ref: "main" },
             indexedRevision: run.browsableRevision,
             sourceStatus: "current",
+            indexStatus: inSrc ? "stale" : "current",
+            sourceRevision: inSrc ? revision : run.browsableRevision,
+            coverage: { indexedFileCount: 2, excludedFileCount: 0 },
+            sourceGeneration: 2,
+            fileMatchCount: inSrc ? 1 : 0,
+            folders: inSrc ? ["src/components"] : ["src"],
+            files: inSrc
+              ? [
+                  {
+                    path: "src/main.ts",
+                    byteCount: 10,
+                    connectionId: primary.id,
+                    sourceGeneration: 2,
+                    revision: newerRevision,
+                  },
+                ]
+              : [],
+          },
+          [`${BASE}/code/file`]: {
+            repository: { connectionId: primary.id, ref: "main" },
+            indexedRevision: newerRevision,
+            sourceStatus: "current",
             indexStatus: "current",
-            coverage: { indexedFileCount: 1, excludedFileCount: 0 },
-            fileMatchCount: 1,
-            files: [{ path: "src/main.ts", byteCount: 10 }],
+            path: "src/main.ts",
+            byteCount: 10,
+            content: "export {};",
+            language: "typescript",
           },
         };
         return route.fulfill({ json: responses[path] ?? [] });
@@ -132,7 +157,48 @@ test.describe("Workspace Import", () => {
     await expect(receipt).toContainText("Currently indexed: bbbbbbbb");
     await expect(recover).toHaveCount(0);
     await receipt.getByRole("link", { name: "Browse Code" }).click();
-    await expect(page.getByText("src/main.ts")).toBeVisible();
+    await page.getByRole("link", { name: "src", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`rev=${newerRevision}`));
+    const [folderRequest] = await Promise.all([
+      page.waitForRequest(
+        (request) => new URL(request.url()).pathname === `${BASE}/code`,
+      ),
+      page.reload(),
+    ]);
+    expect(
+      Object.fromEntries(new URL(folderRequest.url()).searchParams),
+    ).toMatchObject({
+      directory: "src",
+      connectionId: primary.id,
+      sourceGeneration: "2",
+      revision: newerRevision,
+    });
+    const file = page.getByRole("link", { name: /main\.ts/ });
+    await expect(file).toBeVisible();
+    await expect(page.getByText("Viewing a pinned revision")).toBeVisible();
+    await expect(
+      page.getByText("Application index is catching up"),
+    ).toHaveCount(0);
+    await expect(file).toHaveAttribute(
+      "href",
+      new RegExp(`rev=${newerRevision}`),
+    );
+    await file.click();
+    await expect(
+      page.getByRole("heading", { name: "src/main.ts" }),
+    ).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Repository path" })
+      .getByRole("link", { name: "src" })
+      .click();
+    await expect(file).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Repository path" })
+      .getByRole("link", { name: "Files" })
+      .click();
+    await expect(
+      page.getByRole("link", { name: "src", exact: true }),
+    ).toBeVisible();
     run.applicationIndexStatus = "completed";
     run.browsableRevision = revision;
     await page.goto(receiptUrl);
@@ -141,7 +207,9 @@ test.describe("Workspace Import", () => {
       "Concord indexed the imported revision",
     );
     await receipt.getByRole("link", { name: "Browse Code" }).click();
-    await expect(page.getByText("src/main.ts")).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "src", exact: true }),
+    ).toBeVisible();
     run.applicationIndexStatus = "failed";
     run.applicationIndexErrorCode = "snapshot_too_large";
     run.browsableRevision = null;

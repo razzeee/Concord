@@ -102,6 +102,7 @@ import {
   updateAccountProfileSchema,
   updateWorkspaceMemberSchema,
   codeSearchCollectionSchema,
+  fileSearchResultSchema,
   contextDraftPreviewSchema,
   contextDraftSchema,
   createAnalysisSessionRequestSchema,
@@ -1315,6 +1316,69 @@ export async function createApp(options: AppOptions) {
       return applicationIndexMetadata(workspaceId, run);
     }
 
+    async function pinnedApplication(
+      workspaceId: string,
+      query: Record<string, unknown>,
+    ) {
+      if (
+        typeof query.connectionId !== "string" ||
+        !idSchema.safeParse(query.connectionId).success
+      )
+        throw new HttpError(
+          400,
+          "invalid_code_file_connection",
+          "Code file connection ID is invalid",
+        );
+      const sourceGeneration =
+        typeof query.sourceGeneration === "string" &&
+        /^\d+$/.test(query.sourceGeneration)
+          ? Number(query.sourceGeneration)
+          : 0;
+      if (
+        !Number.isSafeInteger(sourceGeneration) ||
+        sourceGeneration < 1 ||
+        sourceGeneration > 2_147_483_647
+      )
+        throw new HttpError(
+          400,
+          "invalid_code_file_generation",
+          "Code file source generation is invalid",
+        );
+      const revision = fileSearchResultSchema.shape.revision.safeParse(
+        query.revision,
+      );
+      if (!revision.success)
+        throw new HttpError(
+          400,
+          "invalid_code_file_revision",
+          "Code file revision is invalid",
+        );
+      const [run] = await db
+        .select()
+        .from(applicationIndexRuns)
+        .where(
+          and(
+            eq(applicationIndexRuns.workspaceId, workspaceId),
+            eq(applicationIndexRuns.connectionId, query.connectionId),
+            eq(applicationIndexRuns.sourceGeneration, sourceGeneration),
+            eq(applicationIndexRuns.revision, revision.data),
+            eq(applicationIndexRuns.status, "completed"),
+          ),
+        )
+        .orderBy(
+          desc(applicationIndexRuns.completedAt),
+          desc(applicationIndexRuns.createdAt),
+        )
+        .limit(1);
+      if (!run)
+        throw new HttpError(
+          409,
+          "application_not_indexed",
+          "The requested application revision has not been indexed",
+        );
+      return applicationIndexMetadata(workspaceId, run);
+    }
+
     async function applicationIndexMetadata(
       workspaceId: string,
       run: typeof applicationIndexRuns.$inferSelect,
@@ -1397,7 +1461,10 @@ export async function createApp(options: AppOptions) {
     }
 
     function publicApplicationFile(
-      file: typeof indexedApplicationFiles.$inferSelect,
+      file: Pick<
+        typeof indexedApplicationFiles.$inferSelect,
+        "path" | "checksum" | "byteCount" | "language"
+      >,
       connectionId: string,
       sourceGeneration: number,
       revision: string,
@@ -4188,12 +4255,30 @@ export async function createApp(options: AppOptions) {
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
       await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-      const application = await indexedApplication(workspaceId);
-      const filters = codeFilters(request.query as Record<string, unknown>);
+      const query = request.query as Record<string, unknown>;
+      const application =
+        query.connectionId !== undefined ||
+        query.revision !== undefined ||
+        query.sourceGeneration !== undefined
+          ? await pinnedApplication(workspaceId, query)
+          : await indexedApplication(workspaceId);
+      const filters = codeFilters(query);
+      const directory = filters.q
+        ? undefined
+        : query.directory === undefined || query.directory === ""
+          ? query.directory
+          : applicationRepositoryPathSchema.parse(query.directory);
+      const prefix = directory ? `${directory}/` : "";
+      const remaining = sql`substr(${indexedApplicationFiles.path}, char_length(${prefix}::text) + 1)`;
       const containsQuery = `%${escapeIlike(filters.q)}%`;
-      const fileConditions = [
-        eq(indexedApplicationFiles.runId, application.run.id),
-      ];
+      const runCondition = eq(
+        indexedApplicationFiles.runId,
+        application.run.id,
+      );
+      const inDirectory = sql`starts_with(${indexedApplicationFiles.path}, ${prefix})`;
+      const fileConditions = [runCondition];
+      if (directory !== undefined)
+        fileConditions.push(inDirectory, sql`strpos(${remaining}, '/') = 0`);
       if (filters.q)
         fileConditions.push(
           or(
@@ -4202,26 +4287,66 @@ export async function createApp(options: AppOptions) {
           )!,
         );
       const fileRank = sql<number>`ts_rank(to_tsvector('simple', ${indexedApplicationFiles.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
-      const [files, [fileCount]] = await Promise.all([
-        db
-          .select()
-          .from(indexedApplicationFiles)
-          .where(and(...fileConditions))
-          .orderBy(
-            ...(filters.q
-              ? [desc(fileRank), asc(indexedApplicationFiles.path)]
-              : [asc(indexedApplicationFiles.path)]),
-          )
-          .limit(maxApplicationFiles),
-        db
-          .select({ value: sql<number>`count(*)::integer` })
-          .from(indexedApplicationFiles)
-          .where(and(...fileConditions)),
-      ]);
+      const fileQuery = db
+        .select({
+          path: indexedApplicationFiles.path,
+          checksum: indexedApplicationFiles.checksum,
+          byteCount: indexedApplicationFiles.byteCount,
+          language: indexedApplicationFiles.language,
+        })
+        .from(indexedApplicationFiles)
+        .where(and(...fileConditions))
+        .orderBy(
+          ...(filters.q
+            ? [desc(fileRank), asc(indexedApplicationFiles.path)]
+            : [asc(indexedApplicationFiles.path)]),
+        );
+      let files: Awaited<typeof fileQuery>;
+      let folders: string[] = [];
+      let fileMatchCount: number;
+      if (directory === undefined) {
+        const [matches, [total]] = await Promise.all([
+          fileQuery.limit(maxApplicationFiles),
+          db
+            .select({ value: sql<number>`count(*)::integer` })
+            .from(indexedApplicationFiles)
+            .where(and(...fileConditions)),
+        ]);
+        files = matches;
+        fileMatchCount = total?.value ?? matches.length;
+      } else {
+        const [children, directories] = await Promise.all([
+          fileQuery,
+          db
+            .selectDistinct({
+              name: sql<string>`split_part(${remaining}, '/', 1)`,
+            })
+            .from(indexedApplicationFiles)
+            .where(
+              and(
+                runCondition,
+                inDirectory,
+                sql`strpos(${remaining}, '/') > 0`,
+              ),
+            )
+            .orderBy(sql`1`),
+        ]);
+        if (directory && !directories.length && !children.length)
+          throw new HttpError(
+            404,
+            "code_folder_not_found",
+            "Folder was not found in the indexed revision",
+          );
+        files = children;
+        folders = directories.map(({ name }) => `${prefix}${name}`);
+        fileMatchCount = children.length;
+      }
       return codeSearchCollectionSchema.parse({
         ...application.metadata,
         filters,
-        fileMatchCount: fileCount?.value ?? 0,
+        sourceGeneration: application.run.sourceGeneration,
+        folders,
+        fileMatchCount,
         files: files.map((file) =>
           publicApplicationFile(
             file,
@@ -4377,39 +4502,6 @@ export async function createApp(options: AppOptions) {
         await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
         const query = request.query as Record<string, unknown>;
         if (
-          typeof query.connectionId !== "string" ||
-          !idSchema.safeParse(query.connectionId).success
-        )
-          throw new HttpError(
-            400,
-            "invalid_code_file_connection",
-            "Code file connection ID is invalid",
-          );
-        const sourceGeneration =
-          typeof query.sourceGeneration === "string" &&
-          /^\d+$/.test(query.sourceGeneration)
-            ? Number(query.sourceGeneration)
-            : 0;
-        if (
-          !Number.isSafeInteger(sourceGeneration) ||
-          sourceGeneration < 1 ||
-          sourceGeneration > 2_147_483_647
-        )
-          throw new HttpError(
-            400,
-            "invalid_code_file_generation",
-            "Code file source generation is invalid",
-          );
-        if (
-          typeof query.revision !== "string" ||
-          !/^[0-9a-f]{40,64}$/.test(query.revision)
-        )
-          throw new HttpError(
-            400,
-            "invalid_code_file_revision",
-            "Code file revision is invalid",
-          );
-        if (
           typeof query.path !== "string" ||
           !applicationRepositoryPathSchema.safeParse(query.path).success
         )
@@ -4418,30 +4510,8 @@ export async function createApp(options: AppOptions) {
             "invalid_code_file_path",
             "Code file path is invalid",
           );
-        const [run] = await db
-          .select()
-          .from(applicationIndexRuns)
-          .where(
-            and(
-              eq(applicationIndexRuns.workspaceId, workspaceId),
-              eq(applicationIndexRuns.connectionId, query.connectionId),
-              eq(applicationIndexRuns.sourceGeneration, sourceGeneration),
-              eq(applicationIndexRuns.revision, query.revision),
-              eq(applicationIndexRuns.status, "completed"),
-            ),
-          )
-          .orderBy(
-            desc(applicationIndexRuns.completedAt),
-            desc(applicationIndexRuns.createdAt),
-          )
-          .limit(1);
-        if (!run)
-          throw new HttpError(
-            409,
-            "application_not_indexed",
-            "The requested application revision has not been indexed",
-          );
-        const application = await applicationIndexMetadata(workspaceId, run);
+        const application = await pinnedApplication(workspaceId, query);
+        const { run } = application;
         const [file] = await db
           .select()
           .from(indexedApplicationFiles)

@@ -1,3 +1,9 @@
+import {
+  codeQueryParams,
+  codeRevisionSearch,
+  codeSearch,
+  positiveIntegerSearch,
+} from "@/lib/code-navigation";
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
@@ -52,7 +58,6 @@ import {
   artifactTypeSchema,
   type CustomTheme,
   type UpdateThemePreference,
-  idSchema,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
   type IndexedContextArtifact,
@@ -447,15 +452,6 @@ function normalizedEnumValues<T extends string>(
   );
 }
 
-function positiveIntegerSearch(value: unknown) {
-  const parsed =
-    typeof value === "number"
-      ? value
-      : typeof value === "string" && /^\d+$/.test(value)
-        ? Number(value)
-        : 0;
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
-}
 const rootRoute = createRootRoute({ component: () => <Outlet /> });
 const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -616,22 +612,12 @@ const codeLayoutRoute = createRoute({
 const codeRoute = createRoute({
   getParentRoute: () => codeLayoutRoute,
   path: "/",
-  validateSearch: (search: Record<string, unknown>) => ({
-    q:
-      typeof search.q === "string" && search.q.length <= 200
-        ? search.q.trim()
-        : "",
-  }),
-  loaderDeps: ({ search }) => ({
-    q: search.q || undefined,
-  }),
+  validateSearch: codeSearch,
+  loaderDeps: ({ search }) => codeQueryParams(search),
   loader: ({ context: { workspaceId }, deps }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(
-        workspaceId,
-        omitUndefined(deps),
-      ),
+      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, deps),
     );
   },
   component: CodePage,
@@ -639,22 +625,7 @@ const codeRoute = createRoute({
 const codeFileRoute = createRoute({
   getParentRoute: () => codeLayoutRoute,
   path: "$",
-  validateSearch: (search: Record<string, unknown>) => {
-    const rev =
-      typeof search.rev === "string" && /^[0-9a-f]{40,64}$/.test(search.rev)
-        ? search.rev
-        : typeof search.revision === "string" &&
-            /^[0-9a-f]{40,64}$/.test(search.revision)
-          ? search.revision
-          : undefined;
-    const connectionId = idSchema.safeParse(search.connectionId).data;
-    const sourceGeneration = positiveIntegerSearch(search.sourceGeneration);
-    return {
-      ...(rev ? { rev } : {}),
-      ...(connectionId ? { connectionId } : {}),
-      ...(sourceGeneration > 0 ? { sourceGeneration } : {}),
-    };
-  },
+  validateSearch: codeRevisionSearch,
   component: CodeFilePage,
 });
 const artifactRoute = createRoute({

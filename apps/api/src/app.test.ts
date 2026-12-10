@@ -5078,7 +5078,18 @@ integration("walking-skeleton API", () => {
       searchDocument: "src/main.ts new source",
     });
 
-    const detailUrl = `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`;
+    const pinnedQuery = `connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}`;
+    const folderUrl = `/api/workspaces/${workspaceId}/code?${pinnedQuery}&directory=src`;
+    const historicalFolder = await app.inject({
+      method: "GET",
+      url: folderUrl,
+      headers: { cookie },
+    });
+    expect(historicalFolder.json()).toMatchObject({
+      indexedRevision: pinnedRevision,
+      files: [{ path: "src/main.ts", revision: pinnedRevision }],
+    });
+    const detailUrl = `/api/workspaces/${workspaceId}/code/file?${pinnedQuery}&path=src%2Fmain.ts`;
     const detail = await app.inject({
       method: "GET",
       url: detailUrl,
@@ -5205,7 +5216,11 @@ integration("walking-skeleton API", () => {
       .update(repositoryConnections)
       .set({ url: connection!.url, deletedAt: new Date() })
       .where(eq(repositoryConnections.id, connection!.id));
-    for (const url of [`/api/workspaces/${workspaceId}/code`, detailUrl]) {
+    for (const url of [
+      `/api/workspaces/${workspaceId}/code`,
+      detailUrl,
+      folderUrl,
+    ]) {
       const removed = await app.inject({
         method: "GET",
         url,
@@ -5320,6 +5335,24 @@ integration("walking-skeleton API", () => {
     expect(
       fileResults.json<{ files: { path: string }[] }>().files.at(-1)?.path,
     ).toBe("src/file-499.ts");
+
+    const root = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code?directory=`,
+      headers: { cookie },
+    });
+    expect(root.json()).toMatchObject({
+      files: [],
+      folders: ["src"],
+      sourceGeneration: run!.sourceGeneration,
+    });
+    const directory = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/code?directory=src&connectionId=${connection!.id}&revision=${pinnedRevision}&sourceGeneration=${run!.sourceGeneration}`,
+      headers: { cookie },
+    });
+    expect(directory.json().files).toHaveLength(501);
+    expect(directory.json().folders).toEqual([]);
 
     const narrowed = await app.inject({
       method: "GET",
