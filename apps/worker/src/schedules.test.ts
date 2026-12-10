@@ -159,7 +159,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     }
   });
 
-  test("fires due recurring schedule once even under concurrent sweeps and advances nextRunAt", async () => {
+  test("concurrent sweeps claim one recurring tick and recovery redispatches the same Run", async () => {
     const dueAt = new Date("2026-12-04T02:00:00.000Z");
     const now = new Date("2026-12-04T02:00:30.000Z");
 
@@ -190,8 +190,14 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
       sweepDueSchedules(database.db, { now, dispatchRun }),
     ]);
 
-    expect(r1.dispatched.length + r2.dispatched.length).toBe(1);
-    expect(dispatchedIds).toHaveLength(1);
+    expect(r1.claimed + r2.claimed).toBe(1);
+    expect(new Set(dispatchedIds).size).toBe(1);
+    const runId = dispatchedIds[0]!;
+    const recovered = await sweepDueSchedules(database.db, {
+      now,
+      dispatchRun,
+    });
+    expect(recovered.dispatched).toEqual([runId]);
 
     const [updated] = await database.db
       .select()
@@ -216,7 +222,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
       await database.db
         .update(workspaceScheduleRuns)
         .set({ threadId: thread!.id })
-        .where(eq(workspaceScheduleRuns.id, dispatchedIds[0]!));
+        .where(eq(workspaceScheduleRuns.id, runId));
       await sweepDueSchedules(database.db, {
         now,
         dispatchRun: async () => {
@@ -224,7 +230,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
         },
       });
       const retry = await sweepDueSchedules(database.db, { now, dispatchRun });
-      expect(retry.dispatched).toEqual(dispatchedIds.slice(0, 1));
+      expect(retry.dispatched).toEqual([runId]);
     } finally {
       await database.db
         .delete(interactiveThreads)
@@ -232,63 +238,87 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     }
 
     await database.db
-      .delete(workspaceSchedules)
-      .where(eq(workspaceSchedules.id, schedule!.id));
-  });
-
-  test("skips overlapping tick when prior run is running or waiting_for_attention", async () => {
-    const dueAt = new Date("2026-12-05T02:00:00.000Z");
-    const now = new Date("2026-12-05T02:00:20.000Z");
-
-    const [schedule] = await database.db
-      .insert(workspaceSchedules)
-      .values({
-        workspaceId,
-        name: "Overlap Test",
-        prompt: "Run checks",
-        triggerKind: "recurring",
-        cronExpression: "0 2 * * *",
-        timezone: "UTC",
-        agentProfileId: botProfileId,
-        status: "active",
-        nextRunAt: dueAt,
-        createdByUserId: adminUserId,
-        updatedByUserId: adminUserId,
+      .update(workspaceScheduleRuns)
+      .set({
+        status: "cancelled",
+        finishedAt: now,
+        statusReason: "Cancelled by workspace member",
       })
-      .returning();
-
-    await database.db.insert(workspaceScheduleRuns).values({
-      workspaceId,
-      scheduleId: schedule!.id,
-      triggerSource: "scheduled",
-      scheduledFor: new Date("2026-12-04T02:00:00.000Z"),
-      status: "waiting_for_attention",
-      statusReason: "Parked on agent question",
+      .where(eq(workspaceScheduleRuns.id, runId));
+    const nextTick = await sweepDueSchedules(database.db, {
+      now: updated!.nextRunAt!,
+      dispatchRun,
     });
-
-    const dispatched: string[] = [];
-    const result = await sweepDueSchedules(database.db, {
-      now,
-      dispatchRun: async (id) => {
-        dispatched.push(id);
-      },
-    });
-
     const runs = await database.db
       .select()
       .from(workspaceScheduleRuns)
       .where(eq(workspaceScheduleRuns.scheduleId, schedule!.id))
-      .orderBy(desc(workspaceScheduleRuns.scheduledFor));
-    expect(runs).toHaveLength(2);
-    expect(runs[0]!.status).toBe("skipped");
-    expect(runs[0]!.statusReason).toContain("previous run is still active");
-    expect(result.skipped).toBeGreaterThanOrEqual(1);
-    expect(dispatched).not.toContain(runs[0]!.id);
+      .orderBy(workspaceScheduleRuns.scheduledFor);
+    expect(runs.map((run) => run.status)).toEqual(["cancelled", "queued"]);
+    expect(runs[0]!.id).toBe(runId);
+    expect(nextTick.dispatched).toEqual([runs[1]!.id]);
 
     await database.db
       .delete(workspaceSchedules)
       .where(eq(workspaceSchedules.id, schedule!.id));
   });
+
+  test.each(["waiting_for_attention", "queued"] as const)(
+    "skips overlapping tick when prior manual Run is %s",
+    async (status) => {
+      const dueAt = new Date("2026-12-05T02:00:00.000Z");
+      const now = new Date("2026-12-05T02:00:20.000Z");
+
+      const [schedule] = await database.db
+        .insert(workspaceSchedules)
+        .values({
+          workspaceId,
+          name: "Overlap Test",
+          prompt: "Run checks",
+          triggerKind: "recurring",
+          cronExpression: "0 2 * * *",
+          timezone: "UTC",
+          agentProfileId: botProfileId,
+          status: "active",
+          nextRunAt: dueAt,
+          createdByUserId: adminUserId,
+          updatedByUserId: adminUserId,
+        })
+        .returning();
+
+      await database.db.insert(workspaceScheduleRuns).values({
+        workspaceId,
+        scheduleId: schedule!.id,
+        triggerSource: "manual",
+        triggeredByUserId: adminUserId,
+        scheduledFor: new Date("2026-12-04T02:00:00.000Z"),
+        status,
+      });
+
+      const dispatched: string[] = [];
+      const result = await sweepDueSchedules(database.db, {
+        now,
+        dispatchRun: async (id) => {
+          dispatched.push(id);
+        },
+      });
+
+      const runs = await database.db
+        .select()
+        .from(workspaceScheduleRuns)
+        .where(eq(workspaceScheduleRuns.scheduleId, schedule!.id))
+        .orderBy(desc(workspaceScheduleRuns.scheduledFor));
+      expect(runs).toHaveLength(2);
+      expect(runs[0]!.status).toBe("skipped");
+      expect(runs[0]!.statusReason).toContain("previous run is still active");
+      expect(result.skipped).toBeGreaterThanOrEqual(1);
+      expect(dispatched).toEqual(status === "queued" ? [runs[1]!.id] : []);
+
+      await database.db
+        .delete(workspaceSchedules)
+        .where(eq(workspaceSchedules.id, schedule!.id));
+    },
+  );
 
   test("skips missed past recurring ticks after downtime without catch-up burst", async () => {
     const [schedule] = await database.db
@@ -448,7 +478,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
         dispatched.push(id);
       },
     });
-    expect(missedResult.dispatched).toHaveLength(0);
+    expect(missedResult.dispatched).toEqual(graceResult.dispatched);
     expect(missedResult.missed).toBe(1);
 
     const [missedUpdated] = await database.db

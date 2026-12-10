@@ -56,6 +56,7 @@ import type {
 } from "@concord/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
 import { withThreadStorage } from "./thread-storage.js";
+import { withThreadMutation } from "./workbench-thread-lock.js";
 
 type Db = ReturnType<typeof createDatabase>["db"];
 
@@ -1117,35 +1118,37 @@ export function registerScheduleRoutes(
             thread,
           ),
       );
-      const submitted = await db.transaction(async (tx) => {
-        const [queued] = await tx
-          .select({ id: workspaceScheduleRuns.id })
-          .from(workspaceScheduleRuns)
-          .where(
-            and(
-              eq(workspaceScheduleRuns.id, runId),
-              eq(workspaceScheduleRuns.status, "queued"),
-            ),
-          )
-          .for("update");
-        if (!queued) return;
-        await attachRunMonitor(
-          db,
-          deps.countPendingWorkbenchApprovals,
-          runId,
-          thread.id,
-          handle,
-        );
-        await handle.submit(schedule.prompt, "follow-up", {
-          id: thread.createdByUserId,
-          requestId: runId,
-        });
-        await tx
-          .update(workspaceScheduleRuns)
-          .set({ status: "running", updatedAt: new Date() })
-          .where(eq(workspaceScheduleRuns.id, runId));
-        return true;
-      });
+      const submitted = await withThreadMutation(thread.id, () =>
+        db.transaction(async (tx) => {
+          const [queued] = await tx
+            .select({ id: workspaceScheduleRuns.id })
+            .from(workspaceScheduleRuns)
+            .where(
+              and(
+                eq(workspaceScheduleRuns.id, runId),
+                eq(workspaceScheduleRuns.status, "queued"),
+              ),
+            )
+            .for("update");
+          if (!queued) return;
+          await attachRunMonitor(
+            db,
+            deps.countPendingWorkbenchApprovals,
+            runId,
+            thread.id,
+            handle,
+          );
+          await handle.submit(schedule.prompt, "follow-up", {
+            id: thread.createdByUserId,
+            requestId: runId,
+          });
+          await tx
+            .update(workspaceScheduleRuns)
+            .set({ status: "running", updatedAt: new Date() })
+            .where(eq(workspaceScheduleRuns.id, runId));
+          return true;
+        }),
+      );
       if (!submitted) return currentRun();
 
       const snapshot = await handle.snapshot();
