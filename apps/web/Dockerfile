@@ -9,6 +9,9 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY apps/web ./apps/web
 COPY packages/contracts ./packages/contracts
 COPY packages/context ./packages/context
+COPY packages/database ./packages/database
+COPY packages/auth ./packages/auth
+COPY packages/policy ./packages/policy
 COPY packages/reporting ./packages/reporting
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 ARG VITE_SENTRY_DSN
