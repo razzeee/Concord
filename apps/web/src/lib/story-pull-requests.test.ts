@@ -17,6 +17,45 @@ test("the full Product story list fits in scoped PR requests without splitting p
   }
 });
 
+test("only the story with a recorded association counts the PR", () => {
+  const stories = ["story-checkout-receipt", "story-checkout-refund"].map(
+    (id) => ({ id, path: `context/product/stories/${id}.md` }),
+  );
+  const [receipt, refund] = stories;
+  const pr = {
+    number: 7,
+    title: "Checkout rules",
+    url: "https://forge.test/team/app/pulls/7",
+    state: "open",
+    headRef: "fix/story-checkout-rules",
+    baseRef: "main",
+    headSha: null,
+    createdAt: "",
+    updatedAt: "",
+    body: "",
+  };
+  for (const story of stories) {
+    expect(matchesStoryPullRequest(pr, story)).toBe(false);
+    expect(
+      matchesStoryPullRequest(
+        { ...pr, headRef: "fix/rules", body: story.path },
+        story,
+      ),
+    ).toBe(false);
+  }
+  const linked = { ...pr, storyPath: receipt!.path, body: refund!.path };
+  expect(
+    stories.filter((story) => matchesStoryPullRequest(linked, story)),
+  ).toEqual([receipt]);
+  const fromThread = { ...pr, workbenchThreadId: "thread-7" };
+  expect(
+    matchesStoryPullRequest(fromThread, receipt!, { threadIds: ["thread-7"] }),
+  ).toBe(true);
+  expect(matchesStoryPullRequest(fromThread, refund!, { threadIds: [] })).toBe(
+    false,
+  );
+});
+
 test("legacy one-shot text cannot validate a PR link to the current story", () => {
   const story = { id: "checkout", path: "context/product/stories/checkout.md" };
   const first = "a".repeat(40);
