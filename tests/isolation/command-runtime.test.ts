@@ -365,14 +365,14 @@ test.each([
     "A draft with the confirmed name already exists. Choose another name.",
   ],
   [
-    "persistent",
-    "optional-unavailable",
+    "large-capture",
+    "optional",
     "Passed",
     "The submitted draft is listed after reload.",
   ],
   [
-    "persistent",
-    "required-unavailable",
+    "large-capture",
+    "required",
     "Blocked",
     "The required screenshot could not be captured.",
   ],
@@ -380,11 +380,20 @@ test.each([
   "browser observes the pinned %s draft fixture with %s capture",
   async (fixture, capture, outcome, observation) => {
     const id = crypto.randomUUID();
+    const viewport =
+      fixture === "large-capture"
+        ? { width: 2048, height: 1536 }
+        : { width: 390, height: 844 };
     const request = await start([
       "/opt/concord/browser-qa/draft-preview-check.mjs",
       fixture,
       capture,
-      JSON.stringify({ id, revision, width: 390, height: 844 }),
+      JSON.stringify({
+        id,
+        revision,
+        ...viewport,
+        expectedListState: "listed",
+      }),
       "Submit a named draft and reload.",
       "The submitted draft is listed after reload.",
       fixture === "preexisting"
@@ -411,7 +420,7 @@ test.each([
       revision,
       outcome,
       observation,
-      viewport: { width: 390, height: 844 },
+      viewport,
     });
     if (capture !== "available") {
       expect(record.screenshot).toBeNull();

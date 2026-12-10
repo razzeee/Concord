@@ -4,6 +4,21 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
+import { commandCapabilitiesSchema } from "@concord/contracts";
+
+export async function readRunnerCapabilities(
+  url: string,
+  token: string,
+  timeoutMs: number,
+) {
+  const response = await fetch(new URL("/capabilities", url), {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return response.ok
+    ? commandCapabilitiesSchema.parse(await response.json())
+    : null;
+}
 
 type Identity = {
   requestOperationId: string;

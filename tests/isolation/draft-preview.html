@@ -15,8 +15,8 @@
   </main>
   <script type="module">
     const form = document.querySelector("form");
-    const { contributor, drafts } = await fetch("/drafts").then((response) =>
-      response.json(),
+    const { contributor, drafts, largeCapture } = await fetch("/drafts").then(
+      (response) => response.json(),
     );
     document.querySelector("#account").textContent =
       contributor ?? "No contributor";
@@ -27,6 +27,21 @@
       document.querySelector("ul").append(item);
     }
     drafts.forEach(list);
+    if (largeCapture && drafts.length) {
+      const canvas = document.createElement("canvas");
+      canvas.width = innerWidth;
+      canvas.height = innerHeight;
+      canvas.style.cssText =
+        "position:fixed;inset:0;pointer-events:none;z-index:-1";
+      document.body.append(canvas);
+      const context = canvas.getContext("2d", { alpha: false });
+      const image = context.createImageData(canvas.width, canvas.height);
+      for (let offset = 0; offset < image.data.length; offset += 65536)
+        crypto.getRandomValues(image.data.subarray(offset, offset + 65536));
+      for (let offset = 3; offset < image.data.length; offset += 4)
+        image.data[offset] = 255;
+      context.putImageData(image, 0, 0);
+    }
     document.querySelector("h2").hidden = false;
     form.onsubmit = async (event) => {
       event.preventDefault();

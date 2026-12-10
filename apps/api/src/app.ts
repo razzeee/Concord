@@ -1,4 +1,4 @@
-import { outsideStoryCheckHistory } from "./analysis-session-visibility.js";
+import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { piDurableAdapterName } from "@concord/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
@@ -1576,11 +1576,7 @@ export async function createApp(options: AppOptions) {
         .select()
         .from(analysisSessions)
         .where(
-          and(
-            eq(analysisSessions.workspaceId, workspaceId),
-            sessionMatcher,
-            outsideStoryCheckHistory,
-          ),
+          and(visibleWorkspaceAnalysisSessions(workspaceId), sessionMatcher),
         )
         .limit(1);
       const query = lock ? baseQuery.for("update") : baseQuery;
@@ -6872,12 +6868,7 @@ export async function createApp(options: AppOptions) {
         const rows = await db
           .select()
           .from(analysisSessions)
-          .where(
-            and(
-              eq(analysisSessions.workspaceId, workspaceId),
-              outsideStoryCheckHistory,
-            ),
-          )
+          .where(visibleWorkspaceAnalysisSessions(workspaceId))
           .orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
         return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
       },
