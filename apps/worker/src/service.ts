@@ -1,4 +1,5 @@
 import { reportException } from "@concord/reporting/node";
+import { workbenchNotificationToken } from "@concord/commands/protocol";
 import { work, workWithMetadata } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
@@ -6022,7 +6023,7 @@ export async function startWorker(
       (repositoryOptions?.schedules
         ? createHttpWorkbenchCommandNotifier(
             repositoryOptions.schedules.apiBaseUrl,
-            repositoryOptions.schedules.internalToken,
+            workbenchNotificationToken(repositoryOptions.encryptionKey),
           )
         : undefined);
     await workWithMetadata(boss, "command-execute", async (jobs) => {
