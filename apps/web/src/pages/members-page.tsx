@@ -177,9 +177,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
         const [, refreshed] = await refreshAccess();
         if (
           input.memberId === session.data?.user.id &&
-          !refreshed.data
-            ?.find((item) => item.id === workspaceId)
-            ?.actions.includes("members.manage")
+          (!refreshed.isSuccess ||
+            !refreshed.data
+              .find((item) => item.id === workspaceId)
+              ?.actions.includes("members.manage"))
         ) {
           await navigate({
             to: "/$workspaceSlug",
