@@ -1490,14 +1490,12 @@ export async function readWorkbenchCommandsToResume(storageDir: string) {
     const parked = await db.all<{ taskId: string; commandId: string }>(
       `SELECT CAST(id AS TEXT) AS taskId,
               json_extract(record, '$.state.checkpoint.checkpoint.commandId') AS commandId
-       FROM tasks WHERE conversation_id = ? AND kind = ? AND status = 'sleeping' AND abort_requested = 0
-         AND json_extract(record, '$.state.checkpoint.phase') = 'parked'
-         AND json_type(record, '$.state.checkpoint.checkpoint.commandId') = 'text'
-         AND EXISTS (SELECT 1 FROM json_each(record, '$.state.signals')
-                     WHERE json_extract(value, '$.signal') = ? AND json_extract(value, '$.key') = 'result')`,
+       FROM tasks WHERE conversation_id = ? AND kind = ? AND abort_requested = 0
+         AND status IN ('sleeping', 'running', 'pending')
+         AND json_extract(record, '$.state.checkpoint.phase') IN ('parked', 'execute')
+         AND json_type(record, '$.state.checkpoint.checkpoint.commandId') = 'text'`,
       ROOT_CONVERSATION_ID,
       ToolTask.definition.name,
-      commandResultSignal.name,
     );
     if (parked.length) return parked;
     const live = await readInteractiveLiveDocument(storageDir);

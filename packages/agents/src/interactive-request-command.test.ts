@@ -5,12 +5,14 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import {
   openInteractivePiSession,
+  INTERACTIVE_SQLITE_FILENAME,
   readInteractiveSubmissionReceipt,
   readWorkbenchCommandsToResume,
   type WorkbenchCommandResult,
@@ -273,6 +275,17 @@ test.each([false, true])(
       );
       if (reopen) {
         await session.close();
+        expect(await readWorkbenchCommandsToResume(storageDir)).toHaveLength(3);
+        const journal = await openNodeSqliteDatabase(
+          join(storageDir, INTERACTIVE_SQLITE_FILENAME),
+        );
+        try {
+          await journal.exec(`UPDATE tasks SET status = 'running',
+            record = json_remove(json_set(record, '$.state.status', 'running'), '$.state.signals')
+            WHERE status = 'sleeping'`);
+        } finally {
+          await journal.close();
+        }
         expect(await readWorkbenchCommandsToResume(storageDir)).toHaveLength(3);
         session = await openInteractivePiSession(options);
       }
