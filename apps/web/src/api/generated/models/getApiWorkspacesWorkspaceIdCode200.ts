@@ -27,6 +27,15 @@ export type GetApiWorkspacesWorkspaceIdCode200 = {
      * @maximum 9007199254740991
      */
   fileMatchCount: number;
-  /** @maxItems 500 */
   files: GetApiWorkspacesWorkspaceIdCode200FilesItem[];
+  /**
+     * @items.minLength 1
+     * @items.maxLength 4096
+     */
+  folders: string[];
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  sourceGeneration: number;
 };

@@ -479,7 +479,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
   ),
   "GET /code": read(
     c.codeSearchCollectionSchema,
-    object({ q: optionalString }),
+    object({
+      q: optionalString,
+      directory: optionalString,
+      connectionId: optionalString,
+      sourceGeneration: optionalString,
+      revision: optionalString,
+    }),
   ),
   "GET /code/mentions": read(
     c.codeMentionCollectionSchema,

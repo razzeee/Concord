@@ -262,19 +262,27 @@ export function SourceNotice({
   sourceRevision,
   indexStatus,
   subject = "context",
+  pinned = false,
 }: Pick<
   ArtifactCollection,
   "sourceStatus" | "indexedRevision" | "sourceRevision" | "indexStatus"
-> & { errorCode: string | null; subject?: "context" | "application" }) {
+> & {
+  errorCode: string | null;
+  subject?: "context" | "application";
+  pinned?: boolean;
+}) {
   if (indexStatus === "current" && sourceStatus === "current") return null;
   const title =
     indexStatus === "failed"
       ? `${subject === "context" ? "Context" : "Application"} indexing failed`
-      : sourceRevision && sourceRevision !== indexedRevision
-        ? `${subject === "context" ? "Context" : "Application"} index is catching up`
-        : `${subject === "context" ? "Context" : "Application"} source is ${repositoryStatusCopy[sourceStatus].toLowerCase()}`;
-  const description =
-    indexStatus === "failed"
+      : pinned && sourceStatus === "current"
+        ? "Viewing a pinned revision"
+        : !pinned && sourceRevision && sourceRevision !== indexedRevision
+          ? `${subject === "context" ? "Context" : "Application"} index is catching up`
+          : `${subject === "context" ? "Context" : "Application"} source is ${repositoryStatusCopy[sourceStatus].toLowerCase()}`;
+  const description = pinned
+    ? `This link shows revision ${indexedRevision.slice(0, 7)}.`
+    : indexStatus === "failed"
       ? "Showing the last completed index as a fallback."
       : sourceRevision && sourceRevision !== indexedRevision
         ? `Showing revision ${indexedRevision.slice(0, 7)} while ${sourceRevision.slice(0, 7)} finishes indexing.`

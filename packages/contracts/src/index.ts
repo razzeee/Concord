@@ -811,7 +811,9 @@ export const codeSearchCollectionSchema = z
     ...applicationIndexMetadataSchema.shape,
     filters: codeSearchFiltersSchema,
     fileMatchCount: z.number().int().nonnegative(),
-    files: z.array(fileSearchResultSchema).max(500),
+    files: z.array(fileSearchResultSchema),
+    folders: z.array(applicationRepositoryPathSchema),
+    sourceGeneration: z.number().int().positive(),
   })
   .strict()
   .superRefine((collection, context) => {

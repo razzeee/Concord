@@ -1,6 +1,10 @@
-import { omitUndefined } from "@concord/contracts";
+import {
+  codeQueryParams,
+  type CodeSearchParams,
+  type CodeRevision,
+} from "@/lib/code-navigation";
 import * as concord from "@/api/generated/concord";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -8,7 +12,7 @@ import {
   WorkspaceSetupHint,
 } from "@/components/workspace-readiness";
 import {
-  ArrowLeftIcon,
+  FolderIcon,
   FileTextIcon,
   GitBranchIcon,
   SearchIcon,
@@ -210,9 +214,59 @@ function useShikiTokens(
   return tokens;
 }
 
-export type CodeSearchParams = {
-  q: string;
-};
+function CodeBreadcrumb({
+  workspaceSlug,
+  path,
+  revision,
+  rootLabel = "Files",
+}: {
+  workspaceSlug: string;
+  path: string;
+  revision: CodeRevision;
+  rootLabel?: string;
+}) {
+  const segments = path ? path.split("/") : [];
+  return (
+    <nav
+      aria-label="Repository path"
+      className="flex flex-wrap items-center gap-2 text-sm"
+    >
+      <Link
+        to="/$workspaceSlug/code"
+        params={{ workspaceSlug }}
+        search={{ q: "", ...revision }}
+        className="hover:underline"
+      >
+        {rootLabel}
+      </Link>
+      {segments.map((segment, i) => (
+        <Fragment key={i}>
+          <span aria-hidden className="text-muted-foreground">
+            /
+          </span>
+          {i === segments.length - 1 ? (
+            <span aria-current="page" className="break-all font-medium">
+              {segment}
+            </span>
+          ) : (
+            <Link
+              to="/$workspaceSlug/code"
+              params={{ workspaceSlug }}
+              search={{
+                q: "",
+                ...revision,
+                directory: segments.slice(0, i + 1).join("/"),
+              }}
+              className="break-all hover:underline"
+            >
+              {segment}
+            </Link>
+          )}
+        </Fragment>
+      ))}
+    </nav>
+  );
+}
 
 export function CodePage({
   workspaceId,
@@ -226,10 +280,11 @@ export function CodePage({
   const { data: workspace } = useWorkspace(workspaceId);
   const code = concord.useGetApiWorkspacesWorkspaceIdCode(
     workspaceId,
-    omitUndefined({ q: search.q || undefined }),
+    codeQueryParams(search),
     {
       query: {
         refetchInterval: (query) =>
+          search.rev ||
           query.state.status === "error" ||
           query.state.data?.indexStatus === "current"
             ? false
@@ -238,6 +293,14 @@ export function CodePage({
     },
   );
   const hasFilters = Boolean(search.q);
+  const revision = code.data
+    ? {
+        connectionId: code.data.repository.connectionId,
+        sourceGeneration: code.data.sourceGeneration,
+        rev: code.data.indexedRevision,
+      }
+    : {};
+  const folders = code.data?.folders ?? [];
   const notIndexed = isNotIndexedError(code.error);
   const isHealthy =
     code.data?.indexStatus === "current" &&
@@ -280,7 +343,7 @@ export function CodePage({
             void navigate({
               to: "/$workspaceSlug/code",
               params: { workspaceSlug },
-              search: { q: String(data.get("q") ?? "").trim() },
+              search: { ...search, q: String(data.get("q") ?? "").trim() },
             });
           }}
         >
@@ -312,7 +375,7 @@ export function CodePage({
                     void navigate({
                       to: "/$workspaceSlug/code",
                       params: { workspaceSlug },
-                      search: { q: "" },
+                      search: { ...search, q: "" },
                     })
                   }
                 >
@@ -324,7 +387,7 @@ export function CodePage({
           </FieldGroup>
         </form>
 
-        {notIndexed ? (
+        {notIndexed && !search.rev ? (
           <SourcesRequiredEmpty
             title="No application code yet"
             description="Files appear here once the primary application repository is connected and indexed."
@@ -347,6 +410,7 @@ export function CodePage({
                 indexedRevision={code.data.indexedRevision}
                 sourceRevision={code.data.sourceRevision}
                 indexStatus={code.data.indexStatus}
+                pinned={Boolean(search.rev)}
                 subject="application"
               />
             ) : null}
@@ -354,33 +418,59 @@ export function CodePage({
             <Card>
               <CardHeader className="border-b py-3">
                 <div className="flex items-center justify-between gap-2">
-                  <CardTitle
-                    id="file-results-heading"
-                    className="text-sm font-semibold"
-                  >
-                    Files
-                  </CardTitle>
+                  {hasFilters ? (
+                    <CardTitle
+                      id="file-results-heading"
+                      className="text-sm font-semibold"
+                    >
+                      Search results
+                    </CardTitle>
+                  ) : (
+                    <CodeBreadcrumb
+                      workspaceSlug={workspaceSlug}
+                      path={search.directory ?? ""}
+                      revision={revision}
+                    />
+                  )}
                   <span className="font-mono text-xs text-muted-foreground tabular-nums">
                     {code.data.files.length < code.data.fileMatchCount
                       ? `${code.data.files.length} of ${code.data.fileMatchCount}`
-                      : code.data.files.length}
+                      : code.data.files.length + folders.length}
                   </span>
                 </div>
               </CardHeader>
               <CardContent className="p-0">
-                {code.data.files.length ? (
+                {code.data.files.length || folders.length ? (
                   <ul className="divide-y">
+                    {folders.map((folder) => (
+                      <li key={folder}>
+                        <Link
+                          to="/$workspaceSlug/code"
+                          params={{ workspaceSlug }}
+                          search={{ ...revision, q: "", directory: folder }}
+                          className="flex items-center gap-2.5 px-4 py-3 text-sm hover:bg-muted/50"
+                        >
+                          <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="truncate font-mono text-xs font-medium">
+                            {folder.split("/").at(-1)}
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
                     {code.data.files.map((file) => (
                       <li key={file.path}>
                         <Link
                           to="/$workspaceSlug/code/$"
                           params={{ workspaceSlug, _splat: file.path }}
+                          search={revision}
                           className="flex items-center justify-between gap-4 px-4 py-3 text-sm no-underline transition-colors hover:bg-muted/50"
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
                             <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                             <span className="truncate font-mono text-xs font-medium text-foreground">
-                              {file.path}
+                              {hasFilters
+                                ? file.path
+                                : file.path.split("/").at(-1)}
                             </span>
                           </span>
                           <span className="flex shrink-0 items-center gap-2">
@@ -402,7 +492,9 @@ export function CodePage({
                   </ul>
                 ) : (
                   <p className="px-4 py-8 text-sm text-muted-foreground">
-                    No files match these filters.
+                    {hasFilters
+                      ? "No files match these filters."
+                      : "No indexed files in this folder."}
                   </p>
                 )}
               </CardContent>
@@ -414,12 +506,6 @@ export function CodePage({
   );
 }
 
-export type CodeFileSearchParams = {
-  connectionId?: string;
-  sourceGeneration?: number;
-  rev?: string;
-};
-
 export function CodeFilePage({
   workspaceId,
   path,
@@ -427,7 +513,7 @@ export function CodeFilePage({
 }: {
   workspaceId: string;
   path: string;
-  search: CodeFileSearchParams;
+  search: CodeRevision;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -443,9 +529,7 @@ export function CodeFilePage({
   const resolvedConnectionId =
     search.connectionId || codeIndex.data?.repository.connectionId || "";
   const resolvedSourceGeneration =
-    search.sourceGeneration ||
-    codeIndex.data?.files[0]?.sourceGeneration ||
-    (codeIndex.data ? 1 : 0);
+    search.sourceGeneration || codeIndex.data?.sourceGeneration || 0;
   const resolvedRevision = search.rev || codeIndex.data?.indexedRevision || "";
   const validSearch = Boolean(
     resolvedConnectionId &&
@@ -527,28 +611,20 @@ export function CodeFilePage({
       title={file?.path ?? path}
     >
       <section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
-        <nav
-          aria-label="Breadcrumb"
-          className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
-        >
-          <Link
-            to="/$workspaceSlug/code"
-            params={{ workspaceSlug }}
-            search={{ q: "" }}
-            className="inline-flex items-center gap-1 hover:text-foreground"
-          >
-            <ArrowLeftIcon className="size-3.5" />
-            All code
-          </Link>
-          {file?.repository.fullName ? (
-            <>
-              <span aria-hidden>/</span>
-              <span className="truncate font-medium text-foreground">
-                {file.repository.fullName}
-              </span>
-            </>
-          ) : null}
-        </nav>
+        <CodeBreadcrumb
+          workspaceSlug={workspaceSlug}
+          path={path}
+          rootLabel={file?.repository.fullName ?? "Files"}
+          revision={
+            validSearch
+              ? {
+                  connectionId: resolvedConnectionId,
+                  sourceGeneration: resolvedSourceGeneration,
+                  rev: resolvedRevision,
+                }
+              : {}
+          }
+        />
 
         {!validSearch ? (
           <ErrorAlert message="This file link is broken." />
@@ -700,6 +776,7 @@ export function CodeFilePage({
                 indexedRevision={file.indexedRevision}
                 sourceRevision={file.sourceRevision}
                 indexStatus={file.indexStatus}
+                pinned={Boolean(search.rev)}
                 subject="application"
               />
             ) : null}

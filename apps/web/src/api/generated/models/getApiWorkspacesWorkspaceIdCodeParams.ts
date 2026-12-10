@@ -7,4 +7,8 @@
 
 export type GetApiWorkspacesWorkspaceIdCodeParams = {
   q?: string;
+  directory?: string;
+  connectionId?: string;
+  sourceGeneration?: string;
+  revision?: string;
 };

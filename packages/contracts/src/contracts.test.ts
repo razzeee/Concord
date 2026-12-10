@@ -786,6 +786,8 @@ describe("application code index contracts", () => {
       codeSearchCollectionSchema.parse({
         ...metadata,
         filters,
+        folders: [],
+        sourceGeneration: 1,
         fileMatchCount: 1,
         files: [file],
       }),
@@ -794,6 +796,8 @@ describe("application code index contracts", () => {
       codeSearchCollectionSchema.safeParse({
         ...metadata,
         filters,
+        folders: [],
+        sourceGeneration: 1,
         fileMatchCount: 0,
         files: [file],
       }).success,
@@ -818,6 +822,8 @@ describe("application code index contracts", () => {
         ...metadata,
         repository: { ...repository, kind: "context" },
         filters,
+        folders: [],
+        sourceGeneration: 1,
         fileMatchCount: 1,
         files: [file],
       }).success,
