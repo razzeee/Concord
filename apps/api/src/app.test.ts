@@ -8000,7 +8000,6 @@ integration("walking-skeleton API", () => {
     });
     expect(lookup.json()).toEqual({
       number: accepted.json().number,
-      artifact: first.artifact,
     });
     expect(replay.json()).toMatchObject({
       id: draftId,

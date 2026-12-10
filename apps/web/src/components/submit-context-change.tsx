@@ -151,7 +151,11 @@ export function SubmitContextChange({
           ...omitUndefined({
             customId: previous?.customId,
             customPath: previous?.customPath,
-            customCapabilities: previous?.customCapabilities,
+            customCapabilities:
+              JSON.stringify(previous?.artifact.capabilities) ===
+              JSON.stringify(data.artifact.capabilities)
+                ? previous?.customCapabilities
+                : data.artifact.capabilities.join(", "),
           }),
         })
       )
@@ -387,12 +391,7 @@ export function SubmitContextChange({
                   if (result.isSuccess) {
                     if (
                       user &&
-                      keepEditsAfterSubmission(
-                        workspaceId,
-                        user,
-                        requestId,
-                        result.data.artifact,
-                      )
+                      keepEditsAfterSubmission(workspaceId, user, requestId)
                     )
                       onSubmitted(result.data.number);
                   } else if (result.error?.status === 404) {
@@ -434,6 +433,11 @@ export function SubmitContextChange({
                   },
                   {
                     onSuccess: (result) => {
+                      if (
+                        user &&
+                        !keepEditsAfterSubmission(workspaceId, user, requestId)
+                      )
+                        return;
                       if (user)
                         submissionPending(workspaceId, user, requestId, false);
                       onSubmitted(result.number);

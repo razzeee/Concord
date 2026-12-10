@@ -580,7 +580,6 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /changes/submissions/:requestId": read(
     object({
       number: z.number().int().positive(),
-      artifact: c.draftArtifactInputSchema,
     }),
   ),
   "POST /drafts/:draftId/check-source": response(202, c.contextDraftSchema),

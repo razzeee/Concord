@@ -155,6 +155,7 @@ import {
   rememberEdit,
   discardEdit,
   keepEditsAfterSubmission,
+  submissionPending,
   forgetEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -5871,15 +5872,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
           <Button
             type="button"
             onClick={() => {
-              if (
-                user &&
-                keepEditsAfterSubmission(
-                  workspaceId,
-                  user,
-                  editId,
-                  receipt.data.artifact,
-                )
-              )
+              if (user && keepEditsAfterSubmission(workspaceId, user, editId))
                 done(receipt.data.number);
             }}
           >
@@ -6616,6 +6609,16 @@ function DraftPage() {
           : "The saved draft changed"}
       </AlertTitle>
       <AlertDescription>
+        {localUser &&
+          submissionPending(workspaceId, localUser, submissionId) && (
+            <Link
+              to="/$workspaceSlug/changes/$editId"
+              params={{ workspaceSlug, editId: submissionId }}
+              search={{ restore: true }}
+            >
+              Check submission status
+            </Link>
+          )}
         <p>
           {draft.data?.status === "stale"
             ? "Copy your unsaved edits before rebasing the saved draft."

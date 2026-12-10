@@ -3279,10 +3279,21 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
+    const reviewedHeadMatches =
+      event.pullRequest.head.ref === review.headBranch &&
+      event.pullRequest.head.revision === review.headRevision &&
+      event.pullRequest.base.ref === review.targetBranch;
+    const targetMatches =
+      event.pullRequest.base.revision === review.targetRevision;
     if (
       review.state === "stale" &&
-      !(event.action === "closed" && event.pullRequest.merged) &&
-      event.action !== "closed"
+      event.action !== "closed" &&
+      !(
+        review.errorCode === "target_changed" &&
+        reviewedHeadMatches &&
+        !targetMatches &&
+        (event.action === "approved" || event.action === "rejected")
+      )
     ) {
       await tx
         .update(contextReviews)
@@ -3295,12 +3306,6 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
-    const reviewedHeadMatches =
-      event.pullRequest.head.ref === review.headBranch &&
-      event.pullRequest.head.revision === review.headRevision &&
-      event.pullRequest.base.ref === review.targetBranch;
-    const targetMatches =
-      event.pullRequest.base.revision === review.targetRevision;
     const mergePushConditions =
       event.pullRequest.mergeRevision === null
         ? null

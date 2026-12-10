@@ -4,7 +4,6 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { GetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200Artifact } from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200Artifact';
 
 export type GetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200 = {
   /**
@@ -12,5 +11,4 @@ export type GetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200 = {
      * @exclusiveMinimum 0
      */
   number: number;
-  artifact: GetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200Artifact;
 };

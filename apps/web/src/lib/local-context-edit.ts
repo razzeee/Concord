@@ -140,11 +140,16 @@ export function submissionPending(
 ) {
   const key = `concord:submission:${workspaceId}:${encodeURIComponent(user)}:${id}`;
   try {
-    if (pending === true) localStorage.setItem(key, "1");
+    if (pending === true) {
+      const entry = localEdits(workspaceId, user).find(
+        ({ edit }) => edit.requestId === id,
+      );
+      localStorage.setItem(key, JSON.stringify(entry?.edit ?? null));
+    }
     if (pending === false) localStorage.removeItem(key);
-    return localStorage.getItem(key) === "1";
+    return localStorage.getItem(key);
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -152,15 +157,14 @@ export function keepEditsAfterSubmission(
   workspaceId: string,
   user: string,
   requestId: string,
-  accepted: LocalContextEdit["artifact"],
 ) {
   const entry = localEdits(workspaceId, user).find(
     ({ edit }) => edit.requestId === requestId,
   );
   if (
     !entry ||
-    JSON.stringify(contextChangeSchema.shape.artifact.parse(accepted)) ===
-      JSON.stringify(entry.edit.artifact)
+    submissionPending(workspaceId, user, requestId) ===
+      JSON.stringify(entry.edit)
   )
     return true;
   return rememberEdit(workspaceId, user, {
@@ -174,6 +178,7 @@ export function discardEdit(workspaceId: string, user: string, id: string) {
     ({ edit }) => edit.requestId === id,
   );
   if (!entry) return;
+  const pending = submissionPending(workspaceId, user, id);
   forgetEdit(workspaceId, user, id);
   window.dispatchEvent(new Event("context-edits-changed"));
   toast({
@@ -185,8 +190,14 @@ export function discardEdit(workspaceId: string, user: string, id: string) {
           !localEdits(workspaceId, user).some(
             ({ edit }) => edit.requestId === id,
           )
-        )
+        ) {
           rememberEdit(workspaceId, user, entry.edit);
+          if (pending)
+            localStorage.setItem(
+              `concord:submission:${workspaceId}:${encodeURIComponent(user)}:${id}`,
+              pending,
+            );
+        }
         window.dispatchEvent(new Event("context-edits-changed"));
       },
     },
