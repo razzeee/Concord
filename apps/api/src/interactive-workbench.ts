@@ -514,6 +514,7 @@ const DEFAULT_IDLE_HANDLE_TTL_MS = 10 * 60_000;
 const IDLE_EVICTION_SWEEP_INTERVAL_MS = 60_000;
 
 type ActiveHandleEntry = {
+  handle?: InteractiveSessionHandle;
   stopExport?: () => Promise<void>;
   rawPromise: Promise<InteractiveSessionHandle>;
   wrappedPromise: Promise<InteractiveSessionHandle>;
@@ -734,6 +735,7 @@ export async function getOrOpenInteractiveSession(
     return raw;
   })();
   const wrappedPromise = rawPromise.then((raw) => {
+    entry.handle = raw;
     void raw.closed.then((end) => {
       if (end.kind === "failed" && activeHandles.get(threadId) === entry) {
         activeHandles.delete(threadId);
@@ -779,6 +781,10 @@ export async function getCachedInteractiveSession(threadId: string) {
   const closing = closingHandles.get(threadId);
   if (closing) await closing;
   return activeHandles.get(threadId)?.wrappedPromise;
+}
+
+export function getActiveWorkbenchProfileId(threadId: string) {
+  return activeHandles.get(threadId)?.handle?.getModel().agentProfileId;
 }
 
 export async function evictIdleInteractiveSessions(

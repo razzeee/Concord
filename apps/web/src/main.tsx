@@ -62,6 +62,7 @@ import {
   type UpdateThemePreference,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
+  workbenchSearchQuerySchema,
   type IndexedContextArtifact,
 } from "@concord/contracts";
 import type {
@@ -870,14 +871,10 @@ const workbenchSearchRoute = createRoute({
   validateSearch: (
     search: Record<string, unknown>,
   ): { q?: string; offset?: number } => ({
-    q: typeof search.q === "string" ? search.q.trim().slice(0, 240) : "",
+    q: workbenchSearchQuerySchema.shape.q.safeParse(search.q).data ?? "",
     offset:
-      typeof search.offset === "number" &&
-      Number.isInteger(search.offset) &&
-      search.offset >= 0 &&
-      search.offset <= 2_147_483_647
-        ? search.offset
-        : 0,
+      workbenchSearchQuerySchema.shape.offset.safeParse(search.offset).data ??
+      0,
   }),
   component: WorkbenchSearchPage,
 });
@@ -2955,6 +2952,13 @@ function WorkspaceLayout() {
     ? "hidden sm:block my-2 border-t border-sidebar-border"
     : "hidden sm:block mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
   const isFullHeightView = active === "workbench";
+  const workbenchHeight = pathname
+    .replace(/\/$/, "")
+    .endsWith("/workbench/search")
+    ? "h-[calc(100dvh-3.25rem)] overflow-hidden"
+    : isFullHeightView
+      ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden"
+      : "";
   if (!workspace && workspacesQuery.isPending) {
     return <PageSkeleton />;
   }
@@ -2975,7 +2979,7 @@ function WorkspaceLayout() {
       value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
     >
       <main
-        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
+        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${workbenchHeight} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
       >
         <aside
           className={`min-w-0 border-b bg-sidebar py-3 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
@@ -3378,7 +3382,7 @@ function WorkbenchThreadPage() {
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
-        key={`${threadNumber}:${message ?? ""}`}
+        key={threadNumber}
         workspace={workspace}
         workspaceId={workspaceId}
         search={{ thread: threadNumber, draft, findingDraft, message }}

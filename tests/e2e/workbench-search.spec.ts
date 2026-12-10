@@ -1,9 +1,12 @@
 import { expect, test } from "@playwright/test";
+import type { Route } from "@playwright/test";
 
 test("searches Workbench messages from the rail and command palette", async ({
   page,
   context,
+  browser,
 }) => {
+  test.setTimeout(60_000);
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
   const root = `/api/workspaces/${workspaceId}/workbench`;
   const thread = {
@@ -55,6 +58,13 @@ test("searches Workbench messages from the rail and command palette", async ({
     prompt: "Which import mode should we use?",
     answer: "Keep the legacy importer",
   };
+  const earlierQuestion = {
+    prompt: "What should we do about the retired import path?",
+    options: [
+      { label: question.answer, selected: false },
+      { label: "Remove the importer", selected: true },
+    ],
+  };
   let backfilling = true;
   let answered = false;
   const resultFor = (entryId: string, snippet: string) => ({
@@ -66,7 +76,7 @@ test("searches Workbench messages from the rail and command palette", async ({
     thread: { ...thread, archived: false, scheduled: false },
   });
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await context.route("**/api/**", async (route) => {
+  async function handleApi(route: Route) {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (!path.startsWith("/api/")) return route.continue();
@@ -92,16 +102,29 @@ test("searches Workbench messages from the rail and command palette", async ({
           ? []
           : query === "request_command"
             ? [resultFor("4", "Call `request_command` before the importer.")]
-            : query === "Keep the legacy importer"
-              ? answered
-                ? [
-                    {
-                      ...resultFor("6", question.answer),
-                      kind: "question",
-                      prompt: question.prompt,
-                    },
-                  ]
-                : []
+            : query === question.answer || query === "Remove the importer"
+              ? [
+                  ...(answered
+                    ? [
+                        {
+                          ...resultFor("6", question.answer),
+                          kind: "question",
+                          prompt: question.prompt,
+                        },
+                      ]
+                    : []),
+                  {
+                    ...resultFor(
+                      "9",
+                      earlierQuestion.options
+                        .filter(({ selected }) => selected)
+                        .map(({ label }) => label)
+                        .join("\n"),
+                    ),
+                    kind: "question",
+                    prompt: earlierQuestion.prompt,
+                  },
+                ].filter(({ passage }) => passage.includes(query))
               : [
                   resultFor("4", passage),
                   ...Array.from({ length: 16 }, (_, index) =>
@@ -214,7 +237,8 @@ test("searches Workbench messages from the rail and command palette", async ({
       },
     };
     return route.fulfill({ json: responses[path] ?? [] });
-  });
+  }
+  await context.route("**/api/**", handleApi);
 
   await page.goto(`/platform/workbench/${thread.number}`);
   await expect(page.getByText("The latest reply")).toBeVisible();
@@ -273,6 +297,11 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(olderResult).toContainText("Schedule");
   await olderResult.scrollIntoViewIfNeeded();
   await expect(olderResult).toBeInViewport();
+  const resultsPane = page.locator(
+    '[data-scroll-restoration-id="workbench-message-results"]',
+  );
+  const scrollTop = await resultsPane.evaluate((element) => element.scrollTop);
+  expect(scrollTop).toBeGreaterThan(0);
   await olderResult.click();
   const linked = page.getByRole("region", { name: "Linked message" });
   await expect(linked).toContainText(historicalPassage);
@@ -290,8 +319,15 @@ test("searches Workbench messages from the rail and command palette", async ({
   await page.goBack();
   await expect(input).toHaveValue("legacy importer");
   await expect(olderResult).toBeInViewport();
+  await expect
+    .poll(() => resultsPane.evaluate((element) => element.scrollTop))
+    .toBe(scrollTop);
 
-  const recipient = await context.newPage();
+  const recipientContext = await browser.newContext({
+    viewport: page.viewportSize(),
+  });
+  await recipientContext.route("**/api/**", handleApi);
+  const recipient = await recipientContext.newPage();
   await recipient.goto(copied);
   await expect(
     recipient.getByRole("region", { name: "Linked message" }),
@@ -304,7 +340,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(
     recipient.getByText("Configured agent profile is unavailable"),
   ).toBeVisible();
-  await recipient.close();
+  await recipientContext.close();
 
   await page.goto(`/platform/workbench/${thread.number}`);
   const pending = page.getByRole("region", { name: "Pending question" });
@@ -316,6 +352,10 @@ test("searches Workbench messages from the rail and command palette", async ({
     .fill("search messages");
   await page.getByRole("option", { name: "Search messages" }).click();
   await expect(input).toBeVisible();
+  await searchFor("Remove the importer");
+  await expect(
+    page.getByRole("link", { name: /Remove the importer/ }),
+  ).toContainText(earlierQuestion.prompt);
   await searchFor(question.answer);
   const decision = page.getByRole("link", {
     name: new RegExp(question.answer),
@@ -326,4 +366,9 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(linked).toContainText("Sam answered");
   await expect(linked).toContainText(question.answer);
   await expect(linked).not.toContainText("Remove the importer");
+
+  const composer = page.getByPlaceholder(/Ask a follow-up/);
+  await composer.fill("Preserve this draft.");
+  await page.getByRole("link", { name: "Jump to latest" }).click();
+  await expect(composer).toHaveValue("Preserve this draft.");
 });

@@ -940,7 +940,10 @@ export function InteractiveWorkbenchPanel({
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
   const linkedMessageId = search.message;
-  const [messageLink, setMessageLink] = useState<string>();
+  const [messageLink, setMessageLink] = useState<{
+    entryId: string;
+    url: string;
+  }>();
   const linkedMessageQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId(
       workspaceId,
@@ -992,7 +995,7 @@ export function InteractiveWorkbenchPanel({
       toast.success("Message link copied");
       setMessageLink(undefined);
     } catch {
-      setMessageLink(url.href);
+      setMessageLink({ entryId, url: url.href });
     }
   }
   const replacementProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(
@@ -1226,6 +1229,8 @@ export function InteractiveWorkbenchPanel({
       : (accessibleDetail?.view ?? currentLiveView?.view ?? null);
   const thread = accessibleDetail?.thread ?? matchedThread ?? null;
   const transcriptView = linkedMessageId ? (linkedMessagePage ?? null) : view;
+  const transcriptWindowId =
+    activeId && linkedMessageId ? `${activeId}:${linkedMessageId}` : activeId;
   const liveTranscriptActivity = linkedMessageId ? null : view;
   const canAccessProfile = Boolean(accessibleDetail);
   const canManageRun =
@@ -1255,26 +1260,30 @@ export function InteractiveWorkbenchPanel({
     () =>
       mergeTranscriptWindow(
         profileUnavailable ? null : earlierTranscript,
-        activeId,
+        transcriptWindowId,
         transcriptView,
       ),
-    [profileUnavailable, earlierTranscript, activeId, transcriptView],
+    [profileUnavailable, earlierTranscript, transcriptWindowId, transcriptView],
   );
   const groupedTurns = useMemo(
     () => groupTranscriptItems(mergedTranscript.items),
     [mergedTranscript.items],
   );
   const currentViewItemsRef = useRef<{
-    threadId: string | null;
+    windowId: string | null;
     items: readonly NormalizedTranscriptItem[];
-  }>({ threadId: activeId, items: transcriptView?.items ?? [] });
+  }>({ windowId: transcriptWindowId, items: transcriptView?.items ?? [] });
   currentViewItemsRef.current = {
-    threadId: activeId,
+    windowId: transcriptWindowId,
     items: transcriptView?.items ?? [],
   };
 
   const loadEarlierMutation = useMutation({
-    mutationFn: (vars: { threadId: string; before: string }) =>
+    mutationFn: (vars: {
+      threadId: string;
+      windowId: string;
+      before: string;
+    }) =>
       client.fetchQuery(
         concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesQueryOptions(
           workspaceId,
@@ -1283,14 +1292,13 @@ export function InteractiveWorkbenchPanel({
         ),
       ),
     onSuccess: (page, vars) => {
+      if (currentViewItemsRef.current.windowId !== vars.windowId) return;
       setEarlierTranscript((prev) =>
         prependEarlierTranscriptPage(
           prev,
-          vars.threadId,
+          vars.windowId,
           page,
-          currentViewItemsRef.current.threadId === vars.threadId
-            ? currentViewItemsRef.current.items
-            : undefined,
+          currentViewItemsRef.current.items,
         ),
       );
     },
@@ -1299,12 +1307,12 @@ export function InteractiveWorkbenchPanel({
   const loadingEarlier = Boolean(
     activeId &&
     loadEarlierMutation.isPending &&
-    loadEarlierMutation.variables?.threadId === activeId,
+    loadEarlierMutation.variables?.windowId === transcriptWindowId,
   );
   const activeLoadEarlierError =
     activeId &&
     loadEarlierMutation.isError &&
-    loadEarlierMutation.variables?.threadId === activeId
+    loadEarlierMutation.variables?.windowId === transcriptWindowId
       ? loadEarlierMutation.error instanceof Error
         ? loadEarlierMutation.error.message
         : "Failed to load earlier messages."
@@ -1315,13 +1323,18 @@ export function InteractiveWorkbenchPanel({
     const cursor = mergedTranscript.beforeEntryId;
     if (
       !targetThreadId ||
+      !transcriptWindowId ||
       !cursor ||
       (loadEarlierMutation.isPending &&
-        loadEarlierMutation.variables?.threadId === targetThreadId)
+        loadEarlierMutation.variables?.windowId === transcriptWindowId)
     ) {
       return;
     }
-    loadEarlierMutation.mutate({ threadId: targetThreadId, before: cursor });
+    loadEarlierMutation.mutate({
+      threadId: targetThreadId,
+      windowId: transcriptWindowId,
+      before: cursor,
+    });
   }
 
   const seenKey = currentUserId ? `${currentUserId}:${workspaceId}` : "";
@@ -3325,7 +3338,10 @@ export function InteractiveWorkbenchPanel({
                 ) : linkedMessageId && !linkedMessagePage ? (
                   <TranscriptSkeleton label="Loading linked message" />
                 ) : (
-                  <MessageScrollerProvider autoScroll={!linkedMessageId}>
+                  <MessageScrollerProvider
+                    key={linkedMessageId ?? ""}
+                    autoScroll={!linkedMessageId}
+                  >
                     <MessageScroller>
                       <MessageScrollerViewport className="px-4 py-5">
                         <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
@@ -3355,11 +3371,11 @@ export function InteractiveWorkbenchPanel({
                               >
                                 Jump to latest
                               </Link>
-                              {messageLink ? (
+                              {messageLink?.entryId === linkedMessageId ? (
                                 <Input
                                   aria-label="Message link"
                                   className="w-full"
-                                  value={messageLink}
+                                  value={messageLink.url}
                                   readOnly
                                   onFocus={(event) =>
                                     event.currentTarget.select()
