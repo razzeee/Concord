@@ -9,10 +9,21 @@ import type { PostApiWorkspacesWorkspaceIdImplementationPlans201ConflictsItem } 
 import type { PostApiWorkspacesWorkspaceIdImplementationPlans201MergeReceipt } from './postApiWorkspacesWorkspaceIdImplementationPlans201MergeReceipt';
 import type { PostApiWorkspacesWorkspaceIdImplementationPlans201PublicationError } from './postApiWorkspacesWorkspaceIdImplementationPlans201PublicationError';
 import type { PostApiWorkspacesWorkspaceIdImplementationPlans201Review } from './postApiWorkspacesWorkspaceIdImplementationPlans201Review';
+import type { PostApiWorkspacesWorkspaceIdImplementationPlans201ReviewUpdate } from './postApiWorkspacesWorkspaceIdImplementationPlans201ReviewUpdate';
 import type { PostApiWorkspacesWorkspaceIdImplementationPlans201Status } from './postApiWorkspacesWorkspaceIdImplementationPlans201Status';
 
 export type PostApiWorkspacesWorkspaceIdImplementationPlans201 = {
   mergeReceipt?: PostApiWorkspacesWorkspaceIdImplementationPlans201MergeReceipt;
+  /** @nullable */
+  savedBy?: string | null;
+  existing?: boolean;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  updatedReviewNumber?: number;
+  reviewUpdate?: PostApiWorkspacesWorkspaceIdImplementationPlans201ReviewUpdate;
+  submitted?: boolean;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /**

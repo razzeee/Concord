@@ -38572,6 +38572,9 @@
                           ]
                         }
                       },
+                      "aiValidationEnabled": {
+                        "type": "boolean"
+                      },
                       "contextPublicationMode": {
                         "type": "string",
                         "enum": [
@@ -38794,6 +38797,9 @@
                           "schedules.manage"
                         ]
                       }
+                    },
+                    "aiValidationEnabled": {
+                      "type": "boolean"
                     },
                     "contextPublicationMode": {
                       "type": "string",
@@ -41627,6 +41633,9 @@
                           "schedules.manage"
                         ]
                       }
+                    },
+                    "aiValidationEnabled": {
+                      "type": "boolean"
                     },
                     "contextPublicationMode": {
                       "type": "string",
@@ -46995,6 +47004,42 @@
                             ],
                             "additionalProperties": false
                           },
+                          "savedBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "existing": {
+                            "type": "boolean"
+                          },
+                          "updatedReviewNumber": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "reviewUpdate": {
+                            "type": "object",
+                            "properties": {
+                              "draftId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "head": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{40,64}$"
+                              }
+                            },
+                            "required": [
+                              "draftId",
+                              "head"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "submitted": {
+                            "type": "boolean"
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid",
@@ -47243,6 +47288,40 @@
                               {
                                 "type": "object",
                                 "properties": {
+                                  "updates": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "previous": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{40,64}$"
+                                        },
+                                        "revision": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{40,64}$"
+                                        },
+                                        "author": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "at": {
+                                          "type": "string",
+                                          "format": "date-time",
+                                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                        }
+                                      },
+                                      "required": [
+                                        "previous",
+                                        "revision",
+                                        "author",
+                                        "at"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "id": {
                                     "type": "string",
                                     "format": "uuid",
@@ -47815,6 +47894,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -48063,6 +48178,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -48561,6 +48710,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -48809,6 +48994,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -49319,6 +49538,42 @@
                             ],
                             "additionalProperties": false
                           },
+                          "savedBy": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "existing": {
+                            "type": "boolean"
+                          },
+                          "updatedReviewNumber": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "reviewUpdate": {
+                            "type": "object",
+                            "properties": {
+                              "draftId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "head": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{40,64}$"
+                              }
+                            },
+                            "required": [
+                              "draftId",
+                              "head"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "submitted": {
+                            "type": "boolean"
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid",
@@ -49567,6 +49822,40 @@
                               {
                                 "type": "object",
                                 "properties": {
+                                  "updates": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "previous": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{40,64}$"
+                                        },
+                                        "revision": {
+                                          "type": "string",
+                                          "pattern": "^[0-9a-f]{40,64}$"
+                                        },
+                                        "author": {
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "at": {
+                                          "type": "string",
+                                          "format": "date-time",
+                                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                        }
+                                      },
+                                      "required": [
+                                        "previous",
+                                        "revision",
+                                        "author",
+                                        "at"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "id": {
                                     "type": "string",
                                     "format": "uuid",
@@ -49934,6 +50223,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
                   "path": {
                     "type": "string",
                     "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
@@ -49947,6 +50241,24 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
+                  "reviewUpdate": {
+                    "type": "object",
+                    "properties": {
+                      "draftId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "head": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      }
+                    },
+                    "required": [
+                      "draftId",
+                      "head"
+                    ]
+                  },
                   "mergeReceiptId": {
                     "type": "integer",
                     "exclusiveMinimum": 0,
@@ -49954,6 +50266,12 @@
                   },
                   "restoreDeleted": {
                     "type": "boolean"
+                  },
+                  "existing": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
                   },
                   "artifact": {
                     "type": "object",
@@ -50190,6 +50508,42 @@
                         "storyOutcome"
                       ],
                       "additionalProperties": false
+                    },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
                     },
                     "id": {
                       "type": "string",
@@ -50439,6 +50793,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -50957,6 +51345,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -51205,6 +51629,2421 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "id": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "approved",
+                                "merged",
+                                "closed",
+                                "stale",
+                                "unavailable"
+                              ]
+                            },
+                            "generation": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "target": {
+                              "type": "object",
+                              "properties": {
+                                "branch": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 255
+                                },
+                                "revision": {
+                                  "type": "string",
+                                  "pattern": "^[0-9a-f]{40,64}$"
+                                }
+                              },
+                              "required": [
+                                "branch",
+                                "revision"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "head": {
+                              "type": "object",
+                              "properties": {
+                                "branch": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 255
+                                },
+                                "revision": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "pattern": "^[0-9a-f]{40,64}$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "branch",
+                                "revision"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "pullRequest": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "number": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "url": {
+                                      "type": "string",
+                                      "format": "uri"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "number",
+                                    "url"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "approval": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "approvedAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    },
+                                    "approvedBy": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 255
+                                    }
+                                  },
+                                  "required": [
+                                    "approvedAt",
+                                    "approvedBy"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "merge": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "revision": {
+                                      "type": "string",
+                                      "pattern": "^[0-9a-f]{40,64}$"
+                                    },
+                                    "mergedAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    }
+                                  },
+                                  "required": [
+                                    "revision",
+                                    "mergedAt"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "closedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "error": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "code": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "message": {
+                                      "type": "string",
+                                      "minLength": 1
+                                    },
+                                    "details": {
+                                      "anyOf": [
+                                        {
+                                          "type": "object",
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "additionalProperties": {}
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "code",
+                                    "message",
+                                    "details"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "createdAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            },
+                            "updatedAt": {
+                              "type": "string",
+                              "format": "date-time",
+                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "state",
+                            "generation",
+                            "target",
+                            "head",
+                            "pullRequest",
+                            "approval",
+                            "merge",
+                            "closedAt",
+                            "error",
+                            "createdAt",
+                            "updatedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "number",
+                    "workspaceId",
+                    "path",
+                    "baseRevision",
+                    "status",
+                    "artifact",
+                    "markdown",
+                    "conflictRevision",
+                    "conflicts",
+                    "publicationOperationId",
+                    "branch",
+                    "publishedRevision",
+                    "publishedMarkdown",
+                    "review",
+                    "createdAt",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspaceId}/changes/rebase": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                  },
+                  "existing": {
+                    "type": "boolean"
+                  },
+                  "mergeReceiptId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
+                  "artifact": {
+                    "type": "object",
+                    "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "initiative",
+                          "feature",
+                          "story",
+                          "requirement",
+                          "decision",
+                          "persona",
+                          "journey",
+                          "flow",
+                          "screen",
+                          "component",
+                          "research",
+                          "plan",
+                          "impact-review",
+                          "acceptance-evidence"
+                        ]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "proposed",
+                          "active",
+                          "approved",
+                          "deprecated",
+                          "superseded",
+                          "archived"
+                        ]
+                      },
+                      "owners": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "capabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "core",
+                            "product",
+                            "design",
+                            "delivery"
+                          ]
+                        }
+                      },
+                      "relationships": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "implements",
+                                "verified-by",
+                                "represented-by",
+                                "depends-on",
+                                "supersedes",
+                                "part-of"
+                              ]
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "target"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "markdown": {
+                        "type": "string",
+                        "maxLength": 524288
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "title",
+                      "status",
+                      "owners",
+                      "capabilities",
+                      "relationships",
+                      "markdown"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "savedDraft": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "updatedAt"
+                    ]
+                  },
+                  "reviewUpdate": {
+                    "type": "object",
+                    "properties": {
+                      "draftId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "head": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      }
+                    },
+                    "required": [
+                      "draftId",
+                      "head"
+                    ]
+                  }
+                },
+                "required": [
+                  "requestId",
+                  "path",
+                  "existing",
+                  "baseRevision",
+                  "artifact"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "baseRevision": {
+                      "type": "string"
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "artifact": {
+                      "type": "object",
+                      "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "initiative",
+                            "feature",
+                            "story",
+                            "requirement",
+                            "decision",
+                            "persona",
+                            "journey",
+                            "flow",
+                            "screen",
+                            "component",
+                            "research",
+                            "plan",
+                            "impact-review",
+                            "acceptance-evidence"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "proposed",
+                            "active",
+                            "approved",
+                            "deprecated",
+                            "superseded",
+                            "archived"
+                          ]
+                        },
+                        "owners": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "capabilities": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "core",
+                              "product",
+                              "design",
+                              "delivery"
+                            ]
+                          }
+                        },
+                        "relationships": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "implements",
+                                  "verified-by",
+                                  "represented-by",
+                                  "depends-on",
+                                  "supersedes",
+                                  "part-of"
+                                ]
+                              },
+                              "target": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "target"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "markdown": {
+                          "type": "string",
+                          "maxLength": 524288
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "title",
+                        "status",
+                        "owners",
+                        "capabilities",
+                        "relationships",
+                        "markdown"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "conflicts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                            "enum": [
+                              "artifact",
+                              "targetRepositoryId",
+                              "id",
+                              "type",
+                              "title",
+                              "status",
+                              "owners",
+                              "capabilities",
+                              "relationships",
+                              "markdown"
+                            ]
+                          },
+                          "base": {},
+                          "draft": {},
+                          "current": {}
+                        },
+                        "required": [
+                          "field",
+                          "base",
+                          "draft",
+                          "current"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "baseRevision",
+                    "existing",
+                    "artifact",
+                    "conflicts"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspaceId}/changes/preview": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                  },
+                  "existing": {
+                    "type": "boolean"
+                  },
+                  "mergeReceiptId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
+                  "artifact": {
+                    "type": "object",
+                    "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "initiative",
+                          "feature",
+                          "story",
+                          "requirement",
+                          "decision",
+                          "persona",
+                          "journey",
+                          "flow",
+                          "screen",
+                          "component",
+                          "research",
+                          "plan",
+                          "impact-review",
+                          "acceptance-evidence"
+                        ]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "proposed",
+                          "active",
+                          "approved",
+                          "deprecated",
+                          "superseded",
+                          "archived"
+                        ]
+                      },
+                      "owners": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "capabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "core",
+                            "product",
+                            "design",
+                            "delivery"
+                          ]
+                        }
+                      },
+                      "relationships": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "implements",
+                                "verified-by",
+                                "represented-by",
+                                "depends-on",
+                                "supersedes",
+                                "part-of"
+                              ]
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "target"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "markdown": {
+                        "type": "string",
+                        "maxLength": 524288
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "title",
+                      "status",
+                      "owners",
+                      "capabilities",
+                      "relationships",
+                      "markdown"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "savedDraft": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "updatedAt"
+                    ]
+                  },
+                  "reviewUpdate": {
+                    "type": "object",
+                    "properties": {
+                      "draftId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "head": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      }
+                    },
+                    "required": [
+                      "draftId",
+                      "head"
+                    ]
+                  }
+                },
+                "required": [
+                  "requestId",
+                  "path",
+                  "existing",
+                  "baseRevision",
+                  "artifact"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "previousArtifact": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "targetRepositoryId": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "initiative",
+                                "feature",
+                                "story",
+                                "requirement",
+                                "decision",
+                                "persona",
+                                "journey",
+                                "flow",
+                                "screen",
+                                "component",
+                                "research",
+                                "plan",
+                                "impact-review",
+                                "acceptance-evidence"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "proposed",
+                                "active",
+                                "approved",
+                                "deprecated",
+                                "superseded",
+                                "archived"
+                              ]
+                            },
+                            "owners": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "capabilities": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "core",
+                                  "product",
+                                  "design",
+                                  "delivery"
+                                ]
+                              }
+                            },
+                            "relationships": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "implements",
+                                      "verified-by",
+                                      "represented-by",
+                                      "depends-on",
+                                      "supersedes",
+                                      "part-of"
+                                    ]
+                                  },
+                                  "target": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "target"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "markdown": {
+                              "type": "string",
+                              "maxLength": 524288
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "type",
+                            "title",
+                            "status",
+                            "owners",
+                            "capabilities",
+                            "relationships",
+                            "markdown"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "contentHash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "markdown": {
+                      "type": "string"
+                    },
+                    "diff": {
+                      "type": "string"
+                    },
+                    "errors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "code": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "code",
+                          "message"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "contentHash",
+                    "markdown",
+                    "diff",
+                    "errors"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspaceId}/changes/ai-review-input": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                  },
+                  "existing": {
+                    "type": "boolean"
+                  },
+                  "mergeReceiptId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
+                  "artifact": {
+                    "type": "object",
+                    "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "initiative",
+                          "feature",
+                          "story",
+                          "requirement",
+                          "decision",
+                          "persona",
+                          "journey",
+                          "flow",
+                          "screen",
+                          "component",
+                          "research",
+                          "plan",
+                          "impact-review",
+                          "acceptance-evidence"
+                        ]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "proposed",
+                          "active",
+                          "approved",
+                          "deprecated",
+                          "superseded",
+                          "archived"
+                        ]
+                      },
+                      "owners": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "capabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "core",
+                            "product",
+                            "design",
+                            "delivery"
+                          ]
+                        }
+                      },
+                      "relationships": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "implements",
+                                "verified-by",
+                                "represented-by",
+                                "depends-on",
+                                "supersedes",
+                                "part-of"
+                              ]
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "target"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "markdown": {
+                        "type": "string",
+                        "maxLength": 524288
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "title",
+                      "status",
+                      "owners",
+                      "capabilities",
+                      "relationships",
+                      "markdown"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "savedDraft": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "updatedAt"
+                    ]
+                  },
+                  "reviewUpdate": {
+                    "type": "object",
+                    "properties": {
+                      "draftId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "head": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      }
+                    },
+                    "required": [
+                      "draftId",
+                      "head"
+                    ]
+                  }
+                },
+                "required": [
+                  "requestId",
+                  "path",
+                  "existing",
+                  "baseRevision",
+                  "artifact"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspaceId}/changes/submissions/{requestId}": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "requestId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspaceId}/changes/submit": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                  },
+                  "existing": {
+                    "type": "boolean"
+                  },
+                  "mergeReceiptId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "baseRevision": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{40,64}$"
+                  },
+                  "artifact": {
+                    "type": "object",
+                    "properties": {
+                      "targetRepositoryId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "initiative",
+                          "feature",
+                          "story",
+                          "requirement",
+                          "decision",
+                          "persona",
+                          "journey",
+                          "flow",
+                          "screen",
+                          "component",
+                          "research",
+                          "plan",
+                          "impact-review",
+                          "acceptance-evidence"
+                        ]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "proposed",
+                          "active",
+                          "approved",
+                          "deprecated",
+                          "superseded",
+                          "archived"
+                        ]
+                      },
+                      "owners": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "capabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "core",
+                            "product",
+                            "design",
+                            "delivery"
+                          ]
+                        }
+                      },
+                      "relationships": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "implements",
+                                "verified-by",
+                                "represented-by",
+                                "depends-on",
+                                "supersedes",
+                                "part-of"
+                              ]
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "target"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "markdown": {
+                        "type": "string",
+                        "maxLength": 524288
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "title",
+                      "status",
+                      "owners",
+                      "capabilities",
+                      "relationships",
+                      "markdown"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "savedDraft": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "updatedAt": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "updatedAt"
+                    ]
+                  },
+                  "reviewUpdate": {
+                    "type": "object",
+                    "properties": {
+                      "draftId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "head": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40,64}$"
+                      }
+                    },
+                    "required": [
+                      "draftId",
+                      "head"
+                    ]
+                  },
+                  "contentHash": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "publicationMode": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "forge_review"
+                    ]
+                  }
+                },
+                "required": [
+                  "requestId",
+                  "path",
+                  "existing",
+                  "baseRevision",
+                  "artifact",
+                  "contentHash",
+                  "publicationMode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "workspaceId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "path": {
+                      "type": "string",
+                      "pattern": "^(?:context\\/product\\/initiatives|context\\/product\\/features|context\\/product\\/stories|context\\/product\\/requirements|context\\/product\\/decisions|context\\/product\\/personas|context\\/product\\/journeys|context\\/design\\/flows|context\\/design\\/screens|context\\/design\\/components|context\\/design\\/research|context\\/delivery\\/plans|context\\/delivery\\/impact-reviews|context\\/delivery\\/acceptance-evidence)\\/[a-z0-9]+(?:-[a-z0-9]+)*\\.md$"
+                    },
+                    "baseRevision": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40,64}$"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "draft",
+                        "publishing",
+                        "reviewing",
+                        "published",
+                        "stale",
+                        "conflicted",
+                        "abandoned"
+                      ]
+                    },
+                    "artifact": {
+                      "type": "object",
+                      "properties": {
+                        "targetRepositoryId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "initiative",
+                            "feature",
+                            "story",
+                            "requirement",
+                            "decision",
+                            "persona",
+                            "journey",
+                            "flow",
+                            "screen",
+                            "component",
+                            "research",
+                            "plan",
+                            "impact-review",
+                            "acceptance-evidence"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "proposed",
+                            "active",
+                            "approved",
+                            "deprecated",
+                            "superseded",
+                            "archived"
+                          ]
+                        },
+                        "owners": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "capabilities": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "core",
+                              "product",
+                              "design",
+                              "delivery"
+                            ]
+                          }
+                        },
+                        "relationships": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "implements",
+                                  "verified-by",
+                                  "represented-by",
+                                  "depends-on",
+                                  "supersedes",
+                                  "part-of"
+                                ]
+                              },
+                              "target": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type",
+                              "target"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "markdown": {
+                          "type": "string",
+                          "maxLength": 524288
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "type",
+                        "title",
+                        "status",
+                        "owners",
+                        "capabilities",
+                        "relationships",
+                        "markdown"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "markdown": {
+                      "type": "string"
+                    },
+                    "conflictRevision": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "conflicts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "field": {
+                            "type": "string",
+                            "enum": [
+                              "artifact",
+                              "targetRepositoryId",
+                              "id",
+                              "type",
+                              "title",
+                              "status",
+                              "owners",
+                              "capabilities",
+                              "relationships",
+                              "markdown"
+                            ]
+                          },
+                          "base": {},
+                          "draft": {},
+                          "current": {}
+                        },
+                        "required": [
+                          "field",
+                          "base",
+                          "draft",
+                          "current"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "publicationOperationId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publicationError": {
+                      "type": "string",
+                      "enum": [
+                        "branch_unavailable",
+                        "checking_branch",
+                        "publication_rejected",
+                        "repository_change_pending",
+                        "invalid_snapshot",
+                        "stale_base",
+                        "publication_conflict",
+                        "repository_unavailable"
+                      ]
+                    },
+                    "branch": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "publishedRevision": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "publishedMarkdown": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "review": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -51682,6 +54521,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -51930,6 +54805,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -52386,6 +55295,11 @@
                   "markdown": {
                     "type": "string",
                     "maxLength": 524288
+                  },
+                  "expectedUpdatedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                   }
                 },
                 "required": [
@@ -52396,7 +55310,8 @@
                   "owners",
                   "capabilities",
                   "relationships",
-                  "markdown"
+                  "markdown",
+                  "expectedUpdatedAt"
                 ],
                 "additionalProperties": false
               }
@@ -52524,6 +55439,42 @@
                         "storyOutcome"
                       ],
                       "additionalProperties": false
+                    },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
                     },
                     "id": {
                       "type": "string",
@@ -52773,6 +55724,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -53159,6 +56144,126 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "previousArtifact": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "targetRepositoryId": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "format": "uuid",
+                                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string",
+                              "enum": [
+                                "initiative",
+                                "feature",
+                                "story",
+                                "requirement",
+                                "decision",
+                                "persona",
+                                "journey",
+                                "flow",
+                                "screen",
+                                "component",
+                                "research",
+                                "plan",
+                                "impact-review",
+                                "acceptance-evidence"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "status": {
+                              "type": "string",
+                              "enum": [
+                                "proposed",
+                                "active",
+                                "approved",
+                                "deprecated",
+                                "superseded",
+                                "archived"
+                              ]
+                            },
+                            "owners": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "capabilities": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "enum": [
+                                  "core",
+                                  "product",
+                                  "design",
+                                  "delivery"
+                                ]
+                              }
+                            },
+                            "relationships": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": [
+                                      "implements",
+                                      "verified-by",
+                                      "represented-by",
+                                      "depends-on",
+                                      "supersedes",
+                                      "part-of"
+                                    ]
+                                  },
+                                  "target": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "target"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "markdown": {
+                              "type": "string",
+                              "maxLength": 524288
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "type",
+                            "title",
+                            "status",
+                            "owners",
+                            "capabilities",
+                            "relationships",
+                            "markdown"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "contentHash": {
                       "type": "string",
                       "pattern": "^[0-9a-f]{64}$"
@@ -53430,6 +56535,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -53678,6 +56819,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -54155,6 +57330,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -54403,6 +57614,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -55022,6 +58267,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -55270,6 +58551,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -55884,6 +59199,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -56132,6 +59483,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",
@@ -56609,6 +59994,42 @@
                       ],
                       "additionalProperties": false
                     },
+                    "savedBy": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "existing": {
+                      "type": "boolean"
+                    },
+                    "updatedReviewNumber": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "reviewUpdate": {
+                      "type": "object",
+                      "properties": {
+                        "draftId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "head": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{40,64}$"
+                        }
+                      },
+                      "required": [
+                        "draftId",
+                        "head"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "submitted": {
+                      "type": "boolean"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -56857,6 +60278,40 @@
                         {
                           "type": "object",
                           "properties": {
+                            "updates": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "previous": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "revision": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{40,64}$"
+                                  },
+                                  "author": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "previous",
+                                  "revision",
+                                  "author",
+                                  "at"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "id": {
                               "type": "string",
                               "format": "uuid",

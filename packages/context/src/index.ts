@@ -1,6 +1,9 @@
 import { posix } from "node:path";
+import { editableArtifactFields } from "./editable.js";
+export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { diff3Merge } from "node-diff3";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { projectStoryMarkdown } from "./story.js";
 import { createContextTargetResolver } from "./targets.js";
@@ -632,33 +635,6 @@ export function editableArtifact(
   return editableArtifactFields(parsed);
 }
 
-export function editableArtifactFields(
-  parsed: ContextArtifact | undefined,
-): DraftArtifactInput | null {
-  if (!parsed?.id || !parsed.type || !parsed.title || !parsed.status)
-    return null;
-  return {
-    id: parsed.id,
-    type: parsed.type,
-    ...(parsed.type === "story"
-      ? {
-          targetRepositoryId:
-            idSchema.safeParse(parsed.properties.target_repository_id).data ??
-            null,
-        }
-      : {}),
-    title: parsed.title,
-    status: parsed.status,
-    owners: parsed.owners,
-    capabilities: parsed.capabilities,
-    relationships: parsed.relationships.map(({ type, target }) => ({
-      type,
-      target,
-    })),
-    markdown: parsed.markdown,
-  };
-}
-
 function same(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -737,6 +713,70 @@ export function mergeContextDraft(
       !same(current[field], base[field]) &&
       !same(draft[field], current[field])
     ) {
+      if (field === "relationships" && !resolvedFields.includes(field)) {
+        const includes = (
+          edges: typeof draft.relationships,
+          edge: (typeof edges)[number],
+        ) =>
+          edges.some(
+            (other) => other.type === edge.type && other.target === edge.target,
+          );
+        const combined = [
+          ...draft.relationships.filter(
+            (edge) =>
+              !includes(base.relationships, edge) ||
+              includes(current.relationships, edge),
+          ),
+          ...current.relationships.filter(
+            (edge) =>
+              !includes(base.relationships, edge) &&
+              !includes(draft.relationships, edge),
+          ),
+        ];
+        const parents = (edges: typeof combined) =>
+          edges.filter((edge) => edge.type === "part-of");
+        const originalParents = parents(base.relationships);
+        const proposedParents = parents(draft.relationships);
+        const currentParents = parents(current.relationships);
+        const withParentFrom = (edges: typeof combined) => [
+          ...combined.filter((edge) => edge.type !== "part-of"),
+          ...parents(edges),
+        ];
+        if (
+          !same(proposedParents, originalParents) &&
+          !same(currentParents, originalParents) &&
+          !same(proposedParents, currentParents)
+        ) {
+          merged.relationships = withParentFrom(draft.relationships);
+          conflicts.push({
+            field,
+            base: base.relationships,
+            draft: merged.relationships,
+            current: withParentFrom(current.relationships),
+          });
+        } else merged.relationships = combined;
+        continue;
+      }
+      if (field === "markdown" && !resolvedFields.includes(field)) {
+        const passages = diff3Merge(
+          draft.markdown.split("\n"),
+          base.markdown.split("\n"),
+          current.markdown.split("\n"),
+        );
+        const resolve = (side: "a" | "b") =>
+          passages
+            .flatMap((passage) => passage.ok ?? passage.conflict![side])
+            .join("\n");
+        merged.markdown = resolve("a");
+        if (passages.some((passage) => passage.conflict))
+          conflicts.push({
+            field,
+            base: base.markdown,
+            draft: merged.markdown,
+            current: resolve("b"),
+          });
+        continue;
+      }
       conflicts.push({
         field,
         base: base[field],

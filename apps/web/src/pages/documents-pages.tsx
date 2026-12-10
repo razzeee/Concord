@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -29,6 +29,19 @@ import {
   XIcon,
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { SubmitContextChange } from "@/components/submit-context-change";
+import {
+  ContextReviewList,
+  isUnfinishedDraft,
+} from "@/components/context-review-list";
+import { LocalEditList } from "@/components/local-edit-list";
+import {
+  rememberEdit,
+  forgetEdit,
+  discardEdit,
+  type LocalContextEdit,
+} from "@/lib/local-context-edit";
+import { createUuid } from "@/lib/uuid";
 import {
   OwnerChips,
   OwnerPicker,
@@ -178,7 +191,8 @@ export function DocumentsPage({
     canCreateDraft,
     canEditDrafts,
   } = useDocumentReadiness(workspaceId);
-  const [viewTab, setViewTab] = useState<"published" | "drafts">("published");
+  const [viewTab, setViewTab] = useState("published");
+  const session = concord.useGetApiSession();
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
     null,
   );
@@ -225,9 +239,7 @@ export function DocumentsPage({
   const nonStoryDrafts = (drafts.data?.drafts ?? []).filter(
     (d) => d.artifact.type !== "story",
   );
-  const activeDrafts = nonStoryDrafts.filter(
-    (d) => !["published", "abandoned"].includes(d.status),
-  );
+  const activeDrafts = nonStoryDrafts.filter(isUnfinishedDraft);
   const abandonedDrafts = nonStoryDrafts.filter(
     (d) => d.status === "abandoned",
   );
@@ -296,7 +308,7 @@ export function DocumentsPage({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <Tabs
             value={activeTab}
-            onValueChange={(v) => setViewTab(v as "published" | "drafts")}
+            onValueChange={(value) => value && setViewTab(value)}
           >
             <TabsList>
               <TabsTrigger value="published">
@@ -323,11 +335,27 @@ export function DocumentsPage({
                   ) : null}
                 </TabsTrigger>
               ) : null}
+              {canEditDrafts && (
+                <TabsTrigger value="reviews">In review</TabsTrigger>
+              )}
             </TabsList>
           </Tabs>
         </div>
 
-        {activeTab === "published" ? (
+        {canEditDrafts && session.data && (
+          <LocalEditList
+            workspaceId={workspaceId}
+            workspaceSlug={workspaceSlug}
+            user={session.data.user.email}
+            stories={false}
+          />
+        )}
+        {activeTab === "reviews" ? (
+          <ContextReviewList
+            workspaceSlug={workspaceSlug}
+            drafts={nonStoryDrafts}
+          />
+        ) : activeTab === "published" ? (
           <>
             <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
               <div className="min-w-0 max-w-full overflow-x-auto [scrollbar-width:none]">
@@ -637,7 +665,9 @@ export function DocumentsPage({
                               </div>
                             </div>
                             <CardDescription>
-                              {draftGuidance(draft)}
+                              {draftGuidance(draft)}{" "}
+                              {draft.savedBy &&
+                                `Last saved by ${draft.savedBy}.`}
                             </CardDescription>
                           </CardHeader>
                           <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
@@ -774,7 +804,18 @@ export function DocumentsPage({
   );
 }
 
-export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
+export function NewDocumentDraftPage({
+  workspaceId,
+  initial,
+  onResume,
+}: {
+  workspaceId: string;
+  initial?: LocalContextEdit;
+  onResume?: () => void;
+}) {
+  const [requestId] = useState(() => initial?.requestId ?? createUuid());
+  const repositories =
+    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -789,52 +830,136 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
         `${documentDirectories[type].capability}.use`,
       ),
   );
-  const [selectedType, setDocType] = useState<ArtifactType>("feature");
+  const [selectedType, setDocType] = useState<ArtifactType>(
+    initial?.artifact.type ?? "feature",
+  );
   const templates = PRIMARY_TEMPLATES.filter((template) =>
     allowedTypes.includes(template.type),
   );
   const docType = allowedTypes.includes(selectedType)
     ? selectedType
     : (allowedTypes[0] ?? "feature");
-  const [title, setTitle] = useState("");
-  const [status, setStatus] = useState<ArtifactStatus>("proposed");
-  const [owners, setOwners] = useState<string[]>([]);
+  const [title, setTitle] = useState(initial?.artifact.title ?? "");
+  const [status, setStatus] = useState<ArtifactStatus>(
+    initial?.artifact.status ?? "proposed",
+  );
+  const [owners, setOwners] = useState<string[]>(
+    initial?.artifact.owners ?? [],
+  );
   const [relationships, setRelationships] = useState<
     Array<{ type: ArtifactRelationshipType; target: string }>
-  >([]);
-  const [editedMarkdown, setMarkdown] = useState<string>();
+  >(initial?.artifact.relationships ?? []);
+  const [editedMarkdown, setMarkdown] = useState<string | undefined>(
+    initial?.artifact.markdown,
+  );
   const markdown = editedMarkdown ?? defaultMarkdownForType(docType);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [customId, setCustomId] = useState("");
-  const [customPath, setCustomPath] = useState("");
-  const [customCapabilities, setCustomCapabilities] = useState("");
+  const [customId, setCustomId] = useState(
+    initial?.customId ?? initial?.artifact.id ?? "",
+  );
+  const [customPath, setCustomPath] = useState(
+    initial?.customPath ?? initial?.path ?? "",
+  );
+  const [customCapabilities, setCustomCapabilities] = useState(
+    initial?.customCapabilities ??
+      initial?.artifact.capabilities.join(", ") ??
+      "",
+  );
 
+  const [ownerInitialized, setOwnerInitialized] = useState(Boolean(initial));
   useEffect(() => {
-    if (currentUserEmail && owners.length === 0) {
+    if (currentUserEmail && !ownerInitialized) {
+      setOwnerInitialized(true);
       setOwners([currentUserEmail]);
     }
-  }, [currentUserEmail, owners.length]);
+  }, [currentUserEmail, ownerInitialized]);
 
   const derivedSlug = slugify(title) || "untitled";
   const effectiveId = customId.trim() || `${docType}-${derivedSlug}`;
   const defaults = documentDirectories[docType];
   const effectivePath =
     customPath.trim() || `${defaults.folder}/${derivedSlug}.md`;
-  const effectiveCapabilities: Capability[] = customCapabilities.trim()
-    ? (customCapabilities
-        .split(",")
-        .map((c) => c.trim())
-        .filter(Boolean) as Capability[])
-    : [
-        workspace?.capabilities.includes(defaults.capability)
-          ? defaults.capability
-          : "core",
-      ];
+  const defaultCapability = workspace?.capabilities.includes(
+    defaults.capability,
+  )
+    ? defaults.capability
+    : "core";
+  const effectiveCapabilities = useMemo<Capability[]>(
+    () =>
+      customCapabilities.trim()
+        ? (customCapabilities
+            .split(",")
+            .map((c) => c.trim())
+            .filter(Boolean) as Capability[])
+        : [defaultCapability],
+    [customCapabilities, defaultCapability],
+  );
 
   const validPath =
     contextDraftPathSchema.safeParse(effectivePath).success &&
     effectivePath.startsWith(`${defaults.folder}/`);
+  const artifact = useMemo(
+    () => ({
+      id: effectiveId,
+      type: docType,
+      title: title.trim(),
+      status,
+      owners,
+      capabilities: effectiveCapabilities,
+      relationships,
+      markdown,
+    }),
+    [
+      effectiveId,
+      docType,
+      title,
+      status,
+      owners,
+      effectiveCapabilities,
+      relationships,
+      markdown,
+    ],
+  );
+  const [pinnedRevision, setPinnedRevision] = useState(initial?.baseRevision);
+  const baseRevision =
+    pinnedRevision ??
+    repositories.data?.find((repo) => repo.kind === "context")?.revision ??
+    "";
+  const [touched, setTouched] = useState(false);
+  function markEdited() {
+    if (baseRevision && !pinnedRevision) setPinnedRevision(baseRevision);
+    setTouched(true);
+  }
+  useEffect(() => {
+    if (!currentUserEmail || !baseRevision || !touched) return;
+    rememberEdit(workspaceId, currentUserEmail, {
+      requestId,
+      path: effectivePath,
+      baseRevision,
+      existing: false,
+      artifact: {
+        ...artifact,
+        capabilities: effectiveCapabilities.filter((c) =>
+          ["core", "product", "design", "delivery"].includes(c),
+        ),
+      },
+      customCapabilities,
+      customId,
+      customPath,
+    });
+  }, [
+    workspaceId,
+    currentUserEmail,
+    requestId,
+    effectivePath,
+    baseRevision,
+    touched,
+    artifact,
+    customCapabilities,
+    customId,
+    customPath,
+  ]);
 
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
@@ -845,6 +970,8 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
         }
       },
       onSuccess: async (draft) => {
+        if (currentUserEmail)
+          forgetEdit(workspaceId, currentUserEmail, requestId);
         await queryClient.invalidateQueries({
           queryKey:
             concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
@@ -882,7 +1009,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
         </nav>
 
         <header className="space-y-1.5 border-b border-border/80 pb-5">
-          <h1 className={pageTitle}>New document draft</h1>
+          <h1 className={pageTitle}>New document</h1>
           {ready && canCreateDraft && (
             <p className="max-w-[68ch] text-sm text-muted-foreground">
               Concord generates the Git file path and document ID from the
@@ -929,7 +1056,10 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                         <button
                           key={tpl.type}
                           type="button"
-                          onClick={() => setDocType(tpl.type)}
+                          onClick={() => {
+                            markEdited();
+                            setDocType(tpl.type);
+                          }}
                           className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition-colors ${
                             active
                               ? "border-primary bg-primary/8 ring-1 ring-primary/30"
@@ -956,7 +1086,10 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                 <NativeSelect
                   id="document-type"
                   value={docType}
-                  onChange={(e) => setDocType(e.target.value as ArtifactType)}
+                  onChange={(e) => {
+                    markEdited();
+                    setDocType(e.target.value as ArtifactType);
+                  }}
                   className="h-8 w-48 text-xs"
                 >
                   {allowedTypes.map((type) => (
@@ -980,30 +1113,19 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
             </div>
 
             <form
+              noValidate
+              onChange={markEdited}
               className={`space-y-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
               onSubmit={(event) => {
                 event.preventDefault();
-                if (
-                  !validPath ||
-                  !canCreateDraft ||
-                  !title.trim() ||
-                  owners.length === 0
-                )
-                  return;
+                if (!validPath || !canCreateDraft || create.isPending) return;
                 create.mutate({
                   workspaceId,
                   data: {
                     path: effectivePath,
-                    artifact: {
-                      id: effectiveId,
-                      type: docType,
-                      title: title.trim(),
-                      status,
-                      owners,
-                      capabilities: effectiveCapabilities,
-                      relationships,
-                      markdown,
-                    },
+                    baseRevision,
+                    requestId,
+                    artifact,
                   },
                 });
               }}
@@ -1017,7 +1139,6 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder={`e.g. ${docType === "decision" ? "Use local volume for command artifacts" : docType === "requirement" ? "Passwords must be at least 12 characters" : "Checkout flow"}`}
-                      required
                     />
                   </Field>
                   <Field>
@@ -1043,7 +1164,10 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                   <OwnerPicker
                     workspaceId={workspaceId}
                     value={owners}
-                    onChange={setOwners}
+                    onChange={(next) => {
+                      markEdited();
+                      setOwners(next);
+                    }}
                     id="new-doc-owners"
                   />
                 </Field>
@@ -1053,7 +1177,10 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                   <RelationshipPicker
                     workspaceId={workspaceId}
                     value={relationships}
-                    onChange={setRelationships}
+                    onChange={(next) => {
+                      markEdited();
+                      setRelationships(next);
+                    }}
                   />
                 </Field>
 
@@ -1143,18 +1270,55 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                 <ErrorAlert message={create.error.message} />
               ) : null}
               <div className="flex items-center gap-3">
+                {(touched || initial) && currentUserEmail && (
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    onClick={() => {
+                      if (!window.confirm("Discard these unsaved edits?"))
+                        return;
+                      discardEdit(workspaceId, currentUserEmail, requestId);
+                      void navigate({
+                        to: "/$workspaceSlug/artifacts",
+                        params: { workspaceSlug },
+                        search: {
+                          q: "",
+                          type: [],
+                          status: [],
+                          owner: [],
+                          capability: [],
+                        },
+                      });
+                    }}
+                  >
+                    Discard unsaved edits
+                  </Button>
+                )}
                 <Button
                   type="submit"
-                  disabled={
-                    !validPath ||
-                    !canCreateDraft ||
-                    create.isPending ||
-                    !title.trim() ||
-                    owners.length === 0
-                  }
+                  disabled={!validPath || !canCreateDraft || create.isPending}
                 >
-                  {create.isPending ? "Creating draft..." : "Create draft"}
+                  {create.isPending ? "Saving..." : "Save draft"}
                 </Button>
+                <SubmitContextChange
+                  workspaceId={workspaceId}
+                  {...(onResume && { onResume })}
+                  overrides={{ customId, customPath, customCapabilities }}
+                  requestId={requestId}
+                  path={effectivePath}
+                  baseRevision={baseRevision}
+                  mode={workspace?.contextPublicationMode}
+                  existing={false}
+                  artifact={artifact}
+                  onSubmitted={(number) => {
+                    if (currentUserEmail)
+                      forgetEdit(workspaceId, currentUserEmail, requestId);
+                    void navigate({
+                      to: "/$workspaceSlug/drafts/$draftNumber",
+                      params: { workspaceSlug, draftNumber: String(number) },
+                    });
+                  }}
+                />
               </div>
             </form>
           </>

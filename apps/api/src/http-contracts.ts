@@ -551,6 +551,37 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.updateContextDraftSchema,
   ),
   "POST /drafts/:draftId/preview": read(c.contextDraftPreviewSchema),
+  "POST /changes/preview": response(
+    200,
+    c.contextDraftPreviewSchema,
+    c.contextChangeSchema,
+  ),
+  "POST /changes/rebase": response(
+    200,
+    object({
+      baseRevision: string,
+      existing: z.boolean(),
+      reviewUpdate: c.contextChangeSchema.shape.reviewUpdate,
+      artifact: c.draftArtifactInputSchema,
+      conflicts: z.array(c.contextDraftConflictSchema),
+    }),
+    c.contextChangeSchema,
+  ),
+  "POST /changes/ai-review-input": response(
+    201,
+    object({ id: string, updatedAt: string }),
+    c.contextChangeSchema,
+  ),
+  "POST /changes/submit": response(
+    202,
+    c.contextDraftSchema,
+    c.submitContextChangeSchema,
+  ),
+  "GET /changes/submissions/:requestId": read(
+    object({
+      number: z.number().int().positive(),
+    }),
+  ),
   "POST /drafts/:draftId/check-source": response(202, c.contextDraftSchema),
   "POST /drafts/:draftId/publish": response(
     202,

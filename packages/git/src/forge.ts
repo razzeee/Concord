@@ -179,6 +179,11 @@ export interface GitForgeProvider extends GitForgeCoreProvider {
     fullName: string,
     number: number,
   ): Promise<GitForgePullRequestDetail | null>;
+  hasPullRequestApproval?(
+    fullName: string,
+    number: number,
+    reviewer: string,
+  ): Promise<boolean>;
   getPullRequestFiles(
     fullName: string,
     number: number,

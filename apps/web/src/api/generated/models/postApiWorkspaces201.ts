@@ -27,6 +27,7 @@ export type PostApiWorkspaces201 = {
      */
   roles: PostApiWorkspaces201RolesItem[];
   actions: PostApiWorkspaces201ActionsItem[];
+  aiValidationEnabled?: boolean;
   contextPublicationMode: PostApiWorkspaces201ContextPublicationMode;
   workbenchPermissionMode: PostApiWorkspaces201WorkbenchPermissionMode;
   archivedAt: string | null;

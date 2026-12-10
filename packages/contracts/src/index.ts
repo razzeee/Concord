@@ -303,6 +303,7 @@ export const workspaceSchema = z.object({
   capabilities: capabilitiesSchema,
   roles: workspaceRolesSchema,
   actions: z.array(workspaceActionSchema),
+  aiValidationEnabled: z.boolean().optional(),
   contextPublicationMode: contextPublicationModeSchema,
   workbenchPermissionMode: workbenchPermissionModeSchema,
   archivedAt: z.string().datetime().nullable(),
@@ -1074,20 +1075,47 @@ export const draftArtifactInputSchema = z
     markdown: z.string().max(512 * 1024),
   })
   .strict();
+const reviewUpdateSchema = z.object({
+  draftId: idSchema,
+  head: runnerCheckoutSchema.shape.revision,
+});
 export const createContextDraftSchema = z
   .object({
+    requestId: idSchema.optional(),
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision.optional(),
     sourceDraftId: idSchema.optional(),
+    reviewUpdate: reviewUpdateSchema.optional(),
     mergeReceiptId: z.number().int().positive().optional(),
     restoreDeleted: z.boolean().optional(),
+    existing: z.literal(true).optional(),
     artifact: draftArtifactInputSchema.optional(),
   })
   .strict();
 export const impactReportDraftSchema = draftArtifactInputSchema
   .pick({ title: true, owners: true, capabilities: true, markdown: true })
   .extend({ target: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
-export const updateContextDraftSchema = draftArtifactInputSchema;
+export const updateContextDraftSchema = draftArtifactInputSchema.extend({
+  expectedUpdatedAt: z.string().datetime(),
+});
+export const contextChangeSchema = z
+  .object({
+    requestId: idSchema,
+    path: contextDraftPathSchema,
+    existing: z.boolean(),
+    mergeReceiptId: z.number().int().positive().optional(),
+    baseRevision: runnerCheckoutSchema.shape.revision,
+    artifact: draftArtifactInputSchema,
+    savedDraft: z
+      .object({ id: idSchema, updatedAt: z.string().datetime() })
+      .optional(),
+    reviewUpdate: reviewUpdateSchema.optional(),
+  })
+  .strict();
+export const submitContextChangeSchema = contextChangeSchema.extend({
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/),
+  publicationMode: contextPublicationModeSchema,
+});
 export const startImplementationPlanSchema = z
   .object({
     requirementPath: contextDraftPathSchema,
@@ -1135,6 +1163,16 @@ export const contextReviewStateSchema = z.enum([
 const contextReviewRevisionSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
 export const contextReviewSchema = z
   .object({
+    updates: z
+      .array(
+        z.object({
+          previous: contextReviewRevisionSchema,
+          revision: contextReviewRevisionSchema,
+          author: z.string().nullable(),
+          at: z.string().datetime(),
+        }),
+      )
+      .optional(),
     id: idSchema,
     state: contextReviewStateSchema,
     generation: z.number().int().positive(),
@@ -1194,6 +1232,11 @@ export const publicationFailureCodeSchema = z.enum([
 export const contextDraftSchema = z
   .object({
     mergeReceipt: draftMergeReceiptSchema.optional(),
+    savedBy: z.string().nullable().optional(),
+    existing: z.boolean().optional(),
+    updatedReviewNumber: z.number().int().positive().optional(),
+    reviewUpdate: reviewUpdateSchema.optional(),
+    submitted: z.boolean().optional(),
     id: idSchema,
     number: z.number().int().positive(),
     workspaceId: idSchema,
@@ -1224,6 +1267,7 @@ export const contextDraftSchema = z
   .strict();
 export const contextDraftPreviewSchema = z
   .object({
+    previousArtifact: draftArtifactInputSchema.nullable().optional(),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
     markdown: z.string(),
     diff: z.string(),
@@ -1256,6 +1300,8 @@ export const contextDraftPublicationJobSchema = z
   .object({
     workspaceId: idSchema,
     draftId: idSchema,
+    reviewUpdate: contextChangeSchema.shape.reviewUpdate,
+    publicationMode: contextPublicationModeSchema.optional(),
     operationId: idSchema,
     requestedByUserId: idSchema,
     action: z.enum(["product.use", "design.use", "delivery.use"]),
@@ -1297,6 +1343,7 @@ export const runnerDraftPreviewResponseSchema = z
 export const runnerDraftPublicationSchema = runnerCheckoutSchema
   .extend({
     advanceSource: z.boolean().optional(),
+    reviewTargetRevision: runnerCheckoutSchema.shape.revision.optional(),
     ref: z.string().min(1),
     draftId: idSchema,
     operationId: idSchema,

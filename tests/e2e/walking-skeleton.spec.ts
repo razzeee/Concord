@@ -296,11 +296,10 @@ test("administrator creates a workspace and replays its durable activity", async
     page.getByRole("searchbox", { name: "Search code" }),
   ).toHaveValue("formatReceipt");
   const fileLink = page.getByRole("link", { name: /src\/receipt\.ts/ });
-  await expect(fileLink).toHaveAttribute(
-    "href",
-    `/acceptance-${suffix}/code/src/receipt.ts`,
-  );
   await fileLink.click();
+  const fileUrl = new URL(page.url());
+  expect(fileUrl.pathname).toBe(`/acceptance-${suffix}/code/src/receipt.ts`);
+  expect(fileUrl.searchParams.get("rev")).toBe(fixtureApplicationRevision);
   await expect(
     page.getByRole("heading", { name: "src/receipt.ts" }),
   ).toBeVisible();
@@ -333,7 +332,10 @@ test("administrator creates a workspace and replays its durable activity", async
     ),
   ).toBe(false);
 
-  await page.getByRole("link", { name: "All code" }).click();
+  await page
+    .getByRole("navigation", { name: "Repository path" })
+    .getByRole("link", { name: "Files" })
+    .click();
   await expect(
     page.getByRole("searchbox", { name: "Search code" }),
   ).toBeVisible();
@@ -475,12 +477,11 @@ test("administrator creates a workspace and replays its durable activity", async
     .locator(".member-list article")
     .filter({ hasText: memberEmail });
   await expect(memberRow).toBeVisible();
-  await page
-    .getByLabel(`Role for ${memberEmail}`)
-    .selectOption("product_owner");
-  await expect(page.getByLabel(`Role for ${memberEmail}`)).toHaveValue(
-    "product_owner",
-  );
+  const productOwner = memberRow.getByRole("checkbox", {
+    name: "Product owner",
+  });
+  await productOwner.click();
+  await expect(productOwner).toBeChecked();
 
   await openAccountSettings(page);
   const systemTheme = page.getByRole("button", { name: "Use system theme" });
@@ -687,31 +688,34 @@ test("owner publishes a context draft through Forgejo review", async ({
   await page.getByLabel("Owners").press("Enter");
   await page.getByLabel("Capabilities").fill("product");
   await page.getByLabel("Content (Markdown)").fill("Initial review draft.\n");
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page).toHaveURL(/\/drafts\/\d+$/);
 
   await page.getByLabel("Markdown body").fill("Reviewed through Forgejo.\n");
-  await page.getByRole("button", { name: "Save and preview" }).click();
-  await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
-  await expect(
-    page.getByText("Reviewed through Forgejo.", { exact: false }).last(),
-  ).toBeVisible();
+  const confirmation = page.getByRole("dialog", { name: "Check changes" });
   for (const theme of ["dark", "light"]) {
     await openAccountSettings(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
-    await expectContrast(page.locator("pre").first());
-    await expectContrast(page.locator("pre").last());
-    await expectContrast(page.getByText("Snapshot valid", { exact: true }));
+    await page.getByRole("button", { name: "Request review" }).click();
+    await confirmation.getByText("Exact Git diff").click();
+    await expect(confirmation.locator("pre")).toContainText(
+      "Reviewed through Forgejo.",
+    );
+    await expectContrast(confirmation.locator("pre"));
     await page.screenshot({
       path: testInfo.outputPath(`diff-${theme}.png`),
       fullPage: true,
     });
+    await confirmation
+      .getByRole("button", { name: "Continue editing" })
+      .click();
   }
-  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
+  await confirmation.getByRole("button", { name: "Request review" }).click();
 
   await expect(page.getByText("Review open", { exact: true })).toBeVisible({
     timeout: 30_000,

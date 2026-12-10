@@ -126,14 +126,17 @@ export function StoryForm({
   onChange,
   onDraftChange,
   onSave,
-  onPublish,
+  saveLabel = "Save draft",
+  saveDisabled = false,
   onDelete,
   resolveMode,
   activeFindingId,
   onSelectFinding,
   renderSidebar,
+  renderSubmission,
 }: {
   workspaceId: string;
+  renderSubmission?: (artifact: DraftArtifactInput) => React.ReactNode;
   renderSidebar?: (
     addFinding: ((area: string, text: string) => void) | undefined,
     dirty: boolean,
@@ -141,7 +144,9 @@ export function StoryForm({
   ) => React.ReactNode;
   publicationMode?: ContextPublicationMode | undefined;
   provider?: string | null | undefined;
-  draft: ContextDraft;
+  draft: Pick<ContextDraft, "path" | "baseRevision" | "artifact"> & {
+    id?: string;
+  };
   initialArtifact?: DraftArtifactInput;
   initialDirty?: boolean;
   features?: ArtifactCollection | undefined;
@@ -151,7 +156,8 @@ export function StoryForm({
   onChange?: (fields?: Record<string, unknown>) => void;
   onDraftChange?: (artifact: DraftArtifactInput) => void;
   onSave?: (artifact: DraftArtifactInput) => Promise<unknown>;
-  onPublish?: () => void;
+  saveLabel?: string;
+  saveDisabled?: boolean;
   onDelete?: () => void;
   resolveMode?: {
     submitLabel: string;
@@ -193,9 +199,9 @@ export function StoryForm({
 
   const aiReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
     workspaceId,
-    draft.id,
+    draft.id ?? "",
     {
-      query: { staleTime: 10_000, enabled: !resolveMode },
+      query: { staleTime: 10_000, enabled: Boolean(draft.id) && !resolveMode },
     },
   );
   const descriptionBlocks = useMemo(
@@ -263,7 +269,8 @@ export function StoryForm({
     (item) => item.type !== "part-of",
   );
   const featureCurrent =
-    features?.indexedRevision === draft.baseRevision &&
+    features &&
+    features.indexedRevision === draft.baseRevision &&
     features.indexStatus === "current";
   const featureOptions = featureCurrent
     ? features.artifacts.filter(
@@ -298,7 +305,16 @@ export function StoryForm({
     );
     const changed = hasSectionError || initialDirty || changedFields.length > 0;
     setArtifact(next);
-    onDraftChange?.(next);
+    onDraftChange?.(
+      hasSectionError
+        ? {
+            ...next,
+            markdown: updateStoryMarkdown(sectionSource, bodyFields, {
+              allowSectionBreaks: true,
+            }),
+          }
+        : next,
+    );
     setDirty(changed);
     const fields = Object.fromEntries(changedFields);
     if (hasSectionError) {
@@ -335,6 +351,14 @@ export function StoryForm({
     } catch (error) {
       editVersion.current += 1;
       setDirty(true);
+      onDraftChange?.({
+        ...artifact,
+        markdown: updateStoryMarkdown(
+          sectionSource,
+          { ...bodyFields, [field]: value },
+          { allowSectionBreaks: true },
+        ),
+      });
       onChange?.({
         ...artifact,
         description: bodyFields.description,
@@ -357,7 +381,10 @@ export function StoryForm({
             label: review ? "Ready for review" : "Ready to publish",
             variant: "default" as const,
           }
-        : { label: "Draft saved", variant: "outline" as const };
+        : {
+            label: draft.id ? "Draft saved" : "Not saved",
+            variant: "outline" as const,
+          };
 
   function addFinding(area: string, text: string) {
     const field =
@@ -780,18 +807,11 @@ export function StoryForm({
               <Button
                 type="submit"
                 variant={dirty || !ready ? "default" : "outline"}
-                disabled={pending || Boolean(localError)}
+                disabled={pending || saveDisabled || Boolean(localError)}
               >
-                {pending ? "Saving & checking..." : "Save & preview"}
+                {pending ? "Saving..." : saveLabel}
               </Button>
-              <Button
-                type="button"
-                variant={ready ? "default" : "outline"}
-                disabled={!ready || pending || !publicationMode}
-                onClick={() => onPublish?.()}
-              >
-                {review ? "Request review" : "Publish story"}
-              </Button>
+              {!localError && renderSubmission?.(artifact)}
               {preview ? (
                 <a
                   href="#story-preview"
@@ -801,19 +821,9 @@ export function StoryForm({
                 </a>
               ) : null}
               <p role="status" className="w-full text-xs text-muted-foreground">
-                {pending
-                  ? "Working. Please wait..."
-                  : localError
-                    ? "Repair the story sections before saving."
-                    : dirty || !preview
-                      ? "Save & preview to validate format and links before publishing."
-                      : preview.errors.length
-                        ? "Fix the issues shown above, then Save & preview again."
-                        : !publicationMode
-                          ? "Loading publication settings..."
-                          : review
-                            ? "Checks passed. Request a review; the story publishes after the pull request is merged."
-                            : "Checks passed. Ready to publish for your team."}
+                {localError
+                  ? "Repair the story sections before saving."
+                  : "Workspace editors can resume a saved draft."}
               </p>
             </>
           )}

@@ -27,6 +27,8 @@ async function newStory(page: Page, workspace: string) {
   await login(page);
   await page.goto(await workspaceUrl(page, workspace!));
   await page.getByRole("button", { name: "New story", exact: true }).click();
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  await expect(page).toHaveURL(/\/drafts\/\d+$/);
 }
 
 test("revoking workspace membership denies both AI validation and a stale Product editor's save", async ({
@@ -947,7 +949,8 @@ test("a contributor applies a story review finding and publishes only after prot
   await page.goto(
     artifactUrl(await workspaceUrl(page, workspace!), path, base),
   );
-  await page.getByRole("button", { name: "Edit draft" }).click();
+  await page.getByRole("button", { name: "Edit story" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/ai-review"),
   );
@@ -987,7 +990,7 @@ test("a contributor applies a story review finding and publishes only after prot
   await expect(criteria).toHaveValue(`${prior.trimEnd()}\n\n${addition}`);
   await expect(
     page.getByRole("button", { name: "Request review" }),
-  ).toBeDisabled();
+  ).toBeEnabled();
   await unchanged();
   const save = page.waitForResponse(
     (r) =>
@@ -998,20 +1001,19 @@ test("a contributor applies a story review finding and publishes only after prot
   expect((await save).ok()).toBe(true);
   const checked = page.waitForResponse(
     (r) =>
-      r.url().endsWith(`/${draftId}/preview`) &&
-      r.request().method() === "POST",
+      r.url().endsWith("/changes/preview") && r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Check changes" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
   const preview = await (await checked).json();
   expect(preview.errors).toEqual([]);
   expect(preview.diff).toContain(`+${addition.split("\n")[0]}`);
   expect(preview.markdown).toContain(addition);
-  await page
-    .getByText("Technical details: checks, Git diff and Markdown")
-    .click();
   await expect(page.getByText("Exact Git diff", { exact: true })).toBeVisible();
   await unchanged();
-  await page.getByRole("button", { name: "Request review" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Request review" })
+    .click();
   const link = page.getByRole("link", { name: /Open pull request #/ });
   await expect(link).toBeVisible({ timeout: 60_000 });
   const pr = `${remote}/pulls/${(await link.getAttribute("href"))!.split("/").at(-1)}`;
@@ -1248,7 +1250,9 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   } finally {
     await db.end();
   }
-  await page.getByRole("button", { name: "Edit draft" }).click();
+  await page.getByRole("button", { name: "Edit story" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page).toHaveURL(/\/drafts\/\d+$/);
   await page
     .getByLabel("Acceptance criteria", { exact: true })
     .fill(

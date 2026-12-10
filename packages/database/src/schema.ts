@@ -11,6 +11,7 @@ import type {
   CommandPreparationFailureReason,
   CommandSourcePreparationResult,
   DraftAiReviewResponse,
+  ContextDraft,
   NormalizedCommandRequest,
   ScheduleRunStatus,
   ScheduleRunTriggerSource,
@@ -1278,6 +1279,14 @@ export const contextDrafts = pgTable(
       .notNull()
       .default([]),
     status: draftStatus("status").notNull().default("draft"),
+    submissionHash: text("submission_hash"),
+    reviewUpdate:
+      jsonb("review_update").$type<NonNullable<ContextDraft["reviewUpdate"]>>(),
+    reviewInputOnly: boolean("review_input_only").notNull().default(false),
+    lastSavedByUserId: uuid("last_saved_by_user_id").references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
     publicationOperationId: uuid("publication_operation_id").unique(),
     publicationError: text("publication_error"),
     publicationFailureCode: text("publication_failure_code"),
@@ -1329,6 +1338,14 @@ export const draftAiReviews = pgTable(
     ),
   ],
 );
+
+export const contextChangeSubmissions = pgTable("context_change_submissions", {
+  requestId: uuid("request_id").primaryKey(),
+  draftId: uuid("draft_id")
+    .notNull()
+    .references(() => contextDrafts.id, { onDelete: "cascade" }),
+  draftSnapshot: jsonb("draft_snapshot").notNull(),
+});
 
 export const contextReviews = pgTable(
   "context_reviews",

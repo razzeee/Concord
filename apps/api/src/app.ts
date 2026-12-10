@@ -55,6 +55,7 @@ import {
   asc,
   desc,
   eq,
+  getTableColumns,
   gt,
   inArray,
   isNotNull,
@@ -104,6 +105,8 @@ import {
   codeSearchCollectionSchema,
   fileSearchResultSchema,
   contextDraftPreviewSchema,
+  contextChangeSchema,
+  submitContextChangeSchema,
   contextDraftSchema,
   retryDraftBranchCheckJobSchema,
   createAnalysisSessionRequestSchema,
@@ -165,6 +168,7 @@ import {
   analysisSessions,
   applicationIndexRuns,
   contextDrafts,
+  contextChangeSubmissions,
   draftSourceMatches,
   contextIndexRuns,
   contextReviews,
@@ -984,6 +988,48 @@ export async function createApp(options: AppOptions) {
       branchCheckExpiresAt: null,
     };
 
+    async function checkStoryMergeReceipt(
+      tx: Transaction,
+      workspaceId: string,
+      receiptId: number,
+      path: string,
+      artifact: DraftArtifactInput,
+    ) {
+      const receipt = await loadDraftMergeReceipt(tx, workspaceId, receiptId);
+      if (
+        !receipt ||
+        artifact.type !== "story" ||
+        receipt.linkedStoryId !== artifact.id ||
+        followUpStoryPath(receipt) !== path
+      )
+        throw new HttpError(
+          409,
+          "invalid_merge_receipt",
+          "This merge receipt does not require a change to this story.",
+        );
+      const [application] = await tx
+        .select({ id: repositoryConnections.id })
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.workspaceId, workspaceId),
+            eq(repositoryConnections.id, receipt.connectionId),
+            eq(
+              repositoryConnections.sourceGeneration,
+              receipt.sourceGeneration,
+            ),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .for("share");
+      if (!application)
+        throw new HttpError(
+          409,
+          "repository_changed",
+          "The repository connection for this merge has changed.",
+        );
+    }
+
     function draftPublicationError(draft: typeof contextDrafts.$inferSelect) {
       if (
         draft.publicationError === "checking_branch" &&
@@ -994,14 +1040,66 @@ export async function createApp(options: AppOptions) {
       return draft.publicationError;
     }
 
-    async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
+    async function publicDraft(
+      draft: typeof contextDrafts.$inferSelect,
+      operationId?: string,
+    ) {
+      const authorId = draft.lastSavedByUserId ?? draft.createdByUserId;
+      const [author] = authorId
+        ? await db
+            .select({ email: users.email })
+            .from(users)
+            .where(eq(users.id, authorId))
+        : [];
       const [review] = await db
         .select()
         .from(contextReviews)
-        .where(eq(contextReviews.draftId, draft.id))
+        .where(
+          and(
+            eq(contextReviews.draftId, draft.id),
+            operationId
+              ? eq(contextReviews.operationId, operationId)
+              : undefined,
+          ),
+        )
         .orderBy(desc(contextReviews.generation))
         .limit(1);
+      const [updatedReview] =
+        !review && draft.status === "reviewing" && draft.submissionHash
+          ? await db
+              .select({ payload: sessionEvents.payload })
+              .from(sessionEvents)
+              .where(
+                eq(
+                  sessionEvents.operationKey,
+                  `context-draft-publish:${draft.publicationOperationId}`,
+                ),
+              )
+              .limit(1)
+          : [];
+      const updates = review
+        ? await db
+            .select({
+              metadata: auditEvents.metadata,
+              at: auditEvents.createdAt,
+              author: users.email,
+            })
+            .from(auditEvents)
+            .leftJoin(users, eq(users.id, auditEvents.actorId))
+            .where(
+              and(
+                eq(auditEvents.workspaceId, draft.workspaceId),
+                eq(auditEvents.targetType, "context_review"),
+                eq(auditEvents.targetId, review.id),
+                eq(auditEvents.action, "context_review.updated"),
+              ),
+            )
+            .orderBy(asc(auditEvents.id))
+        : [];
       return contextDraftSchema.parse({
+        ...(updatedReview && {
+          updatedReviewNumber: updatedReview.payload.reviewDraftNumber,
+        }),
         ...(draft.mergeReceiptId && {
           mergeReceipt: await loadDraftMergeReceipt(
             db,
@@ -1010,6 +1108,10 @@ export async function createApp(options: AppOptions) {
           ),
         }),
         id: draft.id,
+        savedBy: author?.email ?? null,
+        existing: draft.baseContent !== null,
+        ...(draft.reviewUpdate && { reviewUpdate: draft.reviewUpdate }),
+        submitted: Boolean(draft.submissionHash),
         number: draft.number,
         workspaceId: draft.workspaceId,
         path: draft.path,
@@ -1031,6 +1133,12 @@ export async function createApp(options: AppOptions) {
               id: review.id,
               state: review.state,
               generation: review.generation,
+              updates: updates.map(({ metadata, at, author }) => ({
+                previous: metadata.previousHead,
+                revision: metadata.head,
+                author,
+                at: at.toISOString(),
+              })),
               target: {
                 branch: review.targetBranch,
                 revision: review.targetRevision,
@@ -1131,7 +1239,29 @@ export async function createApp(options: AppOptions) {
           "context_not_synchronized",
           "Synchronize a context repository before browsing artifacts",
         );
-      if (!options.repositorySnapshotReader)
+      const snapshot = await readContextRevision(
+        connection,
+        connection.currentRevision,
+      );
+      return {
+        revision: connection.currentRevision,
+        sourceStatus: connection.status,
+        sourceErrorCode: connection.errorCode,
+        artifacts: parseContextSnapshot(
+          snapshot.files,
+          access.capabilities as Capability[],
+        ).artifacts,
+        files: snapshot.files,
+        connection,
+        capabilities: access.capabilities as Capability[],
+      };
+    }
+
+    async function readContextRevision(
+      connection: typeof repositoryConnections.$inferSelect,
+      revision: string,
+    ) {
+      if (!options.repositorySnapshotReader || !connection.url)
         throw new HttpError(
           503,
           "repository_reader_unavailable",
@@ -1148,7 +1278,7 @@ export async function createApp(options: AppOptions) {
         snapshot = await options.repositorySnapshotReader(
           omitUndefined({
             url: connection.url,
-            revision: connection.currentRevision,
+            revision,
             credential,
           }),
         );
@@ -1159,24 +1289,13 @@ export async function createApp(options: AppOptions) {
           "The pinned context revision could not be read",
         );
       }
-      if (snapshot.revision !== connection.currentRevision)
+      if (snapshot.revision !== revision)
         throw new HttpError(
           502,
           "revision_mismatch",
           "The repository returned a different revision",
         );
-      return {
-        revision: connection.currentRevision,
-        sourceStatus: connection.status,
-        sourceErrorCode: connection.errorCode,
-        artifacts: parseContextSnapshot(
-          snapshot.files,
-          access.capabilities as Capability[],
-        ).artifacts,
-        files: snapshot.files,
-        connection,
-        capabilities: access.capabilities as Capability[],
-      };
+      return snapshot;
     }
 
     function repeatedQueryValue(
@@ -1680,6 +1799,7 @@ export async function createApp(options: AppOptions) {
             draftNumber !== null
               ? eq(contextDrafts.number, draftNumber)
               : eq(contextDrafts.id, draftId),
+            eq(contextDrafts.reviewInputOnly, false),
             eq(contextDrafts.workspaceId, workspaceId),
           ),
         )
@@ -1761,7 +1881,7 @@ export async function createApp(options: AppOptions) {
       }
       return {
         filter: and(
-          visibleWorkspaceAnalysisSessions(workspaceId),
+          visibleWorkspaceAnalysisSessions(workspaceId, userId),
           artifactId
             ? sql`${analysisSessions.origin}->>'artifactId' = ${artifactId}`
             : undefined,
@@ -1847,7 +1967,7 @@ export async function createApp(options: AppOptions) {
         }
       }
       const filter = and(
-        visibleWorkspaceAnalysisSessions(workspaceId),
+        visibleWorkspaceAnalysisSessions(workspaceId, userId),
         sessionMatcher,
         productFilter,
       );
@@ -2342,6 +2462,23 @@ export async function createApp(options: AppOptions) {
           `The context repository changed from ${draft.baseRevision} to ${source.revision}; rebase the preserved draft before publishing`,
         );
       }
+      return previewChange(source, draft, draftPreviewHash(draft), draft.id);
+    }
+
+    async function previewChange(
+      source: Awaited<ReturnType<typeof contextSource>>,
+      draft: Pick<
+        typeof contextDrafts.$inferSelect,
+        | "workspaceId"
+        | "connectionId"
+        | "path"
+        | "artifact"
+        | "renderedMarkdown"
+        | "baseContent"
+      >,
+      contentHash: string,
+      editingDraftId?: string,
+    ) {
       if (!options.repositoryDraftPreviewer)
         throw new HttpError(
           503,
@@ -2367,7 +2504,7 @@ export async function createApp(options: AppOptions) {
         db,
         { ...draft, stableId: draft.artifact.id },
         targets,
-        draft.id,
+        editingDraftId,
       );
       if (
         targets.some((target) => !pins.some((pin) => pin.target === target))
@@ -2404,7 +2541,6 @@ export async function createApp(options: AppOptions) {
         baseContent: draft.baseContent,
         content: draft.renderedMarkdown,
       });
-      const contentHash = draftPreviewHash(draft);
       return contextDraftPreviewSchema.parse({
         contentHash,
         markdown: draft.renderedMarkdown,
@@ -2915,6 +3051,7 @@ export async function createApp(options: AppOptions) {
           workbenchPermissionMode: workspaces.workbenchPermissionMode,
           archivedAt: workspaces.archivedAt,
           roles: workspaceMemberships.roles,
+          aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
           createdAt: workspaces.createdAt,
         })
         .from(workspaces)
@@ -5168,6 +5305,7 @@ export async function createApp(options: AppOptions) {
           .where(
             and(
               eq(contextDrafts.workspaceId, workspaceId),
+              eq(contextDrafts.reviewInputOnly, false),
               sql`${contextDrafts.path} like 'context/product/stories/%'`,
               sql`${contextDrafts.artifact}->>'type' = 'story'`,
             ),
@@ -5509,6 +5647,7 @@ export async function createApp(options: AppOptions) {
       );
       const conditions = [
         eq(contextDrafts.workspaceId, workspaceId),
+        eq(contextDrafts.reviewInputOnly, false),
         domainConditions.length === 1
           ? domainConditions[0]!
           : or(...domainConditions)!,
@@ -5632,11 +5771,695 @@ export async function createApp(options: AppOptions) {
       },
     );
 
+    async function loadChangeReview(
+      userId: string,
+      workspaceId: string,
+      input: ReturnType<typeof contextChangeSchema.parse>,
+      draftId: string,
+      connection: typeof repositoryConnections.$inferSelect,
+    ) {
+      const draft = await loadDraft(userId, workspaceId, draftId);
+      const [review] = await db
+        .select()
+        .from(contextReviews)
+        .where(eq(contextReviews.draftId, draft.id))
+        .orderBy(desc(contextReviews.generation))
+        .limit(1);
+      if (
+        !review?.headRevision ||
+        !review.externalPullRequestId ||
+        draft.status !== "reviewing" ||
+        draft.path !== input.path ||
+        draft.artifact.id !== input.artifact.id ||
+        draft.artifact.type !== input.artifact.type ||
+        !draftSourceMatches(draft, connection) ||
+        !(
+          ["open", "approved"].includes(review.state) ||
+          (review.state === "stale" && review.errorCode === "target_changed")
+        )
+      )
+        throw new HttpError(
+          409,
+          "review_unavailable",
+          "This review is no longer available for updates.",
+        );
+      return { draft, review, head: review.headRevision };
+    }
+
+    async function prepareUnsavedChange(
+      userId: string,
+      workspaceId: string,
+      input: ReturnType<typeof contextChangeSchema.parse>,
+    ) {
+      if (input.artifact.type === "story")
+        await authorizeWorkspace(db, userId, workspaceId, "product.use");
+      const source = await contextSource(
+        userId,
+        workspaceId,
+        draftAction(input.path),
+      );
+      if (source.revision !== input.baseRevision)
+        throw new HttpError(
+          409,
+          "stale_base",
+          "The published source changed. Compare the latest version before submitting.",
+        );
+      const base = source.files.find((file) => file.path === input.path);
+      if (
+        input.mergeReceiptId &&
+        (!input.existing || !base || input.savedDraft || input.reviewUpdate)
+      )
+        throw new HttpError(
+          409,
+          "invalid_merge_receipt",
+          "Choose the current published story for this merge.",
+        );
+      let reviewDraft: Awaited<ReturnType<typeof loadDraft>> | undefined;
+      if (input.reviewUpdate) {
+        const target = await loadChangeReview(
+          userId,
+          workspaceId,
+          input,
+          input.reviewUpdate.draftId,
+          source.connection,
+        );
+        reviewDraft = target.draft;
+        if (target.head !== input.reviewUpdate.head)
+          throw new HttpError(
+            409,
+            "review_changed",
+            "The review changed. Compare its latest version before updating it.",
+          );
+      }
+      if (Boolean(base) !== input.existing)
+        throw new HttpError(
+          409,
+          "source_changed",
+          "The document at this path has changed.",
+        );
+      const original = source.artifacts.find(
+        (item) => item.path === input.path,
+      );
+      if (input.savedDraft) {
+        const draft = await loadDraft(userId, workspaceId, input.savedDraft.id);
+        if (
+          draft.path !== input.path ||
+          draft.reviewUpdate?.draftId !== input.reviewUpdate?.draftId ||
+          draft.updatedAt.toISOString() !== input.savedDraft.updatedAt ||
+          draft.status !== "draft" ||
+          !draftSourceMatches(draft, source.connection)
+        )
+          throw new HttpError(
+            409,
+            "draft_changed",
+            "Compare the latest shared draft before submitting.",
+          );
+      }
+      if (
+        base &&
+        (original?.id !== input.artifact.id ||
+          original?.type !== input.artifact.type)
+      )
+        throw new HttpError(
+          409,
+          "artifact_identity_changed",
+          "Keep the published document's ID and type.",
+        );
+      const change = {
+        workspaceId,
+        connectionId: source.connection.id,
+        path: input.path,
+        baseRevision: source.revision,
+        baseGeneration: source.connection.generation,
+        baseSourceGeneration: source.connection.sourceGeneration,
+        artifact: input.artifact,
+        baseContent: base?.content ?? null,
+        renderedMarkdown: renderContextArtifact(
+          base?.content ?? "",
+          input.artifact,
+        ),
+        ...(input.mergeReceiptId && { mergeReceiptId: input.mergeReceiptId }),
+      };
+      const hash = createHash("sha256")
+        .update(
+          JSON.stringify([
+            input.requestId,
+            input.savedDraft,
+            input.reviewUpdate,
+            change,
+          ]),
+        )
+        .digest("hex");
+      const preview = () =>
+        previewChange(
+          source,
+          {
+            ...change,
+            baseContent: reviewDraft?.renderedMarkdown ?? change.baseContent,
+          },
+          hash,
+          input.savedDraft?.id ?? reviewDraft?.id,
+        );
+      return { change, hash, source, reviewDraft, preview };
+    }
+
+    app.post(
+      "/api/workspaces/:workspaceId/changes/rebase",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = contextChangeSchema.parse(request.body);
+        if (input.artifact.type === "story")
+          await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        const current = await contextSource(
+          user.id,
+          workspaceId,
+          draftAction(input.path),
+        );
+        if (input.reviewUpdate) {
+          const {
+            draft: reviewed,
+            review,
+            head,
+          } = await loadChangeReview(
+            user.id,
+            workspaceId,
+            input,
+            input.reviewUpdate.draftId,
+            current.connection,
+          );
+          if (head !== input.reviewUpdate.head) {
+            const [submission] = await db
+              .select({ id: auditEvents.id })
+              .from(auditEvents)
+              .where(
+                and(
+                  eq(auditEvents.workspaceId, workspaceId),
+                  eq(auditEvents.targetType, "context_review"),
+                  eq(auditEvents.targetId, review.id),
+                  eq(auditEvents.action, "context_review.updated"),
+                  sql`${auditEvents.metadata}->>'previousHead' = ${input.reviewUpdate.head}`,
+                ),
+              )
+              .limit(1);
+            if (!submission)
+              throw new HttpError(
+                409,
+                "review_unavailable",
+                "The earlier review revision is unavailable.",
+              );
+            const snapshot = await readContextRevision(
+              current.connection,
+              input.reviewUpdate.head,
+            );
+            const base = snapshot.files.find(
+              (file) => file.path === input.path,
+            );
+            if (!base)
+              throw new HttpError(
+                409,
+                "review_unavailable",
+                "The earlier proposal is unavailable.",
+              );
+            const merged = mergeContextDraft(
+              input.path,
+              base.content,
+              input.artifact,
+              reviewed.renderedMarkdown,
+              current.capabilities,
+            );
+            return {
+              baseRevision: reviewed.baseRevision,
+              existing: reviewed.baseContent !== null,
+              reviewUpdate: { draftId: reviewed.id, head },
+              artifact: merged.artifact,
+              conflicts: merged.conflicts,
+            };
+          }
+        }
+        let baseContent: string | null = null;
+        const draftId = input.savedDraft?.id ?? input.reviewUpdate?.draftId;
+        const savedBase = draftId
+          ? await loadDraft(user.id, workspaceId, draftId)
+          : undefined;
+        if (
+          savedBase &&
+          (savedBase.path !== input.path ||
+            !draftSourceMatches(savedBase, current.connection))
+        )
+          throw new HttpError(
+            409,
+            "source_changed",
+            "The workspace now uses a different context source.",
+          );
+        if (savedBase && savedBase.baseRevision === input.baseRevision) {
+          baseContent = savedBase.baseContent;
+        } else if (input.existing) {
+          const indexed = await indexedContext(
+            user.id,
+            workspaceId,
+            input.baseRevision,
+          );
+          if (indexed.run.connectionId !== current.connection.id)
+            throw new HttpError(
+              409,
+              "source_changed",
+              "The workspace now uses a different context repository.",
+            );
+          const [base] = await db
+            .select()
+            .from(indexedContextArtifacts)
+            .where(
+              and(
+                indexed.visibleArtifacts,
+                eq(indexedContextArtifacts.path, input.path),
+              ),
+            )
+            .limit(1);
+          if (!base || base.stableId !== input.artifact.id)
+            throw new HttpError(
+              409,
+              "source_changed",
+              "The original document is unavailable. Your edits are preserved.",
+            );
+          const edges = await loadIndexEdges(indexed.run.id, [base.id]);
+          baseContent = renderContextArtifact(
+            "",
+            draftArtifactInputSchema.parse(
+              editableArtifactFields(
+                publicIndexedArtifact(base, edges.links, edges.relationships),
+              ),
+            ),
+          );
+        }
+        const currentFile = current.files.find(
+          (file) => file.path === input.path,
+        );
+        const original = current.artifacts.find(
+          (item) => item.path === input.path,
+        );
+        if (
+          currentFile &&
+          (!input.existing ||
+            original?.id !== input.artifact.id ||
+            original.type !== input.artifact.type)
+        )
+          throw new HttpError(
+            409,
+            "source_changed",
+            "Another document now uses this path. Choose a different path for your change.",
+          );
+        const merged = mergeContextDraft(
+          input.path,
+          baseContent,
+          input.artifact,
+          currentFile?.content ?? null,
+          current.capabilities,
+        );
+        return {
+          baseRevision: current.revision,
+          existing: Boolean(currentFile),
+          artifact: merged.artifact,
+          conflicts: merged.conflicts,
+        };
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/changes/preview",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = contextChangeSchema.parse(request.body);
+        const { change, source, reviewDraft, preview } =
+          await prepareUnsavedChange(user.id, workspaceId, input);
+        return {
+          ...(await preview()),
+          previousArtifact:
+            reviewDraft?.artifact ??
+            editableArtifactFields(
+              source.artifacts.find((item) => item.path === change.path),
+            ),
+        };
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/changes/ai-review-input",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = contextChangeSchema.parse(request.body);
+        const access = await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "product.use",
+        );
+        if (!access.aiValidationEnabled)
+          throw new HttpError(
+            403,
+            "ai_validation_disabled",
+            "AI validation is disabled for your membership.",
+          );
+        if (!(
+          (input.artifact.type === "story" &&
+            input.path.startsWith("context/product/stories/")) ||
+          (input.artifact.type === "feature" &&
+            input.path.startsWith("context/product/features/"))
+        ))
+          throw new HttpError(
+            400,
+            "ineligible_proposal",
+            "Choose a story or feature for AI review.",
+          );
+        const { change, hash } = await prepareUnsavedChange(
+          user.id,
+          workspaceId,
+          input,
+        );
+        const record = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${hash}))`,
+          );
+          const access = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "product.use",
+          );
+          if (!access.aiValidationEnabled)
+            throw new HttpError(
+              403,
+              "ai_validation_disabled",
+              "AI validation is disabled for your membership.",
+            );
+          const [existing] = await tx
+            .select()
+            .from(contextDrafts)
+            .where(
+              and(
+                eq(contextDrafts.workspaceId, workspaceId),
+                eq(contextDrafts.createdByUserId, user.id),
+                eq(contextDrafts.reviewInputOnly, true),
+                eq(contextDrafts.submissionHash, hash),
+              ),
+            )
+            .limit(1);
+          if (existing) return existing;
+          const [created] = await tx
+            .insert(contextDrafts)
+            .values({
+              ...change,
+              createdByUserId: user.id,
+              submissionHash: hash,
+              reviewInputOnly: true,
+            })
+            .returning();
+          return created!;
+        });
+        return reply
+          .code(201)
+          .send({ id: record.id, updatedAt: record.updatedAt.toISOString() });
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/changes/submissions/:requestId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, requestId } = request.params as {
+          workspaceId: string;
+          requestId: string;
+        };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const [receipt] = await db
+          .select({
+            draftId: contextChangeSubmissions.draftId,
+          })
+          .from(contextChangeSubmissions)
+          .innerJoin(
+            contextDrafts,
+            eq(contextDrafts.id, contextChangeSubmissions.draftId),
+          )
+          .where(
+            and(
+              eq(contextDrafts.workspaceId, workspaceId),
+              eq(contextChangeSubmissions.requestId, idSchema.parse(requestId)),
+            ),
+          );
+        if (!receipt)
+          throw new HttpError(
+            404,
+            "submission_not_found",
+            "No submission was found.",
+          );
+        const draft = await loadDraft(user.id, workspaceId, receipt.draftId);
+        return {
+          number: draft.number,
+        };
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/changes/submit",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const input = submitContextChangeSchema.parse(request.body);
+        const signature = createHash("sha256")
+          .update(JSON.stringify([user.id, input]))
+          .digest("hex");
+        const action = draftAction(input.path);
+        await authorizeWorkspace(db, user.id, workspaceId, action);
+        if (input.artifact.type === "story")
+          await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        const submitted = async (tx: SqlExecutor) => {
+          const snapshot = tx.$with(
+            "submitted_draft",
+            getTableColumns(contextDrafts),
+          ).as(sql`
+            select (jsonb_populate_record(null::context_drafts, ${contextChangeSubmissions.draftSnapshot})).*
+            from ${contextChangeSubmissions}
+            where ${contextChangeSubmissions.requestId} = ${input.requestId}
+          `);
+          const [receipt] = await tx.with(snapshot).select().from(snapshot);
+          const row =
+            receipt ??
+            (
+              await tx
+                .select()
+                .from(contextDrafts)
+                .where(
+                  or(
+                    eq(contextDrafts.id, input.requestId),
+                    eq(contextDrafts.publicationOperationId, input.requestId),
+                  ),
+                )
+                .limit(1)
+            )[0];
+          if (
+            row &&
+            (row.workspaceId !== workspaceId ||
+              row.path !== input.path ||
+              row.submissionHash !== signature)
+          )
+            throw new HttpError(
+              409,
+              "request_id_conflict",
+              "This submission ID has already been used.",
+            );
+          return row;
+        };
+        const previous = await submitted(db);
+        if (previous)
+          return reply
+            .code(202)
+            .send(await publicDraft(previous, input.requestId));
+        let prepared;
+        try {
+          prepared = await prepareUnsavedChange(user.id, workspaceId, input);
+        } catch (error) {
+          if (error instanceof HttpError && error.statusCode === 409) {
+            const concurrent = await submitted(db);
+            if (concurrent)
+              return reply
+                .code(202)
+                .send(await publicDraft(concurrent, input.requestId));
+          }
+          throw error;
+        }
+        const { change } = prepared;
+        const preview = await prepared.preview();
+        if (preview.contentHash !== input.contentHash)
+          throw new HttpError(
+            409,
+            "change_modified",
+            "Check the updated change before submitting.",
+          );
+        if (preview.errors.length || !preview.diff)
+          throw new HttpError(
+            422,
+            "validation_failed",
+            "Submit a change that passes all checks.",
+          );
+        const row = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${input.requestId}`}))`,
+          );
+          await authorizeWorkspace(tx, user.id, workspaceId, action);
+          if (input.artifact.type === "story")
+            await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+          const existing = await submitted(tx);
+          if (existing) return existing;
+          const [workspace] = await tx
+            .select({ mode: workspaces.contextPublicationMode })
+            .from(workspaces)
+            .where(eq(workspaces.id, workspaceId))
+            .for("share");
+          if (
+            workspace?.mode !== input.publicationMode ||
+            (input.reviewUpdate && workspace.mode !== "forge_review")
+          )
+            throw new HttpError(
+              409,
+              "policy_changed",
+              "Publication settings changed. Check the publication action again.",
+            );
+          const connection = await lockDraftSource(tx, change.connectionId);
+          if (
+            !connection ||
+            connection.status !== "current" ||
+            connection.currentRevision !== change.baseRevision ||
+            !draftSourceMatches(change, connection)
+          )
+            throw new HttpError(
+              409,
+              "stale_base",
+              "Check the latest published version before submitting.",
+            );
+          const publishing = {
+            ...change,
+            ...clearedPublicationFailure,
+            status: "publishing" as const,
+            reviewUpdate: input.reviewUpdate ?? null,
+            publicationOperationId: input.requestId,
+            submissionHash: signature,
+            publishRequestedAt: new Date(),
+            updatedAt: new Date(),
+          };
+          if (input.mergeReceiptId)
+            await checkStoryMergeReceipt(
+              tx,
+              workspaceId,
+              input.mergeReceiptId,
+              input.path,
+              input.artifact,
+            );
+          let record;
+          if (input.savedDraft) {
+            const draft = await loadDraft(
+              user.id,
+              workspaceId,
+              input.savedDraft.id,
+              tx,
+              { lock: true },
+            );
+            if (
+              draft.status !== "draft" ||
+              draft.updatedAt.toISOString() !== input.savedDraft.updatedAt ||
+              draft.path !== change.path
+            )
+              throw new HttpError(
+                409,
+                "draft_changed",
+                "Compare the latest shared draft before submitting.",
+              );
+            [record] = await tx
+              .update(contextDrafts)
+              .set({ ...publishing, lastSavedByUserId: user.id })
+              .where(eq(contextDrafts.id, draft.id))
+              .returning();
+          } else {
+            [record] = await tx
+              .insert(contextDrafts)
+              .values({
+                ...publishing,
+                id: input.requestId,
+                createdByUserId: user.id,
+              })
+              .returning();
+          }
+          await tx.insert(jobOutbox).values({
+            id: input.requestId,
+            queue: "context-draft-publish",
+            payload: {
+              workspaceId,
+              draftId: record!.id,
+              operationId: input.requestId,
+              requestedByUserId: user.id,
+              action,
+              publicationMode: input.publicationMode,
+              ...(input.reviewUpdate && { reviewUpdate: input.reviewUpdate }),
+            },
+          });
+          await tx.insert(sessionEvents).values({
+            workspaceId,
+            type: "context_draft.publication_requested",
+            payload: {
+              draftId: record!.id,
+              operationId: input.requestId,
+              path: input.path,
+            },
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.publication_requested",
+            targetType: "context_draft",
+            targetId: record!.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { path: input.path, baseRevision: input.baseRevision },
+          });
+          return record!;
+        });
+        return reply.code(202).send(await publicDraft(row, input.requestId));
+      },
+    );
+
     app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
       const input = createContextDraftSchema.parse(request.body);
+      if (input.reviewUpdate) {
+        if (
+          !input.artifact ||
+          !input.baseRevision ||
+          !input.requestId ||
+          input.sourceDraftId ||
+          input.mergeReceiptId
+        )
+          throw new HttpError(
+            400,
+            "invalid_review_update",
+            "Choose the proposal and review head to save.",
+          );
+        await prepareUnsavedChange(user.id, workspaceId, {
+          requestId: input.requestId,
+          path: input.path,
+          existing: Boolean(input.existing),
+          artifact: input.artifact,
+          baseRevision: input.baseRevision,
+          reviewUpdate: input.reviewUpdate,
+        });
+      }
       if (input.artifact?.type === "story")
         await authorizeWorkspace(db, user.id, workspaceId, "product.use");
       const source = await contextSource(
@@ -5700,7 +6523,19 @@ export async function createApp(options: AppOptions) {
             "The source document was deleted from current context. Explicitly restore the preserved proposal to start a new draft.",
           );
       }
-      if (baseFile && input.artifact)
+      if (
+        input.existing &&
+        (!input.baseRevision ||
+          !baseFile ||
+          parsed?.id !== input.artifact?.id ||
+          parsed?.type !== input.artifact?.type)
+      )
+        throw new HttpError(
+          409,
+          "source_changed",
+          "Reload the published document before saving.",
+        );
+      if (baseFile && input.artifact && !input.existing)
         throw new HttpError(
           409,
           "artifact_exists",
@@ -5743,46 +6578,46 @@ export async function createApp(options: AppOptions) {
         );
         if (artifact.type === "story")
           await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
-        if (input.mergeReceiptId) {
-          const receipt = await loadDraftMergeReceipt(
-            tx,
-            workspaceId,
-            input.mergeReceiptId,
+        if (input.requestId) {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`draft:${input.requestId}`}))`,
           );
-          if (
-            !receipt ||
-            previous ||
-            !baseFile ||
-            artifact.type !== "story" ||
-            receipt.linkedStoryId !== artifact.id ||
-            followUpStoryPath(receipt) !== input.path
-          )
+          const [existing] = await tx
+            .select()
+            .from(contextDrafts)
+            .where(eq(contextDrafts.id, input.requestId))
+            .limit(1);
+          if (existing) {
+            if (
+              existing.workspaceId !== workspaceId ||
+              existing.createdByUserId !== user.id ||
+              existing.path !== input.path ||
+              existing.status !== "draft" ||
+              existing.reviewInputOnly ||
+              existing.renderedMarkdown !== renderedMarkdown
+            )
+              throw new HttpError(
+                409,
+                "draft_changed",
+                "This save was already used. Compare the shared draft before saving again.",
+              );
+            return existing;
+          }
+        }
+        if (input.mergeReceiptId) {
+          if (previous || !baseFile)
             throw new HttpError(
               409,
               "invalid_merge_receipt",
               "This merge receipt does not require a draft for this story.",
             );
-          const [application] = await tx
-            .select({ id: repositoryConnections.id })
-            .from(repositoryConnections)
-            .where(
-              and(
-                eq(repositoryConnections.workspaceId, workspaceId),
-                eq(repositoryConnections.id, receipt.connectionId),
-                eq(
-                  repositoryConnections.sourceGeneration,
-                  receipt.sourceGeneration,
-                ),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
-            .for("share");
-          if (!application)
-            throw new HttpError(
-              409,
-              "repository_changed",
-              "The repository connection for this merge has changed.",
-            );
+          await checkStoryMergeReceipt(
+            tx,
+            workspaceId,
+            input.mergeReceiptId,
+            input.path,
+            artifact,
+          );
           const [context] = await tx
             .select()
             .from(repositoryConnections)
@@ -5813,6 +6648,8 @@ export async function createApp(options: AppOptions) {
             baseSourceGeneration: source.connection.sourceGeneration,
             baseContent: baseFile?.content ?? null,
             mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
+            reviewUpdate: input.reviewUpdate ?? null,
+            ...(input.requestId && { id: input.requestId }),
             artifact,
             renderedMarkdown,
           },
@@ -5859,12 +6696,21 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           draftId: string;
         };
-        const artifact = updateContextDraftSchema.parse(request.body);
+        const { expectedUpdatedAt, ...artifact } =
+          updateContextDraftSchema.parse(request.body);
         const current = await db.transaction(async (tx) => {
           await tx.execute(
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
-          const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+          const draft = await loadDraft(user.id, workspaceId, draftId, tx, {
+            lock: true,
+          });
+          if (expectedUpdatedAt !== draft.updatedAt.toISOString())
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "Another editor saved changes. Compare them before saving yours.",
+            );
           if (draft.status !== "draft")
             throw new HttpError(
               409,
@@ -5891,6 +6737,7 @@ export async function createApp(options: AppOptions) {
             .set({
               artifact,
               renderedMarkdown,
+              lastSavedByUserId: user.id,
               updatedAt: new Date(
                 Math.max(Date.now(), draft.updatedAt.getTime() + 1),
               ),
@@ -5928,6 +6775,12 @@ export async function createApp(options: AppOptions) {
         };
         const input = publishContextDraftSchema.parse(request.body);
         const draft = await loadDraft(user.id, workspaceId, draftId);
+        if (draft.reviewUpdate && draft.status === "draft")
+          throw new HttpError(
+            409,
+            "review_update_required",
+            "Check and confirm the update to the existing review.",
+          );
         if (draft.status === "publishing" || draft.status === "published")
           return reply.code(202).send(await publicDraft(draft));
         if (draft.status === "reviewing") {

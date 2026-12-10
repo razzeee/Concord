@@ -159,6 +159,7 @@ import {
   ApplicationSnapshotError,
   type ApplicationRepositorySnapshotReader,
   type GitForgeCoreProvider,
+  type GitForgeProvider,
   type GitForgeProviderType,
   type GitForgePullRequestEvent,
   type GitForgePullRequestReviewEvent,
@@ -190,7 +191,8 @@ type GitForgeProviderFactory = (
   provider: GitForgeProviderType,
   baseUrl: string,
   token: string,
-) => GitForgeCoreProvider;
+) => GitForgeCoreProvider &
+  Partial<Pick<GitForgeProvider, "getPullRequest" | "hasPullRequestApproval">>;
 const analysisCancellationPollMilliseconds = 50;
 const analysisEvidencePerSourceLimit = 500;
 
@@ -2277,7 +2279,13 @@ async function persistBranchRevision(
   );
   await tx
     .update(contextReviews)
-    .set({ state: "stale", updatedAt: synchronizedAt })
+    .set({
+      state: "stale",
+      errorCode: "target_changed",
+      errorMessage:
+        "The review target moved. Compare the latest source before updating the review.",
+      updatedAt: synchronizedAt,
+    })
     .where(
       and(
         eq(contextReviews.connectionId, repository.id),
@@ -3271,10 +3279,22 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
+    const reviewedHeadMatches =
+      event.pullRequest.head.ref === review.headBranch &&
+      event.pullRequest.head.revision === review.headRevision &&
+      event.pullRequest.base.ref === review.targetBranch;
+    const targetMatches =
+      event.pullRequest.base.revision === review.targetRevision &&
+      !(review.state === "stale" && review.errorCode === "target_changed");
     if (
       review.state === "stale" &&
-      !(event.action === "closed" && event.pullRequest.merged) &&
-      event.action !== "closed"
+      event.action !== "closed" &&
+      !(
+        review.errorCode === "target_changed" &&
+        reviewedHeadMatches &&
+        !targetMatches &&
+        (event.action === "approved" || event.action === "rejected")
+      )
     ) {
       await tx
         .update(contextReviews)
@@ -3287,12 +3307,6 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
-    const reviewedHeadMatches =
-      event.pullRequest.head.ref === review.headBranch &&
-      event.pullRequest.head.revision === review.headRevision &&
-      event.pullRequest.base.ref === review.targetBranch;
-    const targetMatches =
-      event.pullRequest.base.revision === review.targetRevision;
     const mergePushConditions =
       event.pullRequest.mergeRevision === null
         ? null
@@ -3398,13 +3412,12 @@ async function processForgejoReviewWebhookDelivery(
     )
       state = "stale";
     else if (event.action === "closed") state = "closed";
+    else if (!reviewedHeadMatches || !targetMatches) state = "stale";
     else if (
-      !reviewedHeadMatches ||
-      !targetMatches ||
-      event.action === "synchronized"
+      event.action === "approved" ||
+      (event.action === "synchronized" && review.state === "approved")
     )
-      state = "stale";
-    else if (event.action === "approved") state = "approved";
+      state = "approved";
     else state = "open";
     const statePriority = {
       unavailable: -1,
@@ -3421,6 +3434,20 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
+    const changedTarget =
+      state === "stale" &&
+      event.action !== "closed" &&
+      reviewedHeadMatches &&
+      !targetMatches;
+    const changedHead =
+      state === "stale" &&
+      event.action === "synchronized" &&
+      (review.state === "open" ||
+        review.state === "approved" ||
+        (review.state === "stale" && review.errorCode === "head_changed")) &&
+      event.pullRequest.head.ref === review.headBranch &&
+      event.pullRequest.base.ref === review.targetBranch &&
+      event.pullRequest.head.revision !== review.headRevision;
     await tx
       .update(contextReviews)
       .set({
@@ -3429,14 +3456,44 @@ async function processForgejoReviewWebhookDelivery(
         pullRequestUrl: event.pullRequest.url,
         state,
         approvedBy:
-          state === "approved"
-            ? ("reviewer" in event && event.reviewer) || "forgejo"
-            : null,
-        approvedAt: state === "approved" ? timestamp : null,
+          state === "approved" || (changedTarget && event.action === "approved")
+            ? ("reviewer" in event && event.reviewer) ||
+              review.approvedBy ||
+              "forgejo"
+            : changedTarget && event.action !== "rejected"
+              ? review.approvedBy
+              : null,
+        approvedAt:
+          state === "approved" || (changedTarget && event.action === "approved")
+            ? event.action === "synchronized"
+              ? review.approvedAt
+              : timestamp
+            : changedTarget && event.action !== "rejected"
+              ? review.approvedAt
+              : null,
         closedAt: state === "closed" ? timestamp : null,
-        errorCode: null,
-        errorMessage: null,
-        errorDetails: null,
+        errorCode: changedHead
+          ? "head_changed"
+          : changedTarget
+            ? "target_changed"
+            : null,
+        errorMessage: changedHead
+          ? "The review branch changed."
+          : changedTarget
+            ? "The review target moved. Compare the latest source before updating the review."
+            : null,
+        errorDetails: changedHead
+          ? {
+              head: event.pullRequest.head.revision,
+              target: event.pullRequest.base.revision,
+              approvedBy:
+                review.approvedBy ?? review.errorDetails?.approvedBy ?? null,
+              approvedAt:
+                review.approvedAt?.toISOString() ??
+                review.errorDetails?.approvedAt ??
+                null,
+            }
+          : null,
         sourceUpdatedAt: timestamp,
         updatedAt: timestamp,
       })
@@ -4453,6 +4510,7 @@ export async function processContextDraftPublication(
   publisher: RepositoryDraftPublisher,
   encryptionKey: string,
   resolver?: RepositoryResolver,
+  providerFactory?: GitForgeProviderFactory,
 ) {
   const data = contextDraftPublicationJobSchema.parse(input);
   const operationKey = `context-draft-publish:${data.operationId}`;
@@ -4530,6 +4588,8 @@ export async function processContextDraftPublication(
     const valid =
       decision.outcome === "allow" &&
       publication &&
+      (!data.publicationMode ||
+        workspace?.contextPublicationMode === data.publicationMode) &&
       draft?.status === "publishing" &&
       draft.publicationOperationId === data.operationId &&
       connection?.kind === "context" &&
@@ -4635,6 +4695,7 @@ export async function processContextDraftPublication(
     prepared.capabilities,
   );
   const noChanges =
+    !data.reviewUpdate &&
     prepared.draft.baseContent === prepared.draft.renderedMarkdown;
   if (errors.length > 0 || noChanges) {
     await db.transaction(async (tx) => {
@@ -4805,10 +4866,101 @@ export async function processContextDraftPublication(
       }
       // These row locks also fence normal membership, policy, provider and source mutations.
       // Keep them through the authoritative Git write and receipt, not just the permission read.
+      const update = data.reviewUpdate;
+      const [previous] = update
+        ? await tx
+            .select()
+            .from(contextDrafts)
+            .where(
+              and(
+                eq(contextDrafts.id, update.draftId),
+                eq(contextDrafts.workspaceId, data.workspaceId),
+              ),
+            )
+            .for("update")
+        : [];
+      const [reviewToUpdate] = previous
+        ? await tx
+            .select()
+            .from(contextReviews)
+            .where(eq(contextReviews.draftId, previous.id))
+            .orderBy(desc(contextReviews.generation))
+            .limit(1)
+            .for("update")
+        : [];
+      const observedHead =
+        reviewToUpdate?.state === "stale" &&
+        reviewToUpdate.errorCode === "head_changed" &&
+        reviewToUpdate.errorDetails?.target === draft.baseRevision &&
+        typeof reviewToUpdate.errorDetails.head === "string"
+          ? reviewToUpdate.errorDetails.head
+          : null;
+      if (
+        update &&
+        (prepared.mode !== "forge_review" ||
+          !previous ||
+          previous.status !== "reviewing" ||
+          previous.connectionId !== connection.id ||
+          previous.path !== draft.path ||
+          previous.artifact.id !== draft.artifact.id ||
+          !reviewToUpdate ||
+          !(
+            ["open", "approved"].includes(reviewToUpdate.state) ||
+            observedHead ||
+            (reviewToUpdate.state === "stale" &&
+              reviewToUpdate.errorCode === "target_changed")
+          ) ||
+          reviewToUpdate.externalPullRequestId === null ||
+          reviewToUpdate.gitForgeConnectionId !== forgejoConnection?.id ||
+          reviewToUpdate.headRevision !== update.head ||
+          previous.renderedMarkdown === draft.renderedMarkdown ||
+          !reviewToUpdate.headBranch.startsWith("concord/drafts/") ||
+          reviewToUpdate.headBranch === reviewToUpdate.targetBranch)
+      )
+        throw new RepositoryPublicationError("publication_conflict");
+      const provider =
+        reviewToUpdate && forgejoConnection
+          ? providerFactory?.(
+              parseGitForgeType(forgejoConnection.provider),
+              forgejoConnection.baseUrl,
+              decryptRepositoryCredential(
+                forgejoConnection.apiTokenEncrypted,
+                encryptionKey,
+              ).token,
+            )
+          : undefined;
+      if (reviewToUpdate && forgejoConnection) {
+        if (
+          !provider?.getPullRequest ||
+          !connection.fullName ||
+          !reviewToUpdate.pullRequestNumber
+        )
+          throw new RepositoryPublicationError("repository_unavailable");
+        const pull = await provider.getPullRequest(
+          connection.fullName,
+          reviewToUpdate.pullRequestNumber,
+        );
+        if (
+          !pull ||
+          pull.state !== "open" ||
+          pull.merged ||
+          pull.headRef !== reviewToUpdate.headBranch ||
+          pull.baseRef !== reviewToUpdate.targetBranch ||
+          (observedHead &&
+            (pull.headSha !== observedHead ||
+              pull.baseSha !== draft.baseRevision))
+        )
+          throw new RepositoryPublicationError("publication_conflict");
+      }
       const result = await publisher({
         url: connection.url!,
-        ref: connection.ref!,
-        revision: prepared.draft.baseRevision,
+        ref: reviewToUpdate?.headBranch ?? connection.ref!,
+        revision: update?.head ?? prepared.draft.baseRevision,
+        ...(reviewToUpdate &&
+          reviewToUpdate.targetRevision !== draft.baseRevision &&
+          draft.baseRevision !== update?.head && {
+            reviewTargetRevision: draft.baseRevision,
+          }),
         credential,
         draftId: prepared.draft.id,
         operationId: data.operationId,
@@ -4817,13 +4969,89 @@ export async function processContextDraftPublication(
         authoredAt: prepared.draft.publishRequestedAt!.toISOString(),
         authorName: prepared.author.name,
         authorEmail: prepared.author.email,
-        advanceSource: prepared.mode === "direct",
+        advanceSource: Boolean(update) || prepared.mode === "direct",
       });
+      if (observedHead && result.revision !== observedHead)
+        throw new RepositoryPublicationError("publication_conflict");
       if (
         result.path !== prepared.draft.path ||
         result.content !== prepared.draft.renderedMarkdown
       )
         throw new Error("published_readback_mismatch");
+      if (reviewToUpdate && previous) {
+        const priorApproval = observedHead ? reviewToUpdate.errorDetails : null;
+        const reviewer =
+          typeof priorApproval?.approvedBy === "string" &&
+          typeof priorApproval.approvedAt === "string"
+            ? {
+                by: priorApproval.approvedBy,
+                at: new Date(priorApproval.approvedAt),
+              }
+            : { by: reviewToUpdate.approvedBy, at: reviewToUpdate.approvedAt };
+        const retainedApproval =
+          reviewer.by &&
+          (await provider?.hasPullRequestApproval?.(
+            connection.fullName!,
+            reviewToUpdate.pullRequestNumber!,
+            reviewer.by,
+          ));
+        await tx
+          .update(contextReviews)
+          .set({
+            headRevision: result.revision,
+            errorCode: null,
+            errorMessage: null,
+            errorDetails: null,
+            targetRevision: draft.baseRevision,
+            state: retainedApproval ? "approved" : "open",
+            approvedBy: retainedApproval ? reviewer.by : null,
+            approvedAt: retainedApproval ? reviewer.at : null,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextReviews.id, reviewToUpdate.id));
+        await tx
+          .update(contextDrafts)
+          .set({
+            artifact: draft.artifact,
+            renderedMarkdown: draft.renderedMarkdown,
+            baseContent: draft.baseContent,
+            baseRevision: draft.baseRevision,
+            lastSavedByUserId: data.requestedByUserId,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextDrafts.id, previous.id));
+        await tx
+          .update(contextDrafts)
+          .set({
+            status: "reviewing",
+            branch: reviewToUpdate.headBranch,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextDrafts.id, draft.id));
+        const metadata = {
+          reviewDraftNumber: previous.number,
+          reviewId: reviewToUpdate.id,
+          previousHead: update!.head,
+          head: result.revision,
+        };
+        await tx.insert(sessionEvents).values({
+          workspaceId: data.workspaceId,
+          type: "context_review.updated",
+          operationKey,
+          payload: metadata,
+        });
+        await recordAudit(tx, {
+          workspaceId: data.workspaceId,
+          actorId: data.requestedByUserId,
+          action: "context_review.updated",
+          targetType: "context_review",
+          targetId: reviewToUpdate.id,
+          requestId: jobId,
+          outcome: "succeeded",
+          metadata,
+        });
+        return;
+      }
       if (prepared.mode === "direct") {
         await tx
           .update(repositoryConnections)
@@ -6656,6 +6884,7 @@ export async function startWorker(
             repositoryOptions.draftPublisher,
             repositoryOptions.encryptionKey,
             repositoryOptions.resolver,
+            repositoryOptions.gitForgeProviderFactory,
           );
         }
       },

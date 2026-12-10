@@ -147,7 +147,9 @@ test("opens empty Documents and Code collections from workspace navigation and g
   await expect(
     page.getByRole("heading", { name: "Code", exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("No files match these filters.")).toBeVisible();
+  await expect(
+    page.getByText("No indexed files in this folder."),
+  ).toBeVisible();
   await page
     .getByRole("button", { name: "Search or jump to commands" })
     .click();

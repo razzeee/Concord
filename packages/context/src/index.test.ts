@@ -846,6 +846,29 @@ describe("validateContextDraft", () => {
 });
 
 describe("mergeContextDraft", () => {
+  test("asks before replacing an editor's unlink with a different story parent", () => {
+    const path = "context/product/stories/outcome.md";
+    const base = artifact(
+      path,
+      "story",
+      "relationships:\n  - type: part-of\n    target: feature-before\n",
+    );
+    const draft = editableArtifact(path, base, ["product"])!;
+    const result = mergeContextDraft(
+      path,
+      base,
+      { ...draft, relationships: [] },
+      base.replace("feature-before", "feature-after"),
+      ["product"],
+    );
+    expect(result.conflicts).toMatchObject([
+      {
+        field: "relationships",
+        draft: [],
+        current: [{ type: "part-of", target: "feature-after" }],
+      },
+    ]);
+  });
   const path = "context/product/features/payments.md";
   const base = artifact(
     path,
@@ -892,7 +915,7 @@ describe("mergeContextDraft", () => {
     expect(result.markdown).toContain("Contributor body.");
   });
 
-  test("reports overlapping Markdown and relationship changes without choosing a side", () => {
+  test("reports overlapping Markdown while retaining independent relationship replacements", () => {
     const parsed = parseContextSnapshot(
       [{ path, content: base }],
       ["core", "product"],
@@ -920,22 +943,101 @@ describe("mergeContextDraft", () => {
 
     expect(result.artifact).toMatchObject({
       title: "Upstream title",
-      relationships: [{ target: "requirement-draft" }],
+      relationships: [
+        { target: "requirement-draft" },
+        { target: "requirement-upstream" },
+      ],
       markdown: "Contributor body.\n",
     });
     expect(result.markdown).toBeNull();
     expect(result.conflicts).toMatchObject([
       {
-        field: "relationships",
-        base: [{ target: "requirement-old" }],
-        draft: [{ target: "requirement-draft" }],
-        current: [{ target: "requirement-upstream" }],
-      },
-      {
         field: "markdown",
         base: "Original body.\n\n",
         draft: "Contributor body.\n",
-        current: "Upstream body.\n\n",
+        current: "Upstream body.\n",
+      },
+    ]);
+  });
+
+  test("keeps independent relationship additions from both editors", () => {
+    const original = parseContextSnapshot(
+      [{ path, content: base }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    const result = mergeContextDraft(
+      path,
+      base,
+      {
+        id: original.id!,
+        type: original.type!,
+        title: original.title!,
+        status: original.status!,
+        owners: original.owners,
+        capabilities: original.capabilities,
+        markdown: original.markdown,
+        relationships: [
+          ...original.relationships,
+          { type: "implements", target: "requirement-draft" },
+        ],
+      },
+      base.replace(
+        "target: requirement-old",
+        "target: requirement-old\n  - type: implements\n    target: requirement-current",
+      ),
+      ["core", "product"],
+    );
+    expect(result.conflicts).toEqual([]);
+    expect(result.artifact.relationships.map((edge) => edge.target)).toEqual([
+      "requirement-old",
+      "requirement-draft",
+      "requirement-current",
+    ]);
+  });
+
+  test("combines edits to separate passages of the same document", () => {
+    const source = base.replace("Original body.", "First.\n\nSecond.");
+    const capabilities = ["core", "product"] as const;
+    const draft = editableArtifact(path, source, capabilities)!;
+    const merged = mergeContextDraft(
+      path,
+      source,
+      { ...draft, markdown: draft.markdown.replace("First.", "Local.") },
+      source.replace("Second.", "Published."),
+      capabilities,
+    );
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.artifact.markdown).toContain("Local.\n\nPublished.");
+  });
+
+  test("both resolutions of an overlapping passage preserve independent edits", () => {
+    const source = base.replace("Original body.", "First.\n\nShared.\n\nLast.");
+    const capabilities = ["core", "product"] as const;
+    const draft = editableArtifact(path, source, capabilities)!;
+    const result = mergeContextDraft(
+      path,
+      source,
+      {
+        ...draft,
+        markdown: draft.markdown
+          .replace("First.", "Local first.")
+          .replace("Shared.", "Local middle."),
+      },
+      source
+        .replace("Last.", "Published last.")
+        .replace("Shared.", "Published middle."),
+      capabilities,
+    );
+    expect(result.artifact.markdown).toContain(
+      "Local first.\n\nLocal middle.\n\nPublished last.",
+    );
+    expect(result.conflicts).toMatchObject([
+      {
+        field: "markdown",
+        draft: result.artifact.markdown,
+        current: expect.stringContaining(
+          "Local first.\n\nPublished middle.\n\nPublished last.",
+        ),
       },
     ]);
   });

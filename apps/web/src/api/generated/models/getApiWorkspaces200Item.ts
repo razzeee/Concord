@@ -27,6 +27,7 @@ export type GetApiWorkspaces200Item = {
      */
   roles: GetApiWorkspaces200ItemRolesItem[];
   actions: GetApiWorkspaces200ItemActionsItem[];
+  aiValidationEnabled?: boolean;
   contextPublicationMode: GetApiWorkspaces200ItemContextPublicationMode;
   workbenchPermissionMode: GetApiWorkspaces200ItemWorkbenchPermissionMode;
   archivedAt: string | null;

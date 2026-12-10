@@ -11,8 +11,10 @@ import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewMerge
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewPullRequest } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewPullRequest';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewState } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewState';
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewTarget } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewTarget';
+import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewUpdatesItem } from './postApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewUpdatesItem';
 
 export type PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202Review = {
+  updates?: PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewUpdatesItem[];
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   state: PostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource202ReviewState;

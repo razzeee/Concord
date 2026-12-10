@@ -5,8 +5,10 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdPreview200ErrorsItem } from './postApiWorkspacesWorkspaceIdDraftsDraftIdPreview200ErrorsItem';
+import type { PostApiWorkspacesWorkspaceIdDraftsDraftIdPreview200PreviousArtifact } from './postApiWorkspacesWorkspaceIdDraftsDraftIdPreview200PreviousArtifact';
 
 export type PostApiWorkspacesWorkspaceIdDraftsDraftIdPreview200 = {
+  previousArtifact?: PostApiWorkspacesWorkspaceIdDraftsDraftIdPreview200PreviousArtifact;
   /** @pattern ^[0-9a-f]{64}$ */
   contentHash: string;
   markdown: string;

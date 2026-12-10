@@ -5,19 +5,24 @@
  * OpenAPI spec version: 1.0
  */
 import type { PostApiWorkspacesWorkspaceIdDraftsBodyArtifact } from './postApiWorkspacesWorkspaceIdDraftsBodyArtifact';
+import type { PostApiWorkspacesWorkspaceIdDraftsBodyReviewUpdate } from './postApiWorkspacesWorkspaceIdDraftsBodyReviewUpdate';
 
 export type PostApiWorkspacesWorkspaceIdDraftsBody = {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  requestId?: string;
   /** @pattern ^(?:context\/product\/initiatives|context\/product\/features|context\/product\/stories|context\/product\/requirements|context\/product\/decisions|context\/product\/personas|context\/product\/journeys|context\/design\/flows|context\/design\/screens|context\/design\/components|context\/design\/research|context\/delivery\/plans|context\/delivery\/impact-reviews|context\/delivery\/acceptance-evidence)\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$ */
   path: string;
   /** @pattern ^[0-9a-f]{40,64}$ */
   baseRevision?: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   sourceDraftId?: string;
+  reviewUpdate?: PostApiWorkspacesWorkspaceIdDraftsBodyReviewUpdate;
   /**
      * @maximum 9007199254740991
      * @exclusiveMinimum 0
      */
   mergeReceiptId?: number;
   restoreDeleted?: boolean;
+  existing?: true;
   artifact?: PostApiWorkspacesWorkspaceIdDraftsBodyArtifact;
 };

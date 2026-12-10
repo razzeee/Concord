@@ -511,7 +511,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await page.clock.fastForward(6000);
         storyLookup.resolve();
         await action.click();
-        await page.getByRole("button", { name: "Edit draft" }).click();
+        await page.getByRole("button", { name: "Edit story" }).click();
+        await page.getByRole("button", { name: "Save draft" }).click();
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await expect(
           page.getByRole("link", { name: "team/app #7" }),
@@ -562,7 +563,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       if (scenario === "editor") {
         await followUp.click();
         await expect(page).not.toHaveURL(/[?&]rev=/);
-        await page.getByRole("button", { name: "Edit draft" }).click();
+        await page.getByRole("button", { name: "Edit story" }).click();
+        await page.getByRole("button", { name: "Save draft" }).click();
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await page.reload();
         await expect(

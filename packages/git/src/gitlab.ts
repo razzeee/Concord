@@ -807,6 +807,26 @@ export function createGitLabProvider(
       return parseMergeRequestDetail(await res.json());
     },
 
+    async hasPullRequestApproval(fullName, number, reviewer) {
+      const response = await rawRequest(
+        "GET",
+        `${projectPath(fullName)}/merge_requests/${number}/approvals`,
+      );
+      await assertOk(response);
+      const body: unknown = await response.json();
+      if (!isRecord(body) || !Array.isArray(body.approved_by))
+        throw new GitForgeRequestError(
+          502,
+          "",
+          "Invalid GitLab approval response",
+        );
+      return body.approved_by.some(
+        (entry) =>
+          isRecord(entry) &&
+          isRecord(entry.user) &&
+          entry.user.username === reviewer,
+      );
+    },
     async getPullRequestFiles(fullName, number, options) {
       const limit = options?.limit ?? 100;
       const res = await rawRequest(

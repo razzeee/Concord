@@ -3031,7 +3031,7 @@ export function registerPlatformExtensionRoutes(
           .where(
             and(
               eq(analysisSessions.id, input.analysisSessionId),
-              visibleWorkspaceAnalysisSessions(ctx.workspaceId),
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
             ),
           )
           .limit(1);
@@ -4035,7 +4035,11 @@ export function registerPlatformExtensionRoutes(
     const feature =
       draft?.artifact.type === "feature" &&
       draft.path.startsWith("context/product/features/");
-    if (!draft || (!story && !feature)) {
+    if (
+      !draft ||
+      (draft.reviewInputOnly && draft.createdByUserId !== ctx.user.id) ||
+      (!story && !feature)
+    ) {
       throw new ExtensionHttpError(
         404,
         "not_found",
@@ -10625,7 +10629,7 @@ export function registerPlatformExtensionRoutes(
       .where(
         and(
           eq(analysisSessions.id, sessionId),
-          visibleWorkspaceAnalysisSessions(ctx.workspaceId),
+          visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
         ),
       )
       .limit(1);
@@ -10839,7 +10843,7 @@ export function registerPlatformExtensionRoutes(
       const sessions = await db
         .select()
         .from(analysisSessions)
-        .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId))
+        .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id))
         .orderBy(desc(analysisSessions.createdAt))
         .limit(50);
       for (const s of sessions) {
@@ -11238,11 +11242,22 @@ export function registerPlatformExtensionRoutes(
           db
             .select()
             .from(analysisSessions)
-            .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId)),
+            .where(
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
+            ),
           db
             .select({ id: analysisSessionFindings.id })
             .from(analysisSessionFindings)
-            .where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)),
+            .innerJoin(
+              analysisSessions,
+              eq(
+                analysisSessions.id,
+                analysisSessionFindings.analysisSessionId,
+              ),
+            )
+            .where(
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
+            ),
           db
             .select({
               outcome: commandReviews.outcome,
@@ -11392,7 +11407,7 @@ export function registerPlatformExtensionRoutes(
         db
           .select()
           .from(analysisSessions)
-          .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId))
+          .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id))
           .orderBy(desc(analysisSessions.createdAt))
           .limit(100),
         db
@@ -11469,7 +11484,7 @@ export function registerPlatformExtensionRoutes(
         db
           .select()
           .from(analysisSessions)
-          .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId))
+          .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id))
           .orderBy(desc(analysisSessions.createdAt))
           .limit(100),
         db

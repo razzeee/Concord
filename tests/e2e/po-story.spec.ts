@@ -70,16 +70,16 @@ test.describe("retained Product story authoring", () => {
     async function saveReload() {
       const saved = page.waitForResponse(
         (response) =>
-          response.request().method() === "PATCH" &&
-          response.url().includes(`${root}/drafts/`),
+          (response.request().method() === "PATCH" &&
+            response.url().includes(`${root}/drafts/`)) ||
+          (response.request().method() === "POST" &&
+            response.url().endsWith(`${root}/drafts`)),
       );
       await page
         .getByRole("button", { name: "Save draft", exact: true })
         .click();
       expect((await saved).ok()).toBe(true);
-      await expect(
-        page.getByText("Draft saved.", { exact: false }),
-      ).toBeVisible();
+      await expect(page).toHaveURL(/\/drafts\/\d+$/);
       await page.reload();
       await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
     }
@@ -90,7 +90,7 @@ test.describe("retained Product story authoring", () => {
           response.request().method() === "POST",
       );
       await page
-        .getByRole("button", { name: "Check changes", exact: true })
+        .getByRole("button", { name: "Publish story", exact: true })
         .click();
       const response = await result;
       expect(response.ok()).toBe(true);
@@ -100,6 +100,7 @@ test.describe("retained Product story authoring", () => {
       const draftURL = page.url();
       const id = new URL(draftURL).pathname.split("/").at(-1)!;
       await page
+        .getByRole("dialog")
         .getByRole("button", { name: "Publish story", exact: true })
         .click();
       await expect(
@@ -121,20 +122,13 @@ test.describe("retained Product story authoring", () => {
           .isVisible()
       ) {
         const stale = await json(`${root}/drafts/${id}`);
-        const repreview = page.waitForResponse(
-          (response) =>
-            response.url().endsWith(`/drafts/${id}/preview`) &&
-            response.request().method() === "POST",
-        );
         await page
           .getByRole("button", {
             name: "Update draft to latest version",
             exact: true,
           })
           .click();
-        const response = await repreview;
-        expect(response.ok()).toBe(true);
-        const rebased = await response.json();
+        const rebased = await preview();
         expect(rebased.errors).toEqual([]);
         expect(rebased.markdown).toBe(expectedMarkdown);
         evidence.push({
@@ -213,6 +207,7 @@ test.describe("retained Product story authoring", () => {
         await create.focus();
         await page.keyboard.press("Enter");
         await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
+        await saveReload();
         const draftURL = page.url();
         const id = new URL(draftURL).pathname.split("/").at(-1)!;
         const initial = await json(`${root}/drafts/${id}`);
@@ -222,16 +217,19 @@ test.describe("retained Product story authoring", () => {
         );
         const invalid = await preview();
         expect(invalid.errors.length).toBeGreaterThan(0);
-        await expect(page.getByLabel("Title", { exact: true })).toHaveAttribute(
-          "aria-invalid",
-          "true",
-        );
+        const confirmation = page.getByRole("dialog", {
+          name: "Check changes",
+        });
+        await expect(confirmation).toContainText(invalid.errors[0].message);
         await expect(
-          page.getByLabel("Description", { exact: true }),
-        ).toHaveAttribute("aria-invalid", "true");
-        await expect(
-          page.getByRole("button", { name: "Publish story", exact: true }),
+          confirmation.getByRole("button", {
+            name: "Publish story",
+            exact: true,
+          }),
         ).toBeDisabled();
+        await confirmation
+          .getByRole("button", { name: "Continue editing" })
+          .click();
         await page.getByLabel("Title", { exact: true }).focus();
         await page.keyboard.type(title);
         await page.keyboard.press("Tab");
@@ -276,7 +274,7 @@ test.describe("retained Product story authoring", () => {
           page.getByLabel("Feature, optional", { exact: true }),
         ).toHaveAttribute("data-value", linked ? feature : "");
         await page
-          .getByRole("link", { name: "← Product stories", exact: true })
+          .getByRole("link", { name: "All stories", exact: true })
           .click();
         const savedSection = page.locator("#drafts");
         await savedSection
@@ -284,21 +282,23 @@ test.describe("retained Product story authoring", () => {
           .click();
         const oldPreview = await preview();
         expect(oldPreview.errors).toEqual([]);
+        await confirmation
+          .getByRole("button", { name: "Continue editing" })
+          .click();
         await page
           .getByLabel("Title", { exact: true })
           .fill(`${title} revised title`);
-        await expect(
-          page.getByRole("button", { name: "Check changes", exact: true }),
-        ).toBeDisabled();
-        await expect(
-          page.getByRole("button", { name: "Publish story", exact: true }),
-        ).toBeDisabled();
-        await expect(page.getByText(/Preview content hash:/)).toHaveCount(0);
+        const revisedPreview = await preview();
+        expect(revisedPreview.contentHash).not.toBe(oldPreview.contentHash);
+        await expect(confirmation).toContainText(`${title} revised title`);
+        await confirmation
+          .getByRole("button", { name: "Continue editing" })
+          .click();
         await page.getByLabel("Title", { exact: true }).fill(title);
         await saveReload();
         const valid = await preview();
         expect(valid.errors).toEqual([]);
-        expect(valid.contentHash).not.toBe(oldPreview.contentHash);
+        expect(valid.markdown).toBe(oldPreview.markdown);
         await page.screenshot({
           path: testInfo.outputPath(
             `${linked ? "linked" : "unlinked"}-preview.png`,
@@ -340,7 +340,7 @@ test.describe("retained Product story authoring", () => {
         );
         await canonical.click();
         await page
-          .getByRole("button", { name: "Edit draft", exact: true })
+          .getByRole("button", { name: "Edit story", exact: true })
           .click();
         const revisedDescription = `${description} The order date is visible.`;
         await page
@@ -380,20 +380,21 @@ test.describe("retained Product story authoring", () => {
       const retainedURL = page.url();
       evidence.push({ savedDraftURL: retainedURL, title: resumeTitle });
       // Abort only this owned draft's preview to exercise a real visible transport error.
-      const previewURL = `**${root}/drafts/${new URL(retainedURL).pathname.split("/").at(-1)}/preview`;
+      const previewURL = `**${root}/changes/preview`;
       await page.route(previewURL, (route) => route.abort("failed"));
       await page
-        .getByRole("button", { name: "Check changes", exact: true })
+        .getByRole("button", { name: "Publish story", exact: true })
         .click();
       await expect(
         page.getByRole("alert").filter({ hasText: /fetch|network/i }),
       ).toBeVisible();
-      await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
-        resumeTitle,
-      );
       await expect(
         page.getByRole("button", { name: "Publish story", exact: true }),
       ).toBeDisabled();
+      await page.getByRole("button", { name: "Continue editing" }).click();
+      await expect(page.getByLabel("Title", { exact: true })).toHaveValue(
+        resumeTitle,
+      );
       await page.unroute(previewURL);
       expect((await preview()).errors.length).toBeGreaterThan(0);
       await page.screenshot({

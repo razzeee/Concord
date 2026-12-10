@@ -7,6 +7,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./editable": {
+      "types": "./dist/editable.d.ts",
+      "default": "./dist/editable.js"
+    },
     "./story": {
       "types": "./dist/story.d.ts",
       "default": "./dist/story.js"
@@ -20,6 +24,7 @@
   "dependencies": {
     "@concord/contracts": "workspace:*",
     "mdast-util-from-markdown": "^2.0.2",
+    "node-diff3": "^3.2.1",
     "yaml": "^2.8.1"
   },
   "devDependencies": {

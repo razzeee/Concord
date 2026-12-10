@@ -2,12 +2,17 @@ import {
   afterAll,
   beforeAll,
   beforeEach,
+  onTestFinished,
   describe,
   expect,
   test,
   vi,
 } from "vitest";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { PgBoss } from "pg-boss";
 import {
   analysisSessionAttempts,
@@ -43,6 +48,7 @@ import {
 } from "@concord/database";
 import {
   createForgejoProvider,
+  createRunnerRepositoryDraftPublisher,
   decryptRepositoryCredential,
   encryptRepositoryCredential,
   ForgejoError,
@@ -8788,6 +8794,11 @@ integration("workspace worker durability", () => {
       providerId: string,
     ) => Promise<void>,
     type: "feature" | "story" = "feature",
+    gitHost?: {
+      url: string;
+      base: string;
+      publisher: RepositoryDraftPublisher;
+    },
   ) {
     await database.db
       .update(workspaces)
@@ -8815,8 +8826,8 @@ integration("workspace worker durability", () => {
         generation: 3,
       })
       .returning();
-    const baseRevision = "1".repeat(40);
-    const headRevision = "2".repeat(40);
+    const baseRevision = gitHost?.base ?? "1".repeat(40);
+    let headRevision = "2".repeat(40);
     const path = `context/product/${type === "story" ? "stories" : "features"}/reviewed-payments.md`;
     const markdown =
       type === "story"
@@ -8832,7 +8843,7 @@ integration("workspace worker durability", () => {
         fullName: "worker/context",
         defaultBranch: "main",
         kind: "context",
-        url: "https://forge.example.test/worker/context.git",
+        url: gitHost?.url ?? "https://forge.example.test/worker/context.git",
         ref: "main",
         credentialEncrypted: encryptRepositoryCredential(
           { username: "worker", token },
@@ -8871,12 +8882,19 @@ integration("workspace worker durability", () => {
         publishRequestedAt: new Date("2026-09-03T09:00:00.000Z"),
       })
       .returning();
-    const publisher = vi.fn<RepositoryDraftPublisher>(async (input) => ({
-      branch: `concord/drafts/${input.draftId}`,
-      revision: headRevision,
-      path,
-      content,
-    }));
+    const publisher = vi.fn<RepositoryDraftPublisher>(async (input) => {
+      if (gitHost) {
+        const result = await gitHost.publisher(input);
+        headRevision = result.revision;
+        return result;
+      }
+      return {
+        branch: `concord/drafts/${input.draftId}`,
+        revision: headRevision,
+        path,
+        content,
+      };
+    });
     const reader = vi.fn<RepositorySnapshotReader>(async () => {
       await beforeSnapshot?.(repository!.id, forgejoConnection!.id);
       return {
@@ -8972,6 +8990,325 @@ integration("workspace worker durability", () => {
       { status: "reviewing" },
     ]);
   });
+
+  test.each([
+    ["open", true, false],
+    ["open", false, false],
+    ["open", true, true],
+    ["closed", false, false],
+  ] as const)(
+    "updating an open context review rechecks the host state (%s, approval retained: %s, external push: %s) before recording the head",
+    { timeout: 30_000 },
+    async (hostState, retainedApproval, externalPush) => {
+      const root = await mkdtemp(join(tmpdir(), "concord-worker-review-"));
+      onTestFinished(() => rm(root, { recursive: true, force: true }));
+      const remote = join(root, "host.git");
+      const seed = join(root, "seed");
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { encoding: "utf8" }).trim();
+      git("init", "-q", "--initial-branch=main", seed);
+      const file = join(seed, "context/product/features/reviewed-payments.md");
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(
+        file,
+        "---\nid: feature-reviewed-payments\ntype: feature\ntitle: Reviewed payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nBase.\n",
+      );
+      git("-C", seed, "add", ".");
+      git(
+        "-C",
+        seed,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        "Base proposal",
+      );
+      git("clone", "-q", "--bare", seed, remote);
+      const { createRunnerApp } = await import(
+        new URL("../../runner/src/app.ts", import.meta.url).href
+      );
+      const token = crypto.randomUUID();
+      const runner = await createRunnerApp({
+        token,
+        checkoutRoot: root,
+        allowLocalRepositories: true,
+        logger: false,
+      });
+      onTestFinished(() => runner.close());
+      const publisher = createRunnerRepositoryDraftPublisher(
+        await runner.listen({ host: "127.0.0.1", port: 0 }),
+        token,
+      );
+      const fixture = await createReviewPublication(undefined, "feature", {
+        url: remote,
+        base: git("-C", seed, "rev-parse", "HEAD"),
+        publisher,
+      });
+      const newBaseContent = fixture.content.replace(
+        "Reviewed.",
+        "Target branch edit.",
+      );
+      await writeFile(file, newBaseContent);
+      await writeFile(join(seed, "README.md"), "Independent target change.\n");
+      git("-C", seed, "add", ".");
+      git(
+        "-C",
+        seed,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.test",
+        "commit",
+        "-qm",
+        "Advance review target",
+      );
+      git("-C", seed, "push", "-q", remote, "main");
+      const targetHead = git("-C", seed, "rev-parse", "HEAD");
+      await database.db
+        .update(repositoryConnections)
+        .set({ currentRevision: targetHead })
+        .where(eq(repositoryConnections.id, fixture.repository.id));
+      const [review] = await database.db
+        .update(contextReviews)
+        .set({
+          externalPullRequestId: 91,
+          pullRequestNumber: 12,
+          pullRequestUrl: "https://forge.example.test/worker/context/pulls/12",
+          state: "approved",
+          approvedBy: "reviewer",
+          approvedAt: new Date(),
+        })
+        .returning();
+      const operationId = crypto.randomUUID();
+      const [candidate] = await database.db
+        .insert(contextDrafts)
+        .values({
+          workspaceId,
+          connectionId: fixture.repository.id,
+          createdByUserId: userId,
+          path: fixture.path,
+          baseRevision: targetHead,
+          baseGeneration: fixture.repository.generation,
+          baseSourceGeneration: fixture.repository.sourceGeneration,
+          baseContent: newBaseContent,
+          artifact: {
+            ...fixture.draft.artifact,
+            markdown: "Updated proposal.\n",
+          },
+          renderedMarkdown: fixture.content.replace(
+            "Reviewed.",
+            "Updated proposal.",
+          ),
+          status: "publishing",
+          publicationOperationId: operationId,
+          publishRequestedAt: new Date(),
+        })
+        .returning();
+      const approval = vi.fn(async () => retainedApproval);
+      const updateReview = (publish: RepositoryDraftPublisher) =>
+        processContextDraftPublication(
+          database.db,
+          {
+            ...fixture.data,
+            draftId: candidate!.id,
+            operationId,
+            reviewUpdate: {
+              draftId: fixture.draft.id,
+              head: fixture.headRevision,
+            },
+          },
+          "review-update",
+          async () => ({
+            revision: targetHead,
+            files: [{ path: fixture.path, content: newBaseContent }],
+          }),
+          publish,
+          encryptionKey,
+          undefined,
+          () => ({
+            ...createForgejoProvider("https://forge.example.test", token),
+            hasPullRequestApproval: approval,
+            getPullRequest: async () => ({
+              number: 12,
+              title: "Payments",
+              body: "",
+              state: hostState,
+              merged: false,
+              mergeRevision: null,
+              headRef: review!.headBranch,
+              headSha: git(
+                "--git-dir",
+                remote,
+                "rev-parse",
+                review!.headBranch,
+              ),
+              baseRef: "main",
+              baseSha: targetHead,
+              url: review!.pullRequestUrl!,
+              createdAt: review!.createdAt.toISOString(),
+              updatedAt: review!.updatedAt.toISOString(),
+            }),
+          }),
+        );
+      if (hostState === "closed") {
+        const publish = vi.fn(publisher);
+        await updateReview(publish);
+        expect(publish).not.toHaveBeenCalled();
+        expect(git("--git-dir", remote, "rev-parse", review!.headBranch)).toBe(
+          fixture.headRevision,
+        );
+        expect(
+          await database.db
+            .select()
+            .from(contextDrafts)
+            .where(eq(contextDrafts.id, candidate!.id)),
+        ).toMatchObject([
+          { status: "draft", publicationFailureCode: "publication_conflict" },
+        ]);
+        return;
+      }
+      if (retainedApproval) {
+        approval.mockRejectedValueOnce(
+          new Error("Approval lookup unavailable"),
+        );
+        await expect(updateReview(publisher)).rejects.toThrow(
+          "Approval lookup unavailable",
+        );
+      } else {
+        await expect(
+          updateReview(async (input) => {
+            await publisher(input);
+            throw new Error("Runner response lost after push");
+          }),
+        ).rejects.toThrow("Runner response lost after push");
+      }
+      if (externalPush) {
+        git("-C", seed, "fetch", "-q", remote, review!.headBranch);
+        git("-C", seed, "checkout", "-q", "--detach", "FETCH_HEAD");
+        git(
+          "-C",
+          seed,
+          "-c",
+          "user.name=Reviewer",
+          "-c",
+          "user.email=reviewer@example.test",
+          "commit",
+          "--allow-empty",
+          "-qm",
+          "External change",
+        );
+        git(
+          "-C",
+          seed,
+          "push",
+          "-q",
+          remote,
+          `HEAD:refs/heads/${review!.headBranch}`,
+        );
+      }
+      const acceptedHead = git(
+        "--git-dir",
+        remote,
+        "rev-parse",
+        review!.headBranch,
+      );
+      const synchronize = async (deliveryId: string) => {
+        await database.db.insert(gitForgeWebhookDeliveries).values({
+          connectionId: fixture.forgejoConnection.id,
+          deliveryId,
+          event: "pull_request",
+          checksum: "a".repeat(64),
+          rawBody: pullRequestPayload({
+            action: "synchronized",
+            id: 91,
+            number: 12,
+            headBranch: review!.headBranch,
+            headRevision: acceptedHead,
+            baseRevision: targetHead,
+          }),
+        });
+        await processForgejoWebhookDelivery(
+          database.db,
+          { connectionId: fixture.forgejoConnection.id, deliveryId },
+          deliveryId,
+          vi.fn<RepositoryResolver>(),
+          encryptionKey,
+        );
+      };
+      await synchronize("before-retry");
+      await updateReview(publisher);
+      await updateReview(publisher);
+      const receipts = await database.db
+        .select()
+        .from(sessionEvents)
+        .where(
+          eq(
+            sessionEvents.operationKey,
+            `context-draft-publish:${operationId}`,
+          ),
+        );
+      const nextHead = git(
+        "--git-dir",
+        remote,
+        "rev-parse",
+        review!.headBranch,
+      );
+      expect(nextHead).toBe(acceptedHead);
+      if (externalPush) {
+        expect(await database.db.select().from(contextReviews)).toMatchObject([
+          {
+            state: "stale",
+            headRevision: fixture.headRevision,
+            approvedBy: null,
+          },
+        ]);
+        expect(receipts).toMatchObject([
+          { type: "context_draft.publication_failed" },
+        ]);
+        return;
+      }
+      expect(receipts).toMatchObject([
+        { type: "context_review.updated", payload: { head: acceptedHead } },
+      ]);
+      expect(git("--git-dir", remote, "rev-parse", `${nextHead}^`)).toBe(
+        fixture.headRevision,
+      );
+      expect(git("--git-dir", remote, "rev-parse", "main")).toBe(targetHead);
+      expect(git("--git-dir", remote, "merge-base", nextHead, targetHead)).toBe(
+        targetHead,
+      );
+      expect(git("--git-dir", remote, "show", `${nextHead}:README.md`)).toBe(
+        "Independent target change.",
+      );
+      expect(
+        git("--git-dir", remote, "show", "-s", "--format=%ae", nextHead),
+      ).toBe("worker@example.com");
+      expect(
+        git("--git-dir", remote, "show", `${nextHead}:${fixture.path}`),
+      ).toBe(candidate!.renderedMarkdown.trimEnd());
+      expect(await database.db.select().from(contextReviews)).toMatchObject([
+        {
+          id: review!.id,
+          headRevision: nextHead,
+          externalPullRequestId: 91,
+          pullRequestUrl: review!.pullRequestUrl,
+          approvedBy: retainedApproval ? "reviewer" : null,
+          approvedAt: retainedApproval ? review!.approvedAt : null,
+          state: retainedApproval ? "approved" : "open",
+        },
+      ]);
+      await synchronize("confirmed-update");
+      expect(await database.db.select().from(contextReviews)).toMatchObject([
+        {
+          id: review!.id,
+          state: retainedApproval ? "approved" : "open",
+          headRevision: nextHead,
+        },
+      ]);
+    },
+  );
 
   test("a rejected replacement during publication leaves the verified review target usable", async () => {
     const fixture = await createReviewPublication(async (repositoryId) => {
@@ -9419,6 +9756,64 @@ integration("workspace worker durability", () => {
       ]);
     },
   );
+
+  test("late approval and rejection on the original target update a stale review", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db
+      .update(contextReviews)
+      .set({
+        state: "stale",
+        errorCode: "target_changed",
+        errorMessage: "The review target moved.",
+      })
+      .returning();
+    for (const [decision, minute] of [
+      ["approve", "01"],
+      ["reject", "02"],
+    ] as const) {
+      const deliveryId = `late-${decision}`;
+      const rawBody = JSON.stringify({
+        ...JSON.parse(
+          pullRequestPayload({
+            action: "opened",
+            id: 91,
+            number: 12,
+            headBranch: review!.headBranch,
+            headRevision: fixture.headRevision,
+            baseRevision: fixture.baseRevision,
+            sourceTimestamp: `2026-09-03T11:${minute}:00.000Z`,
+          }),
+        ),
+        action: "reviewed",
+        review: { type: decision, content: "Review decision" },
+      });
+      const connectionId = fixture.forgejoConnection.id;
+      await database.db.insert(gitForgeWebhookDeliveries).values({
+        connectionId,
+        deliveryId,
+        event:
+          decision === "approve"
+            ? "pull_request_approved"
+            : "pull_request_rejected",
+        rawBody,
+        checksum: "a".repeat(64),
+      });
+      await processForgejoWebhookDelivery(
+        database.db,
+        { connectionId, deliveryId },
+        deliveryId,
+        vi.fn(),
+        encryptionKey,
+      );
+      expect(await database.db.select().from(contextReviews)).toMatchObject([
+        {
+          state: "stale",
+          errorCode: "target_changed",
+          approvedBy: decision === "approve" ? expect.any(String) : null,
+        },
+      ]);
+    }
+  });
 
   test("a Forgejo review webhook records pull request identifiers when it arrives before review opening persistence", async () => {
     const fixture = await createReviewPublication();
@@ -10021,7 +10416,7 @@ integration("workspace worker durability", () => {
         { currentRevision: nextRevision, status: "current", errorCode: null },
       ]);
       expect(await database.db.select().from(contextReviews)).toMatchObject([
-        { state: "stale", errorCode: null },
+        { state: "stale", errorCode: "target_changed" },
       ]);
       expect(await database.db.select().from(contextDrafts)).toMatchObject([
         { status: "reviewing", publishedRevision: null },

@@ -9,10 +9,21 @@ import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemConflictsItem
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemMergeReceipt } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemMergeReceipt';
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemPublicationError } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemPublicationError';
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemReview } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemReview';
+import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemReviewUpdate } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemReviewUpdate';
 import type { GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemStatus } from './getApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemStatus';
 
 export type GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItem = {
   mergeReceipt?: GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemMergeReceipt;
+  /** @nullable */
+  savedBy?: string | null;
+  existing?: boolean;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  updatedReviewNumber?: number;
+  reviewUpdate?: GetApiWorkspacesWorkspaceIdStoriesDrafts200DraftsItemReviewUpdate;
+  submitted?: boolean;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /**

@@ -8,7 +8,7 @@ import {
   vi,
 } from "vitest";
 import { createHmac } from "node:crypto";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
 import {
   DEFAULT_THEME_CONFIG,
@@ -6605,7 +6605,10 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url,
       headers: { cookie, origin },
-      payload: draft.artifact,
+      payload: {
+        ...draft.artifact,
+        expectedUpdatedAt: rebased.json().updatedAt,
+      },
     });
     expect(
       (
@@ -6667,6 +6670,7 @@ integration("walking-skeleton API", () => {
               "Original outcome",
               "Local outcome",
             ),
+            expectedUpdatedAt: draft.updatedAt,
           },
         })
       ).json();
@@ -7016,7 +7020,7 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
       headers: { cookie, origin },
-      payload: edited,
+      payload: { ...edited, expectedUpdatedAt: started.json().updatedAt },
     });
     const before = (
       await app.inject({
@@ -7086,6 +7090,7 @@ integration("walking-skeleton API", () => {
       headers: { cookie, origin },
       payload: {
         ...latest,
+        expectedUpdatedAt: rebase.json().updatedAt,
         relationships: [
           { type: "part-of", target: "feature-c" },
           { type: "depends-on", target: "feature-extra" },
@@ -7316,6 +7321,7 @@ integration("walking-skeleton API", () => {
       payload: {
         ...draft.artifact,
         title: "Finished",
+        expectedUpdatedAt: rebase.json().updatedAt,
         owners: ["po@example.com"],
         markdown:
           "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n",
@@ -7435,7 +7441,7 @@ integration("walking-skeleton API", () => {
           method: "PATCH",
           url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
           headers: { cookie, origin },
-          payload: updated,
+          payload: { ...updated, expectedUpdatedAt: response.json().updatedAt },
         })
       ).statusCode,
     ).toBe(200);
@@ -7476,7 +7482,11 @@ integration("walking-skeleton API", () => {
           method: "PATCH",
           url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
           headers: { cookie, origin },
-          payload: { ...updated, id: "changed-identity" },
+          payload: {
+            ...updated,
+            id: "changed-identity",
+            expectedUpdatedAt: response.json().updatedAt,
+          },
         })
       ).statusCode,
     ).toBe(409);
@@ -7877,6 +7887,150 @@ integration("walking-skeleton API", () => {
     ).toBe(403);
   });
 
+  test("replaying a saved draft submission returns that attempt after another editor retries", async () => {
+    const cookie = await signIn();
+    const editor = await signIn("editor@example.com");
+    const workspace = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie, origin },
+      payload: {
+        name: "Receipts",
+        slug: "receipts",
+        capabilities: ["core", "product"],
+      },
+    });
+    const workspaceId = workspace.json().id;
+    const post = (
+      path: string,
+      payload: Record<string, unknown>,
+      actor = cookie,
+    ) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/${path}`,
+        headers: { cookie: actor, origin },
+        payload,
+      });
+    expect(
+      (
+        await post("members", {
+          email: "editor@example.com",
+          roles: ["product_owner"],
+        })
+      ).statusCode,
+    ).toBe(201);
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: pinnedRevision,
+    });
+    const path = "context/product/features/refunds.md";
+    const artifact = {
+      id: "feature-refunds",
+      type: "feature",
+      title: "Refunds",
+      status: "proposed",
+      owners: ["product@example.com"],
+      capabilities: ["product"],
+      relationships: [],
+      markdown: "Refund policy.",
+    };
+    const saved = await post("drafts", { path, artifact });
+    expect(saved.statusCode, saved.body).toBe(201);
+    const draftId = saved.json().id;
+    const prepare = async (updatedAt: string, title: string, actor: string) => {
+      const input = {
+        requestId: crypto.randomUUID(),
+        path,
+        existing: false,
+        baseRevision: pinnedRevision,
+        artifact: { ...artifact, title },
+        savedDraft: { id: draftId, updatedAt },
+      };
+      const preview = await post("changes/preview", input, actor);
+      expect(preview.statusCode, preview.body).toBe(200);
+      return {
+        ...input,
+        publicationMode: "direct",
+        contentHash: preview.json().contentHash,
+      };
+    };
+    const first = await prepare(
+      saved.json().updatedAt,
+      "First proposal",
+      cookie,
+    );
+    const accepted = await post("changes/submit", first);
+    expect(accepted.statusCode, accepted.body).toBe(202);
+    const [failed] = await database.db
+      .update(contextDrafts)
+      .set({
+        status: "draft",
+        publicationError: "repository_unavailable",
+        updatedAt: new Date(),
+      })
+      .where(eq(contextDrafts.id, draftId))
+      .returning();
+    const second = await prepare(
+      failed!.updatedAt.toISOString(),
+      "Second proposal",
+      editor,
+    );
+    const [retry, repeated] = await Promise.all([
+      post("changes/submit", second, editor),
+      post("changes/submit", second, editor),
+    ]);
+    expect(retry.statusCode, retry.body).toBe(202);
+    expect(repeated.statusCode, repeated.body).toBe(202);
+    expect(repeated.json()).toEqual(retry.json());
+    expect(retry.json()).toMatchObject({
+      savedBy: "editor@example.com",
+      publicationOperationId: second.requestId,
+    });
+    const replay = await post("changes/submit", first);
+    expect(replay.statusCode, replay.body).toBe(202);
+    const lookup = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/changes/submissions/${first.requestId}`,
+      headers: { cookie },
+    });
+    expect(lookup.json()).toEqual({
+      number: accepted.json().number,
+    });
+    expect(replay.json()).toMatchObject({
+      id: draftId,
+      savedBy: "admin@example.com",
+      artifact: first.artifact,
+      publicationOperationId: first.requestId,
+      status: "draft",
+      publicationError: "repository_unavailable",
+    });
+    expect(
+      (await post("changes/submit", first, editor)).json().error.code,
+    ).toBe("request_id_conflict");
+    expect(
+      (
+        await post("changes/submit", { ...first, artifact: second.artifact })
+      ).json().error.code,
+    ).toBe("request_id_conflict");
+    expect(
+      await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "context-draft-publish")),
+    ).toHaveLength(2);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "context_draft.publication_requested")),
+    ).toHaveLength(2);
+  });
+
   test("contributors edit lossless drafts, preview full-snapshot validation, and queue valid publication", async () => {
     const cookie = await signIn();
     const created = await app.inject({
@@ -7915,6 +8069,98 @@ integration("walking-skeleton API", () => {
       },
     ];
 
+    const unsaved = {
+      requestId: crypto.randomUUID(),
+      path: "context/product/features/payments.md",
+      baseRevision: pinnedRevision,
+      existing: true,
+      artifact: {
+        id: "feature-payments",
+        type: "feature",
+        title: "Payment methods",
+        status: "proposed",
+        owners: ["product@example.com"],
+        capabilities: ["product"],
+        relationships: [],
+        markdown: "Unsaved change.\n",
+      },
+    };
+    const checked = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/changes/preview`,
+      headers: { cookie, origin },
+      payload: unsaved,
+    });
+    expect(checked.statusCode, checked.body).toBe(200);
+    expect(checked.json().markdown).toContain("custom: retained");
+    const snapshot = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/changes/ai-review-input`,
+        headers: { cookie, origin },
+        payload: unsaved,
+      });
+    const input = await snapshot();
+    expect(input.statusCode, input.body).toBe(201);
+    expect((await snapshot()).json().id).toBe(input.json().id);
+    const colleague = await signIn("draft-editor@example.com");
+    const membership = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie, origin },
+      payload: { email: "draft-editor@example.com", roles: ["product_owner"] },
+    });
+    expect(membership.statusCode, membership.body).toBe(201);
+    const reportUrl = `/api/workspaces/${workspaceId}/drafts/${input.json().id}/ai-review`;
+    expect(
+      (await app.inject({ method: "GET", url: reportUrl, headers: { cookie } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: reportUrl,
+          headers: { cookie: colleague },
+        })
+      ).statusCode,
+    ).toBe(404);
+    const unfinished = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie },
+    });
+    expect(unfinished.json().drafts).toEqual([]);
+    const submission = {
+      ...unsaved,
+      publicationMode: "direct",
+      contentHash: checked.json().contentHash,
+    };
+    const submit = (body: typeof submission) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/changes/submit`,
+        headers: { cookie, origin },
+        payload: body,
+      });
+    const accepted = await submit(submission);
+    expect(accepted.statusCode, accepted.body).toBe(202);
+    expect(accepted.json()).toMatchObject({
+      id: unsaved.requestId,
+      status: "publishing",
+      submitted: true,
+    });
+    expect((await submit(submission)).json().number).toBe(
+      accepted.json().number,
+    );
+    expect(
+      (
+        await submit({
+          ...submission,
+          artifact: { ...unsaved.artifact, title: "Unconfirmed replacement" },
+        })
+      ).statusCode,
+    ).toBe(409);
     const newDraft = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/drafts`,
@@ -7955,6 +8201,7 @@ integration("walking-skeleton API", () => {
       url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
       headers: { cookie, origin },
       payload: {
+        expectedUpdatedAt: started.json().updatedAt,
         id: "feature-payments",
         type: "feature",
         title: "Payment methods",
@@ -7967,6 +8214,17 @@ integration("walking-skeleton API", () => {
     });
     expect(edited.statusCode, edited.body).toBe(200);
     expect(edited.json()).toMatchObject({ review: null });
+    const competingSave = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie, origin },
+      payload: {
+        ...unsaved.artifact,
+        expectedUpdatedAt: started.json().updatedAt,
+      },
+    });
+    expect(competingSave.statusCode).toBe(409);
+    expect(competingSave.json().error.code).toBe("draft_changed");
     expect(edited.json<{ markdown: string }>().markdown).toContain(
       "# retained comment",
     );
@@ -8011,6 +8269,7 @@ integration("walking-skeleton API", () => {
         owners: ["product@example.com"],
         capabilities: ["product"],
         relationships: [{ type: "implements", target: "requirement-checkout" }],
+        expectedUpdatedAt: edited.json().updatedAt,
         markdown: "Edited body.\n",
       },
     });
@@ -8065,7 +8324,12 @@ integration("walking-skeleton API", () => {
     const [outbox] = await database.db
       .select()
       .from(jobOutbox)
-      .where(eq(jobOutbox.queue, "context-draft-publish"));
+      .where(
+        and(
+          eq(jobOutbox.queue, "context-draft-publish"),
+          eq(jobOutbox.id, publication.json().publicationOperationId),
+        ),
+      );
     expect(outbox).toBeDefined();
     expect(outbox!.payload).toMatchObject({
       workspaceId,
@@ -8073,6 +8337,170 @@ integration("walking-skeleton API", () => {
       operationId: outbox!.id,
       action: "product.use",
     });
+  });
+
+  test("saving an update keeps the existing review and requires reconfirmation against that head", async () => {
+    const cookie = await signIn();
+    const headers = { cookie, origin };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Edit review",
+          slug: "edit-review",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://forge.example.test",
+        apiTokenEncrypted: "token",
+        webhookSecretEncrypted: "secret",
+        accountId: 42,
+        accountUsername: "author",
+        status: "current",
+      })
+      .returning();
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const path = "context/product/features/refund.md";
+    repositoryFiles = [
+      {
+        path,
+        content:
+          "---\nid: feature-refund\ntype: feature\ntitle: Refund\nstatus: proposed\nowners: [author]\ncapabilities: [product]\nrelationships: []\n---\nRefund outcome.\n",
+      },
+    ];
+    const url = `/api/workspaces/${workspaceId}`;
+    const prior = (
+      await app.inject({
+        method: "POST",
+        url: `${url}/drafts`,
+        headers,
+        payload: { path },
+      })
+    ).json();
+    await database.db
+      .update(contextDrafts)
+      .set({ status: "reviewing" })
+      .where(eq(contextDrafts.id, prior.id));
+    const head = "c".repeat(40);
+    await database.db.insert(contextReviews).values({
+      workspaceId,
+      draftId: prior.id,
+      connectionId: connection!.id,
+      gitForgeConnectionId: forge!.id,
+      operationId: crypto.randomUUID(),
+      targetBranch: "main",
+      targetRevision: pinnedRevision,
+      headBranch: `concord/drafts/${prior.id}`,
+      headRevision: head,
+      state: "open",
+      externalPullRequestId: 15,
+      pullRequestNumber: 15,
+      pullRequestUrl: "https://forge.example.test/context/pulls/15",
+    });
+    const change = {
+      requestId: crypto.randomUUID(),
+      path,
+      existing: true,
+      artifact: { ...prior.artifact, title: "Revised refund" },
+      baseRevision: pinnedRevision,
+      reviewUpdate: { draftId: prior.id, head },
+    };
+    const saved = await app.inject({
+      method: "POST",
+      url: `${url}/drafts`,
+      headers,
+      payload: change,
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().reviewUpdate).toEqual(change.reviewUpdate);
+    const resumed = {
+      ...change,
+      requestId: crypto.randomUUID(),
+      savedDraft: { id: saved.json().id, updatedAt: saved.json().updatedAt },
+    };
+    const check = () =>
+      app.inject({
+        method: "POST",
+        url: `${url}/changes/preview`,
+        headers,
+        payload: resumed,
+      });
+    expect((await check()).json()).toMatchObject({
+      previousArtifact: { title: "Refund" },
+      errors: [],
+    });
+    await database.db
+      .update(contextReviews)
+      .set({ headRevision: "d".repeat(40) })
+      .where(eq(contextReviews.draftId, prior.id));
+    expect((await check()).json().error.code).toBe("review_changed");
+    const [review] = await database.db
+      .select()
+      .from(contextReviews)
+      .where(eq(contextReviews.draftId, prior.id));
+    await database.db.insert(auditEvents).values({
+      workspaceId,
+      targetType: "context_review",
+      targetId: review!.id,
+      action: "context_review.updated",
+      outcome: "succeeded",
+      requestId: crypto.randomUUID(),
+      metadata: { previousHead: head },
+    });
+    await database.db
+      .update(contextDrafts)
+      .set({
+        renderedMarkdown: repositoryFiles[0]!.content.replace(
+          "Refund outcome.",
+          "A colleague's wording.",
+        ),
+      })
+      .where(eq(contextDrafts.id, prior.id));
+    const reconciled = await app.inject({
+      method: "POST",
+      url: `${url}/changes/rebase`,
+      headers,
+      payload: resumed,
+    });
+    expect(reconciled.json()).toMatchObject({
+      reviewUpdate: { draftId: prior.id, head: "d".repeat(40) },
+      conflicts: [],
+      artifact: {
+        title: "Revised refund",
+        markdown: expect.stringContaining("A colleague's wording."),
+      },
+    });
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `${url}/changes/preview`,
+          headers,
+          payload: {
+            ...resumed,
+            artifact: reconciled.json().artifact,
+            reviewUpdate: reconciled.json().reviewUpdate,
+          },
+        })
+      ).json().errors,
+    ).toEqual([]);
   });
 
   test.each(["closed", "stale"] as const)(
@@ -8130,7 +8558,11 @@ integration("walking-skeleton API", () => {
         method: "PATCH",
         url: `/api/workspaces/${workspaceId}/drafts/${prior.id}`,
         headers: { cookie, origin },
-        payload: { ...prior.artifact, title: "Old proposal" },
+        payload: {
+          ...prior.artifact,
+          title: "Old proposal",
+          expectedUpdatedAt: prior.updatedAt,
+        },
       });
       await database.db
         .update(contextDrafts)
@@ -8315,7 +8747,11 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
       headers: { cookie, origin },
-      payload: { ...draft.artifact, markdown: "Reviewed body.\n" },
+      payload: {
+        ...draft.artifact,
+        markdown: "Reviewed body.\n",
+        expectedUpdatedAt: created.json().updatedAt,
+      },
     });
     expect(edited.statusCode, edited.body).toBe(200);
     const preview = await app.inject({
@@ -8769,6 +9205,7 @@ integration("walking-skeleton API", () => {
       headers: { cookie, origin },
       payload: {
         ...started.json<{ artifact: Record<string, unknown> }>().artifact,
+        expectedUpdatedAt: started.json().updatedAt,
         markdown: "Contributor body.\n",
       },
     });
@@ -8962,6 +9399,7 @@ integration("walking-skeleton API", () => {
       payload: {
         ...draft.artifact,
         relationships: [{ type: "implements", target: "requirement-draft" }],
+        expectedUpdatedAt: started.json().updatedAt,
         markdown: "Contributor body.\n",
       },
     });
@@ -8995,16 +9433,18 @@ integration("walking-skeleton API", () => {
       status: "conflicted",
       baseRevision: pinnedRevision,
       conflictRevision: currentRevision,
-      artifact: { title: "Payment platform", markdown: "Contributor body.\n" },
+      artifact: {
+        title: "Payment platform",
+        markdown: "Contributor body.\n",
+        relationships: [
+          { type: "implements", target: "requirement-draft" },
+          { type: "implements", target: "requirement-current" },
+        ],
+      },
     });
     expect(
       conflicted.json<{ conflicts: { field: string }[] }>().conflicts,
-    ).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ field: "relationships" }),
-        expect.objectContaining({ field: "markdown" }),
-      ]),
-    );
+    ).toEqual([expect.objectContaining({ field: "markdown" })]);
 
     const invalid = await app.inject({
       method: "POST",
@@ -9087,7 +9527,11 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
       headers: { cookie, origin },
-      payload: { ...draft.artifact, markdown: "Restore this content.\n" },
+      payload: {
+        ...draft.artifact,
+        markdown: "Restore this content.\n",
+        expectedUpdatedAt: started.json().updatedAt,
+      },
     });
 
     const deletedRevision = "d".repeat(40);
@@ -9214,6 +9658,7 @@ integration("walking-skeleton API", () => {
       payload: {
         ...draft.artifact,
         title: "Edited after resolution",
+        expectedUpdatedAt: resolved.json().updatedAt,
         markdown: "Edited body.\n",
       },
     });

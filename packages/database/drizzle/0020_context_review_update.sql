@@ -1,0 +1,1 @@
+ALTER TABLE "context_drafts" ADD COLUMN "review_update" jsonb;

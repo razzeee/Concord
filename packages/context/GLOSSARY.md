@@ -36,8 +36,8 @@ The declared standing of product knowledge, such as proposed or approved. It is 
 _Avoid_: Draft status, sprint status
 
 **Context draft**:
-A proposed artifact change based on a recorded context revision. Saving a draft does not make its content authoritative.
-_Avoid_: Published artifact
+A proposed artifact change that an author explicitly saves to resume later, based on a recorded context revision. Saving it leaves the **authoritative revision** unchanged.
+_Avoid_: Unsaved edits, submitted review, published artifact
 
 **Authoritative revision**:
 The context revision accepted through the workspace's publication policy. A pending review does not replace it.

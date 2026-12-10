@@ -1,0 +1,204 @@
+import { capabilitySchema, contextChangeSchema } from "@concord/contracts";
+import { z } from "zod";
+import { toast } from "@/components/ui/toast";
+import { createUuid } from "@/lib/uuid";
+
+const localEditSchema = contextChangeSchema.extend({
+  path: z.string(),
+  baseRevision: z.string(),
+  customCapabilities: z.string().optional(),
+  customId: z.string().optional(),
+  customPath: z.string().optional(),
+});
+export type LocalContextEdit = ReturnType<typeof localEditSchema.parse>;
+const storedEditSchema = localEditSchema
+  .extend({
+    artifact: localEditSchema.shape.artifact.extend({
+      capabilities: z.array(z.string()),
+      markdown: z.string(),
+    }),
+  })
+  .transform(({ artifact, ...edit }) => ({
+    ...edit,
+    customCapabilities:
+      edit.customCapabilities ?? artifact.capabilities.join(", "),
+    artifact: {
+      ...artifact,
+      capabilities: artifact.capabilities.filter(
+        (value) => capabilitySchema.safeParse(value).success,
+      ) as LocalContextEdit["artifact"]["capabilities"],
+    },
+  }));
+
+const reviewInputSchema = z.object({
+  id: z.uuid(),
+  updatedAt: z.iso.datetime(),
+  input: z.string(),
+});
+type ReviewInput = z.infer<typeof reviewInputSchema>;
+
+export function retainedInputs(
+  workspaceId: string,
+  user: string,
+  requestId: string,
+): ReviewInput[] {
+  try {
+    return z
+      .array(reviewInputSchema)
+      .parse(
+        JSON.parse(
+          localStorage.getItem(
+            `concord:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+          ) ?? "[]",
+        ),
+      );
+  } catch {
+    return [];
+  }
+}
+
+export function retainInput(
+  workspaceId: string,
+  user: string,
+  requestId: string,
+  record: ReviewInput,
+) {
+  const inputs = [
+    record,
+    ...retainedInputs(workspaceId, user, requestId).filter(
+      (item) => item.id !== record.id,
+    ),
+  ];
+  try {
+    localStorage.setItem(
+      `concord:review-input:${workspaceId}:${encodeURIComponent(user)}:${requestId}`,
+      JSON.stringify(inputs),
+    );
+  } catch {
+    toast({ title: "This device could not keep a link to the AI review." });
+  }
+  return inputs;
+}
+
+function prefix(workspaceId: string, user: string) {
+  return `concord:context-edit:1:${workspaceId}:${encodeURIComponent(user)}:`;
+}
+
+export function localEdits(workspaceId: string, user: string) {
+  const entries: { edit: LocalContextEdit; savedAt: number }[] = [];
+  const start = prefix(workspaceId, user);
+  let keys: string[];
+  try {
+    keys = Object.keys(localStorage);
+  } catch {
+    return entries;
+  }
+  for (const key of keys) {
+    if (!key.startsWith(start)) continue;
+    try {
+      const { edit, savedAt } = JSON.parse(localStorage.getItem(key) ?? "null");
+      const parsed = storedEditSchema.safeParse(edit);
+      if (parsed.success && typeof savedAt === "number")
+        entries.push({ edit: parsed.data, savedAt });
+    } catch {
+      continue;
+    }
+  }
+  return entries.sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export function rememberEdit(
+  workspaceId: string,
+  user: string,
+  edit: LocalContextEdit,
+) {
+  try {
+    localStorage.setItem(
+      prefix(workspaceId, user) + edit.requestId,
+      JSON.stringify({ edit, savedAt: Date.now() }),
+    );
+    return true;
+  } catch {
+    toast({
+      title:
+        "This device could not keep your edits. Save a draft before leaving.",
+    });
+    return false;
+  }
+}
+
+export function forgetEdit(workspaceId: string, user: string, id: string) {
+  localStorage.removeItem(prefix(workspaceId, user) + id);
+  submissionPending(workspaceId, user, id, false);
+}
+
+export function submissionPending(
+  workspaceId: string,
+  user: string,
+  id: string,
+  pending?: string | false,
+) {
+  const key = `concord:submission:${workspaceId}:${encodeURIComponent(user)}:${id}`;
+  try {
+    if (typeof pending === "string") localStorage.setItem(key, pending);
+    if (pending === false) localStorage.removeItem(key);
+    return localStorage.getItem(key);
+  } catch {
+    if (typeof pending === "string")
+      toast({ title: "This device could not save the submission status." });
+    return null;
+  }
+}
+
+export function submissionSnapshot(edit: LocalContextEdit) {
+  return JSON.stringify(storedEditSchema.parse(edit));
+}
+
+export function keepEditsAfterSubmission(
+  workspaceId: string,
+  user: string,
+  requestId: string,
+) {
+  const entry = localEdits(workspaceId, user).find(
+    ({ edit }) => edit.requestId === requestId,
+  );
+  if (
+    !entry ||
+    submissionPending(workspaceId, user, requestId) ===
+      JSON.stringify(entry.edit)
+  )
+    return true;
+  return rememberEdit(workspaceId, user, {
+    ...entry.edit,
+    requestId: createUuid(),
+  });
+}
+
+export function discardEdit(workspaceId: string, user: string, id: string) {
+  const entry = localEdits(workspaceId, user).find(
+    ({ edit }) => edit.requestId === id,
+  );
+  if (!entry) return;
+  const pending = submissionPending(workspaceId, user, id);
+  forgetEdit(workspaceId, user, id);
+  window.dispatchEvent(new Event("context-edits-changed"));
+  toast({
+    title: "Unsaved edits discarded",
+    action: {
+      label: "Undo",
+      onAction: () => {
+        if (
+          !localEdits(workspaceId, user).some(
+            ({ edit }) => edit.requestId === id,
+          )
+        ) {
+          if (pending && !submissionPending(workspaceId, user, id, pending))
+            return;
+          if (!rememberEdit(workspaceId, user, entry.edit))
+            submissionPending(workspaceId, user, id, false);
+        }
+        window.dispatchEvent(new Event("context-edits-changed"));
+      },
+    },
+  });
+}
