@@ -175,6 +175,103 @@ test("recovers an unsaved story on this device and confirms publication without 
   ).toHaveCount(0);
 });
 
+test("recovers the accepted submission when the confirmation response is lost", async ({
+  page,
+}) => {
+  let submissions = 0;
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        errors: [],
+        contentHash: "a".repeat(64),
+        diff: "+ checked proposal",
+        markdown: "Checked proposal",
+      },
+    }),
+  );
+  await page.route(`**${base}/changes/submit`, async (route) => {
+    submissions++;
+    const { requestId } = route.request().postDataJSON();
+    await page.route(`**${base}/drafts/${requestId}`, (lookup) =>
+      lookup.fulfill({
+        json: {
+          id: requestId,
+          publicationOperationId: requestId,
+          number: 17,
+          status: "publishing",
+        },
+      }),
+    );
+    await route.abort("failed");
+  });
+  await page.goto("/product-workspace/product");
+  await page.locator("#start-story").click();
+  await page.getByLabel("Title", { exact: true }).fill("Recover my submission");
+  await page.getByRole("button", { name: "Publish story" }).click();
+  const confirmation = page.getByRole("dialog", { name: "Check changes" });
+  await confirmation.getByRole("button", { name: "Publish story" }).click();
+  await confirmation
+    .getByRole("button", { name: "Check submission status" })
+    .click();
+  await expect(page).toHaveURL(/\/drafts\/17$/);
+  expect(submissions).toBe(1);
+});
+
+test("restores the AI review input and identifies edits made since the review", async ({
+  page,
+}) => {
+  const requests: string[] = [];
+  await page.route("**/api/workspaces", (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: workspaceId,
+          name: "Product workspace",
+          slug: "product-workspace",
+          roles: ["admin"],
+          capabilities: ["core", "product"],
+          actions: ["workspace.view", "product.use"],
+          contextPublicationMode: "direct",
+          aiValidationEnabled: true,
+        },
+      ],
+    }),
+  );
+  await page.route(`**${base}/changes/ai-review-input`, (route) => {
+    requests.push(route.request().postDataJSON().artifact.title);
+    return route.fulfill({
+      status: 201,
+      json: { id: draftId, updatedAt: "2026-01-02T00:00:00.000Z" },
+    });
+  });
+  await page.route(`**${base}/drafts/${draftId}/ai-review`, (route) =>
+    route.fulfill({
+      json: { report: null, sourcesChanged: false, session: null },
+    }),
+  );
+  await page.goto("/product-workspace/product");
+  await page.locator("#start-story").click();
+  const title = page.getByLabel("Title", { exact: true });
+  await title.fill("Original input");
+  await page.getByRole("button", { name: "Review inputs for AI" }).click();
+  await expect(
+    page.getByText("AI story review", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/review covers an earlier version/)).toHaveCount(
+    0,
+  );
+  await title.fill("Updated input");
+  await expect(
+    page.getByText(/review covers an earlier version/),
+  ).toBeVisible();
+  await page.reload();
+  await expect(title).toHaveValue("Updated input");
+  await expect(
+    page.getByText(/review covers an earlier version/),
+  ).toBeVisible();
+  expect(requests).toEqual(["Original input"]);
+});
+
 test("recovers a document while its custom repository path is incomplete", async ({
   page,
 }) => {

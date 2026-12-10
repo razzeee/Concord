@@ -1866,10 +1866,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     (s) => s.status === "stale" || s.status === "failed",
   );
   const activeDrafts = (draftsSummary.data?.drafts ?? []).filter(
-    (d) =>
-      !d.submitted &&
-      !d.review &&
-      !["published", "abandoned", "publishing", "reviewing"].includes(d.status),
+    isUnfinishedDraft,
   );
   const pendingApprovalSessions = (sessionsSummary.data?.sessions ?? []).filter(
     (s) => s.status === "waiting_for_approval",
@@ -6700,7 +6697,7 @@ function DraftPage() {
           {current.status === "reviewing" &&
           (current.review?.state === "closed" ||
             current.review?.state === "stale") ? (
-            <RestartDraftReview draft={current} />
+            <ReviseReviewButton draft={current} />
           ) : null}
           <ConfirmDialog
             open={confirmAbandonOpen}
@@ -6838,7 +6835,7 @@ function DraftPage() {
                 <ReviewDraft draft={current} provider={reviewProvider} />
                 {current.review.state === "closed" ||
                 current.review.state === "stale" ? (
-                  <RestartDraftReview draft={current} />
+                  <ReviseReviewButton draft={current} />
                 ) : null}
               </>
             ) : (
@@ -7575,10 +7572,6 @@ function AbandonedDraftView({
       </Card>
     </div>
   );
-}
-
-function RestartDraftReview({ draft }: { draft: ContextDraft }) {
-  return <ReviseReviewButton draft={draft} />;
 }
 
 function ReviseReviewButton({

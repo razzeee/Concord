@@ -62,16 +62,18 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
   };
   const path = `context/product/features/${id}.md`;
   await page.goto(`${await workspaceUrl(page, workspace!)}/drafts/new`);
+  await page.getByRole("button", { name: /Git metadata/ }).click();
   for (const [label, value] of Object.entries({
     "Repository path": path,
     "Stable ID": id,
     Title: "Partial refunds",
     Owners: "Payments",
-    "Markdown body":
+    "Content (Markdown)":
       "Confirm the amount and original payment before issuing a partial refund.",
   }))
     await page.getByLabel(label, { exact: true }).fill(value);
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByLabel("Owners", { exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Save draft" }).click();
   await expect(
     page.getByRole("region", { name: "Feature review sources" }),
   ).toContainText(snapshotId);
@@ -79,31 +81,47 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
   const add = page.getByRole("button", { name: "Add Penpot object to draft" });
   await expect(add).toBeVisible({ timeout: 240_000 });
   await add.click();
-  const field = page.getByLabel("Relationships", { exact: true });
+  const field = page.locator('input[name="relationships"]');
   const link = await field.inputValue();
   expect(link).toContain(`/${snapshotId}/${objectId}`);
   await add.click();
   expect(await field.inputValue()).toBe(link);
-  await field.fill(link.replace(objectId, "not-in-the-reviewed-snapshot"));
+  await page.route(
+    "**/changes/preview",
+    async (route) => {
+      const data = route.request().postDataJSON();
+      for (const relationship of data.artifact.relationships)
+        relationship.target = relationship.target.replace(
+          objectId,
+          "not-in-the-reviewed-snapshot",
+        );
+      const response = await route.fetch({ postData: data });
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
   const invalid = page.waitForResponse(
     (r) => r.url().endsWith("/preview") && r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Save and preview" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
   expect((await (await invalid).json()).errors).toContainEqual(
     expect.objectContaining({ code: "unsupported_penpot_mapping" }),
   );
   await expect(
-    page.getByRole("button", { name: "Send for Forgejo review" }),
+    page.getByRole("dialog").getByRole("button", { name: "Request review" }),
   ).toBeDisabled();
-  await field.fill(link);
+  await page.getByRole("button", { name: "Continue editing" }).click();
   const preview = page.waitForResponse(
     (r) => r.url().endsWith("/preview") && r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Save and preview" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
   const checked = await (await preview).json();
   expect(checked.errors).toEqual([]);
   expect(checked.markdown).toContain(link.slice("represented-by: ".length));
-  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Request review" })
+    .click();
   const external = page.getByRole("link", { name: /Open pull request #/ });
   await expect(external).toBeVisible({ timeout: 60_000 });
   const number = (await external.getAttribute("href"))!.split("/").at(-1);
@@ -463,11 +481,11 @@ test("validation and impact review keep the published design pin after synchroni
         "context/product/features/partial-refunds.md",
       ),
     );
-    await page.getByRole("button", { name: "Edit draft" }).click();
+    await page.getByRole("button", { name: "Edit document" }).click();
     await page
       .getByLabel("Markdown body", { exact: true })
       .fill("Show the remaining refundable amount before confirming.");
-    await page.getByRole("button", { name: "Save and preview" }).click();
+    await page.getByRole("button", { name: "Save draft" }).click();
     const sources = page.getByRole("region", {
       name: "Feature review sources",
     });
@@ -851,13 +869,16 @@ test("publish a linked design comparison with both recorded snapshot citations",
   expect(await head()).toBe(base);
   expect((await contents("main")).status()).toBe(404);
   const prepared = page.waitForResponse((r) =>
-    r.url().endsWith(`/${draft.id}/preview`),
+    r.url().endsWith("/changes/preview"),
   );
-  await page.getByRole("button", { name: "Save and preview" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
   const preview = await (await prepared).json();
   expect(preview.errors).toEqual([]);
   expect(preview.markdown).toContain(draft.artifact.markdown);
-  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Request review" })
+    .click();
   const external = page.getByRole("link", { name: /Open pull request #/ });
   await expect(external).toBeVisible({ timeout: 60_000 });
   const pr = `${remote}/pulls/${(await external.getAttribute("href"))!.split("/").at(-1)}`;

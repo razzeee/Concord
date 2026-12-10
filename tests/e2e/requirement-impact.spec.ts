@@ -563,13 +563,16 @@ test("a saved requirement impact report changes main only after human publicatio
     });
   expect((await contents("main")).status()).toBe(404);
   const prepared = page.waitForResponse((response) =>
-    response.url().endsWith(`/${draft.id}/preview`),
+    response.url().endsWith("/changes/preview"),
   );
-  await page.getByRole("button", { name: "Save and preview" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
   const preview = await (await prepared).json();
   expect(preview.errors).toEqual([]);
   expect(await head()).toBe(base);
-  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Request review" })
+    .click();
   const external = page.getByRole("link", { name: /Open pull request #/ });
   await expect(external).toBeVisible({ timeout: 60_000 });
   const number = (await external.getAttribute("href"))!.split("/").at(-1);

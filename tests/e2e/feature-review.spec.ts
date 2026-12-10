@@ -1,4 +1,5 @@
 import { workspaceUrl } from "./workspace-url";
+import { selectComboboxOption } from "./combobox";
 import { expect, test, type Page } from "@playwright/test";
 import { createServer } from "node:http";
 
@@ -21,21 +22,27 @@ const file = "src/refund.ts";
 
 async function createProposal(page: Page, workspace: string) {
   await page.goto(`${await workspaceUrl(page, workspace!)}/drafts/new`);
+  await page.getByRole("button", { name: /Git metadata/ }).click();
   for (const [label, value] of Object.entries({
     "Repository path": path,
     "Stable ID": id,
     Title: "Partial refunds",
     Owners: "Payments",
-    Relationships: "implements: requirement-refund",
-    "Markdown body":
+    "Content (Markdown)":
       "Allow partial refunds using refund. How should an over-limit refund be handled if the original payment already has multiple refunds?",
   }))
     await page.getByLabel(label, { exact: true }).fill(value);
+  await page.getByLabel("Owners", { exact: true }).press("Enter");
+  await page.getByLabel("Relationship type").selectOption("implements");
+  await selectComboboxOption(page.getByLabel("Target document"), {
+    label: /requirements\/refund\.md/,
+  });
+  await page.getByRole("button", { name: "Link", exact: true }).click();
   const preview = page.waitForResponse(
     (response) =>
       response.url().endsWith("/ai-review/preflight") && response.ok(),
   );
-  await page.getByRole("button", { name: "Create draft" }).click();
+  await page.getByRole("button", { name: "Save draft" }).click();
   return (await preview).json();
 }
 
@@ -269,7 +276,7 @@ test("Product review handles missing code, changed drafts and unsupported citati
     await expect(
       page.getByRole("button", { name: "Review with AI" }),
     ).toBeDisabled();
-    await page.getByRole("button", { name: "Save and preview" }).click();
+    await page.getByRole("button", { name: "Save draft" }).click();
     await expect(
       page.getByText(/This draft was saved again after this review ran/),
     ).toBeVisible();

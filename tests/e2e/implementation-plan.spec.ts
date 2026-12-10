@@ -138,8 +138,14 @@ test("start an editable plan from an approved requirement and a selected design"
   await expect(page.locator("#L2")).toContainText("return paid - refunded;");
   await page.goBack();
   await followRefundCitations(page, code);
-  await page.getByRole("button", { name: "Save and preview" }).click();
-  await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
+  await page
+    .getByRole("button", { name: /^(Publish document|Request review)$/ })
+    .click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^(Publish document|Request review)$/ }),
+  ).toBeEnabled();
 });
 
 async function followRefundCitations(page: Page, code: string) {
@@ -243,13 +249,14 @@ test("a stale plan preserves its citations and rejects the obsolete preview", as
   const draftUrl = `/api/workspaces/${workspace}/drafts/${draft.id}`;
   const checked = page.waitForResponse(
     (r) =>
-      r.url().endsWith(`/${draft.id}/preview`) &&
-      r.request().method() === "POST",
+      r.url().endsWith("/changes/preview") && r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Save and preview" }).click();
+  await page.getByRole("button", { name: "Publish document" }).click();
   const preview = await (await checked).json();
   expect(preview.errors).toEqual([]);
-  const publish = page.getByRole("button", { name: "Publish validated draft" });
+  const publish = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Publish document" });
   await expect(publish).toBeEnabled();
 
   const original = "The limit is $50 across all refunds on one payment.";
@@ -316,10 +323,17 @@ test("a stale plan preserves its citations and rejects the obsolete preview", as
   ).toBeVisible();
   await page.goBack();
   await followRefundCitations(page, process.env.IMPACT_CODE!);
-  const rejected = await page.request.post(`${draftUrl}/publish`, {
-    headers,
-    data: { contentHash: preview.contentHash },
-  });
+  const rejected = await page.request.post(
+    `/api/workspaces/${workspace}/changes/submit`,
+    {
+      headers,
+      data: {
+        ...(await checked).request().postDataJSON(),
+        publicationMode: "direct",
+        contentHash: preview.contentHash,
+      },
+    },
+  );
   expect(rejected.status()).toBe(409);
   expect(await rejected.json()).toMatchObject({
     error: { code: "stale_base" },
@@ -424,11 +438,11 @@ test("recover the existing plan pull request when its creation response is lost"
       .click();
     const draft = await (await created).json();
     const draftUrl = `/api/workspaces/${workspace}/drafts/${draft.id}`;
-    await page.getByRole("button", { name: "Save and preview" }).click();
-    await expect(
-      page.getByText("Snapshot valid", { exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+    await page.getByRole("button", { name: "Request review" }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Request review" })
+      .click();
     await expect(
       page.getByText("Review temporarily unavailable", { exact: true }),
     ).toBeVisible({ timeout: 60_000 });
@@ -539,10 +553,9 @@ test("publish the previewed implementation plan only after protected review and 
   );
   const checked = page.waitForResponse(
     (r) =>
-      r.url().endsWith(`/${draft.id}/preview`) &&
-      r.request().method() === "POST",
+      r.url().endsWith("/changes/preview") && r.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Save and preview" }).click();
+  await page.getByRole("button", { name: "Request review" }).click();
   const preview = await (await checked).json();
   expect(preview.errors).toEqual([]);
   expect(preview.diff).toContain("+Run the refund suite before rollout.");
@@ -551,7 +564,10 @@ test("publish the previewed implementation plan only after protected review and 
   );
   await expect(page.getByText("Exact Git diff", { exact: true })).toBeVisible();
   await unchanged();
-  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Request review" })
+    .click();
   const link = page.getByRole("link", { name: /Open pull request #/ });
   await expect(link).toBeVisible({ timeout: 60_000 });
   const pr = `${remote}/pulls/${(await link.getAttribute("href"))!.split("/").at(-1)}`;
