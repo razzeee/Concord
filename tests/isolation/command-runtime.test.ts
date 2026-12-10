@@ -175,7 +175,7 @@ afterAll(async () => {
   }
 }, 650000);
 
-async function start(script: string, workingDirectory = ".") {
+async function start(script: string | string[], workingDirectory = ".") {
   const id = crypto.randomUUID();
   const preparationId = crypto.randomUUID();
   const command = commandRequestSchema.parse({
@@ -187,7 +187,7 @@ async function start(script: string, workingDirectory = ".") {
     generation: 1,
     command: {
       executable: "node",
-      arguments: ["-e", script],
+      arguments: typeof script === "string" ? ["-e", script] : script,
       workingDirectory,
     },
     sources: [
@@ -372,9 +372,15 @@ test.each([
 ])(
   "browser observes the pinned %s draft fixture with %s capture",
   async (fixture, capture, outcome, observation) => {
-    const request = await start(
-      `[process.argv[2],process.argv[3]]=${JSON.stringify([fixture, capture])};import('/inputs/code/draft-preview-check.mjs')`,
-    );
+    const id = crypto.randomUUID();
+    const request = await start([
+      "/inputs/code/draft-preview-check.mjs",
+      fixture,
+      capture,
+      JSON.stringify({ id, revision, width: 390, height: 844 }),
+      "Submit a named draft and reload.",
+      "The submitted draft is listed after reload.",
+    ]);
     expect(request.command.sources).toContainEqual(
       expect.objectContaining({ kind: "code", revision }),
     );
@@ -390,6 +396,8 @@ test.each([
     );
     const record = JSON.parse(output.toString("utf8"));
     expect(record).toMatchObject({
+      id,
+      revision,
       outcome,
       observation,
       viewport: { width: 390, height: 844 },

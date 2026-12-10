@@ -58,8 +58,12 @@ export function StoryBrowserChecks({
       height: previous?.height ?? 844,
       action:
         previous?.action ??
+        data?.previewDefaults?.action ??
         `Open the preview and test this criterion: ${wording}`.slice(0, 1000),
-      expected: previous?.expected ?? wording.slice(0, 1000),
+      expected:
+        previous?.expected ??
+        data?.previewDefaults?.expected ??
+        wording.slice(0, 1000),
     });
   }
   return (
@@ -281,9 +285,9 @@ export function StoryBrowserChecks({
                   >
                     Open screenshot
                   </a>
-                ) : (
+                ) : attempt.outcome !== "Pending" ? (
                   <p>Screenshot unavailable</p>
-                )}
+                ) : null}
                 {application && criteria.length > 0 && (
                   <Button
                     variant="outline"

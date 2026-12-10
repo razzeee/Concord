@@ -41,6 +41,9 @@ import {
 } from "@concord/contracts";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { recordedRequestDigest } from "./workbench-capture.js";
+import { collectBrowserCheck } from "./browser-check.js";
+import { createCommandArtifactStore } from "./artifact-store.js";
+import { storyBrowserChecks } from "@concord/database";
 import { commandBodyDigest } from "./protocol.js";
 import {
   freezeCommandSources,
@@ -292,6 +295,31 @@ async function transition(
   metadata: Record<string, unknown> = {},
 ) {
   const { command, execution } = row;
+  if (
+    command.agentEventIdentity === `browser-check:${command.id}` &&
+    [
+      "source_preparation_failed",
+      "verification_denied",
+      "cancelled_before_sandbox",
+      "source_provenance_invalid",
+      "authority_rejected",
+      "stale",
+    ].includes(action)
+  ) {
+    await tx
+      .update(storyBrowserChecks)
+      .set({
+        outcome: "Blocked",
+        observation: `The sandbox could not run the confirmed check: ${String(metadata.reason ?? action).replaceAll("_", " ")}.`,
+      })
+      .where(
+        and(
+          eq(storyBrowserChecks.id, command.id),
+          eq(storyBrowserChecks.workspaceId, command.workspaceId),
+          eq(storyBrowserChecks.outcome, "Pending"),
+        ),
+      );
+  }
   const [last] = await tx
     .select({
       sequence: sql<number>`coalesce(max(${analysisSessionEvents.sequence}), 0) + 1`,
@@ -663,6 +691,7 @@ export async function finishCommandExecution(
   db: Database,
   job: CommandJob,
   input: CommandResult,
+  artifactStore = createCommandArtifactStore(),
 ) {
   const result = commandResultSchema.parse(input);
   return db.transaction(async (tx) => {
@@ -737,17 +766,42 @@ export async function finishCommandExecution(
       .update(commandRequests)
       .set({ status: terminal.state, completedAt: now, updatedAt: now })
       .where(eq(commandRequests.id, row.command.id));
-    const finishedWorkbench = Boolean(row.command.workbenchCapture);
+    const [check] =
+      row.command.agentEventIdentity === `browser-check:${row.command.id}`
+        ? await tx
+            .select()
+            .from(storyBrowserChecks)
+            .where(
+              and(
+                eq(storyBrowserChecks.id, row.command.id),
+                eq(storyBrowserChecks.workspaceId, job.workspaceId),
+              ),
+            )
+            .for("update")
+        : [];
+    if (check && check.outcome === "Pending") {
+      const evidence = await collectBrowserCheck(
+        check,
+        terminal,
+        row.command.request.command.arguments[2] === "required",
+        artifactStore,
+      );
+      await tx
+        .update(storyBrowserChecks)
+        .set(evidence)
+        .where(eq(storyBrowserChecks.id, check.id));
+    }
+    const standalone = Boolean(row.command.workbenchCapture || check);
     const failure = stale
       ? {
           errorCode: "analysis_sources_stale",
           errorMessage: "Analysis sources changed",
           errorRetryable: false,
         }
-      : finishedWorkbench && terminal.state !== "completed"
+      : standalone && terminal.state !== "completed"
         ? {
             errorCode: terminal.reason,
-            errorMessage: `Workbench command: ${terminal.reason.replaceAll("_", " ")}`,
+            errorMessage: `${check ? "Browser check" : "Workbench command"}: ${terminal.reason.replaceAll("_", " ")}`,
             errorRetryable: false,
           }
         : undefined;
@@ -756,10 +810,10 @@ export async function finishCommandExecution(
         ? ("cancelled" as const)
         : failure
           ? ("failed" as const)
-          : finishedWorkbench
+          : standalone
             ? ("completed" as const)
             : ("queued" as const),
-      completedAt: cancelled || stale || finishedWorkbench ? now : null,
+      completedAt: cancelled || stale || standalone ? now : null,
       updatedAt: now,
       ...(cancelled ? {} : failure),
     };
@@ -783,7 +837,7 @@ export async function finishCommandExecution(
         terminal.diff?.checksum,
       ],
     });
-    if (!cancelled && !stale && !finishedWorkbench) {
+    if (!cancelled && !stale && !standalone) {
       const operationId = crypto.randomUUID();
       await tx.insert(jobOutbox).values({
         id: operationId,
@@ -943,13 +997,15 @@ export async function finishUnstartedCommandExecution(
           updatedAt: now,
         })
         .where(eq(commandRequests.id, row.command.id));
+      const browserCheck =
+        row.command.agentEventIdentity === `browser-check:${row.command.id}`;
       const lifecycle = {
         status: cancelled
           ? ("cancelled" as const)
-          : stale
+          : stale || browserCheck
             ? ("failed" as const)
             : ("queued" as const),
-        completedAt: cancelled || stale ? now : null,
+        completedAt: cancelled || stale || browserCheck ? now : null,
         updatedAt: now,
         ...(stale && !cancelled
           ? {
@@ -972,7 +1028,7 @@ export async function finishUnstartedCommandExecution(
         sourceCleanup: rejected.sourceCleanup,
         stale,
       });
-      if (!cancelled && !stale) {
+      if (!cancelled && !stale && !browserCheck) {
         const operationId = crypto.randomUUID();
         await tx.insert(jobOutbox).values({
           id: operationId,
@@ -1029,6 +1085,69 @@ export async function finishUnstartedCommandExecution(
       { code, reason: rejected.reason },
     );
   });
+}
+
+export async function blockQueuedBrowserChecks(db: Database) {
+  const pending = await db
+    .select({
+      id: storyBrowserChecks.id,
+      operationId: commandExecutions.operationId,
+    })
+    .from(storyBrowserChecks)
+    .innerJoin(
+      commandExecutions,
+      eq(commandExecutions.commandId, storyBrowserChecks.id),
+    )
+    .where(
+      and(
+        eq(storyBrowserChecks.outcome, "Pending"),
+        eq(commandExecutions.state, "queued"),
+      ),
+    )
+    .limit(20);
+  for (const candidate of pending)
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${candidate.id}`}))`,
+      );
+      const row = await load(tx, candidate.operationId, true);
+      if (
+        !row ||
+        row.execution.state !== "queued" ||
+        row.command.agentEventIdentity !== `browser-check:${candidate.id}`
+      )
+        return;
+      const now = new Date();
+      const lifecycle = {
+        status: "failed" as const,
+        completedAt: now,
+        updatedAt: now,
+        errorCode: "command_runtime_unavailable",
+        errorMessage: "The sandboxed command runner is unavailable.",
+        errorRetryable: false,
+      };
+      await tx
+        .update(commandExecutions)
+        .set({ state: "failed", completedAt: now })
+        .where(eq(commandExecutions.id, row.execution.id));
+      await tx
+        .update(commandRequests)
+        .set({ status: "failed", completedAt: now, updatedAt: now })
+        .where(eq(commandRequests.id, candidate.id));
+      await tx
+        .update(analysisSessions)
+        .set(lifecycle)
+        .where(eq(analysisSessions.id, row.session.id));
+      await tx
+        .update(analysisSessionAttempts)
+        .set(lifecycle)
+        .where(eq(analysisSessionAttempts.id, row.attempt.id));
+      await tx
+        .update(storyBrowserChecks)
+        .set({ outcome: "Blocked", observation: lifecycle.errorMessage })
+        .where(eq(storyBrowserChecks.id, candidate.id));
+      await transition(tx, row, "runner_unavailable");
+    });
 }
 
 export async function reconcileStaleCommands(db: Database) {
@@ -1096,6 +1215,19 @@ export async function reconcileStaleCommands(db: Database) {
         completedAt: now,
         updatedAt: now,
       };
+      if (command.agentEventIdentity === `browser-check:${command.id}`)
+        await tx
+          .update(storyBrowserChecks)
+          .set({
+            outcome: "Blocked",
+            observation: "The pinned source changed before the check started.",
+          })
+          .where(
+            and(
+              eq(storyBrowserChecks.id, command.id),
+              eq(storyBrowserChecks.outcome, "Pending"),
+            ),
+          );
       await tx
         .update(analysisSessions)
         .set(failure)

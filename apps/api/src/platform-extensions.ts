@@ -1,3 +1,5 @@
+import { outsideStoryCheckHistory } from "./analysis-session-visibility.js";
+import { queueBrowserCheck } from "./browser-check-command.js";
 import {
   auditRepositoryGeneration,
   verifiedDraftReceipt,
@@ -58,6 +60,8 @@ import {
   omitUndefined,
   agentProfileSchema,
   browserCheckProposalSchema,
+  draftPreviewAction,
+  draftPreviewExpectation,
   aiUsageQuerySchema,
   agentSkillSchema,
   agentSkillUseCaseSchema,
@@ -360,6 +364,9 @@ export type PlatformExtensionOptions = {
     applicationId?: string,
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore | undefined;
+  browserPreview?:
+    import("@concord/contracts").BrowserPreviewConfig | undefined;
+  browserRunnerReady?: () => Promise<boolean>;
   internalToken?: string;
 };
 
@@ -2428,6 +2435,7 @@ export function registerPlatformExtensionRoutes(
           .where(
             and(
               eq(analysisSessions.id, input.analysisSessionId),
+              outsideStoryCheckHistory,
               eq(analysisSessions.workspaceId, ctx.workspaceId),
             ),
           )
@@ -5098,7 +5106,7 @@ export function registerPlatformExtensionRoutes(
     storyId: string,
     access: NonNullable<Awaited<ReturnType<typeof loadWorkspaceAccess>>>,
   ) {
-    const decision = decideBrowserCheckRead(access.role, access.capabilities);
+    const decision = decideBrowserCheckRead(access.roles, access.capabilities);
     if (decision.outcome === "deny")
       throw new ExtensionHttpError(
         403,
@@ -5192,6 +5200,20 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  function configuredPreview(
+    application:
+      import("@concord/contracts").BrowserCheckProposal["application"] | null,
+  ) {
+    const config = options.browserPreview;
+    return config &&
+      application &&
+      config.connectionId === application.connectionId &&
+      config.generation === application.generation &&
+      config.revision === application.revision
+      ? config
+      : null;
+  }
+
   function visibleChecks(
     workspaceId: string,
     storyId: string,
@@ -5230,14 +5252,18 @@ export function registerPlatformExtensionRoutes(
           desc(storyBrowserChecks.confirmedAt),
           desc(storyBrowserChecks.id),
         );
+      const application = await findCurrentApplicationRevision(
+        tx,
+        ctx.workspaceId,
+        story.properties.target_repository_id,
+      );
       return {
         storyRevision: story.revision,
         criteria: storyCriterionPassages(story.markdown),
-        application: await findCurrentApplicationRevision(
-          tx,
-          ctx.workspaceId,
-          story.properties.target_repository_id,
-        ),
+        application,
+        previewDefaults: configuredPreview(application)
+          ? { action: draftPreviewAction, expected: draftPreviewExpectation }
+          : null,
         attempts: rows.map(publicCheck),
       };
     });
@@ -5262,7 +5288,7 @@ export function registerPlatformExtensionRoutes(
           "Workspace was not found",
         );
       const permission = decideWorkspaceAction(
-        access.role,
+        access.roles,
         access.capabilities,
         "engineering.use",
         access.archived,
@@ -5311,16 +5337,52 @@ export function registerPlatformExtensionRoutes(
           "stale_base",
           "Review the current application revision before confirming a browser check",
         );
+      const config = configuredPreview(application);
+      const id = crypto.randomUUID();
+      let queued = false;
+      let observation = "This application has no configured preview.";
+      if (config) {
+        const code = await options.pinnedAnalysisSource(
+          ctx.workspaceId,
+          "code",
+          tx,
+          application.connectionId,
+        );
+        if (
+          code.availability !== "available" ||
+          code.revision !== application.revision ||
+          code.sourceGeneration !== application.generation
+        ) {
+          observation = "The confirmed source revisions are unavailable.";
+        } else if (!(await options.browserRunnerReady?.().catch(() => false))) {
+          observation = "The sandboxed command runner is unavailable.";
+        } else {
+          await queueBrowserCheck(tx, {
+            id,
+            workspaceId: ctx.workspaceId,
+            userId: ctx.user.id,
+            storyArtifactId,
+            capabilities: story.capabilities,
+            requestId: request.id,
+            code,
+            config,
+            proposal,
+          });
+          queued = true;
+          observation = "The confirmed check is waiting for its runner result.";
+        }
+      }
       const [row] = await tx
         .insert(storyBrowserChecks)
         .values({
+          id,
           workspaceId: ctx.workspaceId,
           storyId: storyArtifactId,
           capabilities: story.capabilities,
           confirmedBy: ctx.user.id,
           proposal,
-          outcome: "Blocked",
-          observation: "This application has no configured preview.",
+          outcome: queued ? "Pending" : "Blocked",
+          observation,
         })
         .returning();
       return publicCheck(row!);
@@ -5369,7 +5431,7 @@ export function registerPlatformExtensionRoutes(
 
   app.get(`${checksPath}/:attemptId`, async (request, reply) => {
     const row = await readBrowserCheck(request, reply);
-    if (row) return publicCheck(row);
+    return row ? publicCheck(row) : undefined;
   });
 
   app.get(`${checksPath}/:attemptId/screenshot`, async (request, reply) => {
@@ -9702,6 +9764,7 @@ export function registerPlatformExtensionRoutes(
         and(
           eq(analysisSessions.id, sessionId),
           eq(analysisSessions.workspaceId, ctx.workspaceId),
+          outsideStoryCheckHistory,
         ),
       )
       .limit(1);
@@ -9915,7 +9978,12 @@ export function registerPlatformExtensionRoutes(
       const sessions = await db
         .select()
         .from(analysisSessions)
-        .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+        .where(
+          and(
+            eq(analysisSessions.workspaceId, ctx.workspaceId),
+            outsideStoryCheckHistory,
+          ),
+        )
         .orderBy(desc(analysisSessions.createdAt))
         .limit(50);
       for (const s of sessions) {
@@ -10314,7 +10382,12 @@ export function registerPlatformExtensionRoutes(
           db
             .select()
             .from(analysisSessions)
-            .where(eq(analysisSessions.workspaceId, ctx.workspaceId)),
+            .where(
+              and(
+                eq(analysisSessions.workspaceId, ctx.workspaceId),
+                outsideStoryCheckHistory,
+              ),
+            ),
           db
             .select({ id: analysisSessionFindings.id })
             .from(analysisSessionFindings)
@@ -10468,7 +10541,12 @@ export function registerPlatformExtensionRoutes(
         db
           .select()
           .from(analysisSessions)
-          .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+          .where(
+            and(
+              eq(analysisSessions.workspaceId, ctx.workspaceId),
+              outsideStoryCheckHistory,
+            ),
+          )
           .orderBy(desc(analysisSessions.createdAt))
           .limit(100),
         db
@@ -10545,7 +10623,12 @@ export function registerPlatformExtensionRoutes(
         db
           .select()
           .from(analysisSessions)
-          .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+          .where(
+            and(
+              eq(analysisSessions.workspaceId, ctx.workspaceId),
+              outsideStoryCheckHistory,
+            ),
+          )
           .orderBy(desc(analysisSessions.createdAt))
           .limit(100),
         db

@@ -9,6 +9,7 @@ export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Ou
 
 
 export const PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201Outcome = {
+  Pending: 'Pending',
   Passed: 'Passed',
   Failed: 'Failed',
   Blocked: 'Blocked',

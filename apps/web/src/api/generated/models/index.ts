@@ -492,6 +492,7 @@ export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks2
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200AttemptsItemCriterion';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200AttemptsItemOutcome';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200CriteriaItem';
+export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200PreviewDefaults';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Application';
 export * from './getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Criterion';
