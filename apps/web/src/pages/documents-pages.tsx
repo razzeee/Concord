@@ -1303,6 +1303,7 @@ export function NewDocumentDraftPage({
                 <SubmitContextChange
                   workspaceId={workspaceId}
                   {...(onResume && { onResume })}
+                  overrides={{ customId, customPath, customCapabilities }}
                   requestId={requestId}
                   path={effectivePath}
                   baseRevision={baseRevision}

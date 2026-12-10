@@ -24,6 +24,7 @@ import {
   localEdits,
   keepEditsAfterSubmission,
   submissionPending,
+  submissionSnapshot,
   rememberEdit,
   retainedInputs,
   retainInput,
@@ -42,11 +43,17 @@ export function SubmitContextChange({
   savedDraft,
   reviewUpdate,
   mergeReceiptId,
+  overrides,
 }: ReturnType<typeof contextChangeSchema.parse> & {
   workspaceId: string;
   mode: ContextPublicationMode | undefined;
   onSubmitted: (number: number) => void;
   onResume?: () => void;
+  overrides?: {
+    customId: string;
+    customPath: string;
+    customCapabilities: string;
+  };
 }) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -421,7 +428,32 @@ export function SubmitContextChange({
               onClick={() => {
                 if (!current) return;
                 if (!mode) return;
-                if (user) submissionPending(workspaceId, user, requestId, true);
+                if (
+                  !user ||
+                  !submissionPending(
+                    workspaceId,
+                    user,
+                    requestId,
+                    submissionSnapshot({
+                      requestId,
+                      path,
+                      existing,
+                      baseRevision,
+                      artifact,
+                      ...omitUndefined({
+                        savedDraft,
+                        reviewUpdate,
+                        mergeReceiptId,
+                      }),
+                      ...overrides,
+                    }),
+                  )
+                ) {
+                  setStatusMessage(
+                    "Submission status could not be saved on this device. Your changes have not been submitted.",
+                  );
+                  return;
+                }
                 submit.mutate(
                   {
                     workspaceId,

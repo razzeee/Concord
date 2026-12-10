@@ -9757,6 +9757,64 @@ integration("workspace worker durability", () => {
     },
   );
 
+  test("late approval and rejection on the original target update a stale review", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db
+      .update(contextReviews)
+      .set({
+        state: "stale",
+        errorCode: "target_changed",
+        errorMessage: "The review target moved.",
+      })
+      .returning();
+    for (const [decision, minute] of [
+      ["approve", "01"],
+      ["reject", "02"],
+    ] as const) {
+      const deliveryId = `late-${decision}`;
+      const rawBody = JSON.stringify({
+        ...JSON.parse(
+          pullRequestPayload({
+            action: "opened",
+            id: 91,
+            number: 12,
+            headBranch: review!.headBranch,
+            headRevision: fixture.headRevision,
+            baseRevision: fixture.baseRevision,
+            sourceTimestamp: `2026-09-03T11:${minute}:00.000Z`,
+          }),
+        ),
+        action: "reviewed",
+        review: { type: decision, content: "Review decision" },
+      });
+      const connectionId = fixture.forgejoConnection.id;
+      await database.db.insert(gitForgeWebhookDeliveries).values({
+        connectionId,
+        deliveryId,
+        event:
+          decision === "approve"
+            ? "pull_request_approved"
+            : "pull_request_rejected",
+        rawBody,
+        checksum: "a".repeat(64),
+      });
+      await processForgejoWebhookDelivery(
+        database.db,
+        { connectionId, deliveryId },
+        deliveryId,
+        vi.fn(),
+        encryptionKey,
+      );
+      expect(await database.db.select().from(contextReviews)).toMatchObject([
+        {
+          state: "stale",
+          errorCode: "target_changed",
+          approvedBy: decision === "approve" ? expect.any(String) : null,
+        },
+      ]);
+    }
+  });
+
   test("a Forgejo review webhook records pull request identifiers when it arrives before review opening persistence", async () => {
     const fixture = await createReviewPublication();
     const [review] = await database.db.select().from(contextReviews);

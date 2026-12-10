@@ -136,21 +136,22 @@ export function submissionPending(
   workspaceId: string,
   user: string,
   id: string,
-  pending?: boolean,
+  pending?: string | false,
 ) {
   const key = `concord:submission:${workspaceId}:${encodeURIComponent(user)}:${id}`;
   try {
-    if (pending === true) {
-      const entry = localEdits(workspaceId, user).find(
-        ({ edit }) => edit.requestId === id,
-      );
-      localStorage.setItem(key, JSON.stringify(entry?.edit ?? null));
-    }
+    if (typeof pending === "string") localStorage.setItem(key, pending);
     if (pending === false) localStorage.removeItem(key);
     return localStorage.getItem(key);
   } catch {
+    if (typeof pending === "string")
+      toast({ title: "This device could not save the submission status." });
     return null;
   }
+}
+
+export function submissionSnapshot(edit: LocalContextEdit) {
+  return JSON.stringify(storedEditSchema.parse(edit));
 }
 
 export function keepEditsAfterSubmission(
@@ -191,12 +192,10 @@ export function discardEdit(workspaceId: string, user: string, id: string) {
             ({ edit }) => edit.requestId === id,
           )
         ) {
-          rememberEdit(workspaceId, user, entry.edit);
-          if (pending)
-            localStorage.setItem(
-              `concord:submission:${workspaceId}:${encodeURIComponent(user)}:${id}`,
-              pending,
-            );
+          if (pending && !submissionPending(workspaceId, user, id, pending))
+            return;
+          if (!rememberEdit(workspaceId, user, entry.edit))
+            submissionPending(workspaceId, user, id, false);
         }
         window.dispatchEvent(new Event("context-edits-changed"));
       },

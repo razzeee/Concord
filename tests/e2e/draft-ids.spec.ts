@@ -50,7 +50,7 @@ test.beforeEach(async ({ page }) => {
       },
     ],
   };
-  await page.route(
+  await page.context().route(
     (url) => url.pathname.startsWith("/api/"),
     (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -294,6 +294,48 @@ test("restores the AI review input and identifies edits made since the review", 
   expect(requests).toEqual(["Original input"]);
 });
 
+test("publishing a preview preserves a path changed in another tab", async ({
+  page,
+  context,
+}) => {
+  await page.route(`**${base}/changes/preview`, (route) =>
+    route.fulfill({
+      json: {
+        errors: [],
+        contentHash: "a".repeat(64),
+        diff: "+ original",
+        markdown: "Original",
+      },
+    }),
+  );
+  await page.route(`**${base}/changes/submit`, (route) =>
+    route.fulfill({ status: 202, json: { number: 17 } }),
+  );
+  await page.goto("/product-workspace/drafts/new");
+  await page.getByLabel("Title", { exact: true }).fill("Card refunds");
+  await page.getByLabel("Content (Markdown)").fill("Original");
+  await page.getByRole("button", { name: "Publish document" }).click();
+  const second = await context.newPage();
+  await second.goto("/product-workspace/artifacts");
+  await second
+    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+    .click();
+  await second.getByRole("button", { name: /Git metadata/ }).click();
+  const newPath = "context/product/features/later.md";
+  await second.getByLabel("Repository path").fill(newPath);
+  await page
+    .getByRole("dialog", { name: "Check changes" })
+    .getByRole("button", { name: "Publish document" })
+    .click();
+  await expect(page).toHaveURL(/\/drafts\/17$/);
+  await page.goto("/product-workspace/artifacts");
+  await page
+    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+    .click();
+  await page.getByRole("button", { name: /Git metadata/ }).click();
+  await expect(page.getByLabel("Repository path")).toHaveValue(newPath);
+});
+
 test("recovers a document while its custom repository path is incomplete", async ({
   page,
 }) => {
@@ -469,10 +511,11 @@ test("compares restored edits with a competing save and saves a separate proposa
 
 for (const entry of [
   "new document",
+  "publish resolved document",
   "shared review draft",
   "local story",
 ] as const)
-  test(`continuing after conflict resolution keeps the resolved edit: ${entry}`, async ({
+  test(`conflict resolution keeps the resolved edit: ${entry}`, async ({
     page,
   }) => {
     const newBase = "b".repeat(40);
@@ -530,7 +573,7 @@ for (const entry of [
       await page.locator("#start-story").click();
     } else
       await page.goto(
-        `/product-workspace/drafts/${entry === "new document" ? "new" : draftNumber}`,
+        `/product-workspace/drafts/${entry === "shared review draft" ? draftNumber : "new"}`,
       );
     const title = page.getByLabel("Title", { exact: true });
     await title.fill("My proposed title");
@@ -550,6 +593,21 @@ for (const entry of [
     await expect(
       dialog.getByText("Resolved title", { exact: true }),
     ).toBeVisible();
+    if (entry === "publish resolved document") {
+      await page.route(`**${base}/changes/submit`, (route) =>
+        route.fulfill({ status: 202, json: { number: 17 } }),
+      );
+      await dialog.getByRole("button", { name: label }).click();
+      await expect(page).toHaveURL(/\/drafts\/17$/);
+      await page.goto("/product-workspace/artifacts");
+      await expect(
+        page.getByRole("heading", { name: "Documents", exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("link", { name: /Restore unsaved edits:/ }),
+      ).toHaveCount(0);
+      return;
+    }
     await dialog.getByRole("button", { name: "Continue editing" }).click();
     await expect(title).toHaveValue("Resolved title");
     await title.fill("Edited after resolution");

@@ -3284,7 +3284,8 @@ async function processForgejoReviewWebhookDelivery(
       event.pullRequest.head.revision === review.headRevision &&
       event.pullRequest.base.ref === review.targetBranch;
     const targetMatches =
-      event.pullRequest.base.revision === review.targetRevision;
+      event.pullRequest.base.revision === review.targetRevision &&
+      !(review.state === "stale" && review.errorCode === "target_changed");
     if (
       review.state === "stale" &&
       event.action !== "closed" &&
