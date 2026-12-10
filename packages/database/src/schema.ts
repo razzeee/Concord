@@ -17,6 +17,7 @@ import type {
   ScheduleStatus,
   ScheduleTriggerKind,
   WorkbenchCapture,
+  WorkbenchSearchPage,
   WorkspaceAccessTokenScope,
   PenpotObject,
   ThemeConfig,
@@ -2733,6 +2734,7 @@ export const interactiveThreads = pgTable(
       onDelete: "set null",
     }),
     scheduleRunId: uuid("schedule_run_id"),
+    startedBySchedule: boolean("started_by_schedule").notNull().default(false),
     parentThreadId: uuid("parent_thread_id").references(
       (): AnyPgColumn => interactiveThreads.id,
       { onDelete: "set null" },
@@ -2811,7 +2813,9 @@ export const workbenchSearchEntries = pgTable(
       .notNull()
       .references(() => workbenchSearchState.threadId, { onDelete: "cascade" }),
     entryId: bigint("entry_id", { mode: "number" }).notNull(),
-    kind: text("kind").$type<"user" | "assistant" | "question">().notNull(),
+    kind: text("kind")
+      .$type<WorkbenchSearchPage["items"][number]["kind"]>()
+      .notNull(),
     text: text("text").notNull(),
     prompt: text("prompt"),
     terms: text("terms").array().notNull(),

@@ -10,36 +10,44 @@ import {
   users,
   workbenchSearchEntries,
   workbenchSearchState,
+  workspaceAgentProfiles,
 } from "@concord/database";
+import { workbenchProfileRestriction } from "@concord/policy";
 import { and, asc, count, desc, eq, gt, sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
+import { getActiveWorkbenchProfileId } from "./interactive-workbench.js";
 
 type SearchEntry = typeof workbenchSearchEntries.$inferInsert;
 type Database = ReturnType<typeof createDatabase>["db"];
 type ThreadJournal = Pick<
   typeof interactiveThreads.$inferSelect,
-  "id" | "storagePath" | "scheduleRunId" | "scheduleId"
->;
+  "id" | "storagePath" | "startedBySchedule"
+> & {
+  state: Pick<
+    typeof workbenchSearchState.$inferSelect,
+    "lastEntryId" | "beforeEntryId" | "complete"
+  > | null;
+};
 
 const words = /[\p{L}\p{M}\p{N}_]+/gu;
 const normalizeWord = (word: string) => word.normalize("NFC").toLowerCase();
 function searchTerms(text: string) {
-  return Array.from(text.matchAll(words), ([word]) =>
-    word.length <= 240 ? normalizeWord(word) : "",
-  );
+  const terms = new Set<string>();
+  for (const [word] of text.matchAll(words)) {
+    if (word.length <= 240) terms.add(normalizeWord(word));
+  }
+  return [...terms];
 }
 
-function excerpt(text: string, terms: string[], phrase: boolean) {
-  const matches = Array.from(text.matchAll(words));
-  const first = matches.find((match, index) =>
-    phrase
-      ? terms.every(
-          (term, delta) =>
-            normalizeWord(matches[index + delta]?.[0] ?? "") === term,
+function excerpt(text: string, terms: string[], phrase: RegExp) {
+  const phraseIndex = text.search(phrase);
+  const firstTerm =
+    phraseIndex < 0
+      ? Array.from(text.matchAll(words)).find(([word]) =>
+          terms.includes(normalizeWord(word)),
         )
-      : terms.includes(normalizeWord(match[0])),
-  );
-  const start = Math.max(0, (first?.index ?? 0) - 65);
+      : undefined;
+  const start = Math.max(0, (firstTerm?.index ?? phraseIndex) - 65);
   const passage = text.slice(start, start + 320);
   return `${start ? "…" : ""}${passage}${start + passage.length < text.length ? "…" : ""}`;
 }
@@ -75,24 +83,49 @@ export function legacyWorkbenchQuestionAttribution(
 }
 
 async function indexJournal(db: Database, thread: ThreadJournal) {
+  const state = thread.state ?? {
+    lastEntryId: 0,
+    beforeEntryId: null,
+    complete: false,
+  };
+  const batch = await readInteractiveSearchBatch(
+    thread.storagePath,
+    state,
+    100,
+    legacyWorkbenchQuestionAttribution(db, thread.id),
+  );
+  if (
+    !batch ||
+    (batch.lastEntryId === state.lastEntryId &&
+      batch.beforeEntryId === state.beforeEntryId &&
+      batch.complete === state.complete)
+  )
+    return;
   await db.transaction(async (tx) => {
-    await tx
-      .insert(workbenchSearchState)
-      .values({ threadId: thread.id })
-      .onConflictDoNothing();
-    const [state] = await tx
-      .select()
-      .from(workbenchSearchState)
-      .where(eq(workbenchSearchState.threadId, thread.id))
-      .for("update");
-    if (!state) return;
-    const batch = await readInteractiveSearchBatch(
-      thread.storagePath,
-      state,
-      100,
-      legacyWorkbenchQuestionAttribution(tx, thread.id),
-    );
-    if (!batch) return;
+    const next = {
+      lastEntryId: batch.lastEntryId,
+      beforeEntryId: batch.beforeEntryId,
+      complete: batch.complete,
+    };
+    const [claimed] = thread.state
+      ? await tx
+          .update(workbenchSearchState)
+          .set(next)
+          .where(
+            and(
+              eq(workbenchSearchState.threadId, thread.id),
+              eq(workbenchSearchState.lastEntryId, state.lastEntryId),
+              sql`${workbenchSearchState.beforeEntryId} is not distinct from ${state.beforeEntryId}::bigint`,
+              eq(workbenchSearchState.complete, state.complete),
+            ),
+          )
+          .returning({ id: workbenchSearchState.threadId })
+      : await tx
+          .insert(workbenchSearchState)
+          .values({ threadId: thread.id, ...next })
+          .onConflictDoNothing()
+          .returning({ id: workbenchSearchState.threadId });
+    if (!claimed) return;
     const entries: SearchEntry[] = [];
     for (const item of batch.items) {
       if (
@@ -101,11 +134,17 @@ async function indexJournal(db: Database, thread: ThreadJournal) {
         item.kind !== "question"
       )
         continue;
-      const text = item.text
-        .replace(
-          /\s*<(mentioned_file|mentioned_symbol|skill_content)\s+[^>]+>[\s\S]*?<\/\1>\s*/g,
-          "\n",
-        )
+      const visibleText =
+        item.questionAnswers?.map(({ answer }) => answer).join("\n") ??
+        item.text;
+      const text = (
+        item.kind === "user"
+          ? visibleText.replace(
+              /\s*<(mentioned_file|mentioned_symbol|skill_content)\s+[^>]+>[\s\S]*?<\/\1>\s*/g,
+              "\n",
+            )
+          : visibleText
+      )
         .replaceAll("\0", "")
         .trim();
       const timestamp = new Date(item.timestamp ?? 0);
@@ -119,15 +158,12 @@ async function indexJournal(db: Database, thread: ThreadJournal) {
         kind: item.kind,
         text,
         prompt,
-        terms: prompt
-          ? [...searchTerms(prompt), "", ...searchTerms(text)]
-          : searchTerms(text),
+        terms: searchTerms(prompt ? `${prompt}\n${text}` : text),
         speaker:
           item.author?.name.replaceAll("\0", "") ??
           (item.kind === "assistant"
             ? "Assistant"
-            : item.kind === "user" &&
-                (thread.scheduleRunId || thread.scheduleId)
+            : item.kind === "user" && thread.startedBySchedule
               ? "Schedule"
               : "Participant"),
         timestamp,
@@ -138,20 +174,6 @@ async function indexJournal(db: Database, thread: ThreadJournal) {
         .insert(workbenchSearchEntries)
         .values(entries)
         .onConflictDoNothing();
-    if (
-      batch.lastEntryId !== state.lastEntryId ||
-      batch.beforeEntryId !== state.beforeEntryId ||
-      batch.complete !== state.complete
-    ) {
-      await tx
-        .update(workbenchSearchState)
-        .set({
-          lastEntryId: batch.lastEntryId,
-          beforeEntryId: batch.beforeEntryId,
-          complete: batch.complete,
-        })
-        .where(eq(workbenchSearchState.threadId, thread.id));
-    }
   });
 }
 
@@ -166,10 +188,18 @@ export function startWorkbenchSearchIndex(app: FastifyInstance, db: Database) {
         .select({
           id: interactiveThreads.id,
           storagePath: interactiveThreads.storagePath,
-          scheduleRunId: interactiveThreads.scheduleRunId,
-          scheduleId: interactiveThreads.scheduleId,
+          startedBySchedule: interactiveThreads.startedBySchedule,
+          state: {
+            lastEntryId: workbenchSearchState.lastEntryId,
+            beforeEntryId: workbenchSearchState.beforeEntryId,
+            complete: workbenchSearchState.complete,
+          },
         })
         .from(interactiveThreads)
+        .leftJoin(
+          workbenchSearchState,
+          eq(interactiveThreads.id, workbenchSearchState.threadId),
+        )
         .where(cursor ? gt(interactiveThreads.id, cursor) : undefined)
         .orderBy(asc(interactiveThreads.id))
         .limit(16);
@@ -214,22 +244,67 @@ export function startWorkbenchSearchIndex(app: FastifyInstance, db: Database) {
 
 export async function searchWorkbench(
   db: Database,
-  threadIds: string[],
+  workspaceId: string,
+  userId: string,
+  unreadableJournals: ReadonlySet<string>,
   query: WorkbenchSearchQuery,
 ): Promise<WorkbenchSearchPage> {
-  if (!threadIds.length) return { items: [], total: 0, complete: true };
   const { q, limit, offset } = query;
   const terms = searchTerms(q);
-  const phrase = ` ${terms.join(" ")} `;
-  const exact = sql<boolean>`strpos(' ' || array_to_string(${workbenchSearchEntries.terms}, ' ') || ' ', ${phrase}) > 0`;
-  const matches = and(
-    sql`${workbenchSearchEntries.threadId} = any(${sql.param(threadIds)}::uuid[])`,
-    terms.length
-      ? sql`${workbenchSearchEntries.terms} @> ${sql.param(terms)}::text[]`
-      : sql`false`,
+  const phraseParts = q
+    .normalize("NFC")
+    .split(/\s+/)
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = `(^|[^[:alnum:]_])${phraseParts.join("[[:space:]]+")}($|[^[:alnum:]_])`;
+  const exact = sql<boolean>`(
+    normalize(${workbenchSearchEntries.text}) ~* ${pattern}
+    or coalesce(normalize(${workbenchSearchEntries.prompt}) ~* ${pattern}, false)
+  )`;
+  const excerptPhrase = new RegExp(
+    `(?<![\\p{L}\\p{M}\\p{N}_])${phraseParts.join("\\s+")}(?![\\p{L}\\p{M}\\p{N}_])`,
+    "iu",
   );
   return db.transaction(
     async (tx) => {
+      const profiles = await tx
+        .select({
+          id: workspaceAgentProfiles.id,
+          scope: workspaceAgentProfiles.scope,
+          enabled: workspaceAgentProfiles.enabled,
+          ownerUserId: workspaceAgentProfiles.ownerUserId,
+        })
+        .from(workspaceAgentProfiles)
+        .where(eq(workspaceAgentProfiles.workspaceId, workspaceId));
+      const authorizedProfiles = new Set(
+        profiles
+          .filter((profile) => !workbenchProfileRestriction(profile, userId))
+          .map(({ id }) => id),
+      );
+      const threads = await tx
+        .select({
+          id: interactiveThreads.id,
+          agentProfileId: interactiveThreads.agentProfileId,
+        })
+        .from(interactiveThreads)
+        .where(eq(interactiveThreads.workspaceId, workspaceId));
+      const threadIds = threads
+        .filter(({ id, agentProfileId }) => {
+          if (
+            !authorizedProfiles.has(agentProfileId) ||
+            unreadableJournals.has(id)
+          )
+            return false;
+          const activeProfileId = getActiveWorkbenchProfileId(id);
+          return !activeProfileId || authorizedProfiles.has(activeProfileId);
+        })
+        .map(({ id }) => id);
+      if (!threadIds.length) return { items: [], total: 0, complete: true };
+      const matches = and(
+        sql`${workbenchSearchEntries.threadId} = any(${sql.param(threadIds)}::uuid[])`,
+        terms.length
+          ? sql`${workbenchSearchEntries.terms} @> ${sql.param(terms)}::text[]`
+          : sql`false`,
+      );
       const [coverage] = await tx
         .select({ count: count() })
         .from(workbenchSearchState)
@@ -246,14 +321,12 @@ export async function searchWorkbench(
       const rows = await tx
         .select({
           entry: workbenchSearchEntries,
-          exact,
           thread: {
             id: interactiveThreads.id,
             number: interactiveThreads.number,
             title: interactiveThreads.title,
             status: interactiveThreads.status,
-            scheduleId: interactiveThreads.scheduleId,
-            scheduleRunId: interactiveThreads.scheduleRunId,
+            startedBySchedule: interactiveThreads.startedBySchedule,
           },
         })
         .from(workbenchSearchEntries)
@@ -271,13 +344,13 @@ export async function searchWorkbench(
         .limit(limit)
         .offset(offset);
       return {
-        items: rows.map(({ entry, exact, thread }) => ({
+        items: rows.map(({ entry, thread }) => ({
           entryId: String(entry.entryId),
           kind: entry.kind,
           speaker: entry.speaker,
-          passage: excerpt(entry.text, terms, exact && !entry.prompt),
+          passage: excerpt(entry.text, terms, excerptPhrase),
           ...(entry.prompt
-            ? { prompt: excerpt(entry.prompt, terms, false) }
+            ? { prompt: excerpt(entry.prompt, terms, excerptPhrase) }
             : {}),
           timestamp: entry.timestamp.toISOString(),
           thread: {
@@ -285,7 +358,7 @@ export async function searchWorkbench(
             number: thread.number,
             title: thread.title,
             archived: thread.status === "archived",
-            scheduled: Boolean(thread.scheduleId || thread.scheduleRunId),
+            scheduled: thread.startedBySchedule,
           },
         })),
         total: result?.count ?? 0,

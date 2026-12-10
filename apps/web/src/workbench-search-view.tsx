@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { formatExactTime } from "@/lib/time";
+import { workbenchSearchQuerySchema } from "@concord/contracts";
 
 const pageSize = 20;
 const scrollId = "workbench-message-results";
@@ -98,7 +99,9 @@ export function WorkbenchSearchView({
               type="search"
               name="query"
               aria-label="Search messages"
-              maxLength={240}
+              maxLength={
+                workbenchSearchQuerySchema.shape.q.maxLength ?? undefined
+              }
               defaultValue={q}
               placeholder="Words, phrases, or code identifiers"
             />

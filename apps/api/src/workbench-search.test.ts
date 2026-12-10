@@ -339,7 +339,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       append(10, "Keep the legacy importer.", "2026-10-10T09:00:00.000Z");
       append(
         11,
-        "The importer still uses the LEGACY format with `request_command`.",
+        "The importer still uses the LEGACY format with the canonical `request_command`.",
         "2026-10-12T09:00:00.000Z",
       );
       append(
@@ -355,8 +355,13 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       );
       append(
         15,
-        "A partial request_command_experimental identifier.",
+        "A partial request_command_experimental identifier, not the canonical one.",
         "2026-10-13T09:00:00.000Z",
+      );
+      append(
+        16,
+        "Review the legacy / importer boundary.",
+        "2026-10-14T09:00:00.000Z",
       );
       restricted.append(
         10,
@@ -369,28 +374,27 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         .poll(async () => (await search(ownerCookie, "legacy")).json().total, {
           timeout: 10_000,
         })
-        .toBe(5);
+        .toBe(6);
       const pages = await Promise.all(
-        [0, 1, 2, 3].map((offset) =>
+        [0, 1, 2, 3, 4].map((offset) =>
           search(readerCookie, "LEGACY importer", offset, 1),
         ),
       );
-      expect(pages.map((page) => page.json().total)).toEqual([3, 3, 3, 3]);
+      expect(pages.map((page) => page.json().total)).toEqual([4, 4, 4, 4, 4]);
       expect(
         pages.flatMap((page) =>
           page.json().items.map((item: { entryId: string }) => item.entryId),
         ),
-      ).toEqual(["10", "11", "12"]);
+      ).toEqual(["10", "16", "11", "12"]);
       expect(
-        (await search(readerCookie, "request_command")).json(),
+        (await search(readerCookie, "canonical request_command")).json(),
       ).toMatchObject({
-        total: 2,
+        total: 1,
         items: [
           {
             entryId: "11",
             passage: expect.stringContaining("`request_command`"),
           },
-          { entryId: "4" },
         ],
       });
     },
@@ -398,7 +402,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
 
   test(
     "finds live and archived messages during backfill and counts coverage only for readable journals",
-    { timeout: 20_000 },
+    { timeout: 30_000 },
     async () => {
       const restricted = await createThread(
         personalAgentId,
@@ -411,11 +415,24 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         workspaceId,
         "Saturday import",
       );
+      const empty = await createThread();
+      await database.db.insert(interactiveThreads).values(
+        Array.from({ length: 31 }, (_, index) => ({
+          workspaceId,
+          agentProfileId: botId,
+          createdByUserId: ownerId,
+          title: `Newer thread ${index + 1}`,
+          branch: "main",
+          worktreePath: empty.worktreePath,
+          storagePath: empty.storagePath,
+          status: "archived" as const,
+        })),
+      );
       await database.db
         .update(interactiveThreads)
         .set({
           status: "archived",
-          scheduleRunId: randomUUID(),
+          startedBySchedule: true,
           updatedAt: new Date("2025-01-01"),
         })
         .where(eq(interactiveThreads.id, historical.id));
@@ -433,6 +450,14 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         journal.close();
       }
       historical.append(350, "pi.user", content("New bronze sprocket"));
+      const rail = await app.inject({
+        url: `/api/workspaces/${workspaceId}/workbench/threads`,
+        headers: { cookie: readerCookie },
+      });
+      expect(rail.headers["x-concord-next-cursor"]).toBeDefined();
+      expect(rail.json()).not.toContainEqual(
+        expect.objectContaining({ id: historical.id }),
+      );
 
       await expect
         .poll(
@@ -498,7 +523,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
 
   test(
     "finds submitted answers with an attribution and reopens the same exchange after the journal is closed",
-    { timeout: 20_000 },
+    { timeout: 35_000 },
     async () => {
       const questions = [
         {
@@ -592,7 +617,9 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         });
         expect(submitted.statusCode, submitted.body).toBe(202);
         await expect
-          .poll(async () => (await handle.snapshot()).pendingQuestions)
+          .poll(async () => (await handle.snapshot()).pendingQuestions, {
+            timeout: 8_000,
+          })
           .toHaveLength(1);
         await database.db
           .update(interactiveThreads)
@@ -600,8 +627,9 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           .where(eq(interactiveThreads.id, thread.id));
         const [pending] = (await handle.snapshot()).pendingQuestions;
         await expect
-          .poll(async () =>
-            (await search(ownerCookie, "about migrations")).json(),
+          .poll(
+            async () => (await search(ownerCookie, "about migrations")).json(),
+            { timeout: 10_000 },
           )
           .toMatchObject({
             total: 1,
@@ -687,38 +715,49 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         });
         expect((await searchDecision()).json().total).toBe(1);
 
-        const historicalJournal = new DatabaseSync(
-          join(thread.storagePath, "session.sqlite"),
-        );
-        try {
-          historicalJournal
-            .prepare(
-              "UPDATE entries SET record = json_remove(record, '$.model[0].details.concordQuestion') WHERE id = ?",
-            )
-            .run(Number(entryId));
-        } finally {
-          historicalJournal.close();
-        }
-        await database.db
-          .delete(workbenchSearchState)
-          .where(eq(workbenchSearchState.threadId, thread.id));
-        await expect
-          .poll(async () => (await searchDecision()).json(), {
-            timeout: 10_000,
-          })
-          .toMatchObject({
-            total: 1,
-            items: [{ entryId, kind: "question", speaker: "Mira" }],
+        for (const [authorPath, timePath] of [
+          [
+            "$.model[0].details.concordQuestion.author",
+            "$.model[0].details.concordQuestion.respondedAt",
+          ],
+          [
+            "$.model[0].details.concordQuestion",
+            "$.model[0].details.concordQuestion",
+          ],
+        ]) {
+          const historicalJournal = new DatabaseSync(
+            join(thread.storagePath, "session.sqlite"),
+          );
+          try {
+            historicalJournal
+              .prepare(
+                "UPDATE entries SET record = json_remove(record, ?, ?) WHERE id = ?",
+              )
+              .run(authorPath!, timePath!, Number(entryId));
+          } finally {
+            historicalJournal.close();
+          }
+          await database.db
+            .delete(workbenchSearchState)
+            .where(eq(workbenchSearchState.threadId, thread.id));
+          await expect
+            .poll(async () => (await searchDecision()).json(), {
+              timeout: 10_000,
+            })
+            .toMatchObject({
+              total: 1,
+              items: [{ entryId, kind: "question", speaker: "Mira" }],
+            });
+          expect((await open(readerCookie)).json()).toMatchObject({
+            items: expect.arrayContaining([
+              expect.objectContaining({
+                id: entryId,
+                kind: "question",
+                author: expect.objectContaining({ name: "Mira" }),
+              }),
+            ]),
           });
-        expect((await open(readerCookie)).json()).toMatchObject({
-          items: expect.arrayContaining([
-            expect.objectContaining({
-              id: entryId,
-              kind: "question",
-              author: expect.objectContaining({ name: "Mira" }),
-            }),
-          ]),
-        });
+        }
       } finally {
         await closeInteractiveSession(thread.id);
         await new Promise<void>((resolve, reject) =>

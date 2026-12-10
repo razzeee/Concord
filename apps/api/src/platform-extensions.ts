@@ -8005,42 +8005,44 @@ export function registerPlatformExtensionRoutes(
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
       const query = workbenchSearchQuerySchema.parse(request.query);
-      const readable: string[] = [];
-      let cursor: string | undefined;
-      while (true) {
-        const threads: (typeof interactiveThreads.$inferSelect)[] = await db
-          .select()
-          .from(interactiveThreads)
-          .where(
-            and(
-              eq(interactiveThreads.workspaceId, ctx.workspaceId),
-              cursor ? gt(interactiveThreads.id, cursor) : undefined,
-            ),
-          )
-          .orderBy(asc(interactiveThreads.id))
-          .limit(32);
-        if (!threads.length) break;
-        await Promise.all(
-          threads.map(async (thread) => {
-            try {
-              await readThreadJournal(ctx, thread, (current) => {
-                readable.push(current.id);
-              });
-            } catch (error) {
-              if (
-                !(error instanceof ExtensionHttpError) ||
-                !["agent_profile_required", "thread_not_found"].includes(
-                  error.errorCode,
-                )
-              )
-                throw error;
-            }
-          }),
+      const switching = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            sql`exists (
+          select 1 from ${workbenchMessageRequests}
+          where ${workbenchMessageRequests.threadId} = ${interactiveThreads.id}
+          and ${workbenchMessageRequests.modelUpdate} is not null
+        )`,
+          ),
         );
-        cursor = threads.at(-1)?.id;
+      const unreadableJournals = new Set<string>();
+      for (const thread of switching) {
+        await withThreadMutation(thread.id, () =>
+          reconcileAcceptedMessageModels(thread, "opening"),
+        ).catch((error: unknown) => {
+          unreadableJournals.add(thread.id);
+          if (!(
+            error instanceof ExtensionHttpError &&
+            error.errorCode === "thread_not_found"
+          )) {
+            app.log.warn(
+              { threadId: thread.id },
+              "Could not reconcile Workbench profile for search",
+            );
+          }
+        });
       }
       reply.header("Cache-Control", "private, no-store");
-      return searchWorkbench(db, readable, query);
+      return searchWorkbench(
+        db,
+        ctx.workspaceId,
+        ctx.user.id,
+        unreadableJournals,
+        query,
+      );
     },
   );
 

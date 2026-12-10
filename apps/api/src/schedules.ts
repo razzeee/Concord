@@ -1080,6 +1080,7 @@ export function registerScheduleRoutes(
             modelOverride: schedule.modelOverride,
             scheduleId: schedule.id,
             scheduleRunId: runId,
+            startedBySchedule: true,
             title,
             status: "active",
             createdAt: now,

@@ -26,6 +26,7 @@ import {
   type CompactionSettings,
   type EntryId,
   type EntryQuery,
+  type EntryRecord,
   type Report,
   type SessionEnd,
   type SignalResult,
@@ -1002,6 +1003,7 @@ function questionTranscriptItem(
   details: Record<string, unknown>,
   toolCallId: string | undefined,
   timestamp: string | undefined,
+  rawResponse: string,
 ): NormalizedTranscriptItem | null {
   const answers = workbenchQuestionAnswersSchema.safeParse(details.answers);
   if (!answers.success) return null;
@@ -1009,7 +1011,7 @@ function questionTranscriptItem(
   return {
     id,
     kind: "question",
-    text: answers.data.map(({ answer }) => answer).join("\n"),
+    text: rawResponse,
     questionAnswers: answers.data,
     toolName: "question",
     toolCallId,
@@ -1200,6 +1202,7 @@ function normalizeTranscriptEntries(
           details,
           toolCallId,
           timestamp,
+          extractModelText(firstMsg?.content),
         );
         if (answer) {
           items.push(answer);
@@ -1466,7 +1469,8 @@ async function readJournalTranscript(
       id,
     );
     if (!row) continue;
-    const entry = asUnknownRecord(JSON.parse(row.record));
+    const entry: EntryRecord = JSON.parse(row.record);
+    if (entry?.id !== id || typeof entry.kind !== "string") continue;
     if (
       searchOnly &&
       entry.kind === "pi.user" &&
@@ -1480,15 +1484,45 @@ async function readJournalTranscript(
       );
       if (!submitted) continue;
     }
-    if (entry.kind === "pi.tool-result" && Array.isArray(entry.model)) {
-      const result = asUnknownRecord(entry.model[0]);
+    if (entry.kind === "pi.tool-result") {
+      const result = entry.model?.[0];
       if (
+        result?.role === "toolResult" &&
         result.toolName === "question" &&
         !result.isError &&
-        typeof result.toolCallId === "string" &&
-        typeof entry.byTaskId === "number" &&
-        !asUnknownRecord(result.details).concordQuestion
+        entry.byTaskId !== undefined
       ) {
+        const details = asUnknownRecord(
+          asUnknownRecord(result.details).concordQuestion,
+        );
+        const rawResponse = extractModelText(result.content, false);
+        const timestamp = new Date(result.timestamp).toISOString();
+        const recorded = questionTranscriptItem(
+          String(id),
+          details,
+          result.toolCallId,
+          timestamp,
+          rawResponse,
+        );
+        if (recorded) {
+          const attribution =
+            !recorded.author || typeof details.respondedAt !== "string"
+              ? await attributeQuestion(String(entry.byTaskId))
+              : undefined;
+          items.push(
+            attribution
+              ? {
+                  ...recorded,
+                  author: recorded.author ?? attribution.author,
+                  timestamp:
+                    typeof details.respondedAt === "string"
+                      ? recorded.timestamp
+                      : attribution.respondedAt,
+                }
+              : recorded,
+          );
+          continue;
+        }
         const input = await tx.get<{ record: string }>(
           `SELECT entries.record FROM tasks JOIN entries
            ON entries.conversation_id = tasks.conversation_id
@@ -1497,20 +1531,21 @@ async function readJournalTranscript(
           entry.byTaskId,
           ROOT_CONVERSATION_ID,
         );
-        const assistant = asUnknownRecord(input && JSON.parse(input.record));
-        const message = asUnknownRecord(
-          Array.isArray(assistant.model) ? assistant.model[0] : undefined,
+        const assistant: EntryRecord | undefined =
+          input && JSON.parse(input.record);
+        const message = assistant?.model?.[0];
+        const call =
+          message?.role === "assistant"
+            ? message.content.find(
+                (block) =>
+                  block.type === "toolCall" &&
+                  block.id === result.toolCallId &&
+                  block.name === "question",
+              )
+            : undefined;
+        const parameters = questionParametersSchema.safeParse(
+          call?.type === "toolCall" ? call.arguments : undefined,
         );
-        const call = (Array.isArray(message.content) ? message.content : [])
-          .map(asUnknownRecord)
-          .find(
-            (block) =>
-              block.type === "toolCall" &&
-              block.id === result.toolCallId &&
-              block.name === "question",
-          );
-        const parameters = questionParametersSchema.safeParse(call?.arguments);
-        const rawResponse = extractModelText(result.content, false);
         const response = questionResponseSchema.safeParse(
           parseJson(rawResponse),
         );
@@ -1524,9 +1559,8 @@ async function readJournalTranscript(
             String(entry.id),
             { answers, ...attribution },
             result.toolCallId,
-            typeof result.timestamp === "number"
-              ? new Date(result.timestamp).toISOString()
-              : undefined,
+            timestamp,
+            rawResponse,
           );
           if (answer) {
             items.push(answer);
@@ -1565,36 +1599,39 @@ export async function readInteractiveSearchBatch(
     return await db.transaction(async (tx) => {
       type Row = { id: number };
       const { lastEntryId, beforeEntryId, complete } = state;
-      const historical = complete
-        ? []
-        : beforeEntryId === null
+      const initial = lastEntryId === 0 && !complete;
+      const historical = initial
+        ? await tx.all<Row>(
+            `SELECT id FROM entries WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`,
+            ROOT_CONVERSATION_ID,
+            limit + 1,
+          )
+        : beforeEntryId !== null
           ? await tx.all<Row>(
-              `SELECT id FROM entries WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`,
-              ROOT_CONVERSATION_ID,
-              limit + 1,
-            )
-          : await tx.all<Row>(
               `SELECT id FROM entries WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
               ROOT_CONVERSATION_ID,
               beforeEntryId,
               limit + 1,
-            );
-      const recent =
-        complete || beforeEntryId !== null
-          ? await tx.all<Row>(
-              `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?`,
-              ROOT_CONVERSATION_ID,
-              lastEntryId,
-              limit,
             )
           : [];
+      const recent = !initial
+        ? await tx.all<Row>(
+            `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?`,
+            ROOT_CONVERSATION_ID,
+            lastEntryId,
+            limit + 1,
+          )
+        : [];
       const remainingBefore =
         historical.length > limit ? historical[limit - 1]!.id : null;
-      const batch = [...historical.slice(0, limit).reverse(), ...recent];
+      const batch = [
+        ...historical.slice(0, limit).reverse(),
+        ...recent.slice(0, limit),
+      ];
       return {
         lastEntryId: Math.max(lastEntryId, batch.at(-1)?.id ?? 0),
         beforeEntryId: remainingBefore,
-        complete: remainingBefore === null,
+        complete: remainingBefore === null && recent.length <= limit,
         items: await readJournalTranscript(tx, batch, true, attributeQuestion),
       };
     });
