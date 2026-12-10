@@ -1,16 +1,22 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
-import { loadBrowserRuntime } from "/opt/concord/browser-qa/node_modules/specpi-browser-qa/src/core.mjs";
-import { startDraftPreview } from "./draft-preview.mjs";
 
 const fixture = process.argv[2];
-const server = await startDraftPreview(fixture);
 const input = process.argv[4] ? JSON.parse(process.argv[4]) : null;
 const viewport = input
   ? { width: input.width, height: input.height }
   : { width: 390, height: 844 };
 let browser;
+let server;
+let outcome = "Blocked";
+let observation = "The disposable preview could not start.";
+let screenshot = null;
 try {
+  const { startDraftPreview } = await import("./draft-preview.mjs");
+  server = await startDraftPreview(fixture);
+  observation = "The pinned browser QA runtime is unavailable.";
+  const { loadBrowserRuntime } =
+    await import("/opt/concord/browser-qa/node_modules/specpi-browser-qa/src/core.mjs");
   const { playwright } = await loadBrowserRuntime();
   const manifest = JSON.parse(
     await readFile(
@@ -19,14 +25,15 @@ try {
     ),
   );
   assert.equal(manifest.version, "0.3.0");
+  observation = "The pinned Chromium browser could not start.";
   browser = await playwright.chromium.launch();
   assert.equal(browser.version(), "151.0.7922.34");
   const page = await browser.newPage({ viewport });
   const url = `http://127.0.0.1:${server.address().port}/`;
+  observation = "The disposable preview did not become ready.";
   await page.goto(url);
   await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
-  let outcome = "Blocked";
-  let observation = "The contributor fixture is missing.";
+  observation = "The contributor fixture is missing.";
   if (
     input &&
     (process.argv[5] !== "Submit a named draft and reload." ||
@@ -38,19 +45,22 @@ try {
     observation =
       "This preview cannot test the confirmed action or expectation.";
   } else if (await page.getByLabel("Draft name").isVisible()) {
-    const name = "Disposable contributor draft";
+    const name = process.argv[7] || "Disposable contributor draft";
+    observation =
+      "The browser could not observe the submitted draft before reload.";
     await page.getByLabel("Draft name").fill(name);
     await page.getByRole("button", { name: "Submit draft" }).click();
     await page.getByRole("listitem").filter({ hasText: name }).waitFor();
+    observation = "The browser could not read the draft list after reload.";
     await page.reload();
     await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
-    const persisted = await page
-      .getByRole("listitem")
-      .filter({ hasText: name })
-      .isVisible();
+    const names = await page.getByRole("listitem").allTextContents();
+    const persisted = names.includes(name);
     observation = persisted
       ? "The submitted draft is listed after reload."
-      : "The list is empty after reload.";
+      : names.length
+        ? "The submitted draft is missing from the list after reload."
+        : "The list is empty after reload.";
     outcome =
       observation ===
       (process.argv[6] ?? "The submitted draft is listed after reload.")
@@ -61,27 +71,31 @@ try {
   if (capture === "optional-unavailable" || capture === "required-unavailable")
     await page.close();
   const captureBytes = await page.screenshot().catch(() => null);
-  const screenshot =
+  screenshot =
     captureBytes && captureBytes.length <= 7 * 1024 * 1024
       ? captureBytes
       : null;
   if (
+    outcome !== "Blocked" &&
     !screenshot &&
     (capture === "required-unavailable" || capture === "required")
   ) {
     outcome = "Blocked";
     observation = "The required screenshot could not be captured.";
   }
-  console.log(
-    JSON.stringify({
-      outcome,
-      observation,
-      viewport,
-      ...(input && { id: input.id, revision: input.revision }),
-      screenshot: screenshot?.toString("base64") ?? null,
-    }),
-  );
+} catch {
+  outcome = "Blocked";
 } finally {
   await browser?.close();
-  server.close();
+  server?.close();
 }
+console.log(
+  JSON.stringify({
+    outcome,
+    observation,
+    viewport,
+    ...(input && { id: input.id, revision: input.revision }),
+    screenshot: screenshot?.toString("base64") ?? null,
+    draftName: process.argv[7] || "Disposable contributor draft",
+  }),
+);

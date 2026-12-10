@@ -5259,6 +5259,10 @@ export function registerPlatformExtensionRoutes(
       );
       return {
         storyRevision: story.revision,
+        storyCurrent:
+          story.status !== "archived" &&
+          story.sourceStatus === "current" &&
+          story.sourceRevision === story.revision,
         criteria: storyCriterionPassages(story.markdown),
         application,
         previewDefaults: configuredPreview(application)
@@ -5382,6 +5386,7 @@ export function registerPlatformExtensionRoutes(
           confirmedBy: ctx.user.id,
           proposal,
           outcome: queued ? "Pending" : "Blocked",
+          requireScreenshot: config?.requireScreenshot ?? false,
           observation,
         })
         .returning();

@@ -37,9 +37,11 @@
     "@concord/contracts": "workspace:*",
     "@concord/database": "workspace:*",
     "@concord/policy": "workspace:*",
-    "drizzle-orm": "^0.44.5"
+    "drizzle-orm": "^0.44.5",
+    "pngjs": "^7.0.0"
   },
   "devDependencies": {
+    "@types/pngjs": "^6.0.5",
     "typescript": "^5.9.2",
     "vitest": "^5.1.2"
   }

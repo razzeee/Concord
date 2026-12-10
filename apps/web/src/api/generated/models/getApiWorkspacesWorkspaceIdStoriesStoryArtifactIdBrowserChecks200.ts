@@ -12,6 +12,7 @@ import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200P
 export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200 = {
   /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
   storyRevision: string;
+  storyCurrent: boolean;
   criteria: GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200CriteriaItem[];
   application: GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200Application;
   previewDefaults?: GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200PreviewDefaults;

@@ -83,6 +83,9 @@ async function load(tx: Transaction, operationId: string, lock: boolean) {
   return (await (lock ? query.for("update") : query))[0];
 }
 type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
+function isBrowserCheckCommand(command: typeof commandRequests.$inferSelect) {
+  return command.agentEventIdentity === `browser-check:${command.id}`;
+}
 
 async function authority(
   tx: Transaction,
@@ -296,7 +299,7 @@ async function transition(
 ) {
   const { command, execution } = row;
   if (
-    command.agentEventIdentity === `browser-check:${command.id}` &&
+    isBrowserCheckCommand(command) &&
     [
       "source_preparation_failed",
       "verification_denied",
@@ -766,24 +769,23 @@ export async function finishCommandExecution(
       .update(commandRequests)
       .set({ status: terminal.state, completedAt: now, updatedAt: now })
       .where(eq(commandRequests.id, row.command.id));
-    const [check] =
-      row.command.agentEventIdentity === `browser-check:${row.command.id}`
-        ? await tx
-            .select()
-            .from(storyBrowserChecks)
-            .where(
-              and(
-                eq(storyBrowserChecks.id, row.command.id),
-                eq(storyBrowserChecks.workspaceId, job.workspaceId),
-              ),
-            )
-            .for("update")
-        : [];
+    const [check] = isBrowserCheckCommand(row.command)
+      ? await tx
+          .select()
+          .from(storyBrowserChecks)
+          .where(
+            and(
+              eq(storyBrowserChecks.id, row.command.id),
+              eq(storyBrowserChecks.workspaceId, job.workspaceId),
+            ),
+          )
+          .for("update")
+      : [];
     if (check && check.outcome === "Pending") {
       const evidence = await collectBrowserCheck(
         check,
         terminal,
-        row.command.request.command.arguments[2] === "required",
+        check.requireScreenshot,
         artifactStore,
       );
       await tx
@@ -997,8 +999,7 @@ export async function finishUnstartedCommandExecution(
           updatedAt: now,
         })
         .where(eq(commandRequests.id, row.command.id));
-      const browserCheck =
-        row.command.agentEventIdentity === `browser-check:${row.command.id}`;
+      const browserCheck = isBrowserCheckCommand(row.command);
       const lifecycle = {
         status: cancelled
           ? ("cancelled" as const)
@@ -1114,7 +1115,7 @@ export async function blockQueuedBrowserChecks(db: Database) {
       if (
         !row ||
         row.execution.state !== "queued" ||
-        row.command.agentEventIdentity !== `browser-check:${candidate.id}`
+        !isBrowserCheckCommand(row.command)
       )
         return;
       const now = new Date();
@@ -1215,7 +1216,7 @@ export async function reconcileStaleCommands(db: Database) {
         completedAt: now,
         updatedAt: now,
       };
-      if (command.agentEventIdentity === `browser-check:${command.id}`)
+      if (isBrowserCheckCommand(command))
         await tx
           .update(storyBrowserChecks)
           .set({

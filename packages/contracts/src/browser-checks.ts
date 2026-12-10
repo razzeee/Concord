@@ -25,6 +25,26 @@ export type BrowserCheckProposal = z.infer<typeof browserCheckProposalSchema>;
 export const draftPreviewAction = "Submit a named draft and reload.";
 export const draftPreviewExpectation =
   "The submitted draft is listed after reload.";
+export function draftPreviewInstructions(action: string, expected: string) {
+  const command =
+    /^submit (?:a named draft|a draft named "([^"\r\n]{1,200})")(?: and |[.]\s+)reload(?: the page)?[.]?$/i.exec(
+      action,
+    );
+  if (!command || command[1]?.trim() === "") return null;
+  const expectation = expected.trim().replace(/\.$/, "").toLowerCase();
+  const listed = [
+    "the submitted draft is listed after reload",
+    "my named draft remains in the list",
+    "the submitted draft persists after reload",
+  ].includes(expectation);
+  if (!listed && expectation !== "the list is empty after reload") return null;
+  return {
+    name: command[1] ?? "Disposable contributor draft",
+    expected: listed
+      ? draftPreviewExpectation
+      : "The list is empty after reload.",
+  };
+}
 export const browserPreviewConfigSchema =
   browserCheckProposalSchema.shape.application
     .extend({
@@ -43,7 +63,9 @@ export const draftPreviewRecordSchema = z.strictObject({
   observation: z.string().trim().min(1).max(1000),
   outcome: z.enum(["Passed", "Failed", "Blocked"]),
   screenshot: z.string().nullable(),
+  draftName: z.string().max(200).optional(),
 });
+export type DraftPreviewRecord = z.infer<typeof draftPreviewRecordSchema>;
 
 export const browserCheckSchema = browserCheckProposalSchema.extend({
   id: z.uuid(),
@@ -56,6 +78,7 @@ export const browserCheckSchema = browserCheckProposalSchema.extend({
 
 export const storyChecksSchema = z.object({
   storyRevision: commitShaSchema,
+  storyCurrent: z.boolean(),
   criteria: z.array(criterionPassageSchema),
   application: browserCheckProposalSchema.shape.application.nullable(),
   previewDefaults: z

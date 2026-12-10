@@ -15264,6 +15264,9 @@
                       "type": "string",
                       "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
                     },
+                    "storyCurrent": {
+                      "type": "boolean"
+                    },
                     "criteria": {
                       "type": "array",
                       "items": {
@@ -15466,6 +15469,7 @@
                   },
                   "required": [
                     "storyRevision",
+                    "storyCurrent",
                     "criteria",
                     "application",
                     "attempts"
