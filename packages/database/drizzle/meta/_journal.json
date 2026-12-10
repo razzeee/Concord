@@ -85,6 +85,13 @@
       "when": 1796892452937,
       "tag": "0011_draft_merge_receipt",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796892452938,
+      "tag": "0012_story_browser_checks",
+      "breakpoints": true
     }
   ]
 }

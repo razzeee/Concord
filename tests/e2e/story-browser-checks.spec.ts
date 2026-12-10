@@ -1,0 +1,223 @@
+import { expect, test } from "@playwright/test";
+import type { BrowserCheck, BrowserCheckProposal } from "@concord/contracts";
+
+test("review one criterion before each attempt and keep the original evidence after archival", async ({
+  page,
+}, testInfo) => {
+  const workspaceId = "11111111-2222-4333-8444-555555555555";
+  const base = `/api/workspaces/${workspaceId}`;
+  const path = "context/product/stories/draft.md";
+  const criterion = {
+    offset: 25,
+    text: "- The submitted draft persists after reload.",
+  };
+  const revision = "a".repeat(40);
+  const application = {
+    connectionId: workspaceId,
+    generation: 1,
+    revision: "b".repeat(40),
+  };
+  let archived = false;
+  let reordered = false;
+  const attempts: BrowserCheck[] = [];
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const url = new URL(route.request().url()).pathname;
+      const storyRevision = archived
+        ? "c".repeat(40)
+        : reordered
+          ? "d".repeat(40)
+          : revision;
+      const criteria = archived
+        ? []
+        : reordered
+          ? [
+              { offset: 25, text: "- Give the draft a title." },
+              { ...criterion, offset: 51 },
+            ]
+          : [criterion];
+      if (url.endsWith("/stories/draft/browser-checks")) {
+        if (route.request().method() === "POST") {
+          const proposal = route
+            .request()
+            .postDataJSON() as BrowserCheckProposal;
+          attempts.unshift({
+            ...proposal,
+            id: crypto.randomUUID(),
+            confirmedBy: workspaceId,
+            confirmedAt: new Date().toISOString(),
+            outcome: "Blocked",
+            observation: "This application has no configured preview.",
+            hasScreenshot: false,
+          });
+          return route.fulfill({ status: 201, json: attempts[0] });
+        }
+        return route.fulfill({
+          json: {
+            storyRevision,
+            criteria,
+            application,
+            attempts,
+          },
+        });
+      }
+      const artifact = {
+        id: "draft",
+        path,
+        type: "story",
+        title: "Submit a draft",
+        status: archived ? "archived" : "approved",
+        owners: [],
+        capabilities: ["product"],
+        properties: {},
+        links: [],
+        relationships: [],
+        errors: [],
+        authoritative: true,
+        markdown: `## Acceptance criteria\n${archived ? "The draft has a title." : criteria.map((item) => item.text).join("\n")}`,
+      };
+      const responses: Record<string, unknown> = {
+        "/api/session": {
+          user: {
+            id: workspaceId,
+            name: "Engineer",
+            email: "engineer@example.test",
+          },
+        },
+        "/api/account/theme": { themePreference: "system" },
+        "/api/workspaces": [
+          {
+            id: workspaceId,
+            slug: "drafts",
+            name: "Drafts",
+            role: "engineer",
+            capabilities: ["core", "product"],
+            actions: ["workspace.view", "engineering.use"],
+          },
+        ],
+        [`${base}/artifact`]: {
+          artifact,
+          indexStatus: "current",
+          sourceStatus: "current",
+          sourceRevision: storyRevision,
+          indexedRevision: storyRevision,
+          backlinks: [],
+          incomingRelationships: [],
+          outgoingRelationships: [],
+        },
+        [`${base}/artifacts`]: {
+          indexStatus: "current",
+          indexedRevision: storyRevision,
+          artifacts: [artifact],
+        },
+        [`${base}/analysis-sessions`]: { sessions: [] },
+        [`${base}/pull-requests`]: { pullRequests: [] },
+        [`${base}/drafts`]: { drafts: [] },
+      };
+      return route.fulfill({ json: responses[url] ?? [] });
+    },
+  );
+  await page.emulateMedia({
+    colorScheme: testInfo.project.name === "narrow" ? "dark" : "light",
+  });
+  await page.goto(`/drafts/artifacts/${path}`, {
+    waitUntil: "domcontentloaded",
+  });
+  const card = page.getByLabel("Browser checks", { exact: true });
+  const select = card.getByLabel("Acceptance criterion");
+  await select.selectOption(String(criterion.offset));
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(card.getByText("No confirmed checks yet.")).toBeVisible();
+  await select.selectOption(String(criterion.offset));
+  await card
+    .getByLabel("Expected outcome")
+    .fill("My named draft remains in the list.");
+  await card.getByLabel("Viewport width").fill("412");
+  await card
+    .getByLabel("Action", { exact: true })
+    .fill("Submit a named draft.\nReload the page.");
+  expect(attempts).toHaveLength(0);
+  await card.getByRole("button", { name: "Confirm browser check" }).click();
+  await expect(
+    card.getByRole("heading", {
+      name: "Blocked This application has no configured preview.",
+    }),
+  ).toBeVisible();
+  expect(attempts[0]).toMatchObject({
+    action: "Submit a named draft.\nReload the page.",
+    width: 412,
+    expected: "My named draft remains in the list.",
+    criterion,
+    storyRevision: revision,
+    application,
+  });
+  reordered = true;
+  await expect(card.getByText(/^Action: Submit a named draft/)).toHaveCSS(
+    "white-space",
+    "pre-wrap",
+  );
+  await page.reload();
+  await card.getByRole("button", { name: "Retry check" }).click();
+  await expect(select).toHaveValue("51");
+  await expect(card.getByLabel("Expected outcome")).toHaveValue(
+    attempts[0]!.expected,
+  );
+  expect(attempts).toHaveLength(1);
+  await select.selectOption("25");
+  await expect(card.getByLabel("Expected outcome")).toHaveValue(
+    "Give the draft a title.",
+  );
+  await card.getByRole("button", { name: "Retry check" }).click();
+  await card.getByRole("button", { name: "Confirm browser check" }).click();
+  await expect(card.getByText("Screenshot unavailable")).toHaveCount(2);
+  expect(attempts[0]).toMatchObject({
+    storyRevision: "d".repeat(40),
+    criterion: { ...criterion, offset: 51 },
+  });
+  expect(attempts[1]).toMatchObject({ storyRevision: revision, criterion });
+  attempts.unshift(
+    {
+      ...attempts[0]!,
+      id: crypto.randomUUID(),
+      outcome: "Passed",
+      observation: "The submitted draft is listed after reload.",
+      hasScreenshot: true,
+    },
+    {
+      ...attempts[0]!,
+      id: crypto.randomUUID(),
+      outcome: "Failed",
+      observation: "The list is empty after reload.",
+    },
+  );
+  archived = true;
+  await page.reload();
+  await expect(
+    card.getByRole("heading", {
+      name: "Passed The submitted draft is listed after reload.",
+    }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("heading", {
+      name: "Failed The list is empty after reload.",
+    }),
+  ).toBeVisible();
+  await expect(
+    card.getByRole("link", { name: "Open screenshot" }),
+  ).toHaveAttribute(
+    "href",
+    `${base}/stories/draft/browser-checks/${attempts[0]!.id}/screenshot`,
+  );
+  await expect(card.getByText("Tested an earlier story revision")).toHaveCount(
+    4,
+  );
+  await expect(card.getByText(criterion.text, { exact: true })).toHaveCount(4);
+  await expect(card.getByRole("button")).toHaveCount(0);
+  const screenshot = testInfo.outputPath("archived-checks.png");
+  await card.locator("article").first().screenshot({ path: screenshot });
+  await testInfo.attach("Archived story check history", {
+    path: screenshot,
+    contentType: "image/png",
+  });
+});

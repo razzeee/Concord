@@ -158,7 +158,11 @@ type HttpContract = {
   body?: z.ZodType;
   querystring?: z.ZodType;
   headers?: z.ZodType;
-  response: Record<number, z.ZodType | typeof sse | typeof binary>;
+  response: Record<
+    number,
+    | z.ZodType
+    | { content: Record<string, { schema: z.ZodType }>; description: string }
+  >;
 };
 function response(
   code: number,
@@ -773,6 +777,23 @@ export const workspaceContracts: Record<string, HttpContract> = {
       ),
     }),
   ),
+  "GET /stories/:storyArtifactId/browser-checks": read(c.storyChecksSchema),
+  "GET /stories/:storyArtifactId/browser-checks/:attemptId": read(
+    c.browserCheckSchema,
+  ),
+  "POST /stories/:storyArtifactId/browser-checks": response(
+    201,
+    c.browserCheckSchema,
+    c.browserCheckProposalSchema,
+  ),
+  "GET /stories/:storyArtifactId/browser-checks/:attemptId/screenshot": {
+    response: {
+      200: {
+        content: { "image/png": { schema: string } },
+        description: "Private browser check screenshot",
+      },
+    },
+  },
   "POST /stories/:storyArtifactId/design-links": response(
     201,
     designLink.extend({

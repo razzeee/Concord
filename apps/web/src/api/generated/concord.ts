@@ -101,6 +101,8 @@ import type {
   GetApiWorkspacesWorkspaceIdSkillsLockfile200,
   GetApiWorkspacesWorkspaceIdSkillsParams,
   GetApiWorkspacesWorkspaceIdStoriesDrafts200,
+  GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200,
+  GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200,
   GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200,
   GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item,
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsParams,
@@ -269,6 +271,8 @@ import type {
   PostApiWorkspacesWorkspaceIdStoriesDraftsBody,
   PostApiWorkspacesWorkspaceIdStoriesImplement410,
   PostApiWorkspacesWorkspaceIdStoriesImplementBody,
+  PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201,
+  PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks201,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201,
@@ -4858,6 +4862,399 @@ export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awa
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryOptions(workspaceId,number,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksUrl = (workspaceId: string,
+    storyArtifactId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/browser-checks`
+}
+
+export const getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks = async (workspaceId: string,
+    storyArtifactId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks200>(getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksUrl(workspaceId,storyArtifactId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksQueryKey = (workspaceId: string,
+    storyArtifactId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'stories',storyArtifactId,'browser-checks'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    storyArtifactId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksQueryKey(workspaceId,storyArtifactId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>> = ({ signal }) => getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks(workspaceId,storyArtifactId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && storyArtifactId !== null && storyArtifactId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>>
+export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksQueryOptions(workspaceId,storyArtifactId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksUrl = (workspaceId: string,
+    storyArtifactId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/browser-checks`
+}
+
+export const postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks = async (workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks201>(getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksUrl(workspaceId,storyArtifactId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationKey = () => ['postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError,PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError,PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationVariables> = (props) => {
+          const {workspaceId,storyArtifactId,data} = props ?? {};
+
+          return  postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks(workspaceId,storyArtifactId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>>
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationBody = PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationVariables = {workspaceId: string;storyArtifactId: string;data: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksBody}
+
+    export const usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>, TError,PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks>>,
+        TError,
+        PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdUrl = (workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/browser-checks/${attemptId}`
+}
+
+export const getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId = async (workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200>(getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdUrl(workspaceId,storyArtifactId,attemptId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdQueryKey = (workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'stories',storyArtifactId,'browser-checks',attemptId
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdQueryKey(workspaceId,storyArtifactId,attemptId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>> = ({ signal }) => getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId(workspaceId,storyArtifactId,attemptId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && storyArtifactId !== null && storyArtifactId !== undefined && attemptId !== null && attemptId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>>
+export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdQueryOptions(workspaceId,storyArtifactId,attemptId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotUrl = (workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/browser-checks/${attemptId}/screenshot`
+}
+
+export const getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot = async (workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: Parameters<typeof concordFetch>[1]): Promise<Blob> => {
+
+  return concordFetch<Blob>(getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotUrl(workspaceId,storyArtifactId,attemptId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotQueryKey = (workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'stories',storyArtifactId,'browser-checks',attemptId,'screenshot'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotQueryKey(workspaceId,storyArtifactId,attemptId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>> = ({ signal }) => getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot(workspaceId,storyArtifactId,attemptId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && storyArtifactId !== null && storyArtifactId !== undefined && attemptId !== null && attemptId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>>
+export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    storyArtifactId: string,
+    attemptId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshot>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptIdScreenshotQueryOptions(workspaceId,storyArtifactId,attemptId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

@@ -13,6 +13,7 @@ import {
 } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
 import { DraftMergeReceipt } from "./merge-receipt";
+import { StoryBrowserChecks } from "./story-browser-checks";
 import { SchedulesView } from "./schedules-view";
 import {
   browserForgeUrl,
@@ -4105,6 +4106,23 @@ function ArtifactPage() {
                   </div>
                 </article>
 
+                {artifact.type === "story" &&
+                  artifact.authoritative &&
+                  artifact.id &&
+                  workspace?.capabilities.includes("product") && (
+                    <StoryBrowserChecks
+                      key={`${workspaceId}:${artifact.id}:${detail.data.indexedRevision}`}
+                      workspaceId={workspaceId}
+                      storyId={artifact.id}
+                      revision={detail.data.indexedRevision}
+                      canRun={
+                        isSourceHealthy &&
+                        !detail.data.historical &&
+                        artifact.status !== "archived" &&
+                        workspace.actions.includes("engineering.use")
+                      }
+                    />
+                  )}
                 {hasWorkflowPanels ? (
                   <div className="flex min-w-0 flex-col gap-5">
                     {showValidationCard && latestValidationId ? (

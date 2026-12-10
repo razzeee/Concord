@@ -8,6 +8,7 @@ export { createContextTargetResolver } from "./targets.js";
 export {
   projectStoryMarkdown,
   recordStoryDelivery,
+  storyCriterionPassages,
   updateStoryMarkdown,
 } from "./story.js";
 import {

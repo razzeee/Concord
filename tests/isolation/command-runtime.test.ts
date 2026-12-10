@@ -24,6 +24,7 @@ import {
 } from "../../apps/runner/src/command-podman.js";
 import { createCommandAdmission } from "../../apps/runner/src/command-admission.js";
 import { DatabaseSync } from "node:sqlite";
+import { createCommandArtifactStore } from "../../packages/commands/src/artifact-store.js";
 import {
   protectionWorkload,
   protectionRelease,
@@ -133,6 +134,16 @@ beforeAll(async () => {
   await git("config", "user.name", "Isolation fixture");
   await git("config", "user.email", "isolation@example.test");
   await writeFile(join(repository, "original"), "exact\n");
+  for (const file of [
+    "draft-preview.html",
+    "draft-preview.mjs",
+    "draft-preview-check.mjs",
+  ]) {
+    await writeFile(
+      join(repository, file),
+      await readFile(new URL(file, import.meta.url)),
+    );
+  }
   await git("add", ".");
   await git("commit", "-m", "Pinned isolation input");
   revision = (await git("rev-parse", "HEAD")).stdout.trim();
@@ -336,6 +347,63 @@ test("exact bases, isolated writable files and protected supervisor survive host
   expect(await readFile(privateCanary, "utf8")).toBe("private-host-canary");
   expect(await readFile(join(repository, "original"), "utf8")).toBe("exact\n");
 }, 650000);
+
+test.each([
+  [
+    "persistent",
+    "available",
+    "Passed",
+    "The submitted draft is listed after reload.",
+  ],
+  ["transient", "available", "Failed", "The list is empty after reload."],
+  ["missing", "available", "Blocked", "The contributor fixture is missing."],
+  [
+    "persistent",
+    "optional-unavailable",
+    "Passed",
+    "The submitted draft is listed after reload.",
+  ],
+  [
+    "persistent",
+    "required-unavailable",
+    "Blocked",
+    "The required screenshot could not be captured.",
+  ],
+])(
+  "browser observes the pinned %s draft fixture with %s capture",
+  async (fixture, capture, outcome, observation) => {
+    const request = await start(
+      `[process.argv[2],process.argv[3]]=${JSON.stringify([fixture, capture])};import('/inputs/code/draft-preview-check.mjs')`,
+    );
+    expect(request.command.sources).toContainEqual(
+      expect.objectContaining({ kind: "code", revision }),
+    );
+    const result = await finish(request);
+    expect(result).toMatchObject({
+      state: "completed",
+      exitCode: 0,
+      cleanup: "completed",
+    });
+    expect(result.stdout.artifact).not.toBeNull();
+    const output = await createCommandArtifactStore()!.get(
+      result.stdout.artifact!,
+    );
+    const record = JSON.parse(output.toString("utf8"));
+    expect(record).toMatchObject({
+      outcome,
+      observation,
+      viewport: { width: 390, height: 844 },
+    });
+    if (capture !== "available") {
+      expect(record.screenshot).toBeNull();
+      return;
+    }
+    const png = Buffer.from(record.screenshot, "base64");
+    expect(png.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a");
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([390, 844]);
+  },
+  650000,
+);
 
 test("public, Compose, DNS and metadata destinations cannot be reached", async () => {
   const request = await start(

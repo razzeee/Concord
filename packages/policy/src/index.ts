@@ -77,6 +77,21 @@ export function getWorkspaceActions(
   );
 }
 
+export function decideBrowserCheckRead(
+  role: WorkspaceRole | null,
+  capabilities: Capability[],
+) {
+  const membership = decideWorkspaceAction(
+    role,
+    capabilities,
+    "workspace.view",
+  );
+  if (membership.outcome === "deny") return membership;
+  return capabilities.includes("product")
+    ? membership
+    : ({ outcome: "deny", reason: "capability_disabled" } as const);
+}
+
 export function decideAnalysisRead(
   roles: WorkspaceRole[] | null,
   capabilities: Capability[],

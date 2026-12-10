@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Contributor drafts</title>
+  <main>
+    <h1>Contributor drafts</h1>
+    <p id="account"></p>
+    <form hidden>
+      <label>Draft name <input required maxlength="200" /></label>
+      <button>Submit draft</button>
+    </form>
+    <h2 hidden>Submitted drafts</h2>
+    <ul></ul>
+  </main>
+  <script type="module">
+    const form = document.querySelector("form");
+    const { contributor, drafts } = await fetch("/drafts").then((response) =>
+      response.json(),
+    );
+    document.querySelector("#account").textContent =
+      contributor ?? "No contributor";
+    form.hidden = !contributor;
+    function list(name) {
+      const item = document.createElement("li");
+      item.textContent = name;
+      document.querySelector("ul").append(item);
+    }
+    drafts.forEach(list);
+    document.querySelector("h2").hidden = false;
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const name = form.querySelector("input").value;
+      const response = await fetch("/drafts", { method: "POST", body: name });
+      if (response.ok) list((await response.json()).name);
+    };
+  </script>
+</html>
