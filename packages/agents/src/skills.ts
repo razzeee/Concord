@@ -10,9 +10,13 @@ import {
   isRepositoryGuidancePath,
   readSkillAdoptions,
   agentSkillSchema,
+  extractInvokedSkillIds,
+  slugifySkillName,
   type AgentSkillUseCase,
   type WorkbenchSkillSummary,
 } from "@concord/contracts";
+
+export { extractInvokedSkillIds, slugifySkillName };
 
 export interface WorkspaceSkillInput {
   id?: string;
@@ -113,15 +117,6 @@ export function repositoryGuidance(
     }
   }
   return result;
-}
-
-export function slugifySkillName(value: string): string {
-  const slug = value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return slug || "skill";
 }
 
 function unquoteYamlScalar(raw: string): string {
@@ -355,23 +350,6 @@ export function findSkillByReference(
       s.id.toLowerCase() === cleaned.toLowerCase() ||
       slugifySkillName(s.name) === targetSlug,
   );
-}
-
-export function extractInvokedSkillIds(text: string): string[] {
-  const found: string[] = [];
-  const seen = new Set<string>();
-  const tokenRegex =
-    /(?:^|[\s(])(\$([a-zA-Z0-9][a-zA-Z0-9._-]*)|\/(?:skill:)?([a-zA-Z0-9][a-zA-Z0-9._-]*))(?![/\w-])/g;
-  for (const match of text.matchAll(tokenRegex)) {
-    const rawId = (match[2] ?? match[3] ?? "").replace(/[.,;:!?)]+$/, "");
-    if (!rawId) continue;
-    const slug = slugifySkillName(rawId);
-    if (!seen.has(slug)) {
-      seen.add(slug);
-      found.push(slug);
-    }
-  }
-  return found;
 }
 
 function escapeXmlText(value: string): string {

@@ -1,5 +1,5 @@
 {
-  "id": "37d3d47a-cacb-4abb-94e7-5890116c612c",
+  "id": "e0c09755-c27d-4ea9-a26d-ba99c678cd87",
   "prevId": "66fdb920-989e-4d4a-bf09-65cec042b9a0",
   "version": "7",
   "dialect": "postgresql",
@@ -8604,6 +8604,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "link_id": {
+          "name": "link_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         },
         "terms": {
           "name": "terms",

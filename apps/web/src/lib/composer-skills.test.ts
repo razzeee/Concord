@@ -153,6 +153,32 @@ describe("replaceComposerTrigger", () => {
 });
 
 describe("parseInvokedSkillBlocks", () => {
+  test("preserves consecutive examples in a closed fence", () => {
+    const text = [
+      "/Review-A-Change",
+      "```xml",
+      '<skill_content name="first" source="repo">First example</skill_content>',
+      "",
+      '<skill_content name="second" source="repo">Second example</skill_content>',
+      "```",
+    ].join("\n");
+    const expanded = `${text}\n\n<skill_content name="code-review" source="repo">\nGenerated instructions\n</skill_content>`;
+    expect(parseInvokedSkillBlocks(expanded)).toEqual({
+      displayText: text,
+      loadedSkills: [{ name: "code-review", source: "repo" }],
+    });
+  });
+
+  test("does not match an unpaired quoted opener to an appended skill's closer", () => {
+    const text =
+      '/Review-A-Change\n```xml\n<skill_content name="example" source="repo">\n```';
+    const expanded = `${text}\n\n<skill_content name="code-review" source="repo">\n<skill_content name="nested" source="repo">\nGenerated instructions\n&lt;/skill_content&gt;\n</skill_content>`;
+    expect(parseInvokedSkillBlocks(expanded)).toEqual({
+      displayText: text,
+      loadedSkills: [{ name: "code-review", source: "repo" }],
+    });
+  });
+
   test("extracts loaded skill blocks and handles neutralized closing tags inside bodies", () => {
     const raw =
       'Please run $code-review\n\n<skill_content name="code-review" source="repo" path=".agents/skills/code-review/SKILL.md">\nDoc mentions &lt;/skill_content&gt; safely.\n</skill_content>';

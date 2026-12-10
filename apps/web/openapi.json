@@ -18241,7 +18241,7 @@
                           },
                           "linkId": {
                             "type": "string",
-                            "pattern": "^\\d+(?:\\.[a-f0-9]{64})?$"
+                            "pattern": "^\\d+\\.[a-f0-9]{64}$"
                           },
                           "kind": {
                             "type": "string",
