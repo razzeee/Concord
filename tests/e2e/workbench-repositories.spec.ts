@@ -210,15 +210,35 @@ for (const start of [
       await expect(picker).toHaveValue("");
       await expect(submit).toBeDisabled();
       await picker.selectOption(apps[1]!.id);
-      const request = page.waitForRequest(
-        (req) =>
-          req.method() === "POST" &&
-          req.url().endsWith(`/analysis-sessions/${analysis.id}/continue`),
-      );
+      const continuation = `**/analysis-sessions/${analysis.id}/continue`;
+      await page.route(continuation, (route) => route.abort(), { times: 1 });
+      const nextRequest = () =>
+        page.waitForRequest(
+          (req) =>
+            req.method() === "POST" &&
+            req.url().endsWith(`/analysis-sessions/${analysis.id}/continue`),
+        );
+      const request = nextRequest();
       await submit.click();
-      expect((await request).postDataJSON()).toEqual({
+      const original = (await request).postDataJSON();
+      expect(original).toEqual({
         repositoryId: apps[1]!.id,
+        requestId: expect.any(String),
       });
+      await expect(submit).toBeEnabled();
+      await page.reload();
+      await expect(picker).toHaveValue(apps[1]!.id);
+      const retry = nextRequest();
+      await submit.click();
+      expect((await retry).postDataJSON()).toEqual(original);
+      await expect(page).toHaveURL(/\/workbench\/1$/);
+      await page.goto(`/atlas/artifacts/${story.path}`);
+      await picker.selectOption(apps[1]!.id);
+      const independent = nextRequest();
+      await submit.click();
+      expect((await independent).postDataJSON().requestId).not.toBe(
+        original.requestId,
+      );
       return;
     }
     if (start === "published story" || start === "historical published story") {

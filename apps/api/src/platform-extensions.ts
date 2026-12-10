@@ -110,6 +110,7 @@ import {
   analysisSessionEvents,
   analysisSessionFindings,
   analysisSessionSources,
+  analysisContinuations,
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
@@ -9255,7 +9256,24 @@ export function registerPlatformExtensionRoutes(
     }),
   );
 
-  // Continue any existing Analysis session directly into an interactive worktree thread
+  async function findAnalysisContinuation(
+    database: Pick<Database, "select">,
+    attemptKey: string,
+  ) {
+    const [existing] = await database
+      .select({
+        thread: interactiveThreads,
+        pendingPrompt: analysisContinuations.pendingPrompt,
+      })
+      .from(analysisContinuations)
+      .innerJoin(
+        interactiveThreads,
+        eq(interactiveThreads.id, analysisContinuations.threadId),
+      )
+      .where(eq(analysisContinuations.attemptKey, attemptKey));
+    return existing;
+  }
+
   app.post(
     "/api/workspaces/:workspaceId/analysis-sessions/:sessionId/continue",
     async (request, reply) => {
@@ -9280,214 +9298,243 @@ export function registerPlatformExtensionRoutes(
         (request.params as { sessionId: string }).sessionId,
       );
       const body = continueAnalysisRequestSchema.parse(request.body ?? {});
-      const permissionMode = await resolveThreadPermissionMode(
-        ctx.workspaceId,
-        body.permissionMode,
-      );
-
-      const [session] = await db
-        .select()
-        .from(analysisSessions)
-        .where(
-          and(
-            eq(analysisSessions.id, sessionId),
-            eq(analysisSessions.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!session)
-        throw new ExtensionHttpError(
-          404,
-          "session_not_found",
-          "Analysis session not found",
-        );
-
-      const [findings, sources, profiles] = await Promise.all([
-        db
-          .select()
-          .from(analysisSessionFindings)
-          .where(
-            and(
-              eq(analysisSessionFindings.analysisSessionId, session.id),
-              eq(analysisSessionFindings.workspaceId, ctx.workspaceId),
-            ),
-          )
-          .orderBy(asc(analysisSessionFindings.ordinal)),
-        db
-          .select()
-          .from(analysisSessionSources)
-          .where(
-            and(
-              eq(analysisSessionSources.workspaceId, ctx.workspaceId),
-              eq(analysisSessionSources.analysisSessionId, session.id),
-            ),
-          ),
-        db
-          .select()
-          .from(workspaceAgentProfiles)
-          .where(
-            and(
-              eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-              eq(workspaceAgentProfiles.enabled, true),
-              or(
-                eq(workspaceAgentProfiles.scope, "workspace_bot"),
-                and(
-                  eq(workspaceAgentProfiles.scope, "user_agent"),
-                  eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
-                ),
-              ),
-            ),
-          ),
-      ]);
-
-      const source = sources.find((pin) => pin.kind === "code");
-      const context = sources.find((pin) => pin.kind === "context");
-      const story =
-        session.origin.kind === "artifact" &&
-        context?.availability === "available" &&
-        context.contextIndexRunId &&
-        context.revision
-          ? await resolveWorkbenchStory(
-              context.contextIndexRunId,
-              context.revision,
-              ctx.access.capabilities,
-              { storyArtifactId: session.origin.artifactId },
-            )
-          : undefined;
-      if (
-        source?.availability !== "available" ||
-        !source.revision ||
-        !source.connectionId
-      )
-        throw new ExtensionHttpError(
-          409,
-          "analysis_source_unavailable",
-          "The application source used by this analysis is unavailable",
-        );
-      const { codeRepo, forgejo } = await selectThreadRepository(
-        ctx.workspaceId,
-        body.repositoryId,
-        story,
-        source.connectionId,
-      );
-      const sameRepository = source.connectionId === codeRepo.id;
-      if (
-        sameRepository &&
-        source.sourceGeneration !== codeRepo.sourceGeneration
-      )
-        throw new ExtensionHttpError(
-          409,
-          "analysis_source_unavailable",
-          "The application source used by this analysis has changed",
-        );
-      const revision = sameRepository
-        ? source.revision
-        : codeRepo.currentRevision;
-      if (!revision || (!sameRepository && codeRepo.status !== "current"))
-        throw new ExtensionHttpError(
-          409,
-          "repository_not_synchronized",
-          "Synchronize the selected application repository first",
-        );
-
-      const profile = body.agentProfileId
-        ? profiles.find((p) => p.id === body.agentProfileId)
-        : profiles[0];
-      if (!profile) {
-        throw new ExtensionHttpError(
-          400,
-          "agent_profile_required",
-          "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
-        );
+      const requestId = body.requestId ?? crypto.randomUUID();
+      const attemptKey = `${ctx.workspaceId}:${sessionId}:${ctx.user.id}:${requestId}`;
+      const { thread, pendingPrompt } =
+        (await findAnalysisContinuation(db, attemptKey)) ??
+        (await allocateAnalysisContinuation(ctx, sessionId, body, attemptKey));
+      if (pendingPrompt !== null) {
+        await readThreadSession(ctx, thread, async (handle, current) => {
+          const promptId = `analysis-continuation:${requestId}`;
+          if (!(await handle.findSubmission(ctx.user.id, promptId))) {
+            assertThreadActive(current);
+            await handle.submit(pendingPrompt, "follow-up", {
+              ...actorFromUser(ctx.user),
+              requestId: promptId,
+            });
+          }
+          await db
+            .update(analysisContinuations)
+            .set({ pendingPrompt: null })
+            .where(eq(analysisContinuations.attemptKey, attemptKey));
+        });
       }
-
-      const threadId = crypto.randomUUID();
-      const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
-      const headline =
-        session.instruction.split(/\r?\n/)[0]?.trim() || "Continued analysis";
-      const title = headline.slice(0, 120);
-      const slug =
-        title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-          .slice(0, 32) || "session";
-      const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
-
-      const forgejoToken = decryptRepositoryCredential(
-        forgejo.apiTokenEncrypted,
-        options.encryptionKey,
-      ).token;
-      const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
-
-      const created = await withThreadStorage(
-        db,
-        {
-          workspaceId: ctx.workspaceId,
-          threadId,
-          repoCloneUrl: cloneUrl,
-          additionalRepositoryId:
-            codeRepo.kind === "application" ? codeRepo.id : undefined,
-          pinnedRevision: revision,
-          baseBranch,
-          branch,
-          username: gitHttpUsername(
-            parseGitForgeType(forgejo.provider),
-            forgejo.accountUsername || "concord-provider",
-          ),
-          token: forgejoToken,
-        },
-        async (tx, acquireStorage) => {
-          await lockReviewSource(tx, ctx.workspaceId, {
-            kind: codeRepo.kind,
-            connectionId: codeRepo.id,
-            sourceGeneration: codeRepo.sourceGeneration,
-            forgeId: forgejo.id,
-            externalRepositoryId: codeRepo.externalRepositoryId,
-          });
-          const insertThread = await acquireStorage();
-          return insertThread({
-            applicationConnectionId: codeRepo.id,
-            applicationSourceGeneration: codeRepo.sourceGeneration,
-            createdByUserId: ctx.user.id,
-            agentProfileId: profile.id,
-            title,
-            ...story?.pin,
-            status: "active",
-            permissionMode,
-          });
-        },
-      );
-
-      const findingsSummary =
-        findings.length > 0
-          ? `\n\nFindings from prior analysis session (${session.id.slice(0, 8)}):\n${findings.map((f) => `- **${f.title}**: ${f.summary}`).join("\n")}`
-          : "";
-      const initialPrompt = [
-        `Prior analysis session ${session.id} (${session.origin.kind}: ${session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}).`,
-        `Analysis sources: application connection ${source.connectionId} at ${source.revision}; canonical context ${context?.revision ?? "unavailable"}.`,
-        `Thread worktree: ${codeRepo.fullName} at ${revision}.`,
-        `${session.instruction}${findingsSummary}`,
-        body.prompt?.trim() ||
-          "Implement the recommended changes in this git worktree, verify them, and prepare for a pull request.",
-      ].join("\n\n");
-
-      const handle = await getOrOpenInteractiveSession(created!.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
-      );
-      await handle.submit(initialPrompt, "follow-up", actorFromUser(ctx.user));
-
       return reply.code(201).send({
-        id: created!.id,
-        number: created!.number,
-        title: created!.title,
-        branch: created!.branch,
-        baseBranch: created!.baseBranch,
-        status: created!.status,
-        permissionMode: created!.permissionMode,
+        id: thread.id,
+        number: thread.number,
+        title: thread.title,
+        branch: thread.branch,
+        baseBranch: thread.baseBranch,
+        status: thread.status,
+        permissionMode: thread.permissionMode,
       });
     },
   );
+
+  async function allocateAnalysisContinuation(
+    ctx: WorkspaceActorContext,
+    sessionId: string,
+    body: z.infer<typeof continueAnalysisRequestSchema>,
+    attemptKey: string,
+  ) {
+    const permissionMode = await resolveThreadPermissionMode(
+      ctx.workspaceId,
+      body.permissionMode,
+    );
+
+    const [session] = await db
+      .select()
+      .from(analysisSessions)
+      .where(
+        and(
+          eq(analysisSessions.id, sessionId),
+          eq(analysisSessions.workspaceId, ctx.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!session)
+      throw new ExtensionHttpError(
+        404,
+        "session_not_found",
+        "Analysis session not found",
+      );
+
+    const [findings, sources, profiles] = await Promise.all([
+      db
+        .select()
+        .from(analysisSessionFindings)
+        .where(
+          and(
+            eq(analysisSessionFindings.analysisSessionId, session.id),
+            eq(analysisSessionFindings.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .orderBy(asc(analysisSessionFindings.ordinal)),
+      db
+        .select()
+        .from(analysisSessionSources)
+        .where(
+          and(
+            eq(analysisSessionSources.workspaceId, ctx.workspaceId),
+            eq(analysisSessionSources.analysisSessionId, session.id),
+          ),
+        ),
+      db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(
+          and(
+            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+            eq(workspaceAgentProfiles.enabled, true),
+            or(
+              eq(workspaceAgentProfiles.scope, "workspace_bot"),
+              and(
+                eq(workspaceAgentProfiles.scope, "user_agent"),
+                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
+              ),
+            ),
+          ),
+        ),
+    ]);
+
+    const source = sources.find((pin) => pin.kind === "code");
+    const context = sources.find((pin) => pin.kind === "context");
+    const story =
+      session.origin.kind === "artifact" &&
+      context?.availability === "available" &&
+      context.contextIndexRunId &&
+      context.revision
+        ? await resolveWorkbenchStory(
+            context.contextIndexRunId,
+            context.revision,
+            ctx.access.capabilities,
+            { storyArtifactId: session.origin.artifactId },
+          )
+        : undefined;
+    if (
+      source?.availability !== "available" ||
+      !source.revision ||
+      !source.connectionId
+    )
+      throw new ExtensionHttpError(
+        409,
+        "analysis_source_unavailable",
+        "The application source used by this analysis is unavailable",
+      );
+    const { codeRepo, forgejo } = await selectThreadRepository(
+      ctx.workspaceId,
+      body.repositoryId,
+      story,
+      source.connectionId,
+    );
+    const sameRepository = source.connectionId === codeRepo.id;
+    if (sameRepository && source.sourceGeneration !== codeRepo.sourceGeneration)
+      throw new ExtensionHttpError(
+        409,
+        "analysis_source_unavailable",
+        "The application source used by this analysis has changed",
+      );
+    const revision = sameRepository
+      ? source.revision
+      : codeRepo.currentRevision;
+    if (!revision || (!sameRepository && codeRepo.status !== "current"))
+      throw new ExtensionHttpError(
+        409,
+        "repository_not_synchronized",
+        "Synchronize the selected application repository first",
+      );
+
+    const profile = body.agentProfileId
+      ? profiles.find((p) => p.id === body.agentProfileId)
+      : profiles[0];
+    if (!profile) {
+      throw new ExtensionHttpError(
+        400,
+        "agent_profile_required",
+        "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
+      );
+    }
+
+    const threadId = crypto.randomUUID();
+    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+    const headline =
+      session.instruction.split(/\r?\n/)[0]?.trim() || "Continued analysis";
+    const title = headline.slice(0, 120);
+    const slug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 32) || "session";
+    const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+
+    const forgejoToken = decryptRepositoryCredential(
+      forgejo.apiTokenEncrypted,
+      options.encryptionKey,
+    ).token;
+    const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+
+    const findingsSummary =
+      findings.length > 0
+        ? `\n\nFindings from prior analysis session (${session.id.slice(0, 8)}):\n${findings.map((f) => `- **${f.title}**: ${f.summary}`).join("\n")}`
+        : "";
+    const pendingPrompt = [
+      `Prior analysis session ${session.id} (${session.origin.kind}: ${session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}).`,
+      `Analysis sources: application connection ${source.connectionId} at ${source.revision}; canonical context ${context?.revision ?? "unavailable"}.`,
+      `Thread worktree: ${codeRepo.fullName} at ${revision}.`,
+      `${session.instruction}${findingsSummary}`,
+      body.prompt?.trim() ||
+        "Implement the recommended changes in this git worktree, verify them, and prepare for a pull request.",
+    ].join("\n\n");
+
+    return withThreadStorage(
+      db,
+      {
+        workspaceId: ctx.workspaceId,
+        threadId,
+        repoCloneUrl: cloneUrl,
+        additionalRepositoryId:
+          codeRepo.kind === "application" ? codeRepo.id : undefined,
+        pinnedRevision: revision,
+        baseBranch,
+        branch,
+        username: gitHttpUsername(
+          parseGitForgeType(forgejo.provider),
+          forgejo.accountUsername || "concord-provider",
+        ),
+        token: forgejoToken,
+      },
+      async (tx, acquireStorage) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${attemptKey},0))`,
+        );
+        const existing = await findAnalysisContinuation(tx, attemptKey);
+        if (existing) return existing;
+        await lockReviewSource(tx, ctx.workspaceId, {
+          kind: codeRepo.kind,
+          connectionId: codeRepo.id,
+          sourceGeneration: codeRepo.sourceGeneration,
+          forgeId: forgejo.id,
+          externalRepositoryId: codeRepo.externalRepositoryId,
+        });
+        const insertThread = await acquireStorage();
+        const thread = await insertThread({
+          applicationConnectionId: codeRepo.id,
+          applicationSourceGeneration: codeRepo.sourceGeneration,
+          createdByUserId: ctx.user.id,
+          agentProfileId: profile.id,
+          title,
+          ...story?.pin,
+          status: "active",
+          permissionMode,
+        });
+        await tx
+          .insert(analysisContinuations)
+          .values({ attemptKey, threadId: thread.id, pendingPrompt });
+        return { thread, pendingPrompt };
+      },
+    );
+  }
 
   // Sync all analysis sessions in this workspace into AgentsView's PI_DIR
   app.post(

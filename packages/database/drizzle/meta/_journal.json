@@ -71,6 +71,13 @@
       "when": 1796862854595,
       "tag": "0009_workspace_member_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796869986248,
+      "tag": "0010_analysis_continuations",
+      "breakpoints": true
     }
   ]
 }

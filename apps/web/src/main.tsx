@@ -4956,11 +4956,19 @@ function InlineStoryValidationCard({
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
       mutation: validationMutationOptions,
     });
+  const attemptKey = `concord.analysis-continuation:${workspaceId}:${sessionId}:${account.data?.user.id}`;
+  const [pendingId, pendingRepository = ""] = (
+    sessionStorage.getItem(attemptKey) ?? ""
+  ).split(":");
+  const [selectedRepository, setRepositoryOverride] = useState<string>();
+  const repositoryOverride = selectedRepository ?? pendingRepository;
+  const resumeId = repositoryOverride === pendingRepository && pendingId;
   const continueInWorktree =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
       mutation: {
         onMutate: () => setActionError(null),
         onSuccess: (res) => {
+          sessionStorage.removeItem(attemptKey);
           void router.navigate({
             to: "/$workspaceSlug/workbench/$threadNumber",
             params: { workspaceSlug, threadNumber: String(res.number) },
@@ -4971,7 +4979,6 @@ function InlineStoryValidationCard({
     });
 
   const session = detail.data?.session;
-  const [repositoryOverride, setRepositoryOverride] = useState("");
   const codeSource = session?.sources.find((source) => source.kind === "code");
   const readiness = useWorkbenchReadiness(
     workspaceId,
@@ -5059,21 +5066,30 @@ function InlineStoryValidationCard({
               variant="outline"
               disabled={
                 continueInWorktree.isPending ||
-                readiness.checking ||
-                Boolean(readiness.missing) ||
-                codeSource?.availability !== "available"
+                !account.data ||
+                (!resumeId &&
+                  (readiness.checking ||
+                    Boolean(readiness.missing) ||
+                    codeSource?.availability !== "available"))
               }
-              onClick={() =>
+              onClick={() => {
+                const requestId = resumeId || createUuid();
+                const repositoryId =
+                  repositoryOverride || readiness.application?.id;
+                if (!repositoryId) return;
+                sessionStorage.setItem(
+                  attemptKey,
+                  `${requestId}:${repositoryId}`,
+                );
                 continueInWorktree.mutate({
                   workspaceId,
                   sessionId,
                   data: {
-                    ...(repositoryOverride && {
-                      repositoryId: repositoryOverride,
-                    }),
+                    requestId,
+                    repositoryId,
                   },
-                })
-              }
+                });
+              }}
             >
               {continueInWorktree.isPending ? (
                 <Spinner data-icon="inline-start" />

@@ -26,6 +26,7 @@ import { recordCommandRequest } from "@concord/commands";
 import { commandLimits, commandRequestSchema } from "@concord/contracts";
 import {
   analysisSessionAttempts,
+  analysisSessionFindings,
   analysisSessionSources,
   analysisSessions,
   applicationIndexRuns,
@@ -946,15 +947,18 @@ describe.skipIf(!url)(
           applicationIndexRunId: indexRunId,
         },
       ]);
-      const requestContinuation = (repositoryId?: string) =>
+      const requestContinuation = (repositoryId?: string, requestId?: string) =>
         app.inject({
           method: "POST",
           url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`,
           headers: { cookie: engineerCookie, origin: "http://web.test" },
-          payload: { repositoryId },
+          payload: { repositoryId, requestId },
         });
-      const continueSession = async (repositoryId?: string) => {
-        const response = await requestContinuation(repositoryId);
+      const continueSession = async (
+        repositoryId?: string,
+        requestId?: string,
+      ) => {
+        const response = await requestContinuation(repositoryId, requestId);
         expect(response.statusCode, response.body).toBe(201);
         const [thread] = await database.db
           .select()
@@ -1008,7 +1012,8 @@ describe.skipIf(!url)(
           status: "current",
         })
         .where(eq(repositoryConnections.id, target!.id));
-      const continued = await continueSession();
+      const continuationId = randomUUID();
+      const continued = await continueSession(undefined, continuationId);
       expect(continued).toMatchObject({
         ...selection,
         applicationConnectionId: target!.id,
@@ -1047,6 +1052,12 @@ describe.skipIf(!url)(
       expect((await requestContinuation()).json().error.code).toBe(
         "repository_not_synchronized",
       );
+      expect(await continueSession(undefined, continuationId)).toMatchObject({
+        id: continued!.id,
+        ...selection,
+        applicationConnectionId: target!.id,
+        baseRevision: targetRevision,
+      });
       await database.db
         .update(indexedContextArtifacts)
         .set({ properties: {} })
@@ -1109,6 +1120,120 @@ describe.skipIf(!url)(
           `?${new URLSearchParams({ storyArtifactId, storyPath })}`,
         ),
       ).toMatchObject(selection);
+    });
+
+    test("resumes a continuation after allocation, prompt acceptance and response loss", async () => {
+      const sessionId = randomUUID();
+      const executionProvenance = {
+        agent: "pi-durable" as const,
+        adapter: "test",
+        provider: "fixture",
+        model: "fixture",
+      };
+      await database.db.insert(analysisSessions).values({
+        id: sessionId,
+        workspaceId,
+        requestedByUserId: engineerId,
+        operationId: randomUUID(),
+        status: "completed",
+        completedAt: new Date(),
+        origin: { kind: "task", taskId: "receipt-recovery" },
+        instruction: "Implement receipt recovery",
+        capabilities: ["core"],
+        executionProvenance,
+      });
+      await database.db.insert(analysisSessionSources).values({
+        workspaceId,
+        analysisSessionId: sessionId,
+        kind: "code",
+        availability: "available",
+        connectionId: repoId,
+        revision: baseRevision,
+        sourceGeneration: 1,
+        applicationIndexRunId: indexRunId,
+      });
+      const findingId = randomUUID();
+      await database.db.insert(analysisSessionFindings).values({
+        id: findingId,
+        workspaceId,
+        analysisSessionId: sessionId,
+        ordinal: 1,
+        title: "Receipt",
+        summary: "Recover the original receipt.",
+        evidenceCoverage: {
+          level: "partial",
+          availableSources: ["code"],
+          unavailableSources: [],
+          evidenceCount: 0,
+        },
+        uncertainty: "medium",
+        executionProvenance,
+      });
+      const attempt = randomUUID();
+      const send = (requestId = attempt, cookie = engineerCookie) =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`,
+          headers: { cookie, origin: "http://web.test" },
+          payload: {
+            requestId,
+            repositoryId: repoId,
+            agentProfileId: _botProfileId,
+          },
+        });
+      const openSession = workbench.getOrOpenInteractiveSession;
+      const open = vi.spyOn(workbench, "getOrOpenInteractiveSession");
+      try {
+        open.mockRejectedValueOnce(new Error("Interrupted after allocation"));
+        expect((await send()).statusCode).toBe(500);
+        const [threadId] = open.mock.calls[0]!;
+        await database.db
+          .update(analysisSessionFindings)
+          .set({ summary: "Changed after allocation" })
+          .where(eq(analysisSessionFindings.id, findingId));
+        open.mockImplementationOnce(async (...args) => {
+          const handle = await openSession(...args);
+          const submit = handle.submit.bind(handle);
+          vi.spyOn(handle, "submit").mockImplementationOnce(
+            async (...input) => {
+              await submit(...input);
+              throw new Error("Interrupted after acceptance");
+            },
+          );
+          return handle;
+        });
+        expect((await send()).statusCode).toBe(500);
+        await workbench.closeInteractiveSession(threadId);
+        for (const response of await Promise.all([send(), send()])) {
+          expect(response.statusCode, response.body).toBe(201);
+          expect(response.json().id).toBe(threadId);
+        }
+        const lostResponseRetry = await send();
+        expect(lostResponseRetry.json().id).toBe(threadId);
+        const handle = await workbench.getCachedInteractiveSession(threadId);
+        await vi.waitFor(async () => {
+          const users = (await handle!.snapshot()).items.filter(
+            (item) => item.kind === "user",
+          );
+          expect(users).toHaveLength(1);
+          expect(users[0]!.text).toContain("Recover the original receipt.");
+          expect(users[0]!.text).toContain(`${repoId} at ${baseRevision}`);
+        });
+        const independent = randomUUID();
+        const [first, concurrent, teammate] = await Promise.all([
+          send(independent),
+          send(independent),
+          send(attempt, teammateCookie),
+        ]);
+        for (const response of [first, concurrent, teammate])
+          expect(response.statusCode, response.body).toBe(201);
+        expect(concurrent.json().id).toBe(first.json().id);
+        expect(
+          new Set([first.json().id, teammate.json().id, threadId]).size,
+        ).toBe(3);
+      } finally {
+        open.mockRestore();
+      }
     });
 
     test.each(["same-key retry", "idle timer"])(
