@@ -6,10 +6,12 @@
  */
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifact } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifact';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItem } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItem';
+import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemMergeReceipt } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemMergeReceipt';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemReview } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemReview';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemStatus } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemStatus';
 
 export type GetApiWorkspacesWorkspaceIdDrafts200DraftsItem = {
+  mergeReceipt?: GetApiWorkspacesWorkspaceIdDrafts200DraftsItemMergeReceipt;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /**

@@ -3178,7 +3178,6 @@ export function DeliveryHubView({
               <DeliveryMergeReceipt
                 workspaceId={workspaceId}
                 receipt={pr.mergeReceipt}
-                mergeSha={pr.mergeSha}
               />
             )}
           </div>

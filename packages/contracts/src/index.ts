@@ -21,6 +21,7 @@ export * from "./admin.js";
 export * from "./commands.js";
 import {
   commitShaSchema,
+  draftMergeReceiptSchema,
   connectedRepositoryKindSchema,
   gitForgeProviderSchema,
   workbenchPermissionModeSchema,
@@ -1054,6 +1055,7 @@ export const createContextDraftSchema = z
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision.optional(),
     sourceDraftId: idSchema.optional(),
+    mergeReceiptId: z.number().int().positive().optional(),
     restoreDeleted: z.boolean().optional(),
     artifact: draftArtifactInputSchema.optional(),
   })
@@ -1158,6 +1160,7 @@ export const contextReviewSchema = z
   .strict();
 export const contextDraftSchema = z
   .object({
+    mergeReceipt: draftMergeReceiptSchema.optional(),
     id: idSchema,
     number: z.number().int().positive(),
     workspaceId: idSchema,

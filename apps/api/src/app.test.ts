@@ -6508,6 +6508,194 @@ integration("walking-skeleton API", () => {
     },
   );
 
+  test("a follow-up draft keeps its verified receipt across repository changes and member sessions", async () => {
+    const cookie = await signIn();
+    const reviewer = await signIn("reviewer@example.com");
+    const [member] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "reviewer@example.com"))
+      .returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Receipts",
+          slug: "receipts",
+          capabilities: ["core", "product", "delivery"],
+        },
+      })
+    ).json().id;
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: member!.id, roles: ["viewer"] });
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      status: "current",
+      url: "https://git.example/context.git",
+      currentRevision: pinnedRevision,
+    });
+    const path = "context/product/stories/checkout.md";
+    repositoryFiles = [
+      {
+        path,
+        content:
+          "---\nid: story-checkout\ntype: story\ntitle: Checkout\nstatus: proposed\nowners: []\ncapabilities: [product]\nrelationships: []\n---\n## Description\nCheckout\n\n## Acceptance criteria\n- Paid\n",
+      },
+    ];
+    const receipts = [];
+    for (const name of ["mobile", "web"]) {
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({ workspaceId, kind: "application", fullName: `team/${name}` })
+        .returning();
+      const metadata = {
+        connectionId: repo!.id,
+        sourceGeneration: 1,
+        repositoryFullName: `team/${name}`,
+        pullRequestUrl: `https://forge.example/team/${name}/pulls/7`,
+        reviewedHead: pinnedRevision,
+        merged: true,
+        pullRequestNumber: 7,
+        mergeCommitSha: null,
+        contextUpdated: false,
+        updatedStoryPath: null,
+        linkedStoryPath: path,
+        storyOutcome: "requires_review",
+      };
+      if (name === "web")
+        await database.db.insert(auditEvents).values({
+          workspaceId,
+          action: "story.implementation_pr_opened",
+          targetType: "repository_connection",
+          targetId: repo!.id,
+          requestId: "opened",
+          outcome: "succeeded",
+          metadata: {
+            storyPath: path,
+            storyRevision: pinnedRevision,
+            storyArtifactId: "story-checkout",
+            pullRequestUrl: metadata.pullRequestUrl,
+            sourceGeneration: 1,
+          },
+        });
+      const [event] = await database.db
+        .insert(auditEvents)
+        .values({
+          workspaceId,
+          action: "pull_request.merged_in_tandem",
+          targetType: "repository_connection",
+          targetId: repo!.id,
+          requestId: name,
+          outcome: "succeeded",
+          metadata:
+            name === "web"
+              ? metadata
+              : { ...metadata, linkedStoryId: "story-checkout" },
+        })
+        .returning();
+      receipts.push({
+        ...metadata,
+        linkedStoryId: "story-checkout",
+        receiptId: event!.id,
+      });
+    }
+    const receipt = receipts[0]!;
+    const historical = receipts[1]!;
+    const url = `/api/workspaces/${workspaceId}/drafts`;
+    const create = (
+      actor: string,
+      mergeReceiptId?: number,
+      baseRevision = pinnedRevision,
+    ) =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: { cookie: actor, origin },
+        payload: { path, baseRevision, mergeReceiptId },
+      });
+    const ordinary = await create(cookie);
+    expect(ordinary.statusCode, ordinary.body).toBe(201);
+    expect(ordinary.json()).not.toHaveProperty("mergeReceipt");
+    const legacyDraft = await app.inject({
+      method: "POST",
+      url,
+      headers: { cookie, origin },
+      payload: { path, mergeReceiptId: historical.receiptId },
+    });
+    expect(legacyDraft.statusCode, legacyDraft.body).toBe(201);
+    expect(legacyDraft.json().mergeReceipt).toEqual(historical);
+    const [otherEvent] = await database.db
+      .select({ id: auditEvents.id })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "workspace.created"))
+      .limit(1);
+    expect((await create(cookie, otherEvent!.id)).json().error.code).toBe(
+      "invalid_merge_receipt",
+    );
+    expect((await create(reviewer, receipt.receiptId)).statusCode).toBe(403);
+    expect(
+      (await create(cookie, receipt.receiptId, "b".repeat(40))).statusCode,
+    ).toBe(409);
+    const created = await create(cookie, receipt.receiptId);
+    expect(created.statusCode, created.body).toBe(201);
+    const original = repositoryFiles[0]!;
+    repositoryFiles = [
+      {
+        path,
+        content: original.content.replace(
+          "story-checkout",
+          "story-replacement",
+        ),
+      },
+    ];
+    expect((await create(cookie, receipt.receiptId)).json().error.code).toBe(
+      "invalid_merge_receipt",
+    );
+    repositoryFiles = [original];
+    const draft = created.json();
+    expect(draft).toMatchObject({
+      mergeReceipt: receipt,
+      status: "draft",
+      review: null,
+      publishedRevision: null,
+    });
+    const read = () =>
+      app.inject({
+        url: `${url}/${draft.number}`,
+        headers: { cookie: reviewer },
+      });
+    expect((await read()).statusCode).toBe(403);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ roles: ["product_owner"] })
+      .where(eq(workspaceMemberships.userId, member!.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, receipt.connectionId));
+    expect((await create(cookie, receipt.receiptId)).json().error.code).toBe(
+      "repository_changed",
+    );
+    expect((await read()).json().mergeReceipt).toEqual(receipt);
+    const list = await app.inject({
+      url: `/api/workspaces/${workspaceId}/stories/drafts`,
+      headers: { cookie: reviewer },
+    });
+    expect(list.json().drafts).toContainEqual(
+      expect.objectContaining({ id: draft.id, mergeReceipt: receipt }),
+    );
+    const older = await app.inject({
+      url: `${url}/${ordinary.json().number}`,
+      headers: { cookie: reviewer },
+    });
+    expect(older.statusCode).toBe(200);
+    expect(older.json()).not.toHaveProperty("mergeReceipt");
+  });
+
   test("story revision rejects an outdated displayed base and preserves imported source through rebase and resolution", async () => {
     const cookie = await signIn();
     const workspaceId = (

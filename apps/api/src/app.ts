@@ -1,4 +1,5 @@
 import { piDurableAdapterName } from "@concord/agents";
+import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
@@ -104,6 +105,7 @@ import {
   contextDraftSchema,
   createAnalysisSessionRequestSchema,
   createContextDraftSchema,
+  followUpStoryPath,
   createWorkspaceSchema,
   draftArtifactInputSchema,
   gitForgeAccountSchema,
@@ -172,6 +174,7 @@ import {
   loginAttempts,
   penpotConnections,
   repositoryConnections,
+  auditEvents,
   repositoryRevisions,
   sessionEvents,
   sessions,
@@ -855,6 +858,31 @@ export async function createApp(options: AppOptions) {
       return hash.digest("hex");
     }
 
+    async function loadDraftMergeReceipt(
+      executor: SqlExecutor,
+      workspaceId: string,
+      receiptId: number,
+    ) {
+      const [event] = await executor
+        .select({
+          metadata: auditEvents.metadata,
+          id: auditEvents.id,
+          targetId: auditEvents.targetId,
+          createdAt: auditEvents.createdAt,
+        })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.id, receiptId),
+            eq(auditEvents.action, "pull_request.merged_in_tandem"),
+            eq(auditEvents.targetType, "repository_connection"),
+            eq(auditEvents.outcome, "succeeded"),
+          ),
+        );
+      return event && verifiedDraftReceipt(executor, workspaceId, event);
+    }
+
     async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
       const [review] = await db
         .select()
@@ -863,6 +891,13 @@ export async function createApp(options: AppOptions) {
         .orderBy(desc(contextReviews.generation))
         .limit(1);
       return contextDraftSchema.parse({
+        ...(draft.mergeReceiptId && {
+          mergeReceipt: await loadDraftMergeReceipt(
+            db,
+            draft.workspaceId,
+            draft.mergeReceiptId,
+          ),
+        }),
         id: draft.id,
         number: draft.number,
         workspaceId: draft.workspaceId,
@@ -5302,6 +5337,64 @@ export async function createApp(options: AppOptions) {
         );
         if (artifact.type === "story")
           await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+        if (input.mergeReceiptId) {
+          const receipt = await loadDraftMergeReceipt(
+            tx,
+            workspaceId,
+            input.mergeReceiptId,
+          );
+          if (
+            !receipt ||
+            previous ||
+            !baseFile ||
+            artifact.type !== "story" ||
+            receipt.linkedStoryId !== artifact.id ||
+            followUpStoryPath(receipt) !== input.path
+          )
+            throw new HttpError(
+              409,
+              "invalid_merge_receipt",
+              "This merge receipt does not require a draft for this story.",
+            );
+          const [application] = await tx
+            .select({ id: repositoryConnections.id })
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                eq(repositoryConnections.id, receipt.connectionId),
+                eq(
+                  repositoryConnections.sourceGeneration,
+                  receipt.sourceGeneration,
+                ),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .for("share");
+          if (!application)
+            throw new HttpError(
+              409,
+              "repository_changed",
+              "The repository connection for this merge has changed.",
+            );
+          const [context] = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, source.connection.id))
+            .for("share");
+          if (
+            !context ||
+            context.deletedAt ||
+            context.status !== "current" ||
+            context.currentRevision !== source.revision ||
+            context.generation !== source.connection.generation
+          )
+            throw new HttpError(
+              409,
+              "stale_base",
+              "Reload the current story before starting a draft.",
+            );
+        }
         const rows = await tx
           .insert(contextDrafts)
           .values({
@@ -5312,6 +5405,7 @@ export async function createApp(options: AppOptions) {
             baseRevision: source.revision,
             baseGeneration: source.connection.generation,
             baseContent: baseFile?.content ?? null,
+            mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
             artifact,
             renderedMarkdown,
           })

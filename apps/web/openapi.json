@@ -14729,6 +14729,11 @@
                           "mergeReceipt": {
                             "type": "object",
                             "properties": {
+                              "receiptId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
                               "connectionId": {
                                 "type": "string",
                                 "format": "uuid",
@@ -14775,6 +14780,9 @@
                                   "string",
                                   "null"
                                 ]
+                              },
+                              "linkedStoryId": {
+                                "type": "string"
                               },
                               "storyOutcome": {
                                 "type": "string",
@@ -16393,6 +16401,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "receiptId": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "connectionId": {
                       "type": "string",
                       "format": "uuid",
@@ -16439,6 +16452,9 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "linkedStoryId": {
+                      "type": "string"
                     },
                     "storyOutcome": {
                       "type": "string",
@@ -44657,6 +44673,97 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "mergeReceipt": {
+                            "type": "object",
+                            "properties": {
+                              "receiptId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "connectionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "sourceGeneration": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "repositoryFullName": {
+                                "type": "string"
+                              },
+                              "pullRequestUrl": {
+                                "type": "string"
+                              },
+                              "reviewedHead": {
+                                "type": "string",
+                                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                              },
+                              "merged": {
+                                "type": "boolean"
+                              },
+                              "pullRequestNumber": {
+                                "type": "number"
+                              },
+                              "mergeCommitSha": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "contextUpdated": {
+                                "type": "boolean"
+                              },
+                              "updatedStoryPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "linkedStoryPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "linkedStoryId": {
+                                "type": "string"
+                              },
+                              "storyOutcome": {
+                                "type": "string",
+                                "enum": [
+                                  "updated",
+                                  "requires_review",
+                                  "story_changed",
+                                  "write_failed",
+                                  "already_recorded",
+                                  "unchanged",
+                                  "not_linked"
+                                ]
+                              },
+                              "storyUpdateRequiresReview": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "receiptId",
+                              "connectionId",
+                              "sourceGeneration",
+                              "repositoryFullName",
+                              "pullRequestUrl",
+                              "reviewedHead",
+                              "merged",
+                              "pullRequestNumber",
+                              "mergeCommitSha",
+                              "contextUpdated",
+                              "updatedStoryPath",
+                              "linkedStoryPath",
+                              "storyOutcome"
+                            ],
+                            "additionalProperties": false
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid",
@@ -45373,6 +45480,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -46015,6 +46213,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -46669,6 +46958,97 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "mergeReceipt": {
+                            "type": "object",
+                            "properties": {
+                              "receiptId": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "connectionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "sourceGeneration": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "repositoryFullName": {
+                                "type": "string"
+                              },
+                              "pullRequestUrl": {
+                                "type": "string"
+                              },
+                              "reviewedHead": {
+                                "type": "string",
+                                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                              },
+                              "merged": {
+                                "type": "boolean"
+                              },
+                              "pullRequestNumber": {
+                                "type": "number"
+                              },
+                              "mergeCommitSha": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "contextUpdated": {
+                                "type": "boolean"
+                              },
+                              "updatedStoryPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "linkedStoryPath": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "linkedStoryId": {
+                                "type": "string"
+                              },
+                              "storyOutcome": {
+                                "type": "string",
+                                "enum": [
+                                  "updated",
+                                  "requires_review",
+                                  "story_changed",
+                                  "write_failed",
+                                  "already_recorded",
+                                  "unchanged",
+                                  "not_linked"
+                                ]
+                              },
+                              "storyUpdateRequiresReview": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "receiptId",
+                              "connectionId",
+                              "sourceGeneration",
+                              "repositoryFullName",
+                              "pullRequestUrl",
+                              "reviewedHead",
+                              "merged",
+                              "pullRequestNumber",
+                              "mergeCommitSha",
+                              "contextUpdated",
+                              "updatedStoryPath",
+                              "linkedStoryPath",
+                              "storyOutcome"
+                            ],
+                            "additionalProperties": false
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid",
@@ -47284,6 +47664,11 @@
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
+                  "mergeReceiptId": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
                   "restoreDeleted": {
                     "type": "boolean"
                   },
@@ -47432,6 +47817,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -48053,6 +48529,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -48792,6 +49359,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -49593,6 +50251,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -50356,6 +51105,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -51114,6 +51954,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",
@@ -51735,6 +52666,97 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "mergeReceipt": {
+                      "type": "object",
+                      "properties": {
+                        "receiptId": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "connectionId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "sourceGeneration": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "repositoryFullName": {
+                          "type": "string"
+                        },
+                        "pullRequestUrl": {
+                          "type": "string"
+                        },
+                        "reviewedHead": {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        "merged": {
+                          "type": "boolean"
+                        },
+                        "pullRequestNumber": {
+                          "type": "number"
+                        },
+                        "mergeCommitSha": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "contextUpdated": {
+                          "type": "boolean"
+                        },
+                        "updatedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryPath": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "linkedStoryId": {
+                          "type": "string"
+                        },
+                        "storyOutcome": {
+                          "type": "string",
+                          "enum": [
+                            "updated",
+                            "requires_review",
+                            "story_changed",
+                            "write_failed",
+                            "already_recorded",
+                            "unchanged",
+                            "not_linked"
+                          ]
+                        },
+                        "storyUpdateRequiresReview": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "receiptId",
+                        "connectionId",
+                        "sourceGeneration",
+                        "repositoryFullName",
+                        "pullRequestUrl",
+                        "reviewedHead",
+                        "merged",
+                        "pullRequestNumber",
+                        "mergeCommitSha",
+                        "contextUpdated",
+                        "updatedStoryPath",
+                        "linkedStoryPath",
+                        "storyOutcome"
+                      ],
+                      "additionalProperties": false
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid",

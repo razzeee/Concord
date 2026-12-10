@@ -33,6 +33,7 @@ export const commitStatusSchema = z.enum([
 export type CommitStatus = z.infer<typeof commitStatusSchema>;
 
 export const mergeReceiptSchema = z.object({
+  receiptId: z.number().int().positive().optional(),
   connectionId: z.string().uuid().optional(),
   sourceGeneration: z.number().int().positive().optional(),
   repositoryFullName: z.string().optional(),
@@ -44,6 +45,7 @@ export const mergeReceiptSchema = z.object({
   contextUpdated: z.boolean(),
   updatedStoryPath: z.string().nullable(),
   linkedStoryPath: z.string().nullable(),
+  linkedStoryId: z.string().optional(),
   storyOutcome: z.enum([
     "updated",
     "requires_review",
@@ -56,6 +58,25 @@ export const mergeReceiptSchema = z.object({
   storyUpdateRequiresReview: z.boolean().optional(),
 });
 export type MergeReceipt = z.infer<typeof mergeReceiptSchema>;
+
+export const draftMergeReceiptSchema = mergeReceiptSchema.required({
+  receiptId: true,
+  connectionId: true,
+  sourceGeneration: true,
+  repositoryFullName: true,
+  pullRequestUrl: true,
+  reviewedHead: true,
+});
+
+export function followUpStoryPath(receipt: MergeReceipt) {
+  return receipt.merged &&
+    receipt.linkedStoryPath?.startsWith("context/product/") &&
+    ["requires_review", "story_changed", "write_failed", "unchanged"].includes(
+      receipt.storyOutcome,
+    )
+    ? receipt.linkedStoryPath
+    : null;
+}
 
 export const deliveryPullRequestsSchema = z.object({
   repositoryKind: connectedRepositoryKindSchema.optional(),

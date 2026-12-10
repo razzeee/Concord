@@ -6,7 +6,12 @@ import { Dialog, FormDialogContent } from "@/components/ui/dialog";
 import { browserForgeUrl } from "@/lib/git-forge";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { omitUndefined, type MergeReceipt } from "@concord/contracts";
+import {
+  omitUndefined,
+  followUpStoryPath,
+  type ContextDraft,
+  type MergeReceipt,
+} from "@concord/contracts";
 import {
   getGetApiWorkspacesWorkspaceIdArtifactQueryOptions,
   useGetApiWorkspacesWorkspaceIdArtifact,
@@ -19,8 +24,8 @@ import { useWorkspaceSlug } from "@/lib/workspace-route";
 const unavailableStory = "The current story is unavailable for editing.";
 const openCurrentStory = "Open current story";
 
-function storyDescription(result: MergeReceipt) {
-  const outcome = {
+function storyOutcomeDescription(result: MergeReceipt) {
+  return {
     requires_review:
       "Concord did not update the story. This workspace requires context review.",
     story_changed:
@@ -31,6 +36,10 @@ function storyDescription(result: MergeReceipt) {
     already_recorded: "The story already records this merge.",
     not_linked: "No story is linked to this pull request.",
   }[result.storyOutcome];
+}
+
+function storyDescription(result: MergeReceipt) {
+  const outcome = storyOutcomeDescription(result);
   const story =
     result.linkedStoryPath && result.storyOutcome !== "updated"
       ? `${result.linkedStoryPath}: ${outcome}`
@@ -40,41 +49,81 @@ function storyDescription(result: MergeReceipt) {
     : story;
 }
 
+export function DraftMergeReceipt({
+  receipt,
+}: {
+  receipt: NonNullable<ContextDraft["mergeReceipt"]>;
+}) {
+  const label = `${receipt.repositoryFullName} #${receipt.pullRequestNumber}`;
+  return (
+    <div
+      id={`merge-receipt-${receipt.receiptId}`}
+      className="mt-2 text-sm text-muted-foreground"
+    >
+      Merge receipt:{" "}
+      <a
+        href={browserForgeUrl(receipt.pullRequestUrl)}
+        target="_blank"
+        rel="noreferrer"
+        className="font-medium text-primary hover:underline"
+      >
+        {label}
+      </a>
+      {receipt.mergeCommitSha && (
+        <>
+          {" "}
+          at <code className="break-all">{receipt.mergeCommitSha}</code>
+        </>
+      )}
+      <p>
+        {storyOutcomeDescription(receipt)} Reviewed head:{" "}
+        <code className="break-all">{receipt.reviewedHead}</code>
+      </p>
+    </div>
+  );
+}
+
 function followUpPath(result: MergeReceipt, canEdit: boolean) {
   return canEdit &&
-    result.linkedStoryPath?.startsWith("context/product/") &&
-    result.storyOutcome !== "updated" &&
-    result.storyOutcome !== "already_recorded"
-    ? result.linkedStoryPath
+    result.receiptId &&
+    result.reviewedHead &&
+    result.linkedStoryId
+    ? followUpStoryPath(result)
     : null;
 }
 
-function editableStory(detail?: GetApiWorkspacesWorkspaceIdArtifact200 | null) {
+function storyDestination(
+  workspaceSlug: string,
+  path: string,
+  receipt: MergeReceipt,
+) {
+  return {
+    to: "/$workspaceSlug/artifacts/$" as const,
+    params: { workspaceSlug, _splat: path },
+    search: omitUndefined({ mergeReceiptId: receipt.receiptId }),
+  };
+}
+
+function editableStory(
+  detail: GetApiWorkspacesWorkspaceIdArtifact200 | null | undefined,
+  receipt: MergeReceipt,
+) {
   return (
     detail?.sourceStatus === "current" &&
     detail.indexStatus === "current" &&
     detail.artifact.type === "story" &&
-    detail.artifact.id &&
+    detail.artifact.id === receipt.linkedStoryId &&
     detail.artifact.title &&
     detail.artifact.status
   );
 }
 
-function draftReference(receipt: MergeReceipt, mergeSha?: string | null) {
-  return {
-    mergePr: receipt.pullRequestNumber,
-    mergeRevision: receipt.mergeCommitSha ?? mergeSha ?? undefined,
-  };
-}
-
 export function DeliveryMergeReceipt({
   workspaceId,
   receipt,
-  mergeSha,
 }: {
   workspaceId: string;
   receipt: MergeReceipt;
-  mergeSha?: string | null | undefined;
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
@@ -92,11 +141,9 @@ export function DeliveryMergeReceipt({
       {storyDescription(receipt)}{" "}
       {path &&
         !detail.isPending &&
-        (editableStory(detail.data) && !detail.isError ? (
+        (editableStory(detail.data, receipt) && !detail.isError ? (
           <Link
-            to="/$workspaceSlug/artifacts/$"
-            params={{ workspaceSlug, _splat: path }}
-            search={draftReference(receipt, mergeSha)}
+            {...storyDestination(workspaceSlug, path, receipt)}
             className="font-medium text-primary hover:underline"
           >
             {openCurrentStory}
@@ -134,7 +181,7 @@ export function useMergeReceipt(workspaceId: string) {
         ),
       )
       .catch(() => null);
-    if (!editableStory(detail)) {
+    if (!editableStory(detail, result)) {
       toast.update(receipt, {
         description: `${description} ${unavailableStory}`,
         timeout: 5000,
@@ -148,11 +195,7 @@ export function useMergeReceipt(workspaceId: string) {
         children: openCurrentStory,
         onClick: () => {
           toast.close(receipt);
-          void navigate({
-            to: "/$workspaceSlug/artifacts/$",
-            params: { workspaceSlug, _splat: path },
-            search: draftReference(result),
-          });
+          void navigate(storyDestination(workspaceSlug, path, result));
         },
       },
     });

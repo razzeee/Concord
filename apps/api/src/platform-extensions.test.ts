@@ -17,7 +17,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import {
   analysisSessions,
   auditEvents,
@@ -694,6 +694,7 @@ describe.skipIf(!url)(
             storyRevision,
             pullRequestNumber: 7,
             pullRequestUrl,
+            storyArtifactId: "story-checkout",
           },
         });
         const merge = async (expectedStatus = 200, recordHostMerge = false) => {
@@ -731,6 +732,8 @@ describe.skipIf(!url)(
           Array(3).fill("/api/v1/repos/team/app/pulls/7/merge"),
         );
         expect(reviewReceipt).toMatchObject({
+          receiptId: expect.any(Number),
+          linkedStoryId: "story-checkout",
           connectionId: repo!.id,
           sourceGeneration: 1,
           repositoryFullName: "team/app",
@@ -754,6 +757,13 @@ describe.skipIf(!url)(
         expect(await readDelivery()).toMatchObject([
           { number: 7, mergeReceipt: reviewReceipt },
         ]);
+        await database.db
+          .update(auditEvents)
+          .set({ metadata: sql`${auditEvents.metadata} - 'linkedStoryId'` })
+          .where(eq(auditEvents.id, reviewReceipt.receiptId));
+        expect(await readDelivery()).toMatchObject([
+          { number: 7, mergeReceipt: reviewReceipt },
+        ]);
         merged = false;
         mergeOnHost = true;
         expect(await merge()).toEqual(reviewReceipt);
@@ -764,6 +774,7 @@ describe.skipIf(!url)(
           .set({ contextPublicationMode: "direct" })
           .where(eq(workspaces.id, workspaceId));
         const changedReceipt = await merge();
+        expect(changedReceipt.receiptId).not.toBe(reviewReceipt.receiptId);
         expect(changedReceipt).toMatchObject({
           merged: true,
           storyOutcome: "story_changed",

@@ -1,0 +1,2 @@
+ALTER TABLE "context_drafts" ADD COLUMN "merge_receipt_id" bigint;--> statement-breakpoint
+ALTER TABLE "context_drafts" ADD CONSTRAINT "context_drafts_merge_receipt_id_audit_events_id_fk" FOREIGN KEY ("merge_receipt_id") REFERENCES "public"."audit_events"("id") ON DELETE no action ON UPDATE no action;

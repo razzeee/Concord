@@ -170,6 +170,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         thread.status = "merged";
       }
       const mergeReceipt = {
+        receiptId: 42,
+        reviewedHead: head,
         merged: true,
         repositoryFullName: "team/app",
         connectionId,
@@ -180,9 +182,21 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         contextUpdated: false,
         updatedStoryPath: null,
         linkedStoryPath: storyPath,
+        linkedStoryId: story.id,
         storyOutcome: entry.startsWith("delivery")
           ? "requires_review"
           : "story_changed",
+      };
+      const draft = {
+        id: thread.id,
+        number: 2,
+        path: storyPath,
+        status: "draft",
+        artifact: story,
+        mergeReceipt,
+        baseRevision: "a".repeat(40),
+        createdAt: thread.updatedAt,
+        updatedAt: thread.updatedAt,
       };
       await page.route(
         (url) => url.pathname.startsWith("/api/"),
@@ -227,6 +241,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
             route.request().method() === "POST"
           ) {
             expect(route.request().postDataJSON()).toMatchObject({
+              mergeReceiptId: mergeReceipt.receiptId,
               path: storyPath,
               baseRevision: "a".repeat(40),
             });
@@ -254,6 +269,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               });
             expect(payload.recordHostMerge ?? false).toBe(hostMerged);
             recorded = true;
+            mergeReceipt.reviewedHead = head;
             pr.state = "merged";
             thread.status = "merged";
           }
@@ -348,16 +364,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               backlinks: [],
             },
             [`${base}/drafts`]: { drafts: [] },
-            [`${base}/drafts/2`]: {
-              id: thread.id,
-              number: 2,
-              path: storyPath,
-              status: "draft",
-              artifact: story,
-              baseRevision: "a".repeat(40),
-              createdAt: thread.updatedAt,
-              updatedAt: thread.updatedAt,
-            },
+            [`${base}/drafts/2`]: draft,
+            [`${base}/stories/drafts`]: { drafts: [draft] },
             [`${base}/analysis-sessions`]: { sessions: [] },
             [`${base}/schedules`]: { schedules: [] },
           };
@@ -435,7 +443,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await page.getByRole("button", { name: "Edit draft" }).click();
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await expect(
-          page.getByText("Merge reference: PR #7", { exact: false }),
+          page.getByRole("link", { name: "team/app #7" }),
         ).toBeVisible();
         if (mergeReceipt.mergeCommitSha)
           await expect(
@@ -447,6 +455,20 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await expect(action).toHaveCount(0);
       }
       reopened = true;
+      if (scenario === "editor") {
+        await page.goto("/billing/product?tab=drafts");
+        await page
+          .getByRole("link", { name: "Merge receipt: team/app #7" })
+          .click();
+        await page.reload();
+        await expect(page).toHaveURL(/#merge-receipt-42$/);
+        await expect(page).not.toHaveURL(
+          /mergeReceiptId|mergePr|mergeRevision/,
+        );
+        const reference = page.getByRole("link", { name: "team/app #7" });
+        await expect(reference).toHaveAttribute("href", thread.pullRequestUrl);
+        await expect(page.locator("#merge-receipt-42")).toContainText(reason);
+      }
       await page.goto(deliveryPath);
       await page.reload();
       const row = page.locator("#delivery-pr-7");
@@ -461,8 +483,11 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await expect(page).toHaveURL(/\/billing\/drafts\/2/);
         await page.reload();
         await expect(
-          page.getByText("Merge reference: PR #7", { exact: false }),
-        ).toContainText("b".repeat(40));
+          page.getByRole("link", { name: "team/app #7" }),
+        ).toBeVisible();
+        await expect(
+          page.getByText("b".repeat(40), { exact: true }),
+        ).toHaveCount(mergeReceipt.mergeCommitSha ? 1 : 0);
       } else {
         if (scenario === "deleted story")
           await expect(row).toContainText("unavailable for editing");
