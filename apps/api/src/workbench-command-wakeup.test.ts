@@ -201,7 +201,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       webOrigin,
       cookieSecure: false,
       repositoryEncryptionKey: encryptionKey,
-      runnerVerificationToken: internalToken,
+      workbenchNotificationToken: internalToken,
       logger: false,
     });
   });
@@ -214,12 +214,13 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     if (tempDir) await rm(tempDir, { recursive: true, force: true });
   });
 
-  test.each([true, false])(
-    "restart reopens a parked command (already terminal: %s) and accepts worker notification",
+  test.each(["completed", "running", "unrecorded"] as const)(
+    "restart reopens a %s command and accepts worker notification",
     verifyRestart,
   );
 
-  async function verifyRestart(terminalAtRestart: boolean) {
+  async function verifyRestart(state: "completed" | "running" | "unrecorded") {
+    const terminalAtRestart = state === "completed";
     const [thread] = await database.db
       .insert(interactiveThreads)
       .values({
@@ -401,7 +402,12 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
           journalReadFailed = true;
           throw new Error("Temporary journal read failure");
         }
-        return [{ commandId, taskId: "7" }];
+        return [
+          {
+            commandId: state === "unrecorded" ? randomUUID() : commandId,
+            taskId: "7",
+          },
+        ];
       });
     const openSpy = vi
       .spyOn(workbench, "getOrOpenInteractiveSession")

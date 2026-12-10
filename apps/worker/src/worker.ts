@@ -96,8 +96,7 @@ const stopWorker = await startWorker(
       process.env.INTERNAL_API_URL ??
         process.env.PUBLIC_API_URL ??
         "http://127.0.0.1:4100",
-      process.env.RUNNER_VERIFICATION_TOKEN ||
-        workbenchNotificationToken(repositoryEncryptionKey),
+      workbenchNotificationToken(repositoryEncryptionKey),
     ),
     penpot: {
       encryptionKey: repositoryEncryptionKey,

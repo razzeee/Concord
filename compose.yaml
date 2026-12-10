@@ -90,7 +90,6 @@ services:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       WORKER_PORT: 4101
       INTERNAL_API_URL: http://api:4100
-      RUNNER_VERIFICATION_TOKEN: ${RUNNER_VERIFICATION_TOKEN:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
       SENTRY_RELEASE: ${SENTRY_RELEASE:-}
       RUNNER_URL: http://runner:4102
