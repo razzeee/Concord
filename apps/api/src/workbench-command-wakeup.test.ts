@@ -30,6 +30,7 @@ import {
   registerPlatformExtensionRoutes,
 } from "./platform-extensions.js";
 import type { InteractiveSessionHandle } from "@concord/agents/interactive";
+import * as interactive from "@concord/agents/interactive";
 
 describe("parseWorkbenchCommandLink", () => {
   test("parses valid workbench:<threadId>:<taskId> links", () => {
@@ -374,6 +375,11 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     });
 
     const signalCommandResult = vi.fn(async () => "delivered" as const);
+    const journal = vi
+      .spyOn(interactive, "readParkedWorkbenchCommands")
+      .mockImplementation(async (path) =>
+        path === thread!.storagePath ? [{ commandId, taskId: "7" }] : [],
+      );
     const openSpy = vi
       .spyOn(workbench, "getOrOpenInteractiveSession")
       .mockResolvedValue({
@@ -381,6 +387,10 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       } as unknown as InteractiveSessionHandle);
 
     try {
+      await app.listen({ host: "127.0.0.1", port: 0 });
+      await expect.poll(() => signalCommandResult.mock.calls.length).toBe(1);
+      expect(signalCommandResult).toHaveBeenCalledWith("7", loaded);
+      signalCommandResult.mockClear();
       const response = await app.inject({
         method: "POST",
         url: `/api/internal/workbench/commands/${commandId}/notify`,
@@ -395,6 +405,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       });
       expect(signalCommandResult).toHaveBeenCalledWith("7", loaded);
     } finally {
+      journal.mockRestore();
       openSpy.mockRestore();
     }
   });

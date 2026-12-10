@@ -6023,16 +6023,24 @@ export async function startWorker(
             repositoryOptions.schedules.internalToken,
           )
         : undefined);
-    await work(boss, "command-execute", async (jobs) => {
-      for (const job of jobs)
-        await processCommandExecution(
-          db,
-          job.data,
-          repositoryOptions?.commandRunner,
-          repositoryOptions?.encryptionKey,
-          workbenchCommandNotifier,
-        );
-    });
+    await work(
+      boss,
+      "command-execute",
+      async (jobs) => {
+        for (const job of jobs)
+          await processCommandExecution(
+            db,
+            job.data,
+            repositoryOptions?.commandRunner,
+            repositoryOptions?.encryptionKey,
+            workbenchCommandNotifier,
+            "retryCount" in job && typeof job.retryCount === "number"
+              ? job.retryCount
+              : 0,
+          );
+      },
+      { includeMetadata: true },
+    );
     await work(boss, "command-cancel", async (jobs) => {
       if (!repositoryOptions?.commandRunner)
         throw new Error("command_runner_unavailable");

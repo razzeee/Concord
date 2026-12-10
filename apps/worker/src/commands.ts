@@ -216,12 +216,12 @@ export async function processCommandExecution(
   runner: CommandRunnerClient | undefined,
   encryptionKey?: string,
   notifyWorkbenchCommand?: WorkbenchCommandNotifier,
+  retryCount = 0,
 ) {
   const job = commandJobSchema.parse(input);
   const [execution] = await db
     .select({
       state: commandExecutions.state,
-      queuedAt: commandExecutions.createdAt,
       workbench: sql<boolean>`${commandRequests.workbenchCapture} is not null`,
     })
     .from(commandExecutions)
@@ -258,8 +258,7 @@ export async function processCommandExecution(
     !(
       runner?.executeWorkbench &&
       (await runner.workbenchAvailable?.().catch((error: unknown) => {
-        if (Date.now() - execution.queuedAt.getTime() < 15 * 60_000)
-          throw error;
+        if (retryCount < 3) throw error;
         return false;
       }))
     );
