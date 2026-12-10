@@ -480,7 +480,7 @@ test("administrator creates a workspace and replays its durable activity", async
   const productOwner = memberRow.getByRole("checkbox", {
     name: "Product owner",
   });
-  await productOwner.check();
+  await productOwner.click();
   await expect(productOwner).toBeChecked();
 
   await openAccountSettings(page);
