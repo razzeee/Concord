@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { locks } from "node:worker_threads";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { and, desc, eq } from "drizzle-orm";
 import {
@@ -37,6 +38,7 @@ import type {
   InteractiveThreadView,
 } from "@concord/agents/interactive";
 import * as workbench from "./interactive-workbench.js";
+import * as threadStorage from "./thread-storage.js";
 import { createApp } from "./app.js";
 import {
   attachRunMonitor,
@@ -142,6 +144,7 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
     },
     async setModel() {},
     async close() {
+      listeners.clear();
       resolveClosed({ kind: "closed" });
     },
   };
@@ -173,6 +176,18 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
   let botProfileId = "";
   let disabledBotProfileId = "";
   let personalProfileId = "";
+
+  const startApi = () =>
+    createApp({
+      databaseUrl: url!,
+      webOrigin: "http://localhost:4180",
+      publicApiUrl: "http://localhost:4100",
+      cookieSecure: false,
+      repositoryEncryptionKey: encryptionKey,
+      gitForgeProviderFactory: createGitForgeProvider,
+      runnerVerificationToken: internalToken,
+      logger: false,
+    });
 
   beforeAll(async () => {
     await migrateDatabase(url!);
@@ -330,16 +345,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     engineerCookie = await cookieFor(engineerUserId);
     viewerCookie = await cookieFor(viewerUserId);
 
-    app = await createApp({
-      databaseUrl: url!,
-      webOrigin: "http://localhost:4180",
-      publicApiUrl: "http://localhost:4100",
-      cookieSecure: false,
-      repositoryEncryptionKey: encryptionKey,
-      gitForgeProviderFactory: createGitForgeProvider,
-      runnerVerificationToken: internalToken,
-      logger: false,
-    });
+    app = await startApi();
   });
 
   afterAll(async () => {
@@ -1059,37 +1065,72 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     expect(completedRun.status).toBe("completed");
     expect(completedRun.worktreeCleaned).toBe(true);
 
-    const run2Res = await app.inject({
+    const allocation = vi.spyOn(threadStorage, "withThreadStorage");
+    allocation.mockImplementationOnce(async () => {
+      const [committed] = await database.db
+        .select()
+        .from(workspaceScheduleRuns)
+        .where(
+          and(
+            eq(workspaceScheduleRuns.scheduleId, schedule.id),
+            eq(workspaceScheduleRuns.status, "queued"),
+          ),
+        );
+      expect(committed).toMatchObject({
+        triggerSource: "manual",
+        triggeredByUserId: engineerUserId,
+        threadId: null,
+      });
+      return null;
+    });
+    const interrupted = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/run-now`,
       headers: { cookie: engineerCookie },
     });
-    expect(run2Res.statusCode).toBe(201);
-    const run2 = run2Res.json().run;
-    const dispatch = () =>
+    allocation.mockRestore();
+    expect(interrupted.statusCode, interrupted.body).toBe(201);
+    expect(interrupted.json().run.status).toBe("queued");
+    const runId = interrupted.json().run.id;
+    await app.close();
+    app = await startApi();
+    const dispatch = (id: string) =>
       app.inject({
         method: "POST",
-        url: `/api/internal/schedules/runs/${run2.id}/execute`,
+        url: `/api/internal/schedules/runs/${id}/execute`,
         headers: { authorization: `Bearer ${internalToken}` },
         payload: {},
       });
-    const submitAfterRestart = vi.spyOn(fakeSession, "submit");
+    const competingDispatches = (id: string) =>
+      Promise.all([dispatch(id), dispatch(id)]);
+    const submitSpy = vi.spyOn(fakeSession, "submit");
     const createCount = vi.mocked(workbench.createSessionWorktree).mock.calls
       .length;
+    const [first, second] = await competingDispatches(runId);
+    expect(first.statusCode, first.body).toBe(200);
+    const run2 = first.json().run;
+    expect(run2.threadId).toBeTruthy();
+    expect(second.json().run).toMatchObject({
+      threadId: run2.threadId,
+      status: "running",
+    });
+    expect(submitSpy).toHaveBeenCalledOnce();
+    submitSpy.mockClear();
     await database.db
       .update(workspaceScheduleRuns)
       .set({ status: "queued" })
       .where(eq(workspaceScheduleRuns.id, run2.id));
-    expect((await dispatch()).json().run.status).toBe("running");
-    expect((await dispatch()).json().run.status).toBe("running");
-    expect(submitAfterRestart).toHaveBeenCalledTimes(1);
-    expect(submitAfterRestart).toHaveBeenCalledWith(
-      schedule.prompt,
-      "follow-up",
-      { id: engineerUserId, requestId: run2.id },
+    expect((await dispatch(runId)).json().run.status).toBe("running");
+    expect((await dispatch(runId)).json().run.status).toBe("running");
+    expect(submitSpy).toHaveBeenCalledTimes(1);
+    expect(submitSpy).toHaveBeenCalledWith(schedule.prompt, "follow-up", {
+      id: engineerUserId,
+      requestId: run2.id,
+    });
+    expect(workbench.createSessionWorktree).toHaveBeenCalledTimes(
+      createCount + 1,
     );
-    expect(workbench.createSessionWorktree).toHaveBeenCalledTimes(createCount);
-    submitAfterRestart.mockRestore();
+    submitSpy.mockRestore();
 
     await database.db
       .update(interactiveThreads)
@@ -1140,6 +1181,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       .mockImplementationOnce(coldOpen)
       .mockImplementationOnce(coldOpen);
     let activeRowWasUnlocked = false;
+    const abortSession = fakeSession.abort.bind(fakeSession);
     const abort = vi
       .spyOn(fakeSession, "abort")
       .mockImplementationOnce(async () => {
@@ -1164,7 +1206,27 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       .from(workspaceScheduleRuns)
       .where(eq(workspaceScheduleRuns.id, run2.id));
     expect(notCancelled).toMatchObject({ status: "running", finishedAt: null });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "queued" })
+      .where(eq(workspaceScheduleRuns.id, run2.id));
+    let retryDuringAbort!: Promise<Awaited<ReturnType<typeof dispatch>>>;
+    const submittedBeforeCancel = fakeSession.submitted.length;
+    abort.mockImplementationOnce(async (actor) => {
+      retryDuringAbort = dispatch(run2.id).then((reply) => reply);
+      await vi.waitFor(async () => {
+        expect(
+          (await locks.query()).pending?.some(
+            (lock) => lock.name === `workbench:${run2.threadId}`,
+          ),
+        ).toBe(true);
+      });
+      return abortSession(actor);
+    });
     const cancelRes = await cancel();
+    const retryRes = await retryDuringAbort;
+    expect(retryRes.json().run.status).toBe("cancelled");
+    expect(fakeSession.submitted).toHaveLength(submittedBeforeCancel);
     expect(cancelRes.statusCode).toBe(200);
     expect(cancelRes.json().run.status).toBe("cancelled");
     expect(fakeSession.aborted).toBe(true);
@@ -1236,32 +1298,41 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     const createWorktree = vi.mocked(workbench.createSessionWorktree);
     const create = createWorktree.getMockImplementation()!;
     const submit = vi.spyOn(fakeSession, "submit");
+    const interruptedId = randomUUID();
+    await database.db.insert(workspaceScheduleRuns).values({
+      id: interruptedId,
+      workspaceId,
+      scheduleId: schedule.id,
+      triggerSource: "scheduled",
+      scheduledFor: new Date(),
+      status: "queued",
+    });
     createWorktree.mockImplementationOnce(async (input) => {
-      const [queued] = await database.db
-        .select()
-        .from(workspaceScheduleRuns)
-        .where(
-          and(
-            eq(workspaceScheduleRuns.scheduleId, schedule.id),
-            eq(workspaceScheduleRuns.status, "queued"),
-          ),
-        );
       const cancelled = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/runs/${queued!.id}/cancel`,
+        url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/runs/${interruptedId}/cancel`,
         headers: { cookie: designerCookie },
       });
       expect(cancelled.json().run.status).toBe("cancelled");
       return create(input);
     });
-    const cancelledDuringSetup = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/schedules/${schedule.id}/run-now`,
-      headers: { cookie: engineerCookie },
-    });
-    expect(cancelledDuringSetup.statusCode).toBe(201);
-    expect(cancelledDuringSetup.json().run.status).toBe("cancelled");
+    const results = await competingDispatches(interruptedId);
+    for (const result of results) {
+      expect(result.json().run).toMatchObject({
+        status: "cancelled",
+        statusReason: "Cancelled by workspace member",
+        threadId: null,
+      });
+    }
     expect(submit).not.toHaveBeenCalled();
+    const [afterCancellation] = await database.db
+      .select()
+      .from(workspaceSchedules)
+      .where(eq(workspaceSchedules.id, schedule.id));
+    expect(afterCancellation?.status).toBe("active");
+    expect(afterCancellation?.nextRunAt?.toISOString()).toBe(
+      schedule.nextRunAt,
+    );
 
     const deleteRes = await app.inject({
       method: "DELETE",

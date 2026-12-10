@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
   applyScheduleRunOutcome,
@@ -105,12 +105,7 @@ export async function sweepDueSchedules(
       runId: workspaceScheduleRuns.id,
     })
     .from(workspaceScheduleRuns)
-    .where(
-      and(
-        eq(workspaceScheduleRuns.status, "queued"),
-        isNotNull(workspaceScheduleRuns.threadId),
-      ),
-    )
+    .where(eq(workspaceScheduleRuns.status, "queued"))
     .orderBy(workspaceScheduleRuns.createdAt)
     .limit(50);
   let claimed = 0;
