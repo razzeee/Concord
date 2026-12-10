@@ -9568,7 +9568,7 @@ export function registerPlatformExtensionRoutes(
       if (
         !page ||
         confirmed.storagePath !== current.storagePath ||
-        (linkId.includes(".") && linkId !== page.linkId)
+        linkId !== page.linkId
       )
         throw new ExtensionHttpError(
           404,

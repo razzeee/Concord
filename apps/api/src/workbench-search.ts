@@ -1,7 +1,6 @@
 import {
   readInteractiveJournalIdentity,
   readInteractiveSearchBatch,
-  workbenchMessageLinkId,
   workbenchSearchEntry,
 } from "@concord/agents/interactive";
 import type {
@@ -38,24 +37,30 @@ type ThreadJournal = Pick<
   > | null;
 };
 
-const words = /[\p{L}\p{M}\p{N}_]+/gu;
-const normalizeWord = (word: string) => caseFold(word.normalize("NFC"));
+const words = /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*/gu;
+const emoji = new RegExp("\\p{RGI_Emoji}", "gv");
+const separateEmoji = (text: string) =>
+  text.replace(emoji, (cluster) =>
+    /^[\p{L}\p{N}]/u.test(cluster) ? " ".repeat(cluster.length) : cluster,
+  );
+const foldSearchText = (text: string) =>
+  caseFold(separateEmoji(text.normalize("NFC")));
 const graphemes = new Intl.Segmenter();
 function searchTerms(text: string) {
   const terms = new Set<string>();
-  for (const [word] of text.matchAll(words)) {
-    if (word.length <= 240) terms.add(normalizeWord(word));
+  for (const [word] of separateEmoji(text).matchAll(words)) {
+    if (word.length <= 240) terms.add(foldSearchText(word));
   }
   return [...terms];
 }
 
 function excerpt(text: string, terms: string[], phrase: RegExp) {
-  const foldedPhraseIndex = normalizeWord(text).search(phrase);
+  const foldedPhraseIndex = foldSearchText(text).search(phrase);
   let phraseIndex = -1;
   if (foldedPhraseIndex >= 0) {
     let remainingOffset = foldedPhraseIndex;
     for (const { index, segment } of graphemes.segment(text)) {
-      remainingOffset -= normalizeWord(segment).length;
+      remainingOffset -= foldSearchText(segment).length;
       if (remainingOffset < 0) {
         phraseIndex = index;
         break;
@@ -64,8 +69,8 @@ function excerpt(text: string, terms: string[], phrase: RegExp) {
   }
   const firstTerm =
     phraseIndex < 0
-      ? Array.from(text.matchAll(words)).find(([word]) =>
-          terms.includes(normalizeWord(word)),
+      ? Array.from(separateEmoji(text).matchAll(words)).find(([word]) =>
+          terms.includes(foldSearchText(word)),
         )
       : undefined;
   const start = Math.max(0, (firstTerm?.index ?? phraseIndex) - 65);
@@ -163,8 +168,8 @@ async function indexJournal(db: Database, thread: ThreadJournal) {
       entries.push({
         ...entry,
         threadId: thread.id,
-        foldedText: normalizeWord(text),
-        foldedPrompt: prompt ? normalizeWord(prompt) : undefined,
+        foldedText: foldSearchText(text),
+        foldedPrompt: prompt ? foldSearchText(prompt) : undefined,
         terms: searchTerms(prompt ? `${prompt}\n${text}` : text),
       });
     }
@@ -237,13 +242,16 @@ export function startWorkbenchSearchIndex(app: FastifyInstance, db: Database) {
   }
   function schedule() {
     if (stopping) return;
-    timer = setTimeout(() => {
-      indexing = sweep()
-        .catch(() => {
-          app.log.warn("Could not scan for Workbench journals");
-        })
-        .finally(schedule);
-    }, 1000).unref();
+    timer = setTimeout(
+      () => {
+        indexing = sweep()
+          .catch(() => {
+            app.log.warn("Could not scan for Workbench journals");
+          })
+          .finally(schedule);
+      },
+      backfillCursor ? 100 : 1000,
+    ).unref();
   }
   app.addHook("onReady", () => {
     schedule();
@@ -266,15 +274,16 @@ export async function searchWorkbench(
   const terms = searchTerms(q);
   const phraseParts = (phrase: string) =>
     phrase
+      .trim()
       .split(/\s+/)
       .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const pattern = `(^|[^[:alnum:]_])${phraseParts(normalizeWord(q)).join("[[:space:]]+")}($|[^[:alnum:]_])`;
+  const pattern = `(^|[^[:alnum:]_])${phraseParts(foldSearchText(q)).join("[[:space:]]+")}($|[^[:alnum:]_])`;
   const exact = sql<boolean>`(
     ${workbenchSearchEntries.foldedText} ~ ${pattern}
     or coalesce(${workbenchSearchEntries.foldedPrompt} ~ ${pattern}, false)
   )`;
   const excerptPhrase = new RegExp(
-    `(?<![\\p{L}\\p{N}_])${phraseParts(normalizeWord(q)).join("\\s+")}(?![\\p{L}\\p{N}_])`,
+    `(?<![\\p{L}\\p{N}_])${phraseParts(foldSearchText(q)).join("\\s+")}(?![\\p{L}\\p{N}_])`,
     "u",
   );
   return db.transaction(
@@ -385,7 +394,7 @@ export async function searchWorkbench(
       return {
         items: rows.map(({ entry, thread }) => ({
           entryId: String(entry.entryId),
-          linkId: workbenchMessageLinkId(entry),
+          linkId: entry.linkId,
           kind: entry.kind,
           speaker: entry.speaker,
           passage: excerpt(entry.text, terms, excerptPhrase),

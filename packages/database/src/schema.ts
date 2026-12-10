@@ -2821,6 +2821,7 @@ export const workbenchSearchEntries = pgTable(
     prompt: text("prompt"),
     foldedText: text("folded_text").notNull(),
     foldedPrompt: text("folded_prompt"),
+    linkId: text("link_id").notNull(),
     terms: text("terms").array().notNull(),
     speaker: text("speaker").notNull(),
     timestamp: timestamp("timestamp", { withTimezone: true }).notNull(),

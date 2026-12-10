@@ -85,6 +85,14 @@ test("searches Workbench messages from the rail and command palette", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   async function handleApi(route: Route) {
     const url = new URL(route.request().url());
+    if (/\/entries\/\d+$/.test(url.pathname)) {
+      return route.fulfill({
+        status: 400,
+        json: {
+          error: { code: "invalid_request", message: "Invalid message link" },
+        },
+      });
+    }
     const path = url.pathname.replace(/(\/entries\/\d+)\.[a-f0-9]{64}$/, "$1");
     if (!path.startsWith("/api/")) return route.continue();
     if (
@@ -402,7 +410,9 @@ test("searches Workbench messages from the rail and command palette", async ({
   await page.getByRole("link", { name: "Jump to latest" }).click();
   await expect(composer).toHaveValue("Preserve this draft.");
 
-  await page.goto(`/platform/workbench/${thread.number}?message=4`);
+  await page.goto(
+    `/platform/workbench/${thread.number}?message=${linkId("4")}`,
+  );
   await expect(linked).toContainText(passage);
   await composer.fill(followUp);
   await composer.press("Enter");

@@ -831,8 +831,12 @@ function stripAttachedFilePromptLines(text: string): string {
 
 export type NormalizedTranscriptItem = InteractiveTranscriptItem;
 
+type SourcedTranscriptItem = NormalizedTranscriptItem & {
+  sourceFingerprint?: string;
+};
+
 export function workbenchSearchEntry(
-  item: NormalizedTranscriptItem,
+  item: SourcedTranscriptItem,
   startedBySchedule: boolean,
 ) {
   if (
@@ -847,14 +851,28 @@ export function workbenchSearchEntry(
     .replaceAll("\0", "")
     .trim();
   const timestamp = new Date(item.timestamp ?? 0);
-  if (!text || Number.isNaN(timestamp.getTime())) return null;
+  if (!text || !item.sourceFingerprint || Number.isNaN(timestamp.getTime()))
+    return null;
+  const prompt = item.questionAnswers
+    ?.map(({ prompt }) => prompt.replaceAll("\0", ""))
+    .join("\n");
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify([
+        item.sourceFingerprint,
+        text,
+        prompt ?? null,
+        item.author?.id ?? null,
+        timestamp.toISOString(),
+      ]),
+    )
+    .digest("hex");
   return {
     entryId: Number(item.id),
+    linkId: `${item.id}.${fingerprint}`,
     kind: item.kind,
     text,
-    prompt: item.questionAnswers
-      ?.map(({ prompt }) => prompt.replaceAll("\0", ""))
-      .join("\n"),
+    prompt,
     speaker:
       item.author?.name.replaceAll("\0", "") ??
       (item.kind === "assistant"
@@ -864,25 +882,6 @@ export function workbenchSearchEntry(
           : "Participant"),
     timestamp,
   };
-}
-
-export function workbenchMessageLinkId(
-  entry: Pick<
-    NonNullable<ReturnType<typeof workbenchSearchEntry>>,
-    "entryId" | "kind" | "text" | "timestamp"
-  > & { prompt?: string | null | undefined },
-) {
-  const fingerprint = createHash("sha256")
-    .update(
-      JSON.stringify([
-        entry.kind,
-        entry.text,
-        entry.prompt ?? null,
-        entry.timestamp.toISOString(),
-      ]),
-    )
-    .digest("hex");
-  return `${entry.entryId}.${fingerprint}`;
 }
 
 export type {
@@ -1672,7 +1671,7 @@ async function journalPrefixIdentity(
         `SELECT DISTINCT json_extract(record, '$.entry') AS entry FROM submissions
          WHERE conversation_id = ? AND CASE WHEN json_valid(record) THEN
            json_extract(record, '$.type') = 'input'
-           AND json_type(record, '$.entry') = 'integer'
+           AND json_type(record, '$.entry') IN ('integer', 'real')
            AND json_extract(record, '$.entry') <= ?
          END ORDER BY entry`,
         ROOT_CONVERSATION_ID,
@@ -1823,7 +1822,7 @@ async function readJournalTranscript(
   searchOnly: boolean,
   attributeQuestion: LegacyQuestionAttribution,
 ) {
-  const items: NormalizedTranscriptItem[] = [];
+  const items: SourcedTranscriptItem[] = [];
   for (const { id, record } of rows) {
     const payload =
       record ??
@@ -1837,6 +1836,12 @@ async function readJournalTranscript(
     if (!payload) continue;
     const entry = decodeJournalEntry(payload, id);
     if (!entry) continue;
+    const sourceFingerprint = searchOnly
+      ? createHash("sha256").update(payload).digest("hex")
+      : undefined;
+    function append(item: NormalizedTranscriptItem) {
+      items.push(sourceFingerprint ? { ...item, sourceFingerprint } : item);
+    }
     if (
       searchOnly &&
       entry.kind === "pi.user" &&
@@ -1868,7 +1873,7 @@ async function readJournalTranscript(
             !recorded.author || typeof details.respondedAt !== "string"
               ? await attributeQuestion(String(entry.byTaskId))
               : undefined;
-          items.push(
+          append(
             attribution
               ? {
                   ...recorded,
@@ -1922,13 +1927,13 @@ async function readJournalTranscript(
             rawResponse,
           );
           if (answer) {
-            items.push(answer);
+            append(answer);
             continue;
           }
         }
       }
     }
-    items.push(...normalizeTranscriptEntries([entry], searchOnly).items);
+    normalizeTranscriptEntries([entry], searchOnly).items.forEach(append);
   }
   return items;
 }
@@ -2093,7 +2098,7 @@ export async function readInteractiveEntryContext(
           : readJournalTranscript(tx, [target], false, attributeQuestion),
       ]);
       return {
-        linkId: workbenchMessageLinkId(entry),
+        linkId: entry.linkId,
         items: [...before.items, ...displayTarget, ...after.items],
         beforeEntryId: before.beforeEntryId,
         hasEarlier: before.beforeEntryId !== null,

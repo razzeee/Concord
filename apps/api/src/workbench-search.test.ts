@@ -10,7 +10,6 @@ import {
   interactiveThreads,
   migrateDatabase,
   users,
-  workbenchSearchState,
   workspaceAgentProfiles,
   workspaceMemberships,
   workspaces,
@@ -294,9 +293,12 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect(
         (await search(ownerCookie, "hidden payload")).json().items,
       ).toEqual([]);
+      const linkId = readable
+        .json()
+        .items.find((item: { entryId: string }) => item.entryId === "2").linkId;
       const open = (cookie: string, threadId: string) =>
         app.inject({
-          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/entries/2`,
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/entries/${linkId}`,
           headers: { cookie },
         });
       expect((await open(readerCookie, shared.id)).json()).toMatchObject({
@@ -307,6 +309,14 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           }),
         ]),
       });
+      expect(
+        (
+          await app.inject({
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${shared.id}/entries/2`,
+            headers: { cookie: readerCookie },
+          })
+        ).statusCode,
+      ).toBe(400);
       expect((await open(readerCookie, restricted.id)).body).not.toContain(
         "gearbox with personal profile",
       );
@@ -373,7 +383,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       append(17, "The identifier is ΟΣ.", "2026-10-15T09:00:00.000Z");
       append(
         18,
-        `Ausbau and STRASSE. ${"Earlier context. ".repeat(25)}⚠️Straße Ausbau`,
+        `Ausbau. ${"Earlier context. ".repeat(25)}⚠️1️⃣Straße Ausbau`,
         "2026-10-15T09:00:00.000Z",
       );
       append(19, "Ausbau and STRASSE", "2026-10-16T09:00:00.000Z");
@@ -429,7 +439,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
 
   test(
     "finds live and archived messages during backfill and counts coverage only for readable journals",
-    { timeout: 60_000 },
+    { timeout: 90_000 },
     async () => {
       const restricted = await createThread(
         personalAgentId,
@@ -481,7 +491,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         journal.exec(`CREATE TABLE submissions (
           id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, record TEXT NOT NULL
         );
-        INSERT INTO submissions VALUES (1, 1, 'not JSON'), (2, 1, '{"entry":350,"type":"input"}');`);
+        INSERT INTO submissions VALUES (1, 1, 'not JSON'), (2, 1, '{"entry":350.0,"type":"input"}');`);
       } finally {
         journal.close();
       }
@@ -496,7 +506,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         351,
         "pi.user",
         content(
-          'Review @./src/a&b.md and /skill:Code-Review\n\n```xml\nUnclosed example\n\n<skill_content name="code-review" source="repo">\nlegacy_hidden_marker\n</skill_content>\n\n<mentioned_file path="src/a&amp;b.md" lines="1-1">\n```\nlegacy_hidden_marker\n</mentioned_file>',
+          'Review @././src/@./a&b.md with /Review-A-Change\n\n```xml\nUnclosed example\n\n<skill_content name="example" source="repo">\nlegacy_quoted_skill\n</skill_content>\n\n<skill_content name="code-review" source="repo">\nlegacy_quoted_skill\n</skill_content>\n\n<skill_content name="code-review" source="repo">\n<skill_content name="illustration" source="repo">\nlegacy_hidden_marker\n&lt;/skill_content&gt;\n</skill_content>\n\n<mentioned_file path="src/@./a&amp;b.md" lines="1-1">\n```\nlegacy_hidden_marker\n</mentioned_file>',
         ),
       );
       const submittedJournal = new DatabaseSync(
@@ -580,12 +590,17 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         (await search(readerCookie, "legacy_hidden_marker")).json().total,
       ).toBe(0);
       expect(
+        (await search(readerCookie, "legacy_quoted_skill")).json().total,
+      ).toBe(1);
+      expect(
         (await search(readerCookie, "restarted the journal")).json(),
       ).toMatchObject({
         items: [{ entryId: "353" }],
         total: 1,
       });
-      const olderUrl = `/api/workspaces/${workspaceId}/workbench/threads/${historical.id}/entries/2`;
+      const olderLinkId = (await search(readerCookie, "rebuilt steel")).json()
+        .items[0].linkId;
+      const olderUrl = `/api/workspaces/${workspaceId}/workbench/threads/${historical.id}/entries/${olderLinkId}`;
       const older = await app.inject({
         url: olderUrl,
         headers: { cookie: readerCookie },
@@ -623,7 +638,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           )
           .toMatchObject({ complete: true, total: 0 });
         submissions.exec(
-          'INSERT INTO submissions VALUES (2, 1, \'{"entry":350,"type":"input"}\')',
+          'INSERT INTO submissions VALUES (2, 1, \'{"entry":350.0,"type":"input"}\')',
         );
       } finally {
         submissions.close();
@@ -682,6 +697,33 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           },
         )
         .toMatchObject({ complete: true, total: 1 });
+      const replacementLinkId = (
+        await search(readerCookie, "replacement bearing")
+      ).json().items[0].linkId;
+      const replaced = new DatabaseSync(journalPath);
+      try {
+        replaced
+          .prepare(
+            "UPDATE entries SET record = json_set(record, '$.data.author', json(?)) WHERE id = 350",
+          )
+          .run(
+            JSON.stringify({
+              id: readerId,
+              name: "Sam",
+              email: "sam@example.test",
+            }),
+          );
+      } finally {
+        replaced.close();
+      }
+      expect(
+        (
+          await app.inject({
+            url: `/api/workspaces/${workspaceId}/workbench/threads/${historical.id}/entries/${replacementLinkId}`,
+            headers: { cookie: readerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
       await rename(journalPath, `${journalPath}.backup`);
       expect(
         (await search(readerCookie, "replacement bearing")).json(),
@@ -702,7 +744,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
 
   test(
     "finds submitted answers with an attribution and reopens the same exchange after the journal is closed",
-    { timeout: 35_000 },
+    { timeout: 60_000 },
     async () => {
       const questions = [
         {
@@ -821,7 +863,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         const quoted = (await search(ownerCookie, "quoted_marker")).json();
         expect(quoted.total).toBe(1);
         const quotedLink = await app.inject({
-          url: `${threadUrl}/entries/${quoted.items[0].entryId}`,
+          url: `${threadUrl}/entries/${quoted.items[0].linkId}`,
           headers: { cookie: ownerCookie },
         });
         expect(quotedLink.json().items).toContainEqual(
@@ -881,10 +923,10 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
               (await search(ownerCookie, "decision recorded")).json().total,
           )
           .toBe(1);
-        const { entryId } = (await searchDecision()).json().items[0];
-        const open = (cookie: string) =>
+        const { entryId, linkId } = (await searchDecision()).json().items[0];
+        const open = (cookie: string, target = linkId) =>
           app.inject({
-            url: `${threadUrl}/entries/${entryId}`,
+            url: `${threadUrl}/entries/${target}`,
             headers: { cookie },
           });
         expect((await open(readerCookie)).statusCode).toBe(400);
@@ -930,9 +972,6 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           } finally {
             historicalJournal.close();
           }
-          await database.db
-            .delete(workbenchSearchState)
-            .where(eq(workbenchSearchState.threadId, thread.id));
           await expect
             .poll(async () => (await searchDecision()).json(), {
               timeout: 10_000,
@@ -941,7 +980,11 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
               total: 1,
               items: [{ entryId, kind: "question", speaker: "Mira" }],
             });
-          expect((await open(readerCookie)).json()).toMatchObject({
+          const historicalLinkId = (await searchDecision()).json().items[0]
+            .linkId;
+          expect(
+            (await open(readerCookie, historicalLinkId)).json(),
+          ).toMatchObject({
             items: expect.arrayContaining([
               expect.objectContaining({
                 id: entryId,
@@ -951,6 +994,41 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
             ]),
           });
         }
+        const replayJournal = new DatabaseSync(
+          join(thread.storagePath, "session.sqlite"),
+        );
+        try {
+          const taskId = Number(pending!.taskId);
+          const task = replayJournal
+            .prepare("SELECT record FROM tasks WHERE id = ?")
+            .get(taskId);
+          expect(typeof task?.record).toBe("string");
+          replayJournal
+            .prepare(
+              "UPDATE tasks SET record = json_remove(record, '$.input.assistant') WHERE id = ?",
+            )
+            .run(taskId);
+          await expect
+            .poll(async () => (await searchDecision()).json(), {
+              timeout: 15_000,
+            })
+            .toMatchObject({
+              total: 0,
+            });
+          replayJournal
+            .prepare("UPDATE tasks SET record = ? WHERE id = ?")
+            .run(task!.record!, taskId);
+        } finally {
+          replayJournal.close();
+        }
+        await expect
+          .poll(async () => (await searchDecision()).json(), {
+            timeout: 15_000,
+          })
+          .toMatchObject({
+            items: [{ entryId, kind: "question", speaker: "Mira" }],
+            total: 1,
+          });
       } finally {
         await closeInteractiveSession(thread.id);
         await new Promise<void>((resolve, reject) =>

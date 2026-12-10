@@ -2828,7 +2828,7 @@ export const workbenchThreadEntriesPageSchema = z.object({
 });
 export const workbenchMessageLinkSchema = z
   .string()
-  .regex(/^\d+(?:\.[a-f0-9]{64})?$/)
+  .regex(/^\d+\.[a-f0-9]{64}$/)
   .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
 export const workbenchSearchQuerySchema = z.object({
   q: z.string().trim().min(1).max(240),
