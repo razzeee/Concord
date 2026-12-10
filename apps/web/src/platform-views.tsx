@@ -2735,11 +2735,12 @@ export function DeliveryHubView({
       },
     },
   );
-  const repositoryKind =
+  const historyConnectionId = prsQuery.data?.connectionId ?? connectionId;
+  const knownRepositoryKind =
     prsQuery.data?.repositoryKind ??
     initialKind ??
-    repositories.data?.find((repo) => repo.id === connectionId)?.kind ??
-    "primary_application";
+    repositories.data?.find((repo) => repo.id === historyConnectionId)?.kind;
+  const repositoryKind = knownRepositoryKind ?? "primary_application";
   const contextRepository = repositoryKind === "context";
   const canStartFromStory =
     productEnabled && canUseEngineering && !contextRepository;
@@ -2760,16 +2761,33 @@ export function DeliveryHubView({
   );
   const selectedPr = prs.find((pr) => pr.number === initialPrNumber);
   const historySource = omitUndefined({
-    ...source,
-    repositoryKind,
-    unversionedOnly: source.connectionId ? undefined : ("true" as const),
+    connectionId: historyConnectionId,
+    sourceGeneration: source.sourceGeneration ?? sourceGeneration,
+    repositoryKind: historyConnectionId ? knownRepositoryKind : repositoryKind,
+    unversionedOnly: historyConnectionId ? undefined : ("true" as const),
   });
+  const historyPinned = !!(
+    historySource.connectionId && historySource.sourceGeneration
+  );
+  const forgeUnavailable =
+    prsQuery.data?.delivery?.unavailable ||
+    (prsQuery.isError &&
+      (!prsQuery.error.status || prsQuery.error.status >= 500));
+  const historicalDetail =
+    !selectedPr &&
+    forgeUnavailable &&
+    historyPinned &&
+    !!initialPrNumber &&
+    !!initialPrUrl;
+  const canLoadHistory =
+    historyPinned ||
+    (!historyConnectionId && prsQuery.isSuccess && !forgeUnavailable);
   const queueSummary = concord.useGetApiWorkspacesWorkspaceIdCodeReviewsSummary(
     workspaceId,
     { ...historySource, pullRequestNumbers: prs.map((pr) => pr.number) },
     {
       query: {
-        enabled: !initialPrNumber && prs.length > 0,
+        enabled: !initialPrNumber && prs.length > 0 && canLoadHistory,
         retry: false,
         refetchInterval: 5000,
       },
@@ -2779,13 +2797,15 @@ export function DeliveryHubView({
     workspaceId,
     omitUndefined({
       ...historySource,
-      pullRequestNumber: selectedPr?.number,
-      pullRequestUrl: selectedPr?.url,
+      pullRequestNumber: selectedPr?.number ?? initialPrNumber,
+      pullRequestUrl: selectedPr?.url ?? initialPrUrl,
     }),
     {
       query: {
-        enabled: prsQuery.isSuccess && (!initialPrNumber || !!selectedPr),
-        refetchInterval: initialPrNumber ? 5000 : false,
+        enabled:
+          canLoadHistory &&
+          (!initialPrNumber || !!selectedPr || !!historicalDetail),
+        refetchInterval: initialPrNumber ? 5000 : 15000,
         retry: false,
       },
     },
@@ -3653,6 +3673,23 @@ export function DeliveryHubView({
             </Alert>
           ) : null}
           {selectedPr ? renderPrRow(selectedPr) : null}
+          {historicalDetail && reviewsQuery.isSuccess && (
+            <section
+              aria-label="Saved review history"
+              className="flex flex-col gap-2"
+            >
+              <h2 className="font-semibold">
+                Saved reviews for PR #{initialPrNumber}
+              </h2>
+              {reviews.length ? (
+                reviews.map((review) =>
+                  renderReviewBlock(review, undefined, true),
+                )
+              ) : (
+                <p>No saved reviews for this pull request.</p>
+              )}
+            </section>
+          )}
           {!initialPrNumber &&
             prGroups.map(({ story, prs: storyPrs }) => (
               <section key={story.path} className="flex flex-col gap-2">
