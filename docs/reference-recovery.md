@@ -80,6 +80,9 @@ restore volumes, ephemeral signing and encryption keys, PostgreSQL 17 and 15,
 Forgejo 11 and Penpot 2.19.5. It reads a mapped snapshot and both frozen
 command archives using their restored database references. It checks the
 restored connector credential, and stale evidence through the Concord API
-after the real Git ref changes and then becomes unavailable. It removes its
+after the real Git ref changes and then becomes unavailable. A local model asks a
+structured question before backup. After restore, a second workspace member
+answers through the scoped Workbench API. The drill reopens the thread and
+checks the answer, its audit attribution and the single resumed reply. It removes its
 own containers, networks, keys and volumes on exit. This drill does not grant
 permission to run restored jobs or switch live traffic.

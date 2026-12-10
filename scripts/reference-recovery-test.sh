@@ -32,7 +32,8 @@ echo "REPOSITORY_ENCRYPTION_KEY=$(openssl rand -base64 32)" > "$dir/source.env"
 for volume in "${volumes[@]}"; do "$engine" volume create "${src}_$volume" >/dev/null; done
 start_db() {
   "$engine" run -d --name "$1" -e POSTGRES_PASSWORD=fixture -p 127.0.0.1::5432 \
-    -v "${1}_postgres-data:/var/lib/postgresql/data" -v "${1}_artifact-data:/artifacts" "$image" >/dev/null
+    -v "${1}_postgres-data:/var/lib/postgresql/data" -v "${1}_artifact-data:/artifacts" \
+    -v "${1}_worktree-data:/worktrees" "$image" >/dev/null
   for _ in {1..60}; do
     if "$engine" exec "$1" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then return; fi
     sleep 1
@@ -127,6 +128,14 @@ SQL
 DATABASE_URL="postgres://postgres:fixture@${port}/postgres" CONCORD_ARTIFACT_DIR="$dir/source-artifacts" \
   node scripts/reference-recovery-artifacts-test.mjs seed "$dir"
 "$engine" cp "$dir/source-artifacts/." "$src:/artifacts/"
+export CONCORD_WORKTREE_ROOT="$dir/worktrees"
+workbench() {
+  DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$1" 5432/tcp)/postgres" \
+    node --env-file="$dir/$2.env" scripts/reference-recovery-workbench-test.mjs "$3" "$dir"
+}
+FIXTURE_FORGE_URL="$forgejo_url" FIXTURE_FORGE_PASSWORD="$password" workbench "$src" source park
+"$engine" cp "$CONCORD_WORKTREE_ROOT/." "$src:/worktrees/"
+mv "$CONCORD_WORKTREE_ROOT" "$dir/offline-source-worktrees"
 query="select s.id, a.markdown, u.email, j.id, e.action from analysis_sessions s join analysis_session_sources p on p.analysis_session_id=s.id join indexed_context_artifacts a on a.run_id=p.context_index_run_id join users u on u.id=s.requested_by_user_id join job_outbox j on j.payload->>'analysisSessionId'=s.id::text and j.queue='analysis-session' join audit_events e on e.target_id=s.id::text"
 evidence() { "$engine" exec "$1" psql -XAt -U postgres -c "$query"; }
 before=$(evidence "$src")
@@ -165,6 +174,9 @@ cmp "$dir/source.env" "$dir/restored.env"
   'grep -qx runner /data/acl-probe/result; echo app >> /data/acl-probe/result'
 start_db "$dst"
 [[ $(evidence "$dst") == "$before" ]]
+"$engine" cp "$dst:/worktrees" "$CONCORD_WORKTREE_ROOT"
+workbench "$dst" restored answer
+workbench "$dst" restored reopen
 "$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"
 DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
   node scripts/reference-recovery-artifacts-test.mjs verify "$dir"
