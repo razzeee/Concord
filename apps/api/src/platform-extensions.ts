@@ -13309,7 +13309,7 @@ export function registerPlatformExtensionRoutes(
       return { delivered: false, status: "not_workbench" };
     }
     const terminalResult = await loadWorkbenchCommandResult(db, command.id);
-    if (!terminalResult) {
+    if (!terminalResult && !expected) {
       return { delivered: false, status: "not_terminal" };
     }
     const [thread] = await db
@@ -13336,13 +13336,18 @@ export function registerPlatformExtensionRoutes(
             thread,
           ),
         ),
-      (handle) => handle.signalCommandResult(link.taskId, terminalResult),
+      async (handle) =>
+        terminalResult
+          ? handle.signalCommandResult(link.taskId, terminalResult)
+          : ("not_terminal" as const),
     );
     if (!delivered) return { delivered: false, status: "run_not_active" };
     const { handle, result: signalResult } = delivered;
     if (
       thread.scheduleRunId &&
-      (signalResult === "delivered" || signalResult === "duplicate")
+      (signalResult === "delivered" ||
+        signalResult === "duplicate" ||
+        signalResult === "not_terminal")
     ) {
       await attachRunMonitor(
         db,

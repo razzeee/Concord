@@ -1,5 +1,5 @@
 import { reportException } from "@concord/reporting/node";
-import { work } from "./work.js";
+import { work, workWithMetadata } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
@@ -5774,7 +5774,9 @@ export async function recoverWorkbenchCommandJobs(db: Database) {
     .where(
       sql`${commandRequests.status} in ('execution_queued', 'running')
       and ${commandRequests.workbenchCapture} is not null and ${jobOutbox.queue} = 'command-execute'
-      and ${jobOutbox.dispatchedAt} < now() - interval '15 minutes'`,
+      and ${jobOutbox.dispatchedAt} < now() - interval '15 minutes'
+      and not exists (select 1 from pgboss.job j where j.name = 'command-execute'
+        and j.singleton_key = ${jobOutbox.id}::text and j.state in ('created', 'retry', 'active'))`,
     )
     .limit(100);
   await db
@@ -6023,24 +6025,17 @@ export async function startWorker(
             repositoryOptions.schedules.internalToken,
           )
         : undefined);
-    await work(
-      boss,
-      "command-execute",
-      async (jobs) => {
-        for (const job of jobs)
-          await processCommandExecution(
-            db,
-            job.data,
-            repositoryOptions?.commandRunner,
-            repositoryOptions?.encryptionKey,
-            workbenchCommandNotifier,
-            "retryCount" in job && typeof job.retryCount === "number"
-              ? job.retryCount
-              : 0,
-          );
-      },
-      { includeMetadata: true },
-    );
+    await workWithMetadata(boss, "command-execute", async (jobs) => {
+      for (const job of jobs)
+        await processCommandExecution(
+          db,
+          job.data,
+          repositoryOptions?.commandRunner,
+          repositoryOptions?.encryptionKey,
+          workbenchCommandNotifier,
+          job.retryCount,
+        );
+    });
     await work(boss, "command-cancel", async (jobs) => {
       if (!repositoryOptions?.commandRunner)
         throw new Error("command_runner_unavailable");
