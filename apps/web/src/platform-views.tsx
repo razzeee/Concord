@@ -2676,6 +2676,7 @@ function DeliveryPrDiffPanel({
 export function DeliveryHubView({
   workspaceId,
   canEdit,
+  productEnabled,
   canUseEngineering = false,
   initialPrNumber,
   initialPrUrl,
@@ -2685,6 +2686,7 @@ export function DeliveryHubView({
 }: {
   workspaceId: string;
   canEdit: boolean;
+  productEnabled: boolean;
   canUseEngineering?: boolean;
   initialPrNumber?: number | undefined;
   initialPrUrl?: string | undefined;
@@ -2739,6 +2741,8 @@ export function DeliveryHubView({
     repositories.data?.find((repo) => repo.id === connectionId)?.kind ??
     "primary_application";
   const contextRepository = repositoryKind === "context";
+  const canStartFromStory =
+    productEnabled && canUseEngineering && !contextRepository;
   const source = omitUndefined({
     connectionId: prsQuery.data?.connectionId,
     sourceGeneration: prsQuery.data?.sourceGeneration,
@@ -3354,7 +3358,8 @@ export function DeliveryHubView({
                 search={repositorySearch}
                 className="mb-2 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
               >
-                <ArrowLeftIcon className="size-4" /> All pull requests
+                <ArrowLeftIcon className="size-4" /> Back to recent pull
+                requests
               </Link>
             ) : null}
             <h1 className="text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]">
@@ -3368,21 +3373,30 @@ export function DeliveryHubView({
               ) : initialPrNumber ? (
                 "Pull request review"
               ) : (
-                "Pull requests"
+                "Recent pull requests"
               )}
-              {!initialPrNumber && prsQuery.isSuccess && (
-                <span className="ms-3 text-xl font-normal text-muted-foreground">
-                  {prs.length}
-                </span>
-              )}
+              {!initialPrNumber &&
+                prsQuery.isSuccess &&
+                prsQuery.data.repositoryFullName &&
+                !prsQuery.data.delivery?.unavailable && (
+                  <span className="ms-3 text-xl font-normal text-muted-foreground">
+                    {" "}
+                    {prs.length}
+                  </span>
+                )}
             </h1>
             <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
               {prsQuery.data?.repositoryFullName
                 ? prsQuery.data.repositoryFullName
                 : contextRepository
                   ? "Proposed changes to canonical context."
-                  : "Pull requests from the application repository, grouped by story."}
+                  : "Pull requests from the application repository."}
             </p>
+            {!initialPrNumber && prsQuery.data?.repositoryFullName ? (
+              <p className="text-sm text-muted-foreground">
+                This list shows up to 30 recent pull requests.
+              </p>
+            ) : null}
             {prsQuery.isSuccess && !prsQuery.data.repositoryFullName ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
@@ -3515,8 +3529,7 @@ export function DeliveryHubView({
                         <ExternalLinkIcon />
                         {openInForgeLabel(
                           prsQuery.data.provider,
-                          undefined,
-                          "Open pull requests",
+                          "all pull requests",
                         )}
                       </DropdownMenuItem>
                     ) : null}
@@ -3647,22 +3660,27 @@ export function DeliveryHubView({
                 <EmptyMedia variant="icon">
                   <GitPullRequestIcon />
                 </EmptyMedia>
-                <EmptyTitle>No pull requests yet</EmptyTitle>
+                <EmptyTitle>No recent pull requests</EmptyTitle>
                 <EmptyDescription>
-                  Open a story and start coding in a Workbench thread. Pushed
-                  pull requests are grouped here by story.
+                  {contextRepository
+                    ? "Pull requests for document changes appear here for review."
+                    : canStartFromStory
+                      ? "Open a story to start coding in a Workbench thread."
+                      : "Pull requests for this application appear here for review."}
                 </EmptyDescription>
               </EmptyHeader>
-              <EmptyContent>
-                <Link
-                  to="/$workspaceSlug/product"
-                  params={{ workspaceSlug }}
-                  search={{}}
-                  className={buttonVariants({ size: "sm" })}
-                >
-                  Go to stories
-                </Link>
-              </EmptyContent>
+              {canStartFromStory && (
+                <EmptyContent>
+                  <Link
+                    to="/$workspaceSlug/product"
+                    params={{ workspaceSlug }}
+                    search={{}}
+                    className={buttonVariants({ size: "sm" })}
+                  >
+                    Go to stories
+                  </Link>
+                </EmptyContent>
+              )}
             </Empty>
           ) : null}
         </div>
