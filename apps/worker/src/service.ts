@@ -3450,17 +3450,21 @@ async function processForgejoReviewWebhookDelivery(
         pullRequestUrl: event.pullRequest.url,
         state,
         approvedBy:
-          state === "approved"
+          state === "approved" || (changedTarget && event.action === "approved")
             ? ("reviewer" in event && event.reviewer) ||
               review.approvedBy ||
               "forgejo"
-            : null,
+            : changedTarget && event.action !== "rejected"
+              ? review.approvedBy
+              : null,
         approvedAt:
-          state === "approved"
+          state === "approved" || (changedTarget && event.action === "approved")
             ? event.action === "synchronized"
               ? review.approvedAt
               : timestamp
-            : null,
+            : changedTarget && event.action !== "rejected"
+              ? review.approvedAt
+              : null,
         closedAt: state === "closed" ? timestamp : null,
         errorCode: changedHead
           ? "head_changed"

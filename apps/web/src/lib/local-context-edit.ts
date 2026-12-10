@@ -1,6 +1,7 @@
 import { capabilitySchema, contextChangeSchema } from "@concord/contracts";
 import { z } from "zod";
 import { toast } from "@/components/ui/toast";
+import { createUuid } from "@/lib/uuid";
 
 const localEditSchema = contextChangeSchema.extend({
   path: z.string(),
@@ -128,6 +129,44 @@ export function rememberEdit(
 
 export function forgetEdit(workspaceId: string, user: string, id: string) {
   localStorage.removeItem(prefix(workspaceId, user) + id);
+  submissionPending(workspaceId, user, id, false);
+}
+
+export function submissionPending(
+  workspaceId: string,
+  user: string,
+  id: string,
+  pending?: boolean,
+) {
+  const key = `concord:submission:${workspaceId}:${encodeURIComponent(user)}:${id}`;
+  try {
+    if (pending === true) localStorage.setItem(key, "1");
+    if (pending === false) localStorage.removeItem(key);
+    return localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function keepEditsAfterSubmission(
+  workspaceId: string,
+  user: string,
+  requestId: string,
+  accepted: LocalContextEdit["artifact"],
+) {
+  const entry = localEdits(workspaceId, user).find(
+    ({ edit }) => edit.requestId === requestId,
+  );
+  if (
+    !entry ||
+    JSON.stringify(contextChangeSchema.shape.artifact.parse(accepted)) ===
+      JSON.stringify(entry.edit.artifact)
+  )
+    return true;
+  return rememberEdit(workspaceId, user, {
+    ...entry.edit,
+    requestId: createUuid(),
+  });
 }
 
 export function discardEdit(workspaceId: string, user: string, id: string) {

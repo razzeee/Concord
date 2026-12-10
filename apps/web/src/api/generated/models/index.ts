@@ -241,6 +241,12 @@ export * from './getApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood200So
 export * from './getApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhoodParams';
 export * from './getApiWorkspacesWorkspaceIdArtifactsParams';
 export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200Artifact';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200ArtifactCapabilitiesItem';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200ArtifactRelationshipsItem';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200ArtifactRelationshipsItemType';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200ArtifactStatus';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200ArtifactType';
 export * from './getApiWorkspacesWorkspaceIdCode200';
 export * from './getApiWorkspacesWorkspaceIdCode200Coverage';
 export * from './getApiWorkspacesWorkspaceIdCode200CoverageExclusionCounts';

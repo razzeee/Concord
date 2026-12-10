@@ -7998,7 +7998,10 @@ integration("walking-skeleton API", () => {
       url: `/api/workspaces/${workspaceId}/changes/submissions/${first.requestId}`,
       headers: { cookie },
     });
-    expect(lookup.json()).toEqual({ number: accepted.json().number });
+    expect(lookup.json()).toEqual({
+      number: accepted.json().number,
+      artifact: first.artifact,
+    });
     expect(replay.json()).toMatchObject({
       id: draftId,
       savedBy: "admin@example.com",
@@ -9311,14 +9314,7 @@ integration("walking-skeleton API", () => {
     expect(rebased.json()).toMatchObject({
       status: "draft",
       baseRevision: currentRevision,
-      artifact: {
-        title: "Payment platform",
-        markdown: "Contributor body.\n",
-        relationships: [
-          { type: "implements", target: "requirement-draft" },
-          { type: "implements", target: "requirement-current" },
-        ],
-      },
+      artifact: { title: "Payment platform", markdown: "Contributor body.\n" },
       conflicts: [],
     });
     expect(
@@ -9438,7 +9434,14 @@ integration("walking-skeleton API", () => {
       status: "conflicted",
       baseRevision: pinnedRevision,
       conflictRevision: currentRevision,
-      artifact: { title: "Payment platform", markdown: "Contributor body.\n" },
+      artifact: {
+        title: "Payment platform",
+        markdown: "Contributor body.\n",
+        relationships: [
+          { type: "implements", target: "requirement-draft" },
+          { type: "implements", target: "requirement-current" },
+        ],
+      },
     });
     expect(
       conflicted.json<{ conflicts: { field: string }[] }>().conflicts,

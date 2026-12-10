@@ -154,6 +154,7 @@ import {
   localEdits,
   rememberEdit,
   discardEdit,
+  keepEditsAfterSubmission,
   forgetEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -5797,6 +5798,14 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     (latest.data.baseRevision !== change.baseRevision ||
       latest.data.reviewUpdate?.head !== change.reviewUpdate?.head ||
       (latest.data.existing ?? true) !== change.existing);
+  const receipt =
+    concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+      workspaceId,
+      editId,
+      {
+        query: { enabled: Boolean(competing), retry: false },
+      },
+    );
   const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
   const saveBlocked = Boolean(
     competing || (change?.savedDraft && !latest.data),
@@ -5856,7 +5865,35 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
       rememberEdit(workspaceId, user, { ...change, artifact });
   };
   const submitAction = (artifact: DraftArtifactInput) =>
-    competing && latest.data && user ? (
+    competing && receipt.error?.status !== 404 ? (
+      <div role="status">
+        {receipt.data ? (
+          <Button
+            type="button"
+            onClick={() => {
+              if (
+                user &&
+                keepEditsAfterSubmission(
+                  workspaceId,
+                  user,
+                  editId,
+                  receipt.data.artifact,
+                )
+              )
+                done(receipt.data.number);
+            }}
+          >
+            View submission
+          </Button>
+        ) : receipt.isError ? (
+          <Button type="button" onClick={() => void receipt.refetch()}>
+            Check submission status
+          </Button>
+        ) : (
+          "Checking submission status..."
+        )}
+      </div>
+    ) : competing && latest.data && user ? (
       <section className="w-full space-y-3" aria-label="Compare shared draft">
         <h2 className="font-semibold">The shared draft changed</h2>
         <ChangeComparison

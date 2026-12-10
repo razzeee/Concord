@@ -22,6 +22,8 @@ import { ChangeComparison } from "@/components/change-comparison";
 import { useWorkspace } from "@/lib/page-primitives";
 import {
   localEdits,
+  keepEditsAfterSubmission,
+  submissionPending,
   rememberEdit,
   retainedInputs,
   retainInput,
@@ -53,6 +55,9 @@ export function SubmitContextChange({
   const user = session.data?.user.email;
   const [selectedInput, setSelectedInput] = useState<string>();
   const [uncertain, setUncertain] = useState(false);
+  const checkReceipt =
+    uncertain ||
+    Boolean(user && submissionPending(workspaceId, user, requestId));
   const [statusMessage, setStatusMessage] = useState("");
   const preview = concord.usePostApiWorkspacesWorkspaceIdChangesPreview();
   const rebase = concord.usePostApiWorkspacesWorkspaceIdChangesRebase();
@@ -146,6 +151,7 @@ export function SubmitContextChange({
           ...omitUndefined({
             customId: previous?.customId,
             customPath: previous?.customPath,
+            customCapabilities: previous?.customCapabilities,
           }),
         })
       )
@@ -372,14 +378,26 @@ export function SubmitContextChange({
               Continue editing
             </Button>
             {statusMessage && <p role="status">{statusMessage}</p>}
-            {uncertain && (
+            {checkReceipt && !submit.isPending && (
               <Button
                 type="button"
                 variant="outline"
                 onClick={async () => {
                   const result = await status.refetch();
-                  if (result.isSuccess) onSubmitted(result.data.number);
-                  else if (result.error?.status === 404) {
+                  if (result.isSuccess) {
+                    if (
+                      user &&
+                      keepEditsAfterSubmission(
+                        workspaceId,
+                        user,
+                        requestId,
+                        result.data.artifact,
+                      )
+                    )
+                      onSubmitted(result.data.number);
+                  } else if (result.error?.status === 404) {
+                    if (user)
+                      submissionPending(workspaceId, user, requestId, false);
                     setUncertain(false);
                     setStatusMessage(
                       "No submission was found. You can confirm again.",
@@ -398,11 +416,13 @@ export function SubmitContextChange({
               disabled={
                 !current?.diff ||
                 Boolean(current.errors.length) ||
-                submit.isPending
+                submit.isPending ||
+                checkReceipt
               }
               onClick={() => {
                 if (!current) return;
                 if (!mode) return;
+                if (user) submissionPending(workspaceId, user, requestId, true);
                 submit.mutate(
                   {
                     workspaceId,
@@ -413,9 +433,16 @@ export function SubmitContextChange({
                     },
                   },
                   {
-                    onSuccess: (result) => onSubmitted(result.number),
-                    onError: (error) =>
-                      setUncertain(!error.status || error.status >= 500),
+                    onSuccess: (result) => {
+                      if (user)
+                        submissionPending(workspaceId, user, requestId, false);
+                      onSubmitted(result.number);
+                    },
+                    onError: (error) => {
+                      if (user && error.status && error.status < 500)
+                        submissionPending(workspaceId, user, requestId, false);
+                      setUncertain(!error.status || error.status >= 500);
+                    },
                   },
                 );
               }}

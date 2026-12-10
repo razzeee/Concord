@@ -6198,7 +6198,10 @@ export async function createApp(options: AppOptions) {
         };
         await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
         const [receipt] = await db
-          .select({ draftId: contextChangeSubmissions.draftId })
+          .select({
+            draftId: contextChangeSubmissions.draftId,
+            artifact: sql<unknown>`${contextChangeSubmissions.draftSnapshot}->'artifact'`,
+          })
           .from(contextChangeSubmissions)
           .innerJoin(
             contextDrafts,
@@ -6217,7 +6220,10 @@ export async function createApp(options: AppOptions) {
             "No submission was found.",
           );
         const draft = await loadDraft(user.id, workspaceId, receipt.draftId);
-        return { number: draft.number };
+        return {
+          number: draft.number,
+          artifact: draftArtifactInputSchema.parse(receipt.artifact),
+        };
       },
     );
 

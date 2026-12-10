@@ -200,11 +200,12 @@ test("recovers the accepted submission when the confirmation response is lost", 
   );
   await page.route(`**${base}/changes/submit`, async (route) => {
     submissions++;
-    const { requestId } = route.request().postDataJSON();
+    const { requestId, artifact } = route.request().postDataJSON();
     await page.route(`**${base}/changes/submissions/${requestId}`, (lookup) =>
       lookup.fulfill({
         json: {
           number: 17,
+          artifact,
         },
       }),
     );
@@ -216,11 +217,26 @@ test("recovers the accepted submission when the confirmation response is lost", 
   await page.getByRole("button", { name: "Publish story" }).click();
   const confirmation = page.getByRole("dialog", { name: "Check changes" });
   await confirmation.getByRole("button", { name: "Publish story" }).click();
+  await expect(
+    confirmation.getByRole("button", { name: "Check submission status" }),
+  ).toBeVisible();
+  await confirmation.getByRole("button", { name: "Continue editing" }).click();
+  await page.getByLabel("Title", { exact: true }).fill("My follow-up edits");
+  await page.reload();
+  await page
+    .getByRole("button", { name: "Publish story", exact: true })
+    .click();
   await confirmation
     .getByRole("button", { name: "Check submission status" })
     .click();
   await expect(page).toHaveURL(/\/drafts\/17$/);
   expect(submissions).toBe(1);
+  await page.goto("/product-workspace/product");
+  await expect(
+    page.getByRole("link", {
+      name: "Restore unsaved edits: My follow-up edits",
+    }),
+  ).toBeVisible();
 });
 
 test("restores the AI review input and identifies edits made since the review", async ({
@@ -357,10 +373,48 @@ const savedDocument = {
   },
 };
 
+test("shows the receipt when a recovered shared draft was already submitted", async ({
+  page,
+}) => {
+  for (const id of [draftId, draftNumber])
+    await page.route(`**${base}/drafts/${id}`, (route) =>
+      route.fulfill({ json: savedDocument }),
+    );
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  await page
+    .locator('textarea[name="markdown"]')
+    .fill("Submitted refund rule.");
+  await page.goto("/product-workspace/artifacts");
+  await page.route(`**${base}/drafts/${draftId}`, (route) =>
+    route.fulfill({
+      json: { ...savedDocument, updatedAt: "2026-01-02T00:00:00.000Z" },
+    }),
+  );
+  await page.route(`**${base}/changes/submissions/*`, (route) =>
+    route.fulfill({ json: { number: 17, artifact: savedDocument.artifact } }),
+  );
+  await page
+    .getByRole("link", { name: /Restore unsaved edits: Refund limit/ })
+    .click();
+  await page.getByRole("button", { name: "View submission" }).click();
+  await expect(page).toHaveURL(/\/drafts\/17$/);
+});
+
 test("compares restored edits with a competing save and saves a separate proposal", async ({
   page,
 }, testInfo) => {
   let latest = savedDocument;
+  await page.route(`**${base}/changes/submissions/*`, (route) =>
+    route.fulfill({
+      status: 404,
+      json: {
+        error: {
+          code: "submission_not_found",
+          message: "No submission was found.",
+        },
+      },
+    }),
+  );
   const writes: string[] = [];
   page.on("request", (request) => {
     if (["PATCH", "POST"].includes(request.method()))
