@@ -1469,6 +1469,164 @@ integration("walking-skeleton API", () => {
     ]);
   });
 
+  test("Product contributors control only their own published validations and retry the original pins", async () => {
+    const admin = await signIn();
+    const cookie = await signIn("product@example.com");
+    const [product] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "product@example.com"))
+      .returning();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie: admin, origin },
+        payload: {
+          name: "Published validations",
+          slug: "published-validations",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: product!.id, roles: ["product_owner"] });
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    await database.db.insert(contextIndexRuns).values({
+      workspaceId,
+      connectionId: connection!.id,
+      revision: pinnedRevision,
+      status: "completed",
+      current: true,
+      jobId: "story-context",
+      completedAt: new Date(),
+    });
+    const base = `/api/workspaces/${workspaceId}/analysis-sessions`;
+    const headers = { cookie, origin };
+    const create = async (requester: string) => {
+      const response = await app.inject({
+        method: "POST",
+        url: base,
+        headers: { cookie: requester, origin },
+        payload: {
+          origin: { kind: "artifact", artifactId: "story" },
+          instruction: "Validate story",
+          capabilities: ["core", "product"],
+          expectedContextRevision: pinnedRevision,
+        },
+      });
+      expect(response.statusCode, response.body).toBe(202);
+      return response.json().session;
+    };
+    const peerCookie = await signIn("peer@example.com");
+    const [peer] = await database.db
+      .update(users)
+      .set({ isAdministrator: false })
+      .where(eq(users.email, "peer@example.com"))
+      .returning();
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: peer!.id, roles: ["product_owner"] });
+    const other = await create(peerCookie);
+    const own = await create(cookie);
+    const control = (id: string, action: string) =>
+      app.inject({
+        method: "POST",
+        url: `${base}/${id}/${action}`,
+        headers,
+        payload: {},
+      });
+    expect((await app.inject({ url: base, headers })).statusCode).toBe(403);
+    expect(
+      (await app.inject({ url: `${base}/${own.id}`, headers })).statusCode,
+    ).toBe(403);
+    const listed = await app.inject({
+      url: `${base}?artifactId=story`,
+      headers,
+    });
+    expect(listed.json()).toMatchObject({ sessions: [{ id: own.id }] });
+    expect(
+      (
+        await app.inject({
+          url: `${base}/${other.id}?artifactId=story`,
+          headers,
+        })
+      ).statusCode,
+    ).toBe(404);
+    expect((await control(other.id, "cancel")).statusCode).toBe(404);
+    expect((await control(other.id, "retry")).statusCode).toBe(404);
+    expect(
+      (await control(String(own.number), "cancel")).json().session.status,
+    ).toBe("cancelled");
+    const failed = await create(cookie);
+    await database.db
+      .update(analysisSessions)
+      .set({ status: "running", startedAt: new Date() })
+      .where(eq(analysisSessions.id, failed.id));
+    await database.db
+      .update(analysisSessionAttempts)
+      .set({ status: "running", startedAt: new Date() })
+      .where(eq(analysisSessionAttempts.analysisSessionId, failed.id));
+    expect((await control(failed.id, "cancel")).statusCode).toBe(404);
+    const failure = {
+      status: "failed",
+      errorRetryable: true,
+      errorCode: "unavailable",
+      errorMessage: "Agent unavailable",
+      completedAt: new Date(),
+    } as const;
+    await database.db
+      .update(analysisSessions)
+      .set(failure)
+      .where(eq(analysisSessions.id, failed.id));
+    await database.db
+      .update(analysisSessionAttempts)
+      .set(failure)
+      .where(eq(analysisSessionAttempts.analysisSessionId, failed.id));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: "b".repeat(40), sourceGeneration: 2 })
+      .where(eq(repositoryConnections.id, connection!.id));
+    const permission = (aiValidationEnabled: boolean) =>
+      database.db
+        .update(workspaceMemberships)
+        .set({ aiValidationEnabled })
+        .where(eq(workspaceMemberships.userId, product!.id));
+    await permission(false);
+    const detail = await app.inject({
+      url: `${base}/${failed.number}?artifactId=story`,
+      headers,
+    });
+    expect(detail.json()).toMatchObject({
+      canRetryValidation: false,
+      commands: [],
+      events: [],
+    });
+    expect((await control(failed.id, "retry")).json().error.code).toBe(
+      "ai_validation_disabled",
+    );
+    await permission(true);
+    const retry = await control(String(failed.number), "retry");
+    expect(retry.statusCode, retry.body).toBe(202);
+    expect(retry.json().session).toMatchObject({
+      id: failed.id,
+      status: "queued",
+      attemptCount: 2,
+      sources: failed.sources,
+    });
+  });
+
   test("analysis sessions do not pin a completed index from an unavailable connection", async () => {
     const cookie = await signIn();
     const workspaceId = (

@@ -1,0 +1,162 @@
+import { expect, test } from "@playwright/test";
+
+test("Product can reopen earlier findings, retry a failed validation and cancel the queued retry", async ({
+  page,
+}, testInfo) => {
+  const workspaceId = "11111111-2222-4333-8444-555555555555";
+  const userId = "aaaaaaaa-2222-4333-8444-555555555555";
+  const workspace = {
+    archivedAt: null as string | null,
+    id: workspaceId,
+    name: "Atlas",
+    slug: "atlas",
+    actions: ["workspace.view", "product.use"],
+    roles: ["product_owner"],
+    capabilities: ["core", "product"],
+  };
+  const base = `/api/workspaces/${workspaceId}`;
+  const path = "context/product/stories/notifications.md";
+  const revision = "a".repeat(40);
+  const story = {
+    id: "story-notifications",
+    type: "story",
+    path,
+    title: "Notification preferences",
+    status: "approved",
+    authoritative: true,
+    markdown: "## Acceptance criteria\nSaved preferences apply immediately.",
+    properties: {},
+    relationships: [],
+    errors: [],
+    links: [],
+  };
+  const previous = {
+    id: "bbbbbbbb-2222-4333-8444-555555555555",
+    number: 1,
+    status: "completed",
+    requestedByUserId: userId,
+    origin: { kind: "artifact", artifactId: story.id },
+    executionProvenance: { model: "reviewer" },
+    sources: [{ kind: "context", availability: "available", revision }],
+  };
+  const latest = {
+    ...previous,
+    id: "cccccccc-2222-4333-8444-555555555555",
+    number: 2,
+    status: "queued",
+  };
+  const list = `${base}/analysis-sessions`;
+  const detail = `${list}/${latest.id}`;
+  let canRetryValidation = false;
+  let indexedRevision = revision;
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const url = new URL(route.request().url());
+      if (
+        url.pathname === `${detail}/retry` ||
+        url.pathname === `${detail}/cancel`
+      ) {
+        expect(route.request().method()).toBe("POST");
+        expect(route.request().postDataJSON()).toEqual({});
+        latest.status = url.pathname.endsWith("/retry")
+          ? "queued"
+          : "cancelled";
+        return route.fulfill({ json: { session: latest } });
+      }
+      if (url.pathname.startsWith(list))
+        expect(url.searchParams.get("artifactId")).toBe(story.id);
+      const responses: Record<string, unknown> = {
+        "/api/session": { user: { id: userId, name: "Product contributor" } },
+        "/api/workspaces": [workspace],
+        "/api/account/theme": { themePreference: "system" },
+        [`${base}/artifact`]: {
+          artifact: story,
+          indexedRevision,
+          sourceRevision: indexedRevision,
+          historical: false,
+          indexStatus: "current",
+          sourceStatus: "current",
+          backlinks: [],
+          incomingRelationships: [],
+          outgoingRelationships: [],
+        },
+        [`${base}/artifacts`]: {
+          artifacts: [story],
+          indexedRevision: revision,
+          indexStatus: "current",
+        },
+        [`${base}/pull-requests`]: { pullRequests: [] },
+        [list]: { sessions: [latest, previous] },
+        [detail]: {
+          session: {
+            ...latest,
+            error:
+              latest.status === "failed"
+                ? {
+                    code: "agent_unavailable",
+                    message: "The agent was unavailable.",
+                    retryable: true,
+                  }
+                : null,
+          },
+          findings: [],
+          canRetryValidation,
+        },
+        [`${list}/${previous.id}`]: {
+          session: previous,
+          findings: [
+            {
+              id: "finding",
+              title: "Missing email acceptance criterion",
+              summary:
+                "Specify whether saved preferences apply to email notifications.",
+              uncertainty: "medium",
+              evidenceCoverage: { level: "partial" },
+              evidenceReferences: [],
+              relationships: [],
+            },
+          ],
+        },
+      };
+      return route.fulfill({ json: responses[url.pathname] ?? [] });
+    },
+  );
+  await page.clock.install();
+  await page.goto(`/atlas/artifacts/${path}`);
+  const history = page.getByLabel("Validation history");
+  await expect(history).toHaveValue(latest.id);
+  await expect(history.locator("option:checked")).toContainText("Queued");
+  latest.status = "failed";
+  await expect(history.locator("option:checked")).toContainText("Failed");
+  await expect(page.getByText("The agent was unavailable.")).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toHaveCount(0);
+  canRetryValidation = true;
+  await page.clock.fastForward(16_000);
+  await expect(retry).toBeVisible();
+  await history.selectOption(previous.id);
+  const finding = page.getByText("Missing email acceptance criterion");
+  await expect(finding).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Continue in worktree" }),
+  ).toHaveCount(0);
+  await history.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: testInfo.outputPath("validation-history.png"),
+  });
+  indexedRevision = "b".repeat(40);
+  await page.reload();
+  await expect(history).toHaveValue("");
+  await history.selectOption(latest.id);
+  await expect(history.locator("option:checked")).toContainText("at aaaaaaa");
+  await retry.click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();
+  workspace.archivedAt = new Date().toISOString();
+  workspace.actions = ["workspace.view"];
+  await page.reload();
+  await history.selectOption(previous.id);
+  await expect(finding).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});

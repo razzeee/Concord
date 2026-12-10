@@ -90,7 +90,10 @@ import {
   deliveryPullRequestSearch,
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
-import { matchesStoryValidation } from "@/lib/story-validation";
+import {
+  storyValidationRevision,
+  validationRefreshInterval,
+} from "@/lib/story-validation";
 import { useAnalysisContinuations } from "@/lib/analysis-continuations";
 import {
   useAuthoringWorkspace,
@@ -141,6 +144,7 @@ const Streamdown = lazy(() =>
   import("streamdown").then((m) => ({ default: m.Streamdown })),
 );
 import { projectStoryMarkdown } from "@concord/context/story";
+import { decideAnalysisRead, decideWorkspaceAction } from "@concord/policy";
 import {
   artifactNavigationSearch,
   type ProductNavigationContext,
@@ -1781,13 +1785,17 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     },
   );
   const sessionsSummary =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, {
-      query: {
-        enabled: canReview || canEngineer,
-        refetchInterval: 15_000,
-        retry: false,
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
+      workspaceId,
+      undefined,
+      {
+        query: {
+          enabled: canReview || canEngineer,
+          refetchInterval: 15_000,
+          retry: false,
+        },
       },
-    });
+    );
   const activityFeed = concord.useGetApiWorkspacesWorkspaceIdActivity(
     workspaceId,
     {
@@ -3642,21 +3650,32 @@ function ArtifactPage() {
     artifact?.id && (artifact.type === "story" || artifact.type === "feature"),
   );
   const storySessionsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, {
-      query: {
-        enabled:
-          isStoryOrFeature &&
-          Boolean(
-            workspace?.actions.some(
-              (a) =>
-                a === "product.use" ||
-                a === "engineering.use" ||
-                a === "reviews.manage",
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
+      workspaceId,
+      artifact?.id ? { artifactId: artifact.id } : undefined,
+      {
+        query: {
+          enabled:
+            isStoryOrFeature &&
+            Boolean(
+              workspace &&
+              (decideAnalysisRead(workspace.roles, workspace.capabilities)
+                .outcome === "allow" ||
+                decideWorkspaceAction(
+                  workspace.roles,
+                  workspace.capabilities,
+                  "product.use",
+                ).outcome === "allow"),
             ),
-          ),
-        retry: false,
+          retry: false,
+          refetchInterval: (query) =>
+            validationRefreshInterval(
+              query.state.data?.sessions ?? [],
+              query.state.error,
+            ),
+        },
       },
-    });
+    );
   const storyThreadsQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
       workspaceId,
@@ -3683,12 +3702,28 @@ function ArtifactPage() {
     detail.data?.historical,
   );
   const storyList = artifact ? storyLists.get(artifact.path) : undefined;
-  const storyValidationSessions = (
-    storySessionsQuery.data?.sessions ?? []
-  ).filter((s) =>
-    matchesStoryValidation(s, artifact?.id, detail.data?.indexedRevision),
+  const validationHistory = (
+    storySessionsQuery.isSuccess ? storySessionsQuery.data.sessions : []
+  ).flatMap((session) => {
+    const pin = storyValidationRevision(session, artifact?.id);
+    if (
+      !pin ||
+      (detail.data?.historical && pin !== detail.data.indexedRevision)
+    )
+      return [];
+    return [{ session, pin }];
+  });
+  const currentValidations = validationHistory.filter(
+    ({ pin }) => pin === detail.data?.indexedRevision,
   );
-  const latestValidationId = storyValidationSessions[0]?.id ?? null;
+  const [selectedValidation, selectValidation] = useState<string>();
+  const displayedValidation =
+    validationHistory.find(
+      ({ session }) => session.id === selectedValidation,
+    ) ?? currentValidations[0];
+  const showValidationHistory =
+    validationHistory.length > 1 ||
+    (validationHistory.length === 1 && !currentValidations.length);
   const storyTargetRepositoryId =
     artifact?.type === "story" &&
     typeof artifact.properties.target_repository_id === "string"
@@ -3715,8 +3750,8 @@ function ArtifactPage() {
   const storyPrForgeName = gitForgeDisplayName(
     openStoryPr?.provider ?? storyList?.provider,
   );
-  const hasCompletedValidation = storyValidationSessions.some(
-    (s) => s.status === "completed",
+  const hasCompletedValidation = currentValidations.some(
+    ({ session }) => session.status === "completed",
   );
 
   const lifecycle = mergedStoryPr
@@ -3783,7 +3818,7 @@ function ArtifactPage() {
   );
   const hasPrimaryWorkflowAction = showContinueThread || showReviewPr;
 
-  const showValidationCard = Boolean(isStoryOrFeature && latestValidationId);
+  const showValidationCard = Boolean(isStoryOrFeature && displayedValidation);
   const showImplementCard = Boolean(
     isStoryOrFeature &&
     artifact?.authoritative &&
@@ -3805,6 +3840,7 @@ function ArtifactPage() {
     workspace?.actions.includes("delivery.use"),
   );
   const hasWorkflowPanels =
+    showValidationHistory ||
     showValidationCard ||
     showImplementCard ||
     showDesignLinksCard ||
@@ -3941,6 +3977,7 @@ function ArtifactPage() {
                   (a) => a === "product.use" || a === "engineering.use",
                 ) ? (
                   <ValidateArtifactButton
+                    onQueued={() => selectValidation(undefined)}
                     workspaceId={workspaceId}
                     artifactId={artifact.id!}
                     revision={detail.data.indexedRevision}
@@ -4127,20 +4164,56 @@ function ArtifactPage() {
                   )}
                 {hasWorkflowPanels ? (
                   <div className="flex min-w-0 flex-col gap-5">
-                    {showValidationCard && latestValidationId ? (
+                    {showValidationHistory && (
+                      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                        Validation history
+                        <NativeSelect
+                          value={displayedValidation?.session.id ?? ""}
+                          onChange={(event) =>
+                            selectValidation(event.target.value)
+                          }
+                        >
+                          {!currentValidations.length && (
+                            <NativeSelectOption value="">
+                              No validation at this revision
+                            </NativeSelectOption>
+                          )}
+                          {validationHistory.map(({ session, pin }) => (
+                            <NativeSelectOption
+                              key={session.id}
+                              value={session.id}
+                            >
+                              #{session.number}:{" "}
+                              {analysisStatusLabel(session.status)}
+                              {pin !== detail.data.indexedRevision
+                                ? ` at ${pin.slice(0, 7)}`
+                                : session.id ===
+                                    currentValidations[0]?.session.id
+                                  ? " (latest)"
+                                  : ""}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                      </label>
+                    )}
+                    {showValidationCard && displayedValidation ? (
                       <InlineStoryValidationCard
-                        key={latestValidationId}
+                        key={displayedValidation.session.id}
                         workspaceId={workspaceId}
-                        sessionId={latestValidationId}
+                        sessionId={displayedValidation.session.id}
                         storyId={artifact.id!}
-                        storyRevision={detail.data.indexedRevision}
-                        targetRepositoryId={storyTargetRepositoryId}
+                        storyRevision={displayedValidation.pin}
+                        targetRepositoryId={
+                          displayedValidation.pin ===
+                          detail.data.indexedRevision
+                            ? storyTargetRepositoryId
+                            : undefined
+                        }
                         canEngineer={Boolean(
                           workspace?.actions.includes("engineering.use"),
                         )}
-                        priorCount={Math.max(
-                          0,
-                          storyValidationSessions.length - 1,
+                        canUseProduct={Boolean(
+                          workspace?.actions.includes("product.use"),
                         )}
                       />
                     ) : null}
@@ -4916,7 +4989,7 @@ function InlineStoryValidationCard({
   storyRevision,
   targetRepositoryId,
   canEngineer,
-  priorCount,
+  canUseProduct,
 }: {
   workspaceId: string;
   sessionId: string;
@@ -4924,7 +4997,7 @@ function InlineStoryValidationCard({
   storyRevision: string | undefined;
   targetRepositoryId?: string | undefined;
   canEngineer: boolean;
-  priorCount: number;
+  canUseProduct: boolean;
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -4939,14 +5012,15 @@ function InlineStoryValidationCard({
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
       workspaceId,
       sessionId,
+      { artifactId: storyId },
       {
         query: {
           refetchInterval: (query) => {
-            const status = query.state.data?.session.status;
-            return status &&
-              ["queued", "running", "waiting_for_approval"].includes(status)
-              ? 2_000
-              : false;
+            const session = query.state.data?.session;
+            return validationRefreshInterval(
+              session ? [session] : [],
+              query.state.error,
+            );
           },
         },
       },
@@ -5018,12 +5092,12 @@ function InlineStoryValidationCard({
     ["queued", "running", "waiting_for_approval"].includes(session.status),
   );
   const canControlValidation = Boolean(
-    canEngineer &&
+    (canEngineer || canUseProduct) &&
     session &&
     account.data?.user.id === session.requestedByUserId,
   );
 
-  if (detail.isPending || !session) return null;
+  if (!detail.isSuccess || !session) return null;
 
   return (
     <Card className={surfaceCard}>
@@ -5040,14 +5114,12 @@ function InlineStoryValidationCard({
           <Badge variant="outline" className="font-mono text-xs">
             {session.executionProvenance.model}
           </Badge>
-          {priorCount > 0 ? (
-            <span className="text-xs text-muted-foreground">
-              +{priorCount} earlier
-            </span>
-          ) : null}
         </div>
         <CardAction className="flex flex-wrap items-center gap-2">
-          {canControlValidation && isActive && !session.cancellation ? (
+          {canControlValidation &&
+          (canEngineer || session.status === "queued") &&
+          isActive &&
+          !session.cancellation ? (
             <Button
               size="sm"
               variant="outline"
@@ -5060,6 +5132,7 @@ function InlineStoryValidationCard({
             </Button>
           ) : null}
           {canControlValidation &&
+          detail.data?.canRetryValidation &&
           session.status === "failed" &&
           session.error?.retryable ? (
             <Button
@@ -5244,12 +5317,14 @@ function InlineStoryValidationCard({
 }
 
 function ValidateArtifactButton({
+  onQueued,
   workspaceId,
   artifactId,
   revision,
   title,
   capabilities,
 }: {
+  onQueued: () => void;
   workspaceId: string;
   artifactId: string;
   revision: string;
@@ -5264,6 +5339,7 @@ function ValidateArtifactButton({
   const validate = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({
     mutation: {
       onSuccess: async () => {
+        onQueued();
         await client.invalidateQueries({
           queryKey:
             concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(

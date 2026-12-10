@@ -219,6 +219,7 @@ import {
   latestSourceIndex,
 } from "./browsable-application.js";
 import { registerScheduleRoutes } from "./schedules.js";
+import { artifactValidationQuery } from "./http-contracts.js";
 import {
   authenticateWorkspaceAccessToken,
   isWorkspaceAccessTokenBearer,
@@ -1505,10 +1506,27 @@ export async function createApp(options: AppOptions) {
       return draft;
     }
 
+    const publishedValidation = and(
+      sql`${analysisSessions.origin}->>'kind' = 'artifact'`,
+      sql`not exists (select 1 from ${proposalReviewInputs} where ${proposalReviewInputs.sessionId} = ${analysisSessions.id})`,
+    );
+
+    const dispatchedForProduct = sql<boolean>`exists (select 1 from ${jobOutbox} where ${jobOutbox.id} = ${analysisSessions.operationId}
+          and ${jobOutbox.queue} = 'analysis-session' and ${jobOutbox.payload}->>'action' = 'product.use')`;
+
+    function ownedProductValidation(userId: string) {
+      return and(
+        publishedValidation,
+        eq(analysisSessions.requestedByUserId, userId),
+        dispatchedForProduct,
+      );
+    }
+
     async function authorizeAnalysisRead(
       userId: string,
       workspaceId: string,
       executor: SqlExecutor = db,
+      artifactId?: string,
     ) {
       if (!idSchema.safeParse(workspaceId).success)
         throw new HttpError(
@@ -1520,23 +1538,41 @@ export async function createApp(options: AppOptions) {
       if (!access)
         throw new HttpError(404, "not_found", "Workspace was not found");
       const decision = decideAnalysisRead(access.roles, access.capabilities);
-      if (decision.outcome !== "allow") {
+      const productReader = decision.outcome !== "allow";
+      if (
+        productReader &&
+        !(
+          artifactId &&
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            "product.use",
+          ).outcome === "allow"
+        )
+      ) {
         throw new HttpError(
           403,
           decision.reason,
           "You do not have permission to perform this action",
         );
       }
+      return {
+        filter: and(
+          visibleWorkspaceAnalysisSessions(workspaceId),
+          artifactId
+            ? sql`${analysisSessions.origin}->>'artifactId' = ${artifactId}`
+            : undefined,
+          productReader
+            ? ownedProductValidation(userId)
+            : artifactId
+              ? publishedValidation
+              : undefined,
+        ),
+        access,
+      };
     }
 
-    async function loadAnalysisSession(
-      userId: string,
-      workspaceId: string,
-      sessionId: string,
-      executor: SqlExecutor = db,
-      lock = false,
-      readOnly = false,
-    ) {
+    function analysisSessionMatcher(sessionId: string) {
       const sessionNumber = parsePositiveResourceNumber(sessionId);
       if (sessionNumber === null && !idSchema.safeParse(sessionId).success)
         throw new HttpError(
@@ -1544,10 +1580,20 @@ export async function createApp(options: AppOptions) {
           "invalid_analysis_session_id",
           "Analysis session ID is invalid",
         );
-      const sessionMatcher =
-        sessionNumber !== null
-          ? eq(analysisSessions.number, sessionNumber)
-          : eq(analysisSessions.id, sessionId);
+      return sessionNumber !== null
+        ? eq(analysisSessions.number, sessionNumber)
+        : eq(analysisSessions.id, sessionId);
+    }
+
+    async function loadAnalysisSession(
+      userId: string,
+      workspaceId: string,
+      sessionId: string,
+      executor: SqlExecutor,
+      action: "read" | "command" | "cancel" | "retry",
+    ) {
+      const sessionMatcher = analysisSessionMatcher(sessionId);
+      const readOnly = action === "read";
       const [ownedProposal] = readOnly
         ? []
         : await executor
@@ -1564,22 +1610,57 @@ export async function createApp(options: AppOptions) {
                 eq(analysisSessions.requestedByUserId, userId),
               ),
             );
+      let productFilter;
       if (readOnly) await authorizeAnalysisRead(userId, workspaceId, executor);
-      else
-        await authorizeWorkspace(
-          executor,
-          userId,
-          workspaceId,
-          ownedProposal ? "product.use" : "engineering.use",
-        );
+      else if (ownedProposal)
+        await authorizeWorkspace(executor, userId, workspaceId, "product.use");
+      else {
+        try {
+          await authorizeWorkspace(
+            executor,
+            userId,
+            workspaceId,
+            "engineering.use",
+          );
+        } catch (error) {
+          if (
+            (action !== "cancel" && action !== "retry") ||
+            !(error instanceof HttpError) ||
+            error.errorCode !== "role_forbidden"
+          )
+            throw error;
+          await authorizeWorkspace(
+            executor,
+            userId,
+            workspaceId,
+            "product.use",
+          );
+          productFilter = and(
+            ownedProductValidation(userId),
+            action === "cancel"
+              ? eq(analysisSessions.status, "queued")
+              : undefined,
+          );
+        }
+      }
+      const filter = and(
+        visibleWorkspaceAnalysisSessions(workspaceId),
+        sessionMatcher,
+        productFilter,
+      );
+      if (action === "cancel" || action === "retry")
+        await executor
+          .select({
+            lock: sql`pg_advisory_xact_lock(hashtext('analysis-session:' || ${analysisSessions.id}::text))`,
+          })
+          .from(analysisSessions)
+          .where(filter);
       const baseQuery = executor
         .select()
         .from(analysisSessions)
-        .where(
-          and(visibleWorkspaceAnalysisSessions(workspaceId), sessionMatcher),
-        )
+        .where(filter)
         .limit(1);
-      const query = lock ? baseQuery.for("update") : baseQuery;
+      const query = readOnly ? baseQuery : baseQuery.for("update");
       const [session] = await query;
       if (!session)
         throw new HttpError(
@@ -6864,11 +6945,17 @@ export async function createApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        await authorizeAnalysisRead(user.id, workspaceId);
+        const { artifactId } = artifactValidationQuery.parse(request.query);
+        const scope = await authorizeAnalysisRead(
+          user.id,
+          workspaceId,
+          db,
+          artifactId,
+        );
         const rows = await db
           .select()
           .from(analysisSessions)
-          .where(visibleWorkspaceAnalysisSessions(workspaceId))
+          .where(scope.filter)
           .orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
         return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
       },
@@ -6883,13 +6970,48 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           sessionId: string;
         };
+        const { artifactId } = artifactValidationQuery.parse(request.query);
+        if (artifactId) {
+          const scope = await authorizeAnalysisRead(
+            user.id,
+            workspaceId,
+            db,
+            artifactId,
+          );
+          const [result] = await db
+            .select({ row: analysisSessions, product: dispatchedForProduct })
+            .from(analysisSessions)
+            .where(and(scope.filter, analysisSessionMatcher(sessionId)));
+          if (!result)
+            throw new HttpError(
+              404,
+              "analysis_session_not_found",
+              "Analysis session was not found",
+            );
+          const { row, product } = result;
+          const { access } = scope;
+          return {
+            session: await publicAnalysisSession(row),
+            findings: await publicAnalysisFindings(workspaceId, row.id),
+            canRetryValidation:
+              row.requestedByUserId === user.id &&
+              (!product || access.aiValidationEnabled) &&
+              decideWorkspaceAction(
+                access.roles,
+                access.capabilities,
+                product ? "product.use" : "engineering.use",
+                access.archived,
+              ).outcome === "allow",
+            events: [],
+            commands: [],
+          };
+        }
         const session = await loadAnalysisSession(
           user.id,
           workspaceId,
           sessionId,
           db,
-          false,
-          true,
+          "read",
         );
         const [findings, events] = await Promise.all([
           publicAnalysisFindings(workspaceId, session.id),
@@ -6940,7 +7062,7 @@ export async function createApp(options: AppOptions) {
               workspaceId,
               sessionId,
               tx,
-              true,
+              "command",
             );
             const [command] = await tx
               .select()
@@ -7155,8 +7277,7 @@ export async function createApp(options: AppOptions) {
           workspaceId,
           sessionId,
           db,
-          false,
-          true,
+          "read",
         );
         const command = (
           await readCommandReceipts(db, workspaceId, session.id)
@@ -7200,7 +7321,7 @@ export async function createApp(options: AppOptions) {
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
-        const { workspaceId, sessionId } = request.params as {
+        const { workspaceId, sessionId: identifier } = request.params as {
           workspaceId: string;
           sessionId: string;
         };
@@ -7208,16 +7329,14 @@ export async function createApp(options: AppOptions) {
           request.body ?? {},
         );
         const session = await db.transaction(async (tx) => {
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`,
-          );
           const current = await loadAnalysisSession(
             user.id,
             workspaceId,
-            sessionId,
+            identifier,
             tx,
-            true,
+            "cancel",
           );
+          const sessionId = current.id;
           if (
             !["queued", "running", "waiting_for_approval"].includes(
               current.status,
@@ -7385,7 +7504,7 @@ export async function createApp(options: AppOptions) {
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
-        const { workspaceId, sessionId } = request.params as {
+        const { workspaceId, sessionId: identifier } = request.params as {
           workspaceId: string;
           sessionId: string;
         };
@@ -7404,16 +7523,14 @@ export async function createApp(options: AppOptions) {
             "Administrator access is required to redrive a job",
           );
         const session = await db.transaction(async (tx) => {
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`,
-          );
           const current = await loadAnalysisSession(
             user.id,
             workspaceId,
-            sessionId,
+            identifier,
             tx,
-            true,
+            "retry",
           );
+          const sessionId = current.id;
           if (current.status !== "failed" || current.errorRetryable !== true)
             throw new HttpError(
               409,

@@ -302,7 +302,9 @@ for (const start of [
         await expect(retryApi).toHaveCount(0);
         newerValidation = true;
         await page.reload();
-        await expect(page.getByText("+1 earlier")).toBeVisible();
+        await expect(page.getByLabel("Validation history")).toHaveValue(
+          newerAnalysis.id,
+        );
       }
       const retry = nextRequest();
       await retryApi.click();
