@@ -1054,8 +1054,15 @@ function AdminAuthPage() {
 }
 
 function AdminSettingsPage() {
-  const { data: session, isPending } = concord.useGetApiSession(sessionOptions);
+  const {
+    data: session,
+    error,
+    isPending,
+  } = concord.useGetApiSession(sessionOptions);
   if (isPending) return <PageSkeleton />;
+  if (error instanceof ApiError && error.status === 401) {
+    return <Navigate to="/login" replace />;
+  }
   if (!session?.user.isAdministrator) return <Navigate to="/" replace />;
 
   return (

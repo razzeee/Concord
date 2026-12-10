@@ -108,21 +108,36 @@ test("non-administrators cannot open System settings", async ({ page }) => {
   }
 });
 
-test("System settings closes when the session loses administrator access", async ({
-  page,
-}) => {
-  const user = await mockSession(page, true);
-  await page.goto("/admin/settings");
-  await expect(page.getByRole("region", { name: "Web build" })).toBeVisible();
+for (const { reason, status, destination } of [
+  { reason: "administrator access is revoked", status: 200, destination: "/" },
+  { reason: "the session expires", status: 401, destination: "/login" },
+]) {
+  test(`System settings closes when ${reason}`, async ({ page }) => {
+    const user = await mockSession(page, true);
+    await page.goto("/admin/settings");
+    const build = page.getByRole("region", { name: "Web build" });
+    await expect(build).toBeVisible();
 
-  user.isAdministrator = false;
-  await page.clock.install();
-  await page.clock.fastForward(11_000);
-  const refreshed = page.waitForResponse("**/api/session");
-  await page.evaluate(() =>
-    window.dispatchEvent(new Event("visibilitychange")),
-  );
-  expect((await refreshed).ok()).toBe(true);
-  await expect(page).toHaveURL("/");
-  await expect(page.getByRole("region", { name: "Web build" })).toHaveCount(0);
-});
+    await page.route("**/api/session", (route) =>
+      route.fulfill({
+        status,
+        json:
+          status === 401
+            ? {}
+            : {
+                user: { ...user, isAdministrator: false },
+                impersonation: null,
+              },
+      }),
+    );
+    await page.clock.install();
+    await page.clock.fastForward(11_000);
+    const refreshed = page.waitForResponse("**/api/session");
+    await page.evaluate(() =>
+      window.dispatchEvent(new Event("visibilitychange")),
+    );
+    expect((await refreshed).status()).toBe(status);
+    await expect(page).toHaveURL(destination);
+    await expect(build).toHaveCount(0);
+  });
+}
