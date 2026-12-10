@@ -22,4 +22,7 @@ export type GetApiWorkspacesWorkspaceIdSkillsLockfile200Skills = {[key: string]:
      */
   skillPath: string;
   computedHash?: string;
+  /** @pattern ^[0-9a-f]{40,64}$ */
+  commit?: string;
+  [key: string]: unknown;
 }};

@@ -143,10 +143,18 @@ import {
   formatSkillContentBlock,
   mergeAvailableSkills,
   summarizeInteractiveSkill,
-  type InteractiveSkill,
   type WorkspaceSkillInput,
+  type WorktreeSkillContext,
 } from "./skills.js";
-export { isRepoSkillPath } from "./skills.js";
+export {
+  type WorktreeSkillContext,
+  isRepoSkillPath,
+  parseSkillDocument,
+  slugifySkillName,
+  repositoryGuidance,
+  formatRunGuidance,
+  formatProjectInstructionsSection,
+} from "./skills.js";
 import { expandMentionedContext } from "./mentions.js";
 
 const workspaceContextParameters = obj({
@@ -174,20 +182,32 @@ export type WorkspaceContextLookup = (
 
 const MAX_WORKSPACE_CONTEXT_TOOL_CHARS = 24_000;
 
-async function resolveAvailableSkills(
+async function resolveWorkbenchGuidance(
   loadWorkspaceSkills: (() => Promise<WorkspaceSkillInput[]>) | undefined,
   env: ExecutionEnv | undefined,
   context: Context,
-): Promise<InteractiveSkill[]> {
-  const [workspace, worktree] = await Promise.all([
+  loadContextGuidance?: () => Promise<WorktreeSkillContext>,
+): Promise<WorktreeSkillContext> {
+  const [workspace, worktree, guidance] = await Promise.all([
     loadWorkspaceSkills
       ? loadWorkspaceSkills().catch(() => [] as WorkspaceSkillInput[])
       : Promise.resolve([] as WorkspaceSkillInput[]),
     env
       ? discoverWorktreeContext(env, context)
       : Promise.resolve({ projectInstructions: [], skills: [] }),
+    loadContextGuidance?.(),
   ]);
-  return mergeAvailableSkills(workspace, worktree.skills);
+  return {
+    projectInstructions: [
+      ...(guidance?.projectInstructions ?? []),
+      ...worktree.projectInstructions,
+    ],
+    skills: mergeAvailableSkills(
+      workspace,
+      [...(guidance?.skills ?? []), ...worktree.skills],
+      guidance?.adoptedSkillIds,
+    ),
+  };
 }
 
 const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
@@ -574,6 +594,7 @@ export function createConcordSkillsExtension(input: {
   systemContext?: string;
   loadSystemContext?: () => Promise<string | undefined>;
   loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
+  loadContextGuidance?: () => Promise<WorktreeSkillContext>;
   lookupWorkspaceContext?: WorkspaceContextLookup;
   resolveActor?: () => Promise<InteractiveMcpActor>;
 }) {
@@ -610,21 +631,19 @@ export function createConcordSkillsExtension(input: {
         },
         { tag: false },
       ),
-      section("concord-project-instructions", async ({ env }, context) => {
-        if (!env) return "";
-        const { projectInstructions } = await discoverWorktreeContext(
-          env,
-          context,
-        );
-        return formatProjectInstructionsSection(projectInstructions);
-      }),
-      section("concord-skills", async ({ env }, context) => {
-        const skills = await resolveAvailableSkills(
+      section("concord-repository-guidance", async ({ env }, context) => {
+        const { projectInstructions, skills } = await resolveWorkbenchGuidance(
           input.loadWorkspaceSkills,
           env,
           context,
+          input.loadContextGuidance,
         );
-        return formatAvailableSkillsCatalog(skills);
+        return [
+          formatProjectInstructionsSection(projectInstructions),
+          formatAvailableSkillsCatalog(skills),
+        ]
+          .filter(Boolean)
+          .join("\n\n");
       }),
     ],
     tools: [
@@ -637,10 +656,11 @@ export function createConcordSkillsExtension(input: {
         }),
         replay: "safe",
         execute: async (args, api, context) => {
-          const skills = await resolveAvailableSkills(
+          const { skills } = await resolveWorkbenchGuidance(
             input.loadWorkspaceSkills,
             api.env,
             context,
+            input.loadContextGuidance,
           );
           const match = findSkillByReference(skills, args.name);
           if (!match) {
@@ -1671,14 +1691,17 @@ export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
 export async function listWorktreeSkills(
   worktreeDir: string,
   workspaceSkills: readonly WorkspaceSkillInput[],
+  guidance?: WorktreeSkillContext,
 ): Promise<WorkbenchSkillSummary[]> {
   const worktree = await discoverWorktreeContext(
     new NodeExecutionEnv({ cwd: worktreeDir }),
     BACKGROUND_CONTEXT,
   );
-  return mergeAvailableSkills(workspaceSkills, worktree.skills).map(
-    summarizeInteractiveSkill,
-  );
+  return mergeAvailableSkills(
+    workspaceSkills,
+    [...(guidance?.skills ?? []), ...worktree.skills],
+    guidance?.adoptedSkillIds,
+  ).map(summarizeInteractiveSkill);
 }
 
 export {
@@ -1924,6 +1947,7 @@ export async function openInteractivePiSession(
     systemContext?: string;
     loadSystemContext?: () => Promise<string | undefined>;
     loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
+    loadContextGuidance?: () => Promise<WorktreeSkillContext>;
     lookupWorkspaceContext?: WorkspaceContextLookup;
     mcp?: InteractiveMcpBridge;
   } & (
@@ -2149,6 +2173,7 @@ export async function openInteractivePiSession(
         systemContext: config.systemContext,
         loadSystemContext: config.loadSystemContext,
         loadWorkspaceSkills: config.loadWorkspaceSkills,
+        loadContextGuidance: config.loadContextGuidance,
         lookupWorkspaceContext: config.lookupWorkspaceContext,
         resolveActor: resolveActiveActor,
       }),
@@ -2411,14 +2436,16 @@ export async function openInteractivePiSession(
       const trimmedContent = content.trim();
       let expanded = "";
       if (trimmedContent) {
-        const [availableSkills, mentionExpansion] = await Promise.all([
-          resolveAvailableSkills(
-            config.loadWorkspaceSkills,
-            env,
-            BACKGROUND_CONTEXT,
-          ),
-          expandMentionedContext(trimmedContent, env, BACKGROUND_CONTEXT),
-        ]);
+        const [{ skills: availableSkills }, mentionExpansion] =
+          await Promise.all([
+            resolveWorkbenchGuidance(
+              config.loadWorkspaceSkills,
+              env,
+              BACKGROUND_CONTEXT,
+              config.loadContextGuidance,
+            ),
+            expandMentionedContext(trimmedContent, env, BACKGROUND_CONTEXT),
+          ]);
         const { invokedSkills } = expandInvokedSkills(
           trimmedContent,
           availableSkills,

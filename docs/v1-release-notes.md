@@ -23,6 +23,8 @@ The reference configuration runs on a single Linux host with Docker Compose 2.24
 
 Live AI reviews require an enabled workspace or personal provider in **Agents & skills**. Concord encrypts provider keys with `REPOSITORY_ENCRYPTION_KEY`.
 
+When a workspace has a context repository, **Agents & skills** saves shared skills there. **Sync lockfile** reads `skills-lock.json` from that repository first. In a workspace that requires review, merge the proposed change on the Git host to activate it. Runs read instructions from both the context repository and the repository they use. If both define a skill with the same ID, the run uses the latter repository's skill.
+
 Workbench threads use `NodeExecutionEnv` in a scoped Git worktree. With a pinned base revision and local artifact storage, `request_command` freezes the worktree and submits the command for policy checks and approval.
 
 Executing an approved command requires a [configured runner host](runner-host.md) with rootless Podman, a dedicated service account, a delegated cgroup, and an XFS quota pool. Without it, the runner refuses sandboxed execution. A network grant permits a bounded, one-use HTTPS `GET` to its approved destination. A secret grant supplies a sealed file for one command. Receipts and audit logs redact the secret.

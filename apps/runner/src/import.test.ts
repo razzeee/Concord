@@ -460,6 +460,10 @@ describe("runner workspace import endpoints", () => {
             path: "context/product/stories/gh-3-logout.md",
             content: "# Logout\n",
           },
+          {
+            path: ".agents/skills/check/SKILL.md",
+            content: "Check the change.",
+          },
         ],
       },
     });
@@ -473,6 +477,50 @@ describe("runner workspace import endpoints", () => {
       ])
     ).stdout.trim();
     expect(mainHead).toBe(directRes.json().revision);
+
+    const skillPath = ".agents/skills/check/SKILL.md";
+    const proposedDeletion = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-batch",
+      headers,
+      payload: {
+        url: target.bare,
+        ref: "main",
+        baseRevision: mainHead,
+        operationId: crypto.randomUUID(),
+        branch: "review-skill-deletion",
+        message: "Remove check skill",
+        authorName: "Owner",
+        authorEmail: "owner@example.test",
+        files: [],
+        removeSkills: [skillPath],
+      },
+    });
+    expect(proposedDeletion.statusCode, proposedDeletion.body).toBe(201);
+    expect(
+      (
+        await exec("git", [
+          "--git-dir",
+          target.bare,
+          "ls-tree",
+          "-r",
+          "--name-only",
+          proposedDeletion.json().revision,
+          "--",
+          skillPath,
+        ])
+      ).stdout,
+    ).toBe("");
+    expect(
+      (
+        await exec("git", [
+          "--git-dir",
+          target.bare,
+          "show",
+          `main:${skillPath}`,
+        ])
+      ).stdout,
+    ).toBe("Check the change.");
 
     const staleRes = await app.inject({
       method: "POST",

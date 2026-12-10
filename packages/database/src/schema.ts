@@ -2553,6 +2553,7 @@ export const workspaceAgentSkills = pgTable(
       >()
       .notNull(),
     enabled: boolean("enabled").notNull().default(true),
+    retiredAt: timestamp("retired_at", { withTimezone: true }),
     source: text("source"),
     sourceType: text("source_type").$type<"manual" | "github" | "url">(),
     skillPath: text("skill_path"),

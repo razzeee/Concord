@@ -6656,6 +6656,10 @@
                           }
                         ]
                       },
+                      "contentHash": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
                       "computedHash": {
                         "anyOf": [
                           {
@@ -6947,6 +6951,10 @@
                         }
                       ]
                     },
+                    "contentHash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
                     "computedHash": {
                       "anyOf": [
                         {
@@ -6996,6 +7004,26 @@
                     "syncedAt",
                     "createdAt",
                     "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "reviewUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -7094,6 +7122,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "expectedContentHash": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
                   "name": {
                     "type": "string",
                     "minLength": 1,
@@ -7240,6 +7272,10 @@
                         }
                       ]
                     },
+                    "contentHash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
                     "computedHash": {
                       "anyOf": [
                         {
@@ -7289,6 +7325,26 @@
                     "syncedAt",
                     "createdAt",
                     "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "reviewUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -7381,6 +7437,15 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "in": "query",
+            "name": "expectedContentHash",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -7402,6 +7467,26 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "reviewUrl"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
           "204": {
             "description": "Default Response"
           },
@@ -7635,6 +7720,10 @@
                         }
                       ]
                     },
+                    "contentHash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
                     "computedHash": {
                       "anyOf": [
                         {
@@ -7684,6 +7773,26 @@
                     "syncedAt",
                     "createdAt",
                     "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "reviewUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -8020,15 +8129,6 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "source": {
-                      "type": "string"
-                    },
-                    "ref": {
-                      "type": "string"
-                    },
-                    "total": {
-                      "type": "number"
-                    },
                     "created": {
                       "type": "number"
                     },
@@ -8036,6 +8136,15 @@
                       "type": "number"
                     },
                     "unchanged": {
+                      "type": "number"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "total": {
                       "type": "number"
                     },
                     "failed": {
@@ -8059,13 +8168,77 @@
                     }
                   },
                   "required": [
-                    "source",
-                    "ref",
-                    "total",
                     "created",
                     "updated",
                     "unchanged",
+                    "source",
+                    "ref",
+                    "total",
                     "failed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "created": {
+                      "type": "number"
+                    },
+                    "updated": {
+                      "type": "number"
+                    },
+                    "unchanged": {
+                      "type": "number"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "ref": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "type": "number"
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "skillPath": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "skillPath",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "created",
+                    "updated",
+                    "unchanged",
+                    "source",
+                    "ref",
+                    "total",
+                    "failed",
+                    "reviewUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -8272,6 +8445,10 @@
                             }
                           ]
                         },
+                        "contentHash": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
                         "computedHash": {
                           "anyOf": [
                             {
@@ -8328,6 +8505,26 @@
                   "required": [
                     "updated",
                     "skill"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "reviewUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -8430,9 +8627,19 @@
                     "type": "object",
                     "properties": {
                       "version": {
-                        "type": "number",
-                        "enum": [
-                          1
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "enum": [
+                              1
+                            ]
+                          },
+                          {
+                            "type": "number",
+                            "enum": [
+                              2
+                            ]
+                          }
                         ]
                       },
                       "skills": {
@@ -8461,19 +8668,25 @@
                             },
                             "computedHash": {
                               "type": "string"
+                            },
+                            "commit": {
+                              "type": "string",
+                              "pattern": "^[0-9a-f]{40,64}$"
                             }
                           },
                           "required": [
                             "source",
                             "skillPath"
-                          ]
+                          ],
+                          "additionalProperties": {}
                         }
                       }
                     },
                     "required": [
                       "version",
                       "skills"
-                    ]
+                    ],
+                    "additionalProperties": {}
                   },
                   "useCases": {
                     "default": [
@@ -8556,6 +8769,58 @@
                     "updated",
                     "unchanged",
                     "failed"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "created": {
+                      "type": "number"
+                    },
+                    "updated": {
+                      "type": "number"
+                    },
+                    "unchanged": {
+                      "type": "number"
+                    },
+                    "failed": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "reviewUrl": {
+                      "type": "string",
+                      "format": "uri"
+                    }
+                  },
+                  "required": [
+                    "created",
+                    "updated",
+                    "unchanged",
+                    "failed",
+                    "reviewUrl"
                   ],
                   "additionalProperties": false
                 }
@@ -8671,9 +8936,19 @@
                   "type": "object",
                   "properties": {
                     "version": {
-                      "type": "number",
-                      "enum": [
-                        1
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "enum": [
+                            1
+                          ]
+                        },
+                        {
+                          "type": "number",
+                          "enum": [
+                            2
+                          ]
+                        }
                       ]
                     },
                     "skills": {
@@ -8702,6 +8977,10 @@
                           },
                           "computedHash": {
                             "type": "string"
+                          },
+                          "commit": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{40,64}$"
                           }
                         },
                         "required": [
@@ -8709,7 +8988,7 @@
                           "sourceType",
                           "skillPath"
                         ],
-                        "additionalProperties": false
+                        "additionalProperties": {}
                       }
                     }
                   },
@@ -8717,7 +8996,7 @@
                     "version",
                     "skills"
                   ],
-                  "additionalProperties": false
+                  "additionalProperties": {}
                 }
               }
             }

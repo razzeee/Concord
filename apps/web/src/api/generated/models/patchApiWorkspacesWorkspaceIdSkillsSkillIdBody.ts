@@ -7,6 +7,8 @@
 import type { PatchApiWorkspacesWorkspaceIdSkillsSkillIdBodyUseCasesItem } from './patchApiWorkspacesWorkspaceIdSkillsSkillIdBodyUseCasesItem';
 
 export type PatchApiWorkspacesWorkspaceIdSkillsSkillIdBody = {
+  /** @pattern ^[0-9a-f]{64}$ */
+  expectedContentHash?: string;
   /**
      * @minLength 1
      * @maxLength 120

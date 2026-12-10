@@ -175,6 +175,32 @@ function read(schema: z.ZodType, querystring?: z.ZodType): HttpContract {
   return { ...response(200, schema), ...(querystring && { querystring }) };
 }
 const noContent = response(204, z.null());
+const skillReview = object({ reviewUrl: z.url() });
+const skillChangeCounts = {
+  created: number,
+  updated: number,
+  unchanged: number,
+};
+const bulkImportResult = object({
+  ...skillChangeCounts,
+  source: string,
+  ref: string,
+  total: number,
+  failed: z.array(object({ skillPath: string, reason: string })),
+});
+const syncLockResult = object({
+  ...skillChangeCounts,
+  failed: z.array(object({ name: string, reason: string })),
+});
+function skillPublication(
+  contract: HttpContract,
+  review: z.ZodType = skillReview,
+): HttpContract {
+  return {
+    ...contract,
+    response: { ...contract.response, 202: review },
+  };
+}
 const session = c.analysisSessionResponseSchema;
 export const artifactValidationQuery = object({
   artifactId: z.string().min(1).max(255).optional(),
@@ -623,17 +649,18 @@ export const workspaceContracts: Record<string, HttpContract> = {
     z.array(c.agentSkillSchema),
     object({ useCase: optionalString }),
   ),
-  "POST /skills": response(201, c.agentSkillSchema, c.createAgentSkillSchema),
-  "PATCH /skills/:skillId": response(
-    200,
-    c.agentSkillSchema,
-    c.updateAgentSkillSchema,
+  "POST /skills": skillPublication(
+    response(201, c.agentSkillSchema, c.createAgentSkillSchema),
   ),
-  "DELETE /skills/:skillId": noContent,
-  "POST /skills/import": response(
-    201,
-    c.agentSkillSchema,
-    c.importAgentSkillSchema,
+  "PATCH /skills/:skillId": skillPublication(
+    response(200, c.agentSkillSchema, c.updateAgentSkillSchema),
+  ),
+  "DELETE /skills/:skillId": skillPublication({
+    ...noContent,
+    querystring: c.deleteAgentSkillQuerySchema,
+  }),
+  "POST /skills/import": skillPublication(
+    response(201, c.agentSkillSchema, c.importAgentSkillSchema),
   ),
   "POST /skills/discover": response(
     200,
@@ -652,44 +679,28 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
     object({ reference: string, subpath: optionalString }),
   ),
-  "POST /skills/import-bulk": response(
-    201,
-    object({
-      source: string,
-      ref: string,
-      total: number,
-      created: number,
-      updated: number,
-      unchanged: number,
-      failed: z.array(object({ skillPath: string, reason: string })),
-    }),
-    object({
-      reference: string,
-      subpath: optionalString,
-      skillPaths: z.array(string).optional(),
-      useCases: z.array(c.agentSkillUseCaseSchema).min(1),
-      enabled: boolean.optional(),
-    }),
+  "POST /skills/import-bulk": skillPublication(
+    response(
+      201,
+      bulkImportResult,
+      object({
+        reference: string,
+        subpath: optionalString,
+        skillPaths: z.array(string).optional(),
+        useCases: z.array(c.agentSkillUseCaseSchema).min(1),
+        enabled: boolean.optional(),
+      }),
+    ),
+    bulkImportResult.extend(skillReview.shape),
   ),
-  "POST /skills/:skillId/refresh": read(
-    object({ updated: boolean, skill: c.agentSkillSchema }),
+  "POST /skills/:skillId/refresh": skillPublication(
+    read(object({ updated: boolean, skill: c.agentSkillSchema })),
   ),
-  "POST /skills/sync-lock": response(
-    200,
-    object({
-      created: number,
-      updated: number,
-      unchanged: number,
-      failed: z.array(object({ name: string, reason: string })),
-    }),
-    c.syncSkillsLockSchema.optional(),
+  "POST /skills/sync-lock": skillPublication(
+    response(200, syncLockResult, c.syncSkillsLockSchema.optional()),
+    syncLockResult.extend(skillReview.shape),
   ),
-  "GET /skills/lockfile": read(
-    object({
-      version: z.literal(1),
-      skills: z.record(string, c.skillsLockEntrySchema),
-    }),
-  ),
+  "GET /skills/lockfile": read(c.skillsLockSchema),
   "GET /prompts": read(z.array(c.workspacePromptSchema)),
   "PUT /prompts/:promptKey": response(
     200,

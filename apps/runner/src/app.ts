@@ -31,6 +31,11 @@ import {
   type ApplicationRepositorySnapshotFile,
   type RepositoryCredential,
   type RunnerDraftPublication,
+  repoSkillRoots,
+  projectInstructionNames,
+  isRepositoryGuidancePath,
+  repositorySnapshotLimits,
+  skillAdoptionsPath,
 } from "@concord/contracts";
 
 const exec = promisify(execFile);
@@ -571,8 +576,11 @@ async function readContextSnapshot(
   url: string,
   revision: string,
   credential?: RepositoryCredential,
+  guidanceRepositoryId?: string,
 ) {
-  const mirror = await ensureMirror(root, url);
+  const mirror = guidanceRepositoryId
+    ? await ensureApplicationMirror(root, guidanceRepositoryId, url)
+    : await ensureMirror(root, url);
   await ensureRevision(mirror, url, revision, credential);
   const { stdout } = await git([
     "--git-dir",
@@ -582,18 +590,30 @@ async function readContextSnapshot(
     "-z",
     revision,
     "--",
-    "context",
+    ...(guidanceRepositoryId
+      ? [
+          ...repoSkillRoots,
+          ...projectInstructionNames,
+          "skills-lock.json",
+          skillAdoptionsPath,
+        ]
+      : ["context"]),
   ]);
   const entries = stdout
     .split("\0")
     .filter(Boolean)
     .flatMap((entry) => {
       const match = /^(\d+) blob ([0-9a-f]+)\t(.+)$/.exec(entry);
-      return match && match[1] !== "120000" && match[3]!.endsWith(".md")
+      return match &&
+        match[1] !== "120000" &&
+        (guidanceRepositoryId
+          ? isRepositoryGuidancePath(match[3]!)
+          : match[3]!.endsWith(".md"))
         ? [{ object: match[2]!, path: match[3]! }]
         : [];
     });
-  if (entries.length > 500) throw new RepositoryError("snapshot_too_large");
+  if (entries.length > repositorySnapshotLimits.maxFiles)
+    throw new RepositoryError("snapshot_too_large");
   let totalBytes = 0;
   const files = [];
   for (const entry of entries) {
@@ -606,7 +626,10 @@ async function readContextSnapshot(
     ]);
     const bytes = Buffer.byteLength(content);
     totalBytes += bytes;
-    if (bytes > 512 * 1024 || totalBytes > 8 * 1024 * 1024)
+    if (
+      bytes > repositorySnapshotLimits.maxFileBytes ||
+      totalBytes > repositorySnapshotLimits.maxTotalBytes
+    )
       throw new RepositoryError("snapshot_too_large");
     if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
     files.push({ path: entry.path, content });
@@ -909,12 +932,16 @@ export async function createRunnerApp(options: RunnerAppOptions) {
   app.post("/repositories/snapshot", async (request) => {
     const input = runnerSnapshotSchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
-    return withRepositoryLock(input.url, () =>
+    const isolation = input.guidanceRepositoryId
+      ? `${input.guidanceRepositoryId}\0${input.url}`
+      : input.url;
+    return withRepositoryLock(isolation, () =>
       readContextSnapshot(
         options.checkoutRoot,
         input.url,
         input.revision,
         input.credential,
+        input.guidanceRepositoryId,
       ),
     );
   });

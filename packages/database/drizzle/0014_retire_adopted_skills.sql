@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_agent_skills" ADD COLUMN "retired_at" timestamp with time zone;

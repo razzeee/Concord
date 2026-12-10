@@ -9,6 +9,7 @@ import {
   runnerPublishBatchResponseSchema,
   runnerResolveResponseSchema,
   runnerSnapshotResponseSchema,
+  runnerGuidanceResponseSchema,
   type ApplicationRepositorySnapshotResponse,
   type RepositoryCredential,
   type RepositorySnapshotFile,
@@ -140,6 +141,7 @@ export type RepositoryResolver = (input: {
   credential?: RepositoryCredential;
 }) => Promise<{ revision: string; sourceTimestamp: string }>;
 export type RepositorySnapshotReader = (input: {
+  guidanceRepositoryId?: string;
   url: string;
   revision: string;
   credential?: RepositoryCredential;
@@ -150,6 +152,47 @@ export type ApplicationRepositorySnapshotReader = (input: {
   isolationKey: string;
   credential?: RepositoryCredential;
 }) => Promise<ApplicationRepositorySnapshotResponse>;
+
+export async function readOutgoingContextGuidance(
+  repo: {
+    id: string;
+    url: string | null;
+    ref: string | null;
+    defaultBranch: string | null;
+    credentialEncrypted: string | null;
+  },
+  resolver: RepositoryResolver | undefined,
+  reader: RepositorySnapshotReader | undefined,
+  encryptionKey: string,
+) {
+  if (!repo.url) return [];
+  if (!reader || !resolver)
+    throw new Error(
+      "Repository guidance is required before replacing the context repository",
+    );
+  const source = {
+    url: repo.url,
+    ...(repo.credentialEncrypted
+      ? {
+          credential: decryptRepositoryCredential(
+            repo.credentialEncrypted,
+            encryptionKey,
+          ),
+        }
+      : {}),
+  };
+  const { revision } = await resolver({
+    ...source,
+    ref: repo.ref || repo.defaultBranch || "main",
+  });
+  const snapshot = await reader({
+    ...source,
+    revision,
+    guidanceRepositoryId: repo.id,
+  });
+  if (snapshot.revision !== revision) throw new Error("revision_mismatch");
+  return snapshot.files;
+}
 export type RepositoryDraftPreviewer = (input: {
   path: string;
   baseContent: string | null;
@@ -251,7 +294,10 @@ export function createRunnerRepositorySnapshotReader(
       body: JSON.stringify(input),
     });
     if (!response.ok) throw new Error("repository_snapshot_unavailable");
-    return runnerSnapshotResponseSchema.parse(await response.json());
+    const schema = input.guidanceRepositoryId
+      ? runnerGuidanceResponseSchema
+      : runnerSnapshotResponseSchema;
+    return schema.parse(await response.json());
   };
 }
 

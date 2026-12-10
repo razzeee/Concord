@@ -5,9 +5,6 @@
  * OpenAPI spec version: 1.0
  */
 
-export type PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion = typeof PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion[keyof typeof PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion];
-
-
-export const PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion = {
-  NUMBER_1: 1,
-} as const;
+export const PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion = {  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const

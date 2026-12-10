@@ -8,6 +8,7 @@ import type { GetApiWorkspacesWorkspaceIdSkillsLockfile200Skills } from './getAp
 import type { GetApiWorkspacesWorkspaceIdSkillsLockfile200Version } from './getApiWorkspacesWorkspaceIdSkillsLockfile200Version';
 
 export type GetApiWorkspacesWorkspaceIdSkillsLockfile200 = {
-  version: GetApiWorkspacesWorkspaceIdSkillsLockfile200Version;
+  version: typeof GetApiWorkspacesWorkspaceIdSkillsLockfile200Version[keyof typeof GetApiWorkspacesWorkspaceIdSkillsLockfile200Version];
   skills: GetApiWorkspacesWorkspaceIdSkillsLockfile200Skills;
+  [key: string]: unknown;
 };

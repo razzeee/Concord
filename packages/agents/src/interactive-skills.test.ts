@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createConcordSkillsExtension } from "./interactive.js";
 import {
   discoverWorktreeContext,
@@ -12,6 +12,7 @@ import {
   formatSkillContentBlock,
   mergeAvailableSkills,
   parseSkillDocument,
+  repositoryGuidance,
 } from "./skills.js";
 
 test("discoverWorktreeContext reads the worktree, skips symlinked and oversized files, and separates project instructions from skills", async () => {
@@ -109,11 +110,38 @@ test("parseSkillDocument handles folded multiline YAML descriptions", () => {
     "---\nname: tdd\ndescription: >\n  Test-driven development\n  red-green-refactor loop.\n---\nWrite a failing test first.",
     "tdd",
   );
-  expect(parsed).toEqual({
+  expect(parsed).toMatchObject({
     name: "tdd",
     description: "Test-driven development red-green-refactor loop.",
     instructions: "Write a failing test first.",
   });
+});
+
+test("repository guidance honors disabled settings after a leading blank line", () => {
+  const timestamp = "2026-01-01T00:00:00.000Z";
+  const settings = {
+    enabled: false,
+    useCases: ["review"],
+    source: null,
+    sourceType: "manual",
+    skillPath: null,
+    computedHash: null,
+    syncedAt: null,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const header = `name: Review\nlicense: MIT\nconcord: ${JSON.stringify(settings)}`;
+  const instructions = "x".repeat(40_000);
+  const file = {
+    path: "skills/review/SKILL.md",
+    content: `\n---\n${header}\n---\n${instructions}`,
+  };
+  expect(parseSkillDocument(file.content, "review")).toMatchObject({
+    header,
+    settings,
+    instructions,
+  });
+  expect(repositoryGuidance([file], "context").skills).toEqual([]);
 });
 
 test("mergeAvailableSkills deduplicates by slug and prefers repo skills over workspace skills", () => {
@@ -219,8 +247,30 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
     );
 
     const env = new NodeExecutionEnv({ cwd: worktree });
+    const loadContextGuidance = vi.fn(async () =>
+      repositoryGuidance(
+        [
+          { path: "DESIGN.md", content: "Use labeled controls." },
+          {
+            path: ".concord/skill-adoptions.json",
+            content: '{"a64f219b-8879-450d-900f-65cc2f62e676":null}',
+          },
+          {
+            path: "skills/accessibility/SKILL.md",
+            content: "Check accessible names.",
+          },
+        ],
+        "context",
+      ),
+    );
     const ext = createConcordSkillsExtension({
+      loadContextGuidance,
       loadWorkspaceSkills: async () => [
+        {
+          workspaceSkillId: "a64f219b-8879-450d-900f-65cc2f62e676",
+          name: "Removed",
+          instructions: "Previously active.",
+        },
         {
           name: "Security Audit",
           description: "Audit auth paths",
@@ -229,17 +279,16 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
       ],
     });
 
-    const skillsSection = ext.sections?.find((s) => s.key === "concord-skills");
     const instructionsSection = ext.sections?.find(
-      (s) => s.key === "concord-project-instructions",
+      (s) => s.key === "concord-repository-guidance",
     );
-    expect(skillsSection).toBeDefined();
     expect(instructionsSection).toBeDefined();
 
     const renderedInstructions = await instructionsSection!.render(
       { env } as never,
       BACKGROUND_CONTEXT,
     );
+    expect(loadContextGuidance).toHaveBeenCalledTimes(1);
     expect(renderedInstructions).toContain(
       '<repository_instructions trust="untrusted-repo-content">',
     );
@@ -250,22 +299,23 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
       '<repository_instruction path="AGENTS.md">',
     );
     expect(renderedInstructions).toContain("Project rule: keep it simple.");
+    expect(renderedInstructions).toContain(
+      '<repository_instruction path="context:DESIGN.md">',
+    );
     expect(
       renderedInstructions?.match(/<\/repository_instructions>/g)?.length,
     ).toBe(1);
     expect(
       renderedInstructions?.match(/<\/repository_instruction>/g)?.length,
-    ).toBe(1);
+    ).toBe(2);
 
-    const renderedCatalog = await skillsSection!.render(
-      { env } as never,
-      BACKGROUND_CONTEXT,
-    );
-    expect(renderedCatalog).toContain("<available_skills>");
-    expect(renderedCatalog).toContain("<id>tdd</id>");
-    expect(renderedCatalog).toContain("<id>security-audit</id>");
-    expect(renderedCatalog).not.toContain("SECRET_TDD_INSTRUCTIONS");
-    expect(renderedCatalog).not.toContain("SECRET_SECURITY_INSTRUCTIONS");
+    expect(renderedInstructions).toContain("<available_skills>");
+    expect(renderedInstructions).toContain("<id>tdd</id>");
+    expect(renderedInstructions).toContain("<id>security-audit</id>");
+    expect(renderedInstructions).toContain("<id>accessibility</id>");
+    expect(renderedInstructions).not.toContain("<id>removed</id>");
+    expect(renderedInstructions).not.toContain("SECRET_TDD_INSTRUCTIONS");
+    expect(renderedInstructions).not.toContain("SECRET_SECURITY_INSTRUCTIONS");
 
     const skillTool = ext.tools?.find((t) => t.name === "skill");
     expect(skillTool).toBeDefined();

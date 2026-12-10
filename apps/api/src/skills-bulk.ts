@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import { workspaceAgentSkills, type createDatabase } from "@concord/database";
+import { parseSkillDocument } from "@concord/agents/interactive";
+import {
+  visibleWorkspaceSkills,
+  workspaceAgentSkills,
+  type createDatabase,
+} from "@concord/database";
 import type { AgentSkillUseCase } from "@concord/contracts";
 import { readBoundedText } from "@concord/git";
 import { fetchGitHubSkillText } from "./upstream-fetch.js";
@@ -86,21 +91,13 @@ export function parseSkillRepoReference(
 
 export function parseSkillFrontmatter(raw: string, fallbackName: string) {
   const computedHash = createHash("sha256").update(raw, "utf8").digest("hex");
-  let name = fallbackName;
-  let description = "";
-  let instructions = raw.trim();
-  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (fm) {
-    const frontmatter = fm[1]!;
-    instructions = fm[2]!.trim() || raw.trim();
-    const nameMatch = frontmatter.match(/^name:\s*["']?(.+?)["']?\s*$/m);
-    const descMatch = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/m);
-    if (nameMatch?.[1]) name = nameMatch[1].trim().slice(0, 120);
-    if (descMatch?.[1]) description = descMatch[1].trim().slice(0, 500);
-  }
+  const { name, description, instructions } = parseSkillDocument(
+    raw,
+    fallbackName,
+  );
   return {
-    name: name.slice(0, 120),
-    description: description.slice(0, 500),
+    name,
+    description,
     instructions: instructions.slice(0, 40_000),
     computedHash,
   };
@@ -245,18 +242,19 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
-export async function bulkImportWorkspaceSkills(
-  db: Database,
-  input: {
-    workspaceId: string;
-    userId: string;
-    requestId: string;
-    reference: string;
-    subpath?: string | undefined;
-    skillPaths?: string[] | undefined;
-    useCases: AgentSkillUseCase[];
-    enabled?: boolean;
-  },
+type BulkImportInput = {
+  workspaceId: string;
+  userId: string;
+  requestId: string;
+  reference: string;
+  subpath?: string | undefined;
+  skillPaths?: string[] | undefined;
+  useCases: AgentSkillUseCase[];
+  enabled?: boolean;
+};
+
+export async function fetchBulkSkills(
+  input: BulkImportInput,
   fetchImpl: typeof fetch = fetch,
 ) {
   const parsed = parseSkillRepoReference(input.reference, input.subpath);
@@ -287,8 +285,6 @@ export async function bulkImportWorkspaceSkills(
 
   const MAX_BULK_SKILLS = 150;
   const boundedPaths = targetPaths.slice(0, MAX_BULK_SKILLS);
-  const uniqueUseCases = [...new Set(input.useCases)];
-  const enabled = input.enabled ?? true;
 
   const fetchOutcomes = await mapWithConcurrency(
     boundedPaths,
@@ -313,11 +309,25 @@ export async function bulkImportWorkspaceSkills(
       }
     },
   );
+  return { parsed, ref, boundedPaths, fetchOutcomes };
+}
+
+export async function bulkImportWorkspaceSkills(
+  db: Database,
+  input: BulkImportInput,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const { parsed, ref, boundedPaths, fetchOutcomes } = await fetchBulkSkills(
+    input,
+    fetchImpl,
+  );
+  const uniqueUseCases = [...new Set(input.useCases)];
+  const enabled = input.enabled ?? true;
 
   const existingRows = await db
     .select()
     .from(workspaceAgentSkills)
-    .where(eq(workspaceAgentSkills.workspaceId, input.workspaceId));
+    .where(visibleWorkspaceSkills(db, input.workspaceId));
 
   let created = 0;
   let updated = 0;

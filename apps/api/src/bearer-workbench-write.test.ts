@@ -385,6 +385,18 @@ describe.skipIf(!url)(
         publicApiUrl: "https://api.test",
         cookieSecure: false,
         repositoryEncryptionKey: encryptionKey,
+        repositorySnapshotReader: async ({ revision, url }) => ({
+          revision,
+          files:
+            url === "file:///retained-context" && revision === "a".repeat(40)
+              ? [
+                  {
+                    path: ".agents/skills/receipts/SKILL.md",
+                    content: "Use the retained receipts guidance.",
+                  },
+                ]
+              : [],
+        }),
         gitForgeProviderFactory: () => {
           throw new Error("unused");
         },
@@ -966,7 +978,19 @@ describe.skipIf(!url)(
           .where(eq(interactiveThreads.id, response.json().id));
         return thread;
       };
-      expect(await continueSession()).toMatchObject(selection);
+      const retainedThread = await continueSession();
+      expect(retainedThread).toMatchObject(selection);
+      const availableSkills = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${retainedThread!.id}/skills`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(availableSkills.json()).toContainEqual(
+        expect.objectContaining({
+          id: "receipts",
+          path: "context:.agents/skills/receipts/SKILL.md",
+        }),
+      );
       await database.db
         .update(indexedContextArtifacts)
         .set({ properties: { target_repository_id: target!.id } })

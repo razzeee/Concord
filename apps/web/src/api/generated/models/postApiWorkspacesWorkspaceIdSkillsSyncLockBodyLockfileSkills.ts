@@ -22,4 +22,7 @@ export type PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileSkills = {[key
      */
   skillPath: string;
   computedHash?: string;
+  /** @pattern ^[0-9a-f]{40,64}$ */
+  commit?: string;
+  [key: string]: unknown;
 }};

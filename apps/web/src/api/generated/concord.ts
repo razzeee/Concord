@@ -33,6 +33,8 @@ import type {
   DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200,
   DeleteApiWorkspacesWorkspaceIdRepositoriesKindParams,
   DeleteApiWorkspacesWorkspaceIdSchedulesScheduleId200,
+  DeleteApiWorkspacesWorkspaceIdSkillsSkillId202,
+  DeleteApiWorkspacesWorkspaceIdSkillsSkillIdParams,
   DeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId200,
   GetApiAccountIdentities200,
   GetApiAccountPenpot200,
@@ -135,6 +137,7 @@ import type {
   PatchApiWorkspacesWorkspaceIdSchedulesScheduleId200,
   PatchApiWorkspacesWorkspaceIdSchedulesScheduleIdBody,
   PatchApiWorkspacesWorkspaceIdSkillsSkillId200,
+  PatchApiWorkspacesWorkspaceIdSkillsSkillId202,
   PatchApiWorkspacesWorkspaceIdSkillsSkillIdBody,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody,
@@ -259,15 +262,20 @@ import type {
   PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunNow201,
   PostApiWorkspacesWorkspaceIdSchedulesScheduleIdRunsRunIdCancel200,
   PostApiWorkspacesWorkspaceIdSkills201,
+  PostApiWorkspacesWorkspaceIdSkills202,
   PostApiWorkspacesWorkspaceIdSkillsBody,
   PostApiWorkspacesWorkspaceIdSkillsDiscover200,
   PostApiWorkspacesWorkspaceIdSkillsDiscoverBody,
   PostApiWorkspacesWorkspaceIdSkillsImport201,
+  PostApiWorkspacesWorkspaceIdSkillsImport202,
   PostApiWorkspacesWorkspaceIdSkillsImportBody,
   PostApiWorkspacesWorkspaceIdSkillsImportBulk201,
+  PostApiWorkspacesWorkspaceIdSkillsImportBulk202,
   PostApiWorkspacesWorkspaceIdSkillsImportBulkBody,
   PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh200,
+  PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh202,
   PostApiWorkspacesWorkspaceIdSkillsSyncLock200,
+  PostApiWorkspacesWorkspaceIdSkillsSyncLock202,
   PostApiWorkspacesWorkspaceIdSkillsSyncLockBody,
   PostApiWorkspacesWorkspaceIdStoriesDelete200,
   PostApiWorkspacesWorkspaceIdStoriesDeleteBody,
@@ -2450,9 +2458,9 @@ export const getPostApiWorkspacesWorkspaceIdSkillsUrl = (workspaceId: string,) =
 }
 
 export const postApiWorkspacesWorkspaceIdSkills = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdSkillsBody: PostApiWorkspacesWorkspaceIdSkillsBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkills201> => {
+    postApiWorkspacesWorkspaceIdSkillsBody: PostApiWorkspacesWorkspaceIdSkillsBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkills201 | PostApiWorkspacesWorkspaceIdSkills202> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdSkills201>(getPostApiWorkspacesWorkspaceIdSkillsUrl(workspaceId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkills201 | PostApiWorkspacesWorkspaceIdSkills202>(getPostApiWorkspacesWorkspaceIdSkillsUrl(workspaceId),
   {
     ...options,
     method: 'POST',
@@ -2521,9 +2529,9 @@ export const getPatchApiWorkspacesWorkspaceIdSkillsSkillIdUrl = (workspaceId: st
 
 export const patchApiWorkspacesWorkspaceIdSkillsSkillId = async (workspaceId: string,
     skillId: string,
-    patchApiWorkspacesWorkspaceIdSkillsSkillIdBody: PatchApiWorkspacesWorkspaceIdSkillsSkillIdBody, options?: Parameters<typeof concordFetch>[1]): Promise<PatchApiWorkspacesWorkspaceIdSkillsSkillId200> => {
+    patchApiWorkspacesWorkspaceIdSkillsSkillIdBody: PatchApiWorkspacesWorkspaceIdSkillsSkillIdBody, options?: Parameters<typeof concordFetch>[1]): Promise<PatchApiWorkspacesWorkspaceIdSkillsSkillId200 | PatchApiWorkspacesWorkspaceIdSkillsSkillId202> => {
 
-  return concordFetch<PatchApiWorkspacesWorkspaceIdSkillsSkillId200>(getPatchApiWorkspacesWorkspaceIdSkillsSkillIdUrl(workspaceId,skillId),
+  return concordFetch<PatchApiWorkspacesWorkspaceIdSkillsSkillId200 | PatchApiWorkspacesWorkspaceIdSkillsSkillId202>(getPatchApiWorkspacesWorkspaceIdSkillsSkillIdUrl(workspaceId,skillId),
   {
     ...options,
     method: 'PATCH',
@@ -2582,18 +2590,27 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     }
 
 export const getDeleteApiWorkspacesWorkspaceIdSkillsSkillIdUrl = (workspaceId: string,
-    skillId: string,) => {
+    skillId: string,
+    params?: DeleteApiWorkspacesWorkspaceIdSkillsSkillIdParams,) => {
+  const normalizedParams = new URLSearchParams();
 
+  Object.entries(params || {}).forEach(([key, value]) => {
 
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
 
+  const stringifiedParams = normalizedParams.toString();
 
-  return `/api/workspaces/${workspaceId}/skills/${skillId}`
+  return stringifiedParams.length > 0 ? `/api/workspaces/${workspaceId}/skills/${skillId}?${stringifiedParams}` : `/api/workspaces/${workspaceId}/skills/${skillId}`
 }
 
 export const deleteApiWorkspacesWorkspaceIdSkillsSkillId = async (workspaceId: string,
-    skillId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+    skillId: string,
+    params?: DeleteApiWorkspacesWorkspaceIdSkillsSkillIdParams, options?: Parameters<typeof concordFetch>[1]): Promise<DeleteApiWorkspacesWorkspaceIdSkillsSkillId202 | void> => {
 
-  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdSkillsSkillIdUrl(workspaceId,skillId),
+  return concordFetch<DeleteApiWorkspacesWorkspaceIdSkillsSkillId202 | void>(getDeleteApiWorkspacesWorkspaceIdSkillsSkillIdUrl(workspaceId,skillId,params),
   {
     ...options,
     method: 'DELETE'
@@ -2623,9 +2640,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdSkillsSkillId>>, DeleteApiWorkspacesWorkspaceIdSkillsSkillIdMutationVariables> = (props) => {
-          const {workspaceId,skillId} = props ?? {};
+          const {workspaceId,skillId,params} = props ?? {};
 
-          return  deleteApiWorkspacesWorkspaceIdSkillsSkillId(workspaceId,skillId,requestOptions)
+          return  deleteApiWorkspacesWorkspaceIdSkillsSkillId(workspaceId,skillId,params,requestOptions)
         }
 
 
@@ -2638,7 +2655,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type DeleteApiWorkspacesWorkspaceIdSkillsSkillIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdSkillsSkillId>>>
 
     export type DeleteApiWorkspacesWorkspaceIdSkillsSkillIdMutationError = ErrorType<ApiError>
-    export type DeleteApiWorkspacesWorkspaceIdSkillsSkillIdMutationVariables = {workspaceId: string;skillId: string}
+    export type DeleteApiWorkspacesWorkspaceIdSkillsSkillIdMutationVariables = {workspaceId: string;skillId: string;params?: DeleteApiWorkspacesWorkspaceIdSkillsSkillIdParams}
 
     export const useDeleteApiWorkspacesWorkspaceIdSkillsSkillId = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdSkillsSkillId>>, TError,DeleteApiWorkspacesWorkspaceIdSkillsSkillIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
@@ -2660,9 +2677,9 @@ export const getPostApiWorkspacesWorkspaceIdSkillsImportUrl = (workspaceId: stri
 }
 
 export const postApiWorkspacesWorkspaceIdSkillsImport = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdSkillsImportBody: PostApiWorkspacesWorkspaceIdSkillsImportBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsImport201> => {
+    postApiWorkspacesWorkspaceIdSkillsImportBody: PostApiWorkspacesWorkspaceIdSkillsImportBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsImport201 | PostApiWorkspacesWorkspaceIdSkillsImport202> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsImport201>(getPostApiWorkspacesWorkspaceIdSkillsImportUrl(workspaceId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsImport201 | PostApiWorkspacesWorkspaceIdSkillsImport202>(getPostApiWorkspacesWorkspaceIdSkillsImportUrl(workspaceId),
   {
     ...options,
     method: 'POST',
@@ -2798,9 +2815,9 @@ export const getPostApiWorkspacesWorkspaceIdSkillsImportBulkUrl = (workspaceId: 
 }
 
 export const postApiWorkspacesWorkspaceIdSkillsImportBulk = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsImportBulk201> => {
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsImportBulk201 | PostApiWorkspacesWorkspaceIdSkillsImportBulk202> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsImportBulk201>(getPostApiWorkspacesWorkspaceIdSkillsImportBulkUrl(workspaceId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsImportBulk201 | PostApiWorkspacesWorkspaceIdSkillsImportBulk202>(getPostApiWorkspacesWorkspaceIdSkillsImportBulkUrl(workspaceId),
   {
     ...options,
     method: 'POST',
@@ -2868,9 +2885,9 @@ export const getPostApiWorkspacesWorkspaceIdSkillsSkillIdRefreshUrl = (workspace
 }
 
 export const postApiWorkspacesWorkspaceIdSkillsSkillIdRefresh = async (workspaceId: string,
-    skillId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh200> => {
+    skillId: string, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh200 | PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh202> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh200>(getPostApiWorkspacesWorkspaceIdSkillsSkillIdRefreshUrl(workspaceId,skillId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh200 | PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh202>(getPostApiWorkspacesWorkspaceIdSkillsSkillIdRefreshUrl(workspaceId,skillId),
   {
     ...options,
     method: 'POST'
@@ -2937,9 +2954,9 @@ export const getPostApiWorkspacesWorkspaceIdSkillsSyncLockUrl = (workspaceId: st
 }
 
 export const postApiWorkspacesWorkspaceIdSkillsSyncLock = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdSkillsSyncLockBody: PostApiWorkspacesWorkspaceIdSkillsSyncLockBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsSyncLock200> => {
+    postApiWorkspacesWorkspaceIdSkillsSyncLockBody: PostApiWorkspacesWorkspaceIdSkillsSyncLockBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsSyncLock200 | PostApiWorkspacesWorkspaceIdSkillsSyncLock202> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsSyncLock200>(getPostApiWorkspacesWorkspaceIdSkillsSyncLockUrl(workspaceId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsSyncLock200 | PostApiWorkspacesWorkspaceIdSkillsSyncLock202>(getPostApiWorkspacesWorkspaceIdSkillsSyncLockUrl(workspaceId),
   {
     ...options,
     method: 'POST',

@@ -5,9 +5,6 @@
  * OpenAPI spec version: 1.0
  */
 
-export type GetApiWorkspacesWorkspaceIdSkillsLockfile200Version = typeof GetApiWorkspacesWorkspaceIdSkillsLockfile200Version[keyof typeof GetApiWorkspacesWorkspaceIdSkillsLockfile200Version];
-
-
-export const GetApiWorkspacesWorkspaceIdSkillsLockfile200Version = {
-  NUMBER_1: 1,
-} as const;
+export const GetApiWorkspacesWorkspaceIdSkillsLockfile200Version = {  NUMBER_1: 1,
+  NUMBER_2: 2,
+} as const

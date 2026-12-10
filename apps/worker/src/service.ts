@@ -32,6 +32,11 @@ import {
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import {
+  repositoryGuidance,
+  formatRunGuidance,
+  type WorktreeSkillContext,
+} from "@concord/agents/interactive";
+import {
   expireQueuedBrowserChecks,
   reconcileStaleCommands,
 } from "@concord/commands/execution";
@@ -104,6 +109,10 @@ import {
   contextIndexRuns,
   contextReviews,
   createDatabase,
+  enqueueRepositoryReindex,
+  retireAdoptedSkills,
+  hasActiveLegacySkills,
+  visibleWorkspaceSkills,
   gitForgeConnections,
   gitForgeWebhookDeliveries,
   indexedApplicationFiles,
@@ -122,6 +131,7 @@ import {
 } from "@concord/database";
 import {
   decryptRepositoryCredential,
+  readOutgoingContextGuidance,
   encryptRepositoryCredential,
   ForgejoRepositoryNameConflict,
   GitForgeError,
@@ -651,6 +661,10 @@ export async function processAnalysisSession(
     ? null
     : createDeterministicFakeAnalysisAdapter(),
   continuation?: CommandJob,
+  repositories?: {
+    snapshotReader?: RepositorySnapshotReader;
+    encryptionKey: string;
+  },
 ) {
   const data = analysisSessionJobSchema.parse(input);
   const adapterOperationId = continuation?.operationId ?? data.operationId;
@@ -967,13 +981,21 @@ export async function processAnalysisSession(
       prepared.agentInput.task.instruction += `\n\n${penpot.summary}`;
     }
   }
-  if (!adapter?.persistReport) {
+  async function loadAnalysisGuidance(contextPin?: {
+    revision: string;
+    connectionId: string;
+  }) {
     const skillRows = await db
       .select()
       .from(workspaceAgentSkills)
       .where(
         and(
-          eq(workspaceAgentSkills.workspaceId, data.workspaceId),
+          visibleWorkspaceSkills(
+            db,
+            data.workspaceId,
+            contextPin?.revision,
+            contextPin?.connectionId,
+          ),
           eq(workspaceAgentSkills.enabled, true),
         ),
       )
@@ -981,15 +1003,7 @@ export async function processAnalysisSession(
     const analysisSkills = skillRows.filter((row) =>
       row.useCases.includes("analysis"),
     );
-    if (analysisSkills.length > 0) {
-      const skillsBlock = analysisSkills
-        .map(
-          (s) =>
-            `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`,
-        )
-        .join("\n\n");
-      prepared.agentInput.task.instruction += `\n\nActive Workspace Skills (follow these instructions carefully):\n\n${skillsBlock}`;
-    }
+    return analysisSkills;
   }
   const abortController = new AbortController();
 
@@ -1183,6 +1197,79 @@ export async function processAnalysisSession(
     };
     let stream: unknown;
     try {
+      if (!adapter.persistReport) {
+        const guidance: WorktreeSkillContext[] = [];
+        let contextPin: { revision: string; connectionId: string } | undefined;
+        if (repositories?.snapshotReader) {
+          const pins = await db
+            .select({
+              pin: analysisSessionSources,
+              repo: repositoryConnections,
+            })
+            .from(analysisSessionSources)
+            .innerJoin(
+              repositoryConnections,
+              and(
+                eq(
+                  repositoryConnections.workspaceId,
+                  analysisSessionSources.workspaceId,
+                ),
+                eq(
+                  repositoryConnections.id,
+                  analysisSessionSources.connectionId,
+                ),
+                eq(
+                  repositoryConnections.sourceGeneration,
+                  analysisSessionSources.sourceGeneration,
+                ),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .where(
+              and(
+                eq(analysisSessionSources.workspaceId, data.workspaceId),
+                eq(
+                  analysisSessionSources.analysisSessionId,
+                  data.analysisSessionId,
+                ),
+                eq(analysisSessionSources.availability, "available"),
+              ),
+            )
+            .orderBy(asc(analysisSessionSources.kind));
+          for (const { pin, repo } of pins) {
+            if (!repo.url || !pin.revision) continue;
+            const snapshot = await repositories.snapshotReader({
+              url: repo.url,
+              revision: pin.revision,
+              guidanceRepositoryId: repo.id,
+              ...(repo.credentialEncrypted
+                ? {
+                    credential: decryptRepositoryCredential(
+                      repo.credentialEncrypted,
+                      repositories.encryptionKey,
+                    ),
+                  }
+                : {}),
+            });
+            if (snapshot.revision !== pin.revision)
+              throw new Error("revision_mismatch");
+            if (pin.kind === "context") {
+              contextPin = { revision: pin.revision, connectionId: repo.id };
+              if (pin.revision === repo.currentRevision)
+                await retireAdoptedSkills(db, data.workspaceId, snapshot.files);
+            }
+            guidance.push(
+              repositoryGuidance(snapshot.files, pin.kind, "analysis"),
+            );
+          }
+        }
+        const instructions = formatRunGuidance(
+          await loadAnalysisGuidance(contextPin),
+          guidance,
+        );
+        if (instructions)
+          prepared.agentInput.task.instruction += `\n\n${instructions}`;
+      }
       stream = adapter.analyze(prepared.agentInput, abortController.signal);
     } catch {
       await persistTerminalFailure("analysis_failed");
@@ -1467,45 +1554,6 @@ export async function processAnalysisSession(
         },
       });
   });
-}
-
-function revisionIndexOperationId(
-  queue: "context-reindex" | "application-reindex",
-  connectionId: string,
-  revision: string,
-) {
-  const hash = createHash("sha256")
-    .update(`${queue}:${connectionId}:${revision}`)
-    .digest("hex");
-  const variant = ((Number.parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-}
-
-async function enqueueRepositoryReindex(
-  tx: Transaction,
-  repository: Pick<
-    typeof repositoryConnections.$inferSelect,
-    "id" | "workspaceId" | "kind" | "generation"
-  >,
-  revision: string,
-) {
-  const queue =
-    repository.kind === "context" ? "context-reindex" : "application-reindex";
-  const operationId = revisionIndexOperationId(queue, repository.id, revision);
-  const payload = {
-    workspaceId: repository.workspaceId,
-    connectionId: repository.id,
-    generation: repository.generation,
-    revision,
-    operationId,
-  };
-  await tx
-    .insert(jobOutbox)
-    .values({ id: operationId, queue, payload })
-    .onConflictDoUpdate({
-      target: jobOutbox.id,
-      set: { queue, payload, dispatchedAt: null },
-    });
 }
 
 export type WorkspaceProvisioningOptions = {
@@ -2126,12 +2174,34 @@ function repositoryObservationMatches(
   );
 }
 
+async function synchronizedSkillFiles(
+  db: Database,
+  repository: typeof repositoryConnections.$inferSelect,
+  reader: RepositorySnapshotReader | undefined,
+  source: Parameters<RepositorySnapshotReader>[0],
+) {
+  if (repository.kind !== "context") return [];
+  if (!(await hasActiveLegacySkills(db, repository.workspaceId))) return [];
+  if (!reader)
+    throw new Error(
+      "Repository guidance reader is required to synchronize workspace skills",
+    );
+  const snapshot = await reader({
+    ...source,
+    guidanceRepositoryId: repository.id,
+  });
+  if (snapshot.revision !== source.revision)
+    throw new Error("revision_mismatch");
+  return snapshot.files;
+}
+
 export async function processRepositorySynchronization(
   db: Database,
   input: RepositorySynchronizationJob,
   jobId: string,
   resolver: RepositoryResolver,
   encryptionKey: string,
+  snapshotReader?: RepositorySnapshotReader,
 ) {
   const data = repositorySynchronizationJobSchema.parse(input);
   const operationKey = `repository-synchronize:${data.operationId}`;
@@ -2248,6 +2318,25 @@ export async function processRepositorySynchronization(
     resolved = null;
   }
 
+  const guidanceFiles =
+    resolved && candidate
+      ? await synchronizedSkillFiles(
+          db,
+          connection,
+          snapshotReader,
+          omitUndefined({
+            url: candidate.url,
+            revision: resolved.revision,
+            credential: candidate.credentialEncrypted
+              ? decryptRepositoryCredential(
+                  candidate.credentialEncrypted,
+                  encryptionKey,
+                )
+              : undefined,
+          }),
+        )
+      : [];
+
   await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`,
@@ -2332,6 +2421,21 @@ export async function processRepositorySynchronization(
       throw new Error("repository_source_changed");
     const synchronizedAt = new Date();
     if (resolved) {
+      if (
+        current.kind === "context" &&
+        current.pendingUrl &&
+        current.url &&
+        (await hasActiveLegacySkills(tx, data.workspaceId))
+      ) {
+        const outgoing = await readOutgoingContextGuidance(
+          current,
+          resolver,
+          snapshotReader,
+          encryptionKey,
+        );
+        await retireAdoptedSkills(tx, data.workspaceId, outgoing);
+      }
+      await retireAdoptedSkills(tx, data.workspaceId, guidanceFiles);
       const synchronizedUrl = current.pendingUrl ?? current.url;
       const synchronizedRef = current.pendingRef ?? current.ref;
       if (!synchronizedUrl || !synchronizedRef)
@@ -3463,6 +3567,7 @@ export async function processForgejoWebhookDelivery(
 
   let resolved: Awaited<ReturnType<RepositoryResolver>>;
   let sourceTimestamp: Date;
+  let guidanceFiles: { path: string; content: string }[];
   try {
     const credential = decryptRepositoryCredential(
       prepared.connection.apiTokenEncrypted,
@@ -3474,6 +3579,16 @@ export async function processForgejoWebhookDelivery(
       credential,
     });
     sourceTimestamp = new Date(resolved.sourceTimestamp);
+    guidanceFiles = await synchronizedSkillFiles(
+      db,
+      prepared.repository,
+      reader,
+      {
+        url: prepared.repository.url!,
+        revision: resolved.revision,
+        credential,
+      },
+    );
     if (!Number.isFinite(sourceTimestamp.getTime()))
       throw new Error("invalid_source_timestamp");
   } catch (error) {
@@ -3712,6 +3827,11 @@ export async function processForgejoWebhookDelivery(
     }
     if (!repositoryObservationMatches(repository!, prepared.repository))
       return deferChangedObservation(tx);
+    await retireAdoptedSkills(
+      tx,
+      prepared.repository.workspaceId,
+      guidanceFiles,
+    );
     await tx
       .insert(repositoryRevisions)
       .values({
@@ -5598,6 +5718,10 @@ export async function processCommandContinuation(
   input: unknown,
   jobId: string,
   adapter: AnalysisSessionAdapter,
+  repositories?: {
+    snapshotReader?: RepositorySnapshotReader;
+    encryptionKey: string;
+  },
 ) {
   const job = commandJobSchema.parse(input);
   const [attempt] = await db
@@ -5634,6 +5758,7 @@ export async function processCommandContinuation(
     jobId,
     adapter,
     job,
+    repositories,
   );
 }
 
@@ -5862,6 +5987,7 @@ export async function startWorker(
           job.id,
           repositoryOptions?.analysisAdapter ??
             createDeterministicCommandAnalysisAdapter(),
+          repositoryOptions,
         );
     });
     const workbenchCommandNotifier =
@@ -5949,6 +6075,7 @@ export async function startWorker(
             job.id,
             repositoryOptions.resolver,
             repositoryOptions.encryptionKey,
+            repositoryOptions.snapshotReader,
           );
         }
       },
@@ -6077,6 +6204,8 @@ export async function startWorker(
           job.data.agentProfileId
             ? resolvedAdapter
             : repositoryOptions?.analysisAdapter,
+          undefined,
+          repositoryOptions,
         );
       } finally {
         try {
