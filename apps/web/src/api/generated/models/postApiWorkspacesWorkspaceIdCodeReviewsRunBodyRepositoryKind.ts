@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdCodeReviewsRunBodyRepositoryKind = typeo
 export const PostApiWorkspacesWorkspaceIdCodeReviewsRunBodyRepositoryKind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

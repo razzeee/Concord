@@ -119,6 +119,7 @@ test("maps pull request diff 404, 502, and caps oversized diffs at 1 MB", async 
   });
 
   const capped = await forge.pullRequestDiff(7);
+  expect(capped.partial).toBe(true);
   expect(capped.diff.length).toBe(1_000_000);
   expect(capped.changedFiles).toEqual([]);
 });

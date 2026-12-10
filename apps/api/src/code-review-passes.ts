@@ -4,7 +4,6 @@ import { join } from "node:path";
 import {
   idSchema,
   reviewRecheckVerdictSchema,
-  type RepositoryKind,
   type ProviderUsageReport,
 } from "@concord/contracts";
 import { GitForgeRequestError } from "@concord/git";
@@ -14,6 +13,7 @@ import {
   type PiDurableTurn,
 } from "@concord/agents/pi-durable";
 import { redactToolSecrets } from "@concord/agents/interactive";
+import type { reviewRunRequestSchema } from "./http-contracts.js";
 import { z } from "zod";
 import {
   agentsViewArchiveRoot,
@@ -56,13 +56,16 @@ export function reviewTranscript(
     actorId: string;
     runId: string;
     reviewId: string;
-    requestedTarget: {
-      repositoryKind: RepositoryKind;
-      pullRequestNumber?: number | undefined;
-      expectedHeadRevision?: string | undefined;
-      expectedPullRequestUrl?: string | undefined;
-      recheckFindingId?: string | undefined;
-    };
+    requestedTarget: Pick<
+      z.infer<typeof reviewRunRequestSchema>,
+      | "repositoryKind"
+      | "connectionId"
+      | "sourceGeneration"
+      | "pullRequestNumber"
+      | "expectedHeadRevision"
+      | "expectedPullRequestUrl"
+      | "recheckFindingId"
+    >;
     provider: string;
     model: string;
   },

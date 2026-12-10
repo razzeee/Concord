@@ -844,6 +844,7 @@ export function createGitLabProvider(
           additions,
           deletions,
           patch,
+          ...(entry.collapsed || entry.too_large ? { patchOmitted: true } : {}),
         });
       }
       return files;
@@ -866,6 +867,9 @@ export function createGitLabProvider(
         additions: file.additions,
         deletions: file.deletions,
       }));
+      let partial =
+        files.length >= Math.min(options?.filesLimit ?? 100, 100) ||
+        files.some((file) => file.patchOmitted);
       let diff = "";
       for (const file of files) {
         const rename = file.previousPath
@@ -873,6 +877,7 @@ export function createGitLabProvider(
           : "";
         const chunk = `diff --git a/${file.previousPath ?? file.path} b/${file.path}\n${rename}${file.patch}${file.patch.endsWith("\n") ? "" : "\n"}`;
         if (Buffer.byteLength(diff + chunk, "utf8") > maxBytes) {
+          partial = true;
           const remaining = maxBytes - Buffer.byteLength(diff, "utf8");
           if (remaining > 0) {
             diff += Buffer.from(chunk, "utf8")
@@ -883,7 +888,12 @@ export function createGitLabProvider(
         }
         diff += chunk;
       }
-      return { pullRequestNumber: number, diff, changedFiles };
+      return {
+        pullRequestNumber: number,
+        diff,
+        changedFiles,
+        ...(partial && { partial }),
+      };
     },
 
     async getCommitStatus(fullName, sha) {
@@ -1039,16 +1049,16 @@ export function createGitLabProvider(
 
     async mergePullRequest(fullName, number, input) {
       if (input.strategy === "rebase") {
-        const rebaseRes = await rawRequest(
-          "PUT",
-          `${projectPath(fullName)}/merge_requests/${number}/rebase`,
+        throw new GitForgeRequestError(
+          501,
+          "Review the rebased commit on GitLab before merging.",
         );
-        await assertOk(rebaseRes);
       }
       const res = await rawRequest(
         "PUT",
         `${projectPath(fullName)}/merge_requests/${number}/merge`,
         {
+          sha: commitShaSchema.parse(input.expectedHeadRevision),
           squash: input.strategy === "squash",
           should_remove_source_branch: input.deleteBranch ?? false,
           ...(input.message

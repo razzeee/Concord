@@ -11047,13 +11047,24 @@
                             "type": "string",
                             "enum": [
                               "context",
-                              "primary_application"
+                              "primary_application",
+                              "application"
                             ]
                           },
                           {
                             "type": "null"
                           }
                         ]
+                      },
+                      "connectionId": {
+                        "type": "string",
+                        "format": "uuid",
+                        "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                      },
+                      "sourceGeneration": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
                       },
                       "summary": {
                         "type": "string",
@@ -11637,13 +11648,24 @@
                           "type": "string",
                           "enum": [
                             "context",
-                            "primary_application"
+                            "primary_application",
+                            "application"
                           ]
                         },
                         {
                           "type": "null"
                         }
                       ]
+                    },
+                    "connectionId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "summary": {
                       "type": "string",
@@ -12378,8 +12400,19 @@
                     "type": "string",
                     "enum": [
                       "context",
-                      "primary_application"
+                      "primary_application",
+                      "application"
                     ]
+                  },
+                  "connectionId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "sourceGeneration": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "analysisSessionId": {
                     "type": "string"
@@ -12499,13 +12532,24 @@
                           "type": "string",
                           "enum": [
                             "context",
-                            "primary_application"
+                            "primary_application",
+                            "application"
                           ]
                         },
                         {
                           "type": "null"
                         }
                       ]
+                    },
+                    "connectionId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "summary": {
                       "type": "string",
@@ -14486,11 +14530,32 @@
               "type": "string",
               "enum": [
                 "context",
-                "primary_application"
+                "primary_application",
+                "application"
               ]
             },
             "in": "query",
             "name": "repositoryKind",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "connectionId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "sourceGeneration",
             "required": false
           },
           {
@@ -14568,6 +14633,24 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "repositoryKind": {
+                      "type": "string",
+                      "enum": [
+                        "context",
+                        "primary_application",
+                        "application"
+                      ]
+                    },
+                    "connectionId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "repositoryFullName": {
                       "type": [
                         "string",
@@ -14646,6 +14729,26 @@
                           "mergeReceipt": {
                             "type": "object",
                             "properties": {
+                              "connectionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "sourceGeneration": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "repositoryFullName": {
+                                "type": "string"
+                              },
+                              "pullRequestUrl": {
+                                "type": "string"
+                              },
+                              "reviewedHead": {
+                                "type": "string",
+                                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                              },
                               "merged": {
                                 "type": "boolean"
                               },
@@ -14699,6 +14802,9 @@
                               "storyOutcome"
                             ],
                             "additionalProperties": false
+                          },
+                          "unverifiedMergeReceipt": {
+                            "type": "boolean"
                           },
                           "commitStatus": {
                             "type": "string",
@@ -14882,13 +14988,52 @@
           {
             "schema": {
               "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "threadId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "name": "expectedPullRequestUrl",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
               "enum": [
                 "context",
-                "primary_application"
+                "primary_application",
+                "application"
               ]
             },
             "in": "query",
             "name": "repositoryKind",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "connectionId",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "sourceGeneration",
             "required": false
           },
           {
@@ -14932,6 +15077,9 @@
                   "properties": {
                     "pullRequestNumber": {
                       "type": "number"
+                    },
+                    "partial": {
+                      "type": "boolean"
                     },
                     "baseSha": {
                       "type": [
@@ -16177,6 +16325,23 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "recordHostMerge": {
+                    "type": "boolean"
+                  },
+                  "connectionId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "sourceGeneration": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "expectedHeadRevision": {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
                   "strategy": {
                     "type": "string"
                   },
@@ -16186,7 +16351,13 @@
                   "expectedPullRequestUrl": {
                     "type": "string"
                   }
-                }
+                },
+                "required": [
+                  "connectionId",
+                  "sourceGeneration",
+                  "expectedHeadRevision",
+                  "expectedPullRequestUrl"
+                ]
               }
             }
           }
@@ -16222,6 +16393,26 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "connectionId": {
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "repositoryFullName": {
+                      "type": "string"
+                    },
+                    "pullRequestUrl": {
+                      "type": "string"
+                    },
+                    "reviewedHead": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
                     "merged": {
                       "type": "boolean"
                     },
@@ -16513,6 +16704,18 @@
                           }
                         ]
                       },
+                      "applicationSourceGeneration": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "workspaceId": {
                         "type": "string",
                         "format": "uuid",
@@ -16776,6 +16979,11 @@
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "sourceGeneration": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "title": {
                     "type": "string"
@@ -17273,6 +17481,18 @@
                               "type": "string",
                               "format": "uuid",
                               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "applicationSourceGeneration": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
                             },
                             {
                               "type": "null"
@@ -41101,6 +41321,11 @@
                         "application"
                       ]
                     },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "url": {
                       "type": "string"
                     },
@@ -41410,6 +41635,11 @@
                           "primary_application",
                           "application"
                         ]
+                      },
+                      "sourceGeneration": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
                       },
                       "url": {
                         "type": "string"
@@ -52351,6 +52581,11 @@
                         "application"
                       ]
                     },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "url": {
                       "type": "string"
                     },
@@ -52960,6 +53195,11 @@
                         "primary_application",
                         "application"
                       ]
+                    },
+                    "sourceGeneration": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
                     },
                     "url": {
                       "type": "string"

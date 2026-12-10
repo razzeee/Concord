@@ -21,6 +21,7 @@ export * from "./admin.js";
 export * from "./commands.js";
 import {
   commitShaSchema,
+  connectedRepositoryKindSchema,
   gitForgeProviderSchema,
   workbenchPermissionModeSchema,
 } from "./delivery.js";
@@ -226,6 +227,12 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
   {
     applicationRepositoryUrl: z.string().nullable().optional(),
     applicationConnectionId: idSchema.nullable().optional(),
+    applicationSourceGeneration: z
+      .number()
+      .int()
+      .positive()
+      .nullable()
+      .optional(),
     workspaceId: idSchema,
     agentProfileId: idSchema,
     profileRestriction: workbenchProfileRestrictionSchema.optional(),
@@ -350,11 +357,6 @@ export const workspaceJobSchema = z.object({
 });
 
 export const repositoryKindSchema = z.enum(["context", "primary_application"]);
-export const connectedRepositoryKindSchema = z.enum([
-  "context",
-  "primary_application",
-  "application",
-]);
 export const repositoryStatusSchema = z.enum([
   "current",
   "stale",
@@ -525,6 +527,7 @@ export const repositoryConnectionSchema = z
     id: idSchema,
     workspaceId: idSchema,
     kind: connectedRepositoryKindSchema,
+    sourceGeneration: z.number().int().positive().optional(),
     url: z.string(),
     ref: z.string(),
     generation: z.number().int().positive(),
@@ -1644,6 +1647,9 @@ export type Workspace = z.infer<typeof workspaceSchema>;
 export type CreateWorkspace = z.infer<typeof createWorkspaceSchema>;
 export type UpdateWorkspace = z.infer<typeof updateWorkspaceSchema>;
 export type WorkspaceJob = z.infer<typeof workspaceJobSchema>;
+export type ConnectedRepositoryKind = z.infer<
+  typeof connectedRepositoryKindSchema
+>;
 export type RepositoryKind = z.infer<typeof repositoryKindSchema>;
 export type RepositoryStatus = z.infer<typeof repositoryStatusSchema>;
 export type GitForgeProviderType = z.infer<typeof gitForgeProviderSchema>;
@@ -1973,7 +1979,9 @@ export const codeReviewSchema = z
     pullRequestNumber: z.number().int().positive().nullable(),
     pullRequestUrl: z.string().nullable().optional(),
     mergeAdvice: z.string().trim().min(1).max(500),
-    repositoryKind: repositoryKindSchema.nullable().optional(),
+    repositoryKind: connectedRepositoryKindSchema.nullable().optional(),
+    connectionId: idSchema.optional(),
+    sourceGeneration: z.number().int().positive().optional(),
     summary: z.string().trim().min(1).max(20_000),
     model: z.string().trim().min(1).max(160),
     verifierModel: z.string().trim().min(1).max(160).nullable(),

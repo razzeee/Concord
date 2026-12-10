@@ -71,10 +71,17 @@ for (const theme of ["light", "dark"] as const) {
     test.setTimeout(60_000);
     await page.emulateMedia({ colorScheme: theme });
     const now = "2026-12-03T16:45:00.000Z";
+    const connectionId = "bbbbbbbb-1111-4111-8111-111111111111";
+    const sourceGeneration = 3;
+    const repositoryKind =
+      theme === "dark" ? "application" : "primary_application";
+    const deliveryPath = `/acme-billing/delivery?repositoryKind=${repositoryKind}&connectionId=${connectionId}&sourceGeneration=${sourceGeneration}`;
     let linked = false;
     let sentMessages = 0;
     const thread = {
       id: THREAD_ID,
+      applicationConnectionId: connectionId,
+      applicationSourceGeneration: sourceGeneration,
       number: 42,
       title: "Implement partial refund cap and receipt dispatch",
       status: "active",
@@ -159,7 +166,9 @@ for (const theme of ["light", "dark"] as const) {
       headRevision: HEAD_REV,
       pullRequestNumber: 42,
       pullRequestUrl: thread.pullRequestUrl,
-      repositoryKind: "primary_application",
+      repositoryKind,
+      connectionId,
+      sourceGeneration,
       mergeAdvice:
         "Address the negative balance clamp and mailer error handling before merging.",
       summary:
@@ -201,7 +210,9 @@ for (const theme of ["light", "dark"] as const) {
             recheckFindingId: findings[0]!.id,
             expectedHeadRevision: CODE_REV,
             expectedPullRequestUrl: thread.pullRequestUrl,
-            repositoryKind: "primary_application",
+            repositoryKind,
+            connectionId,
+            sourceGeneration,
           });
           if (!route.request().postDataJSON().retryRequestId)
             return route.fulfill({
@@ -348,7 +359,17 @@ for (const theme of ["light", "dark"] as const) {
               summary: "Review the context proposal",
             },
           ],
+          [`/api/workspaces/${WORKSPACE_ID}/repositories`]: [
+            {
+              id: connectionId,
+              kind: repositoryKind,
+              sourceGeneration,
+              provider: { fullName: "acme/billing" },
+            },
+          ],
           [`/api/workspaces/${WORKSPACE_ID}/pull-requests`]: {
+            connectionId,
+            sourceGeneration,
             repositoryFullName: "acme/billing",
             repositoryUrl: "http://localhost:3000/acme/billing",
             pullRequests: [
@@ -465,7 +486,7 @@ for (const theme of ["light", "dark"] as const) {
       firstFinding.getByRole("button", { name: "Mark fixed" }),
     ).toBeVisible();
     const observer = await page.context().newPage();
-    await observer.goto("/acme-billing/delivery");
+    await observer.goto(deliveryPath);
     await observer
       .getByRole("button", { name: "Inspect diff & findings" })
       .click();
@@ -521,7 +542,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     // 2. Delivery Hub PR diff with inline findings
-    await page.goto(`/acme-billing/delivery`);
+    await page.goto(deliveryPath);
     await page
       .context()
       .grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -538,7 +559,9 @@ for (const theme of ["light", "dark"] as const) {
     expect(copied).toContain(
       "Unchecked mailer response and missing request timeout",
     );
-    await expect(page).toHaveURL(/\/delivery$/);
+    await expect(page).toHaveURL(
+      new RegExp(`/delivery\\?.*connectionId=${connectionId}`),
+    );
     await expect(page.getByText("PR #42 diff (2 files)")).toBeVisible();
     await expect(
       page.getByText(
@@ -598,7 +621,7 @@ for (const theme of ["light", "dark"] as const) {
     ).toHaveCount(0);
     linked = true;
     thread.status = "archived";
-    await page.goto("/acme-billing/delivery");
+    await page.goto(deliveryPath);
     await page.getByText("Show 3 review findings as list").click();
     await page
       .getByRole("button", { name: "Copy finding" })
@@ -607,7 +630,9 @@ for (const theme of ["light", "dark"] as const) {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
       findings[0]!.title,
     );
-    await expect(page).toHaveURL(/\/delivery$/);
+    await expect(page).toHaveURL(
+      new RegExp(`/delivery\\?.*connectionId=${connectionId}`),
+    );
     thread.status = "active";
     await page.reload();
     await page.getByText("Show 3 review findings as list").click();

@@ -7,7 +7,17 @@
 import type { GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffRepositoryKind } from './getApiWorkspacesWorkspaceIdPullRequestsNumberDiffRepositoryKind';
 
 export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffParams = {
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  threadId?: string;
+  expectedPullRequestUrl?: string;
   repositoryKind?: GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffRepositoryKind;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  connectionId?: string;
+  /**
+   * @maximum 9007199254740991
+   * @exclusiveMinimum 0
+   */
+  sourceGeneration?: number;
   /** @pattern ^(?:[0-9a-f]{40}|[0-9a-f]{64})$ */
   expectedHeadRevision?: string;
 };

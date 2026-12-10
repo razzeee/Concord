@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffRepositoryKind = ty
 export const GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffRepositoryKind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

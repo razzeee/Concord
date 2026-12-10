@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button";
-import type { CodeReview, RepositoryKind } from "@concord/contracts";
+import type { CodeReview, ConnectedRepositoryKind } from "@concord/contracts";
 import type { PostApiWorkspacesWorkspaceIdCodeReviewsRunBody } from "@/api/generated/models";
 
 export type FindingRecheckTarget = Required<
@@ -17,7 +17,7 @@ export function FindingRecheck({
   onRecheck,
 }: {
   review: CodeReview;
-  repositoryKind: RepositoryKind;
+  repositoryKind: ConnectedRepositoryKind;
   head: string | null | undefined;
   disabled: boolean;
   onRecheck: (head: string) => void;

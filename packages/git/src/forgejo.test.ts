@@ -1096,6 +1096,15 @@ describe("GitForgeProvider abstraction", () => {
           html_url: "https://forge.example.test/team/app/pulls/7",
         }),
       )
+      .mockResolvedValueOnce(
+        Response.json({
+          definitions: {
+            MergePullRequestOption: {
+              properties: { head_commit_id: { type: "string" } },
+            },
+          },
+        }),
+      )
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
 
     const provider = createGitForgeProvider(
@@ -1145,6 +1154,7 @@ describe("GitForgeProvider abstraction", () => {
       baseRef: "main",
     });
     await provider.mergePullRequest("team/app", 7, {
+      expectedHeadRevision: "a".repeat(40),
       strategy: "squash",
       deleteBranch: true,
     });
@@ -1161,8 +1171,29 @@ describe("GitForgeProvider abstraction", () => {
       "DELETE https://forge.example.test/api/v1/repos/team/app/contents/src/hello.ts",
       "POST https://forge.example.test/api/v1/repos/team/app/pulls",
       "GET https://forge.example.test/api/v1/repos/team/app/pulls/7",
+      "GET https://forge.example.test/swagger.v1.json",
       "POST https://forge.example.test/api/v1/repos/team/app/pulls/7/merge",
     ]);
+  });
+
+  it("leaves merging to the host without an advertised head precondition", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(Response.json({ definitions: {} }));
+    const provider = createGitForgeProvider(
+      "forgejo",
+      "https://forge.example.test",
+      "token",
+      request,
+    );
+    await expect(
+      provider.mergePullRequest("team/app", 7, {
+        strategy: "merge",
+        expectedHeadRevision: "a".repeat(40),
+      }),
+    ).rejects.toMatchObject({ status: 501 });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[1]?.method).toBe("GET");
   });
 
   it("throws GitForgeRequestError with HTTP status on failed repo requests", async () => {

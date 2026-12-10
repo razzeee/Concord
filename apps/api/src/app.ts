@@ -650,6 +650,7 @@ export async function createApp(options: AppOptions) {
         workspaceId: connection.workspaceId,
         kind: connection.kind,
         generation: connection.generation,
+        sourceGeneration: connection.sourceGeneration,
         url: connection.pendingUrl ?? connection.url ?? "",
         description:
           connection.descriptionUrl ===
