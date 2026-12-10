@@ -3719,15 +3719,24 @@ function ArtifactPage() {
     (s) => s.status === "completed",
   );
 
-  const lifecycle = mergedStoryPr
-    ? { stage: "Shipped", dotClass: "bg-success" }
-    : openStoryPr
-      ? { stage: "In review", dotClass: "bg-primary" }
-      : activeStoryThread
-        ? { stage: "In progress", dotClass: "bg-warning" }
-        : hasCompletedValidation
-          ? { stage: "Validated", dotClass: "bg-success/80" }
-          : { stage: "Published", dotClass: "bg-muted-foreground/70" };
+  const countsByState = new Map<string, number>();
+  for (const { state } of storyPrs) {
+    countsByState.set(state, (countsByState.get(state) ?? 0) + 1);
+  }
+  const pullRequestSummary = [...countsByState]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([state, count]) => `${count} ${state}`)
+    .join(", ");
+  const lifecycle = pullRequestSummary
+    ? {
+        stage: `Pull requests: ${pullRequestSummary}`,
+        dotClass: openStoryPr ? "bg-primary" : "bg-muted-foreground/70",
+      }
+    : activeStoryThread
+      ? { stage: "In progress", dotClass: "bg-warning" }
+      : hasCompletedValidation
+        ? { stage: "Validated", dotClass: "bg-success/80" }
+        : { stage: "Published", dotClass: "bg-muted-foreground/70" };
 
   const owners = Array.isArray(artifact?.properties?.owners)
     ? (artifact.properties.owners as string[])
@@ -3775,7 +3784,6 @@ function ArtifactPage() {
     activeStoryThread,
   );
   const showReviewPr = Boolean(
-    !showContinueThread &&
     isStoryOrFeature &&
     (workspace?.actions.includes("delivery.use") ||
       workspace?.actions.includes("reviews.manage")) &&
@@ -3955,12 +3963,15 @@ function ArtifactPage() {
                       workspaceSlug,
                       threadNumber: String(activeStoryThread.number),
                     }}
-                    className={buttonVariants({ size: "default" })}
+                    className={buttonVariants({
+                      variant: showReviewPr ? "outline" : "default",
+                    })}
                   >
                     <TerminalSquareIcon data-icon="inline-start" />
                     Resume thread
                   </Link>
-                ) : showReviewPr && openStoryPr ? (
+                ) : null}
+                {showReviewPr && openStoryPr ? (
                   showDelivery ? (
                     <>
                       <Link

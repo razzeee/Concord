@@ -214,11 +214,9 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
                 pullRequests: [
                   {
                     ...pr,
-                    storyPath: null,
-                    storyRevision: null,
                     url: "https://forge.example/team/primary/pulls/7",
                     title: "Other change",
-                    state: "open",
+                    state: "merged",
                   },
                 ],
               },
@@ -334,6 +332,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
                   ...pr,
                   headSha: head,
                   number: 8,
+                  storyPath: null,
+                  storyRevision: null,
                   title: "Update invoices",
                   state: "open",
                   url: "https://forge.example/team/app/pulls/8",
@@ -376,16 +376,36 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       if (entry.startsWith("delivery") && scenario === "no edit access") {
         await page.goto(`/billing/artifacts/${storyPath}`);
         await page.reload();
-        const link = page.getByRole("link", {
-          name: "PR #7 open",
-          exact: true,
-        });
+        const header = page.locator("header").filter({ hasText: "Checkout" });
+        await expect(header).toContainText("Pull requests: 1 merged, 1 open");
+        const link = header.getByRole("link", { name: "Review PR #7" });
+        const sidebarLink = page.getByRole("link", { name: "PR #7 open" });
+        for (const [title, repo] of [
+          ["Other change", "primary"],
+          ["Implement checkout", "app"],
+        ]) {
+          await expect(
+            page.getByRole("link", { name: `PR #7: ${title}` }),
+          ).toHaveAttribute(
+            "href",
+            `https://forge.example/team/${repo}/pulls/7`,
+          );
+        }
         await expect(link).toHaveAttribute(
           "href",
           new RegExp(`connectionId=${connectionId}`),
         );
+        await sidebarLink.click();
+        await expect(page.locator("#delivery-pr-7")).toContainText(
+          "#7 Implement checkout",
+        );
+        await page.goBack();
         await link.click();
         await expect(page).toHaveURL(/sourceGeneration=3/);
+        expect(new URL(page.url()).searchParams.get("prUrl")).toBe(pr.url);
+        await expect(page.locator("#delivery-pr-7")).toContainText(
+          "#7 Implement checkout",
+        );
       } else
         await page.goto(
           entry.startsWith("delivery") ? deliveryPath : `/billing/${entry}`,
