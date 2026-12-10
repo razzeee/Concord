@@ -83,7 +83,7 @@ revisions, screenshots, and earlier failed runs.
 
 #### Historical browser check for the retained demo
 
-This command targets the September 2026 demo. Its test expects separate **Save draft** and **Check changes** buttons. The current story editor has one **Save & preview** button, so this test cannot verify the current editor.
+This command targets the September 2026 demo. Its test expects a separate **Check changes** button. The current editor checks the proposal when you choose **Publish story** or **Request review**.
 
 `tests/e2e/po-story.spec.ts` skips unless `PO_STORY_TEST=1`. Run it only against the matching demo. It requires credentials, a workspace, a feature, and a read-only Git location. It leaves the stories it creates in that workspace.
 

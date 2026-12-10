@@ -940,6 +940,21 @@ describe("mergeContextDraft", () => {
     ]);
   });
 
+  test("combines edits to separate passages of the same document", () => {
+    const source = base.replace("Original body.", "First.\n\nSecond.");
+    const capabilities = ["core", "product"] as const;
+    const draft = editableArtifact(path, source, capabilities)!;
+    const merged = mergeContextDraft(
+      path,
+      source,
+      { ...draft, markdown: draft.markdown.replace("First.", "Local.") },
+      source.replace("Second.", "Published."),
+      capabilities,
+    );
+    expect(merged.conflicts).toEqual([]);
+    expect(merged.artifact.markdown).toContain("Local.\n\nPublished.");
+  });
+
   test("reports an upstream deletion instead of recreating the artifact silently", () => {
     const parsed = parseContextSnapshot(
       [{ path, content: base }],

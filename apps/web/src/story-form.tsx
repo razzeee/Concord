@@ -790,7 +790,7 @@ export function StoryForm({
               >
                 {pending ? "Saving..." : "Save draft"}
               </Button>
-              {renderSubmission?.(artifact)}
+              {!localError && renderSubmission?.(artifact)}
               {preview ? (
                 <a
                   href="#story-preview"

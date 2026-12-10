@@ -979,7 +979,7 @@ for (const theme of ["light", "dark"] as const) {
       const path = new URL(route.request().url()).pathname;
       const method = route.request().method();
 
-      if (path.endsWith(`/drafts/${DRAFT_ID}/preview`) && method === "POST") {
+      if (path.endsWith("/changes/preview") && method === "POST") {
         return route.fulfill({
           json: {
             contentHash: DRAFT_HASH,
@@ -1125,14 +1125,13 @@ for (const theme of ["light", "dark"] as const) {
       "receive an email receipt for each approved refund",
     );
 
-    await page.getByRole("button", { name: "Save & preview" }).click();
-    await page
-      .getByText("Technical details: checks, Git diff and Markdown")
+    await page.getByRole("button", { name: "Publish story" }).click();
+    const confirmation = page.getByRole("dialog", { name: "Check changes" });
+    await confirmation.getByText("Exact Git diff", { exact: true }).click();
+    await expect(confirmation.locator("pre")).toHaveText(SAMPLE_STORY_DIFF);
+    await confirmation
+      .getByRole("button", { name: "Continue editing" })
       .click();
-    await expect(
-      page.getByText("Exact Git diff", { exact: true }),
-    ).toBeVisible();
-    await expect(page.locator("diffs-container")).toHaveCount(1);
 
     // Adding acceptance gap updates the acceptance criteria textarea
     const criteria = page.getByLabel("Acceptance criteria", { exact: true });

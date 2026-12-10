@@ -14,6 +14,11 @@ export type PostApiWorkspacesWorkspaceIdChangesRebaseBody = {
   /** @pattern ^(?:context\/product\/initiatives|context\/product\/features|context\/product\/stories|context\/product\/requirements|context\/product\/decisions|context\/product\/personas|context\/product\/journeys|context\/design\/flows|context\/design\/screens|context\/design\/components|context\/design\/research|context\/delivery\/plans|context\/delivery\/impact-reviews|context\/delivery\/acceptance-evidence)\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$ */
   path: string;
   existing: boolean;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  mergeReceiptId?: number;
   /** @pattern ^[0-9a-f]{40,64}$ */
   baseRevision: string;
   artifact: PostApiWorkspacesWorkspaceIdChangesRebaseBodyArtifact;

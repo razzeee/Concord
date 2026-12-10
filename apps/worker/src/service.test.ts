@@ -8847,6 +8847,33 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(contextReviews)).toMatchObject([
       { id: review!.id, headRevision: nextHead, externalPullRequestId: 91 },
     ]);
+    await database.db.insert(gitForgeWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: "confirmed-update",
+      event: "pull_request",
+      checksum: "a".repeat(64),
+      rawBody: pullRequestPayload({
+        action: "synchronized",
+        id: 91,
+        number: 12,
+        headBranch: review!.headBranch,
+        headRevision: nextHead,
+        baseRevision: fixture.baseRevision,
+      }),
+    });
+    await processForgejoWebhookDelivery(
+      database.db,
+      {
+        connectionId: fixture.forgejoConnection.id,
+        deliveryId: "confirmed-update",
+      },
+      "confirm-update",
+      vi.fn<RepositoryResolver>(),
+      encryptionKey,
+    );
+    expect(await database.db.select().from(contextReviews)).toMatchObject([
+      { id: review!.id, state: "open", headRevision: nextHead },
+    ]);
   });
 
   test("a rejected replacement during publication leaves the verified review target usable", async () => {

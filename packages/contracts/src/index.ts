@@ -302,6 +302,7 @@ export const workspaceSchema = z.object({
   capabilities: capabilitiesSchema,
   roles: workspaceRolesSchema,
   actions: z.array(workspaceActionSchema),
+  aiValidationEnabled: z.boolean().optional(),
   contextPublicationMode: contextPublicationModeSchema,
   workbenchPermissionMode: workbenchPermissionModeSchema,
   archivedAt: z.string().datetime().nullable(),
@@ -1075,6 +1076,7 @@ export const draftArtifactInputSchema = z
   .strict();
 export const createContextDraftSchema = z
   .object({
+    requestId: idSchema.optional(),
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision.optional(),
     sourceDraftId: idSchema.optional(),
@@ -1088,13 +1090,14 @@ export const impactReportDraftSchema = draftArtifactInputSchema
   .pick({ title: true, owners: true, capabilities: true, markdown: true })
   .extend({ target: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
 export const updateContextDraftSchema = draftArtifactInputSchema.extend({
-  expectedUpdatedAt: z.string().datetime().optional(),
+  expectedUpdatedAt: z.string().datetime(),
 });
 export const contextChangeSchema = z
   .object({
     requestId: idSchema,
     path: contextDraftPathSchema,
     existing: z.boolean(),
+    mergeReceiptId: z.number().int().positive().optional(),
     baseRevision: runnerCheckoutSchema.shape.revision,
     artifact: draftArtifactInputSchema,
     savedDraft: z
@@ -1156,6 +1159,16 @@ export const contextReviewStateSchema = z.enum([
 const contextReviewRevisionSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
 export const contextReviewSchema = z
   .object({
+    updates: z
+      .array(
+        z.object({
+          previous: contextReviewRevisionSchema,
+          revision: contextReviewRevisionSchema,
+          author: z.string().nullable(),
+          at: z.string().datetime(),
+        }),
+      )
+      .optional(),
     id: idSchema,
     state: contextReviewStateSchema,
     generation: z.number().int().positive(),

@@ -410,7 +410,7 @@ test.describe("Workspace Import", () => {
       .getByLabel("Repository path")
       .fill("context/product/features/refund.md");
     await expect(
-      page.getByRole("button", { name: "Create draft" }),
+      page.getByRole("button", { name: "Save draft" }),
     ).toBeDisabled();
     await expect(
       page.getByText(/Use a Markdown file in context\/design\/flows/),
@@ -420,7 +420,7 @@ test.describe("Workspace Import", () => {
       releaseWorkspace = resolve;
     });
     isMember = false;
-    await page.getByRole("button", { name: "Create draft" }).click();
+    await page.getByRole("button", { name: "Save draft" }).click();
     await expect(
       page.getByText("Checking the context repository..."),
     ).toBeVisible();
@@ -566,11 +566,11 @@ test.describe("Workspace Import", () => {
     ).toBeVisible();
     await page.goto("/acme-product/drafts/new");
     await expect(
-      page.getByRole("heading", { name: "New document draft" }),
+      page.getByRole("heading", { name: "New document" }),
     ).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Create draft" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Save draft" })).toHaveCount(
+      0,
+    );
     await expect(
       page.getByText(/Ask a workspace admin to update Sources/),
     ).toBeVisible();

@@ -31,11 +31,23 @@ test.beforeEach(async ({ page }) => {
         contextPublicationMode: "direct",
       },
     ],
-    [`${base}/artifacts`]: { artifacts: [] },
+    [`${base}/artifacts`]: {
+      artifacts: [],
+      sourceStatus: "current",
+      indexStatus: "current",
+      indexedRevision: "a".repeat(40),
+      sourceRevision: "a".repeat(40),
+    },
     [`${base}/pull-requests`]: { pullRequests: [] },
     [`${base}/stories/drafts`]: { drafts: [] },
+    [`${base}/drafts`]: { drafts: [] },
     [`${base}/repositories`]: [
-      { kind: "context", status: "current", revision: "a".repeat(40) },
+      {
+        kind: "context",
+        url: "https://git.example.test/context.git",
+        status: "current",
+        revision: "a".repeat(40),
+      },
     ],
   };
   await page.route(
@@ -43,9 +55,11 @@ test.beforeEach(async ({ page }) => {
     (route) => {
       const path = new URL(route.request().url()).pathname;
       if (
-        [`${base}/stories/drafts`, `${base}/impact-reports/drafts`].includes(
-          path,
-        ) &&
+        [
+          `${base}/drafts`,
+          `${base}/stories/drafts`,
+          `${base}/impact-reports/drafts`,
+        ].includes(path) &&
         route.request().method() === "POST"
       ) {
         return route.fulfill({
@@ -71,10 +85,7 @@ test("opens a new story without saving a draft when the browser lacks crypto.ran
   await expect(create).toBeEnabled();
   const saves: string[] = [];
   page.on("request", (request) => {
-    if (
-      request.method() === "POST" &&
-      request.url().endsWith("/stories/drafts")
-    )
+    if (request.method() === "POST" && request.url().endsWith("/drafts"))
       saves.push(request.url());
   });
   await create.click();
@@ -83,7 +94,7 @@ test("opens a new story without saving a draft when the browser lacks crypto.ran
   const [response] = await Promise.all([
     page.waitForResponse(
       (response) =>
-        response.url().endsWith(`${base}/stories/drafts`) &&
+        response.url().endsWith(`${base}/drafts`) &&
         response.request().method() === "POST",
     ),
     page.getByRole("button", { name: "Save draft", exact: true }).click(),
@@ -145,16 +156,52 @@ test("recovers an unsaved story on this device and confirms publication without 
     dialog.getByText("Find a refund receipt", { exact: true }),
   ).toBeVisible();
   expect(writes).not.toContain(`${base}/changes/submit`);
+  const screenshot = test.info().outputPath("confirmation.png");
+  await dialog.screenshot({ path: screenshot });
+  await test.info().attach("Story publication confirmation", {
+    path: screenshot,
+    contentType: "image/png",
+  });
   await dialog.getByRole("button", { name: "Publish story" }).click();
   await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
   expect(
     writes.filter((path) => path === `${base}/changes/submit`),
   ).toHaveLength(1);
   expect(writes).not.toContain(`${base}/stories/drafts`);
+  expect(writes).not.toContain(`${base}/drafts`);
   await page.goto("/product-workspace/product");
   await expect(
     page.getByRole("link", { name: /Restore unsaved edits/ }),
   ).toHaveCount(0);
+});
+
+test("recovers a document while its custom repository path is incomplete", async ({
+  page,
+}) => {
+  await page.goto("/product-workspace/drafts/new");
+  await page.getByLabel("Title", { exact: true }).fill("Card refunds");
+  await page
+    .getByLabel("Content (Markdown)")
+    .fill("Refunds take three business days.");
+  await page.getByRole("button", { name: /Git metadata/ }).click();
+  await page.getByLabel("Repository path").fill("context/product/features/");
+  await page.goto("/product-workspace/artifacts");
+  await page
+    .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
+    .click();
+  await expect(page.getByLabel("Content (Markdown)")).toHaveValue(
+    "Refunds take three business days.",
+  );
+  await page.getByRole("button", { name: /Git metadata/ }).click();
+  await expect(page.getByLabel("Repository path")).toHaveValue(
+    "context/product/features/",
+  );
+  await page
+    .getByLabel("Repository path")
+    .fill("context/product/features/card-refunds.md");
+  await expect(
+    page.getByRole("button", { name: "Save draft", exact: true }),
+  ).toBeEnabled();
 });
 
 test("animates publication confirmed by a refresh but not on reopening", async ({

@@ -27,6 +27,7 @@ export type PatchApiWorkspacesWorkspaceId200 = {
      */
   roles: PatchApiWorkspacesWorkspaceId200RolesItem[];
   actions: PatchApiWorkspacesWorkspaceId200ActionsItem[];
+  aiValidationEnabled?: boolean;
   contextPublicationMode: PatchApiWorkspacesWorkspaceId200ContextPublicationMode;
   workbenchPermissionMode: PatchApiWorkspacesWorkspaceId200WorkbenchPermissionMode;
   archivedAt: string | null;

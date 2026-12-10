@@ -1848,6 +1848,7 @@ export function StoryDesignLinksCard({
         draftId: created.id,
         data: {
           ...created.artifact,
+          expectedUpdatedAt: created.updatedAt,
           relationships: nextRelationships,
         },
       });

@@ -80,6 +80,6 @@ Features can cite application evidence in Markdown. `[remaining balance](app:src
 
 **For a published feature with a Penpot mapping**, open **Snapshot history**. Select the before and after snapshots and choose **Compare design snapshots**. Check the object's name, kind, page, and presence at each revision. The comparison preserves the accepted mapping. If Penpot is unavailable, you can compare retained snapshots, but the report marks current design impact as unknown.
 
-With Delivery editing access, choose **Save impact report as draft** for either comparison. The draft keeps the displayed excerpts, revision pins, and coverage notes. Reloading does not rerun it. Choose **Save and preview**, then publish or request review.
+With Delivery editing access, choose **Save impact report as draft** for either comparison. The draft keeps the displayed excerpts, revision pins, and coverage notes. Reloading does not rerun it. Choose the publication action to check and submit the report.
 
 See the [local demo](local-demo.md) for retained examples and the [story validation acceptance record](../.scratch/po-story-authoring/issues/04-ai-story-validation.md) for the model, session IDs, and Git revisions used in the live provider check.

@@ -17,6 +17,8 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
+import { useWorkspace } from "@/lib/page-primitives";
+import { retainedInputs, retainInput } from "@/lib/local-context-edit";
 
 export function SubmitContextChange({
   workspaceId,
@@ -29,6 +31,7 @@ export function SubmitContextChange({
   onSubmitted,
   savedDraft,
   reviewUpdate,
+  mergeReceiptId,
 }: {
   workspaceId: string;
   requestId: string;
@@ -39,9 +42,14 @@ export function SubmitContextChange({
   mode: ContextPublicationMode | undefined;
   onSubmitted: (number: number) => void;
   savedDraft?: { id: string; updatedAt: string };
+  mergeReceiptId?: number | undefined;
   reviewUpdate?: { draftId: string; head: string };
 }) {
   const [open, setOpen] = useState(false);
+  const { data: workspace } = useWorkspace(workspaceId);
+  const session = concord.useGetApiSession();
+  const user = session.data?.user.email;
+  const [selectedInput, setSelectedInput] = useState<string>();
   const [uncertain, setUncertain] = useState(false);
   const preview = concord.usePostApiWorkspacesWorkspaceIdChangesPreview();
   const rebase = concord.usePostApiWorkspacesWorkspaceIdChangesRebase();
@@ -77,12 +85,22 @@ export function SubmitContextChange({
     artifact: omitUndefined(version.artifact),
     ...(savedDraft && { savedDraft }),
     ...(reviewUpdate && { reviewUpdate }),
+    ...(mergeReceiptId && { mergeReceiptId }),
   };
   const current =
     preview.variables &&
     JSON.stringify(preview.variables.data) === JSON.stringify(data)
       ? preview.data
       : undefined;
+  const inputs = user ? retainedInputs(workspaceId, user, requestId) : [];
+  const selected =
+    inputs.find((item) => item.id === selectedInput) ?? inputs[0];
+  const snapshot =
+    selected ??
+    (review.data && {
+      ...review.data,
+      input: JSON.stringify(review.variables?.data),
+    });
   const label = reviewUpdate
     ? "Update review"
     : mode === "forge_review"
@@ -106,14 +124,29 @@ export function SubmitContextChange({
       <Button type="button" disabled={!baseRevision || !mode} onClick={check}>
         {label}
       </Button>
-      {!savedDraft &&
+      {workspace?.aiValidationEnabled &&
+        workspace.actions.includes("product.use") &&
         (artifact.type === "story" || artifact.type === "feature") && (
           <>
             <Button
               type="button"
               variant="outline"
               disabled={!baseRevision || review.isPending}
-              onClick={() => review.mutate({ workspaceId, data })}
+              onClick={() =>
+                review.mutate(
+                  { workspaceId, data },
+                  {
+                    onSuccess: (record) => {
+                      if (user)
+                        retainInput(workspaceId, user, requestId, {
+                          ...record,
+                          input: JSON.stringify(data),
+                        });
+                      setSelectedInput(record.id);
+                    },
+                  },
+                )
+              }
             >
               Review inputs for AI
             </Button>
@@ -122,16 +155,31 @@ export function SubmitContextChange({
                 <AlertDescription>{review.error.message}</AlertDescription>
               </Alert>
             )}
-            {review.data && (
+            {snapshot && (
               <div>
-                {JSON.stringify(review.variables?.data) !==
-                  JSON.stringify(data) && (
+                {inputs.length > 1 && (
+                  <label>
+                    Review inputs{" "}
+                    <select
+                      value={snapshot.id}
+                      onChange={(event) => setSelectedInput(event.target.value)}
+                    >
+                      {inputs.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {new Date(item.updatedAt).toLocaleString()}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {snapshot.input !== JSON.stringify(data) && (
                   <p>This review covers an earlier version of your edits.</p>
                 )}
                 <DraftAiReviewCard
                   workspaceId={workspaceId}
-                  draftId={review.data.id}
-                  draftUpdatedAt={review.data.updatedAt}
+                  key={snapshot.id}
+                  draftId={snapshot.id}
+                  draftUpdatedAt={snapshot.updatedAt}
                   kind={artifact.type}
                   dirty={false}
                 />
@@ -158,19 +206,18 @@ export function SubmitContextChange({
             </Alert>
           )}
           {(submit.error?.code === "stale_base" ||
-            preview.error?.code === "stale_base") &&
-            !reviewUpdate && (
-              <Button
-                type="button"
-                disabled={rebase.isPending}
-                onClick={() => {
-                  setResolutions({});
-                  rebase.mutate({ workspaceId, data });
-                }}
-              >
-                Compare latest version
-              </Button>
-            )}
+            preview.error?.code === "stale_base") && (
+            <Button
+              type="button"
+              disabled={rebase.isPending}
+              onClick={() => {
+                setResolutions({});
+                rebase.mutate({ workspaceId, data });
+              }}
+            >
+              Compare latest version
+            </Button>
+          )}
           {rebase.error && <p role="alert">{rebase.error.message}</p>}
           {rebase.data && (
             <section>

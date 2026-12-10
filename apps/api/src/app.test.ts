@@ -6605,7 +6605,10 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url,
       headers: { cookie, origin },
-      payload: draft.artifact,
+      payload: {
+        ...draft.artifact,
+        expectedUpdatedAt: rebased.json().updatedAt,
+      },
     });
     expect(
       (
@@ -6667,6 +6670,7 @@ integration("walking-skeleton API", () => {
               "Original outcome",
               "Local outcome",
             ),
+            expectedUpdatedAt: draft.updatedAt,
           },
         })
       ).json();
@@ -7016,7 +7020,7 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
       headers: { cookie, origin },
-      payload: edited,
+      payload: { ...edited, expectedUpdatedAt: started.json().updatedAt },
     });
     const before = (
       await app.inject({
@@ -7086,6 +7090,7 @@ integration("walking-skeleton API", () => {
       headers: { cookie, origin },
       payload: {
         ...latest,
+        expectedUpdatedAt: rebase.json().updatedAt,
         relationships: [
           { type: "part-of", target: "feature-c" },
           { type: "depends-on", target: "feature-extra" },
@@ -7316,6 +7321,7 @@ integration("walking-skeleton API", () => {
       payload: {
         ...draft.artifact,
         title: "Finished",
+        expectedUpdatedAt: rebase.json().updatedAt,
         owners: ["po@example.com"],
         markdown:
           "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n",
@@ -7435,7 +7441,7 @@ integration("walking-skeleton API", () => {
           method: "PATCH",
           url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
           headers: { cookie, origin },
-          payload: updated,
+          payload: { ...updated, expectedUpdatedAt: response.json().updatedAt },
         })
       ).statusCode,
     ).toBe(200);
@@ -7476,7 +7482,11 @@ integration("walking-skeleton API", () => {
           method: "PATCH",
           url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
           headers: { cookie, origin },
-          payload: { ...updated, id: "changed-identity" },
+          payload: {
+            ...updated,
+            id: "changed-identity",
+            expectedUpdatedAt: response.json().updatedAt,
+          },
         })
       ).statusCode,
     ).toBe(409);
@@ -7939,6 +7949,16 @@ integration("walking-skeleton API", () => {
     });
     expect(checked.statusCode, checked.body).toBe(200);
     expect(checked.json().markdown).toContain("custom: retained");
+    const snapshot = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/changes/ai-review-input`,
+        headers: { cookie, origin },
+        payload: unsaved,
+      });
+    const input = await snapshot();
+    expect(input.statusCode, input.body).toBe(201);
+    expect((await snapshot()).json().id).toBe(input.json().id);
     const unfinished = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/drafts`,
@@ -8015,6 +8035,7 @@ integration("walking-skeleton API", () => {
       url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
       headers: { cookie, origin },
       payload: {
+        expectedUpdatedAt: started.json().updatedAt,
         id: "feature-payments",
         type: "feature",
         title: "Payment methods",
@@ -8027,6 +8048,17 @@ integration("walking-skeleton API", () => {
     });
     expect(edited.statusCode, edited.body).toBe(200);
     expect(edited.json()).toMatchObject({ review: null });
+    const competingSave = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie, origin },
+      payload: {
+        ...unsaved.artifact,
+        expectedUpdatedAt: started.json().updatedAt,
+      },
+    });
+    expect(competingSave.statusCode).toBe(409);
+    expect(competingSave.json().error.code).toBe("draft_changed");
     expect(edited.json<{ markdown: string }>().markdown).toContain(
       "# retained comment",
     );
@@ -8071,6 +8103,7 @@ integration("walking-skeleton API", () => {
         owners: ["product@example.com"],
         capabilities: ["product"],
         relationships: [{ type: "implements", target: "requirement-checkout" }],
+        expectedUpdatedAt: edited.json().updatedAt,
         markdown: "Edited body.\n",
       },
     });
@@ -8195,7 +8228,11 @@ integration("walking-skeleton API", () => {
         method: "PATCH",
         url: `/api/workspaces/${workspaceId}/drafts/${prior.id}`,
         headers: { cookie, origin },
-        payload: { ...prior.artifact, title: "Old proposal" },
+        payload: {
+          ...prior.artifact,
+          title: "Old proposal",
+          expectedUpdatedAt: prior.updatedAt,
+        },
       });
       await database.db
         .update(contextDrafts)
@@ -8380,7 +8417,11 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
       headers: { cookie, origin },
-      payload: { ...draft.artifact, markdown: "Reviewed body.\n" },
+      payload: {
+        ...draft.artifact,
+        markdown: "Reviewed body.\n",
+        expectedUpdatedAt: created.json().updatedAt,
+      },
     });
     expect(edited.statusCode, edited.body).toBe(200);
     const preview = await app.inject({
@@ -8834,6 +8875,7 @@ integration("walking-skeleton API", () => {
       headers: { cookie, origin },
       payload: {
         ...started.json<{ artifact: Record<string, unknown> }>().artifact,
+        expectedUpdatedAt: started.json().updatedAt,
         markdown: "Contributor body.\n",
       },
     });
@@ -9027,6 +9069,7 @@ integration("walking-skeleton API", () => {
       payload: {
         ...draft.artifact,
         relationships: [{ type: "implements", target: "requirement-draft" }],
+        expectedUpdatedAt: started.json().updatedAt,
         markdown: "Contributor body.\n",
       },
     });
@@ -9152,7 +9195,11 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`,
       headers: { cookie, origin },
-      payload: { ...draft.artifact, markdown: "Restore this content.\n" },
+      payload: {
+        ...draft.artifact,
+        markdown: "Restore this content.\n",
+        expectedUpdatedAt: started.json().updatedAt,
+      },
     });
 
     const deletedRevision = "d".repeat(40);
@@ -9279,6 +9326,7 @@ integration("walking-skeleton API", () => {
       payload: {
         ...draft.artifact,
         title: "Edited after resolution",
+        expectedUpdatedAt: resolved.json().updatedAt,
         markdown: "Edited body.\n",
       },
     });

@@ -609,6 +609,78 @@ describe("repository runner", () => {
     ).toBe("2");
   });
 
+  test("a review update advances only the reviewed branch and a competing editor keeps their commit", async () => {
+    const fixture = await fixtureRepository();
+    const root = await mkdtemp(join(tmpdir(), "concord-review-update-"));
+    const remote = join(root, "remote.git");
+    await exec("git", ["clone", "--bare", fixture.directory, remote]);
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const publish = (
+      ref: string,
+      revision: string,
+      content: string,
+      operationId: string,
+      advanceSource: boolean,
+    ) =>
+      app!.inject({
+        method: "POST",
+        url: "/repositories/publish-draft",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          url: remote,
+          ref,
+          revision,
+          content,
+          operationId,
+          advanceSource,
+          draftId,
+          path: "context/product/features/refunds.md",
+          authoredAt: "2026-09-15T09:00:00.000Z",
+          authorName: "Review editor",
+          authorEmail: "editor@example.test",
+        },
+      });
+    const draftId = crypto.randomUUID();
+    const first = await publish(
+      "main",
+      fixture.revision,
+      "Initial proposal.\n",
+      crypto.randomUUID(),
+      false,
+    );
+    expect(first.statusCode, first.body).toBe(201);
+    const { branch, revision } = first.json();
+    const updateId = crypto.randomUUID();
+    const update = () =>
+      publish(branch, revision, "Revised proposal.\n", updateId, true);
+    const accepted = await update();
+    expect(accepted.statusCode, accepted.body).toBe(201);
+    expect((await update()).json()).toEqual(accepted.json());
+    expect(
+      (
+        await publish(
+          branch,
+          revision,
+          "Competing proposal.\n",
+          crypto.randomUUID(),
+          true,
+        )
+      ).statusCode,
+    ).toBe(409);
+    const rev = async (ref: string) =>
+      (
+        await exec("git", ["--git-dir", remote, "rev-parse", ref])
+      ).stdout.trim();
+    expect(await rev("main")).toBe(fixture.revision);
+    expect(await rev(branch)).toBe(accepted.json().revision);
+    expect(await rev(`${branch}^`)).toBe(revision);
+  });
+
   test.each(["extra-file", "extra-parent", "mode"])(
     "rejects a recovered publication branch with an unvalidated %s",
     async (alteration) => {

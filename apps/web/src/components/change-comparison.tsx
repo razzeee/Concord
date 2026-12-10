@@ -108,6 +108,24 @@ export function ChangeComparison({
         <section>
           <h3 className="font-semibold">{after.title}</h3>
           <p className="whitespace-pre-wrap break-words">{after.markdown}</p>
+          {!before && (
+            <dl className="grid gap-2">
+              {Object.entries(fields)
+                .filter(
+                  ([field]) =>
+                    field !== "title" &&
+                    (field !== "targetRepositoryId" || after.type === "story"),
+                )
+                .map(([field, label]) => (
+                  <div key={field}>
+                    <dt className="text-sm text-muted-foreground">{label}</dt>
+                    <dd className="whitespace-pre-wrap">
+                      {display(after[field as keyof typeof fields])}
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+          )}
         </section>
       )}
       <details>

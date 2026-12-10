@@ -11,8 +11,10 @@ import type { PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewMerge } from './
 import type { PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewPullRequest } from './postApiWorkspacesWorkspaceIdChangesSubmit202ReviewPullRequest';
 import type { PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewState } from './postApiWorkspacesWorkspaceIdChangesSubmit202ReviewState';
 import type { PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewTarget } from './postApiWorkspacesWorkspaceIdChangesSubmit202ReviewTarget';
+import type { PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewUpdatesItem } from './postApiWorkspacesWorkspaceIdChangesSubmit202ReviewUpdatesItem';
 
 export type PostApiWorkspacesWorkspaceIdChangesSubmit202Review = {
+  updates?: PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewUpdatesItem[];
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   state: PostApiWorkspacesWorkspaceIdChangesSubmit202ReviewState;

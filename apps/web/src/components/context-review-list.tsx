@@ -2,6 +2,14 @@ import { Link } from "@tanstack/react-router";
 import type { ContextDraft } from "@concord/contracts";
 import { draftDisplayTitle } from "@/story-guidance";
 
+export function isUnfinishedDraft(draft: ContextDraft) {
+  return (
+    !draft.submitted &&
+    !draft.review &&
+    ["draft", "stale"].includes(draft.status)
+  );
+}
+
 export function ContextReviewList({
   drafts,
   workspaceSlug,
@@ -10,7 +18,9 @@ export function ContextReviewList({
   workspaceSlug: string;
 }) {
   const reviews = drafts.filter(
-    (draft) => draft.review || draft.status === "publishing" || draft.submitted,
+    (draft) =>
+      !draft.updatedReviewNumber &&
+      (draft.review || draft.status === "publishing" || draft.submitted),
   );
   if (!reviews.length) return <p>No submissions yet.</p>;
   return (

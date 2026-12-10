@@ -2261,7 +2261,13 @@ async function persistBranchRevision(
   );
   await tx
     .update(contextReviews)
-    .set({ state: "stale", updatedAt: synchronizedAt })
+    .set({
+      state: "stale",
+      errorCode: "target_changed",
+      errorMessage:
+        "The review target moved. Compare the latest source before updating the review.",
+      updatedAt: synchronizedAt,
+    })
     .where(
       and(
         eq(contextReviews.connectionId, repository.id),
@@ -3284,12 +3290,7 @@ async function processForgejoReviewWebhookDelivery(
     )
       state = "stale";
     else if (event.action === "closed") state = "closed";
-    else if (
-      !reviewedHeadMatches ||
-      !targetMatches ||
-      event.action === "synchronized"
-    )
-      state = "stale";
+    else if (!reviewedHeadMatches || !targetMatches) state = "stale";
     else if (event.action === "approved") state = "approved";
     else state = "open";
     const statePriority = {
@@ -4519,6 +4520,7 @@ export async function processContextDraftPublication(
     prepared.capabilities,
   );
   const noChanges =
+    !data.reviewUpdate &&
     prepared.draft.baseContent === prepared.draft.renderedMarkdown;
   if (errors.length > 0 || noChanges) {
     await db.transaction(async (tx) => {
@@ -4720,11 +4722,15 @@ export async function processContextDraftPublication(
           previous.path !== draft.path ||
           previous.artifact.id !== draft.artifact.id ||
           !reviewToUpdate ||
-          !["open", "approved"].includes(reviewToUpdate.state) ||
+          !(
+            ["open", "approved"].includes(reviewToUpdate.state) ||
+            (reviewToUpdate.state === "stale" &&
+              reviewToUpdate.errorCode === "target_changed")
+          ) ||
           reviewToUpdate.externalPullRequestId === null ||
           reviewToUpdate.gitForgeConnectionId !== forgejoConnection?.id ||
           reviewToUpdate.headRevision !== update.head ||
-          reviewToUpdate.targetRevision !== draft.baseRevision ||
+          previous.renderedMarkdown === draft.renderedMarkdown ||
           !reviewToUpdate.headBranch.startsWith("concord/drafts/") ||
           reviewToUpdate.headBranch === reviewToUpdate.targetBranch)
       )
@@ -4753,6 +4759,10 @@ export async function processContextDraftPublication(
           .update(contextReviews)
           .set({
             headRevision: result.revision,
+            errorCode: null,
+            errorMessage: null,
+            errorDetails: null,
+            targetRevision: draft.baseRevision,
             state: "open",
             approvedBy: null,
             approvedAt: null,
@@ -4764,6 +4774,8 @@ export async function processContextDraftPublication(
           .set({
             artifact: draft.artifact,
             renderedMarkdown: draft.renderedMarkdown,
+            baseContent: draft.baseContent,
+            baseRevision: draft.baseRevision,
             lastSavedByUserId: data.requestedByUserId,
             updatedAt: new Date(),
           })

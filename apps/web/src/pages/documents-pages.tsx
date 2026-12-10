@@ -30,7 +30,10 @@ import {
 } from "lucide-react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { SubmitContextChange } from "@/components/submit-context-change";
-import { ContextReviewList } from "@/components/context-review-list";
+import {
+  ContextReviewList,
+  isUnfinishedDraft,
+} from "@/components/context-review-list";
 import { LocalEditList } from "@/components/local-edit-list";
 import {
   rememberEdit,
@@ -235,12 +238,7 @@ export function DocumentsPage({
   const nonStoryDrafts = (drafts.data?.drafts ?? []).filter(
     (d) => d.artifact.type !== "story",
   );
-  const activeDrafts = nonStoryDrafts.filter(
-    (d) =>
-      !d.submitted &&
-      !d.review &&
-      !["published", "abandoned", "publishing", "reviewing"].includes(d.status),
-  );
+  const activeDrafts = nonStoryDrafts.filter(isUnfinishedDraft);
   const abandonedDrafts = nonStoryDrafts.filter(
     (d) => d.status === "abandoned",
   );
@@ -857,14 +855,18 @@ export function NewDocumentDraftPage({
   const [customId, setCustomId] = useState(initial?.artifact.id ?? "");
   const [customPath, setCustomPath] = useState(initial?.path ?? "");
   const [customCapabilities, setCustomCapabilities] = useState(
-    initial?.artifact.capabilities.join(", ") ?? "",
+    initial?.customCapabilities ??
+      initial?.artifact.capabilities.join(", ") ??
+      "",
   );
 
+  const [ownerInitialized, setOwnerInitialized] = useState(Boolean(initial));
   useEffect(() => {
-    if (currentUserEmail && owners.length === 0) {
+    if (currentUserEmail && !ownerInitialized) {
+      setOwnerInitialized(true);
       setOwners([currentUserEmail]);
     }
-  }, [currentUserEmail, owners.length]);
+  }, [currentUserEmail, ownerInitialized]);
 
   const derivedSlug = slugify(title) || "untitled";
   const effectiveId = customId.trim() || `${docType}-${derivedSlug}`;
@@ -895,11 +897,16 @@ export function NewDocumentDraftPage({
     relationships,
     markdown,
   };
+  const [pinnedRevision, setPinnedRevision] = useState(initial?.baseRevision);
   const baseRevision =
-    initial?.baseRevision ??
+    pinnedRevision ??
     repositories.data?.find((repo) => repo.kind === "context")?.revision ??
     "";
   const [touched, setTouched] = useState(false);
+  function markEdited() {
+    if (baseRevision && !pinnedRevision) setPinnedRevision(baseRevision);
+    setTouched(true);
+  }
   useEffect(() => {
     if (!currentUserEmail || !baseRevision || !touched) return;
     rememberEdit(workspaceId, currentUserEmail, {
@@ -907,7 +914,13 @@ export function NewDocumentDraftPage({
       path: effectivePath,
       baseRevision,
       existing: false,
-      artifact,
+      artifact: {
+        ...artifact,
+        capabilities: effectiveCapabilities.filter((c) =>
+          ["core", "product", "design", "delivery"].includes(c),
+        ),
+      },
+      customCapabilities,
     });
   }, [
     workspaceId,
@@ -1014,7 +1027,10 @@ export function NewDocumentDraftPage({
                         <button
                           key={tpl.type}
                           type="button"
-                          onClick={() => setDocType(tpl.type)}
+                          onClick={() => {
+                            markEdited();
+                            setDocType(tpl.type);
+                          }}
                           className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition-colors ${
                             active
                               ? "border-primary bg-primary/8 ring-1 ring-primary/30"
@@ -1041,7 +1057,10 @@ export function NewDocumentDraftPage({
                 <NativeSelect
                   id="document-type"
                   value={docType}
-                  onChange={(e) => setDocType(e.target.value as ArtifactType)}
+                  onChange={(e) => {
+                    markEdited();
+                    setDocType(e.target.value as ArtifactType);
+                  }}
                   className="h-8 w-48 text-xs"
                 >
                   {allowedTypes.map((type) => (
@@ -1065,7 +1084,8 @@ export function NewDocumentDraftPage({
             </div>
 
             <form
-              onChange={() => setTouched(true)}
+              noValidate
+              onChange={markEdited}
               className={`space-y-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
               onSubmit={(event) => {
                 event.preventDefault();
@@ -1074,6 +1094,8 @@ export function NewDocumentDraftPage({
                   workspaceId,
                   data: {
                     path: effectivePath,
+                    baseRevision,
+                    requestId,
                     artifact,
                   },
                 });
@@ -1113,7 +1135,10 @@ export function NewDocumentDraftPage({
                   <OwnerPicker
                     workspaceId={workspaceId}
                     value={owners}
-                    onChange={setOwners}
+                    onChange={(next) => {
+                      markEdited();
+                      setOwners(next);
+                    }}
                     id="new-doc-owners"
                   />
                 </Field>
@@ -1123,7 +1148,10 @@ export function NewDocumentDraftPage({
                   <RelationshipPicker
                     workspaceId={workspaceId}
                     value={relationships}
-                    onChange={setRelationships}
+                    onChange={(next) => {
+                      markEdited();
+                      setRelationships(next);
+                    }}
                   />
                 </Field>
 
