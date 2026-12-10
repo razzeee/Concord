@@ -147,6 +147,7 @@ import {
   ApplicationSnapshotError,
   type ApplicationRepositorySnapshotReader,
   type GitForgeCoreProvider,
+  type GitForgeProvider,
   type GitForgeProviderType,
   type GitForgePullRequestEvent,
   type GitForgePullRequestReviewEvent,
@@ -178,7 +179,7 @@ type GitForgeProviderFactory = (
   provider: GitForgeProviderType,
   baseUrl: string,
   token: string,
-) => GitForgeCoreProvider;
+) => GitForgeCoreProvider & Partial<Pick<GitForgeProvider, "getPullRequest">>;
 const analysisCancellationPollMilliseconds = 50;
 const analysisEvidencePerSourceLimit = 500;
 
@@ -4336,6 +4337,7 @@ export async function processContextDraftPublication(
   publisher: RepositoryDraftPublisher,
   encryptionKey: string,
   resolver?: RepositoryResolver,
+  providerFactory?: GitForgeProviderFactory,
 ) {
   const data = contextDraftPublicationJobSchema.parse(input);
   const operationKey = `context-draft-publish:${data.operationId}`;
@@ -4735,10 +4737,43 @@ export async function processContextDraftPublication(
           reviewToUpdate.headBranch === reviewToUpdate.targetBranch)
       )
         throw new RepositoryPublicationError("publication_conflict");
+      if (reviewToUpdate && forgejoConnection) {
+        const provider = providerFactory?.(
+          parseGitForgeType(forgejoConnection.provider),
+          forgejoConnection.baseUrl,
+          decryptRepositoryCredential(
+            forgejoConnection.apiTokenEncrypted,
+            encryptionKey,
+          ).token,
+        );
+        if (
+          !provider?.getPullRequest ||
+          !connection.fullName ||
+          !reviewToUpdate.pullRequestNumber
+        )
+          throw new RepositoryPublicationError("repository_unavailable");
+        const pull = await provider.getPullRequest(
+          connection.fullName,
+          reviewToUpdate.pullRequestNumber,
+        );
+        if (
+          !pull ||
+          pull.state !== "open" ||
+          pull.merged ||
+          pull.headRef !== reviewToUpdate.headBranch ||
+          pull.baseRef !== reviewToUpdate.targetBranch
+        )
+          throw new RepositoryPublicationError("publication_conflict");
+      }
       const result = await publisher({
         url: connection.url!,
         ref: reviewToUpdate?.headBranch ?? connection.ref!,
         revision: update?.head ?? prepared.draft.baseRevision,
+        ...(reviewToUpdate &&
+          reviewToUpdate.targetRevision !== draft.baseRevision &&
+          draft.baseRevision !== update?.head && {
+            reviewTargetRevision: draft.baseRevision,
+          }),
         credential,
         draftId: prepared.draft.id,
         operationId: data.operationId,
@@ -6637,6 +6672,7 @@ export async function startWorker(
             repositoryOptions.draftPublisher,
             repositoryOptions.encryptionKey,
             repositoryOptions.resolver,
+            repositoryOptions.gitForgeProviderFactory,
           );
         }
       },

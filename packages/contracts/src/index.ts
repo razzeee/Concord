@@ -1342,6 +1342,7 @@ export const runnerDraftPreviewResponseSchema = z
 export const runnerDraftPublicationSchema = runnerCheckoutSchema
   .extend({
     advanceSource: z.boolean().optional(),
+    reviewTargetRevision: runnerCheckoutSchema.shape.revision.optional(),
     ref: z.string().min(1),
     draftId: idSchema,
     operationId: idSchema,

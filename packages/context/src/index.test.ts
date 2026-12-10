@@ -935,7 +935,7 @@ describe("mergeContextDraft", () => {
         field: "markdown",
         base: "Original body.\n\n",
         draft: "Contributor body.\n",
-        current: "Upstream body.\n\n",
+        current: "Upstream body.\n",
       },
     ]);
   });
@@ -953,6 +953,38 @@ describe("mergeContextDraft", () => {
     );
     expect(merged.conflicts).toEqual([]);
     expect(merged.artifact.markdown).toContain("Local.\n\nPublished.");
+  });
+
+  test("both resolutions of an overlapping passage preserve independent edits", () => {
+    const source = base.replace("Original body.", "First.\n\nShared.\n\nLast.");
+    const capabilities = ["core", "product"] as const;
+    const draft = editableArtifact(path, source, capabilities)!;
+    const result = mergeContextDraft(
+      path,
+      source,
+      {
+        ...draft,
+        markdown: draft.markdown
+          .replace("First.", "Local first.")
+          .replace("Shared.", "Local middle."),
+      },
+      source
+        .replace("Last.", "Published last.")
+        .replace("Shared.", "Published middle."),
+      capabilities,
+    );
+    expect(result.artifact.markdown).toContain(
+      "Local first.\n\nLocal middle.\n\nPublished last.",
+    );
+    expect(result.conflicts).toMatchObject([
+      {
+        field: "markdown",
+        draft: result.artifact.markdown,
+        current: expect.stringContaining(
+          "Local first.\n\nPublished middle.\n\nPublished last.",
+        ),
+      },
+    ]);
   });
 
   test("reports an upstream deletion instead of recreating the artifact silently", () => {

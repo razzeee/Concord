@@ -3,7 +3,7 @@ import { editableArtifactFields } from "./editable.js";
 export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { merge } from "node-diff3";
+import { diff3Merge } from "node-diff3";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { projectStoryMarkdown } from "./story.js";
 import { createContextTargetResolver } from "./targets.js";
@@ -714,15 +714,24 @@ export function mergeContextDraft(
       !same(draft[field], current[field])
     ) {
       if (field === "markdown" && !resolvedFields.includes(field)) {
-        const combined = merge(
+        const passages = diff3Merge(
           draft.markdown.split("\n"),
           base.markdown.split("\n"),
           current.markdown.split("\n"),
         );
-        if (!combined.conflict) {
-          merged.markdown = combined.result.join("\n");
-          continue;
-        }
+        const resolve = (side: "a" | "b") =>
+          passages
+            .flatMap((passage) => passage.ok ?? passage.conflict![side])
+            .join("\n");
+        merged.markdown = resolve("a");
+        if (passages.some((passage) => passage.conflict))
+          conflicts.push({
+            field,
+            base: base.markdown,
+            draft: merged.markdown,
+            current: resolve("b"),
+          });
+        continue;
       }
       conflicts.push({
         field,

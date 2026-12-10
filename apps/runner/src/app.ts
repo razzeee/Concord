@@ -193,7 +193,7 @@ async function publishedBranch(
       "--name-only",
       "-r",
       "-z",
-      input.revision,
+      input.reviewTargetRevision ?? input.revision,
       revision,
     ])
   ).stdout;
@@ -202,7 +202,7 @@ async function publishedBranch(
       "--git-dir",
       mirror,
       "ls-tree",
-      input.revision,
+      input.reviewTargetRevision ?? input.revision,
       "--",
       input.path,
     ])
@@ -212,8 +212,12 @@ async function publishedBranch(
   ).stdout;
   const expectedMode = baseEntry ? baseEntry.split(" ", 1)[0] : "100644";
   if (
-    parents.trim() !== `${revision} ${input.revision}` ||
-    changed !== `${input.path}\0` ||
+    parents.trim() !==
+      [revision, input.revision, input.reviewTargetRevision]
+        .filter(Boolean)
+        .join(" ") ||
+    (changed !== `${input.path}\0` &&
+      !(input.reviewTargetRevision && changed === "")) ||
     !["100644", "100755"].includes(expectedMode!) ||
     !resultEntry.startsWith(`${expectedMode} blob `) ||
     content !== input.content ||
@@ -224,6 +228,11 @@ async function publishedBranch(
 }
 
 async function publishDraft(root: string, input: RunnerDraftPublication) {
+  if (
+    input.reviewTargetRevision &&
+    (!input.advanceSource || !input.ref.startsWith("concord/drafts/"))
+  )
+    throw new RepositoryError("publication_conflict");
   const mirror = await ensureMirror(root, input.url);
   const branch = `concord/drafts/${input.draftId}-${input.operationId}`;
   async function finish(result: {
@@ -246,7 +255,6 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
       ).stdout.trim();
       if (current !== result.revision) {
         if (current !== input.revision) throw new RepositoryError("stale_base");
-        // Only the validated single-parent commit may replace exactly the pinned base.
         try {
           await git(
             [
@@ -300,6 +308,15 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
     await git(["init", "--initial-branch", branch, directory]);
     await git(["fetch", mirror, input.revision], { cwd: directory });
     await git(["checkout", "-B", branch, input.revision], { cwd: directory });
+    if (input.reviewTargetRevision) {
+      await git(["fetch", input.url, input.reviewTargetRevision], {
+        cwd: directory,
+        credential: input.credential,
+      });
+      await git(["read-tree", "--reset", "-u", input.reviewTargetRevision], {
+        cwd: directory,
+      });
+    }
     await git(["config", "user.name", input.authorName], { cwd: directory });
     await git(["config", "user.email", input.authorEmail], { cwd: directory });
     await writeRepositoryFile(directory, input.path, input.content);
@@ -309,20 +326,43 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
       GIT_AUTHOR_DATE: input.authoredAt,
       GIT_COMMITTER_DATE: input.authoredAt,
     };
-    await exec(
-      "git",
-      [
-        "commit",
-        "-m",
-        `Publish context draft ${input.draftId}`,
-        "-m",
-        `Concord-Operation: ${input.operationId}`,
-      ],
-      { cwd: directory, env: environment, maxBuffer: 1024 * 1024 },
-    );
-    const revision = (
-      await git(["rev-parse", "HEAD"], { cwd: directory })
-    ).stdout.trim();
+    const message = [
+      "-m",
+      `Publish context draft ${input.draftId}`,
+      "-m",
+      `Concord-Operation: ${input.operationId}`,
+    ];
+    const commitOptions = {
+      cwd: directory,
+      env: environment,
+      maxBuffer: 1024 * 1024,
+    };
+    let revision: string;
+    if (input.reviewTargetRevision) {
+      const tree = (
+        await git(["write-tree"], { cwd: directory })
+      ).stdout.trim();
+      revision = (
+        await exec(
+          "git",
+          [
+            "commit-tree",
+            tree,
+            "-p",
+            input.revision,
+            "-p",
+            input.reviewTargetRevision,
+            ...message,
+          ],
+          commitOptions,
+        )
+      ).stdout.trim();
+    } else {
+      await exec("git", ["commit", ...message], commitOptions);
+      revision = (
+        await git(["rev-parse", "HEAD"], { cwd: directory })
+      ).stdout.trim();
+    }
     try {
       await git(["push", input.url, `${revision}:refs/heads/${branch}`], {
         cwd: directory,
