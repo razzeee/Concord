@@ -4,6 +4,7 @@ import {
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArchiveRestoreIcon, ShieldCheckIcon } from "lucide-react";
 import type {
@@ -33,12 +34,12 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
-import { WorkspaceAccessTokensSection } from "@/components/workspace-access-tokens-section";
 import { formatWorkbenchPermissionMode } from "@/components/workbench-permission-mode-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import type { ApiError } from "@/lib/api-client";
 import { gitForgeDisplayName } from "@/lib/git-forge";
+import { useWorkspaceRoute } from "@/lib/workspace-route";
 import {
   pagePad,
   pageTitle,
@@ -102,11 +103,11 @@ export function WorkspaceSettingsPage({
   workspaceId: string;
 }) {
   const client = useQueryClient();
+  const { workspaceSlug } = useWorkspaceRoute();
+  const session = concord.useGetApiSession();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canSetup = workspace?.actions.includes("workspace.setup") ?? false;
-  const canManageMembers =
-    workspace?.actions.includes("members.manage") ?? false;
   const isArchived = Boolean(workspace?.archivedAt);
 
   const [nameDraft, setNameDraft] = useState<string | null>(null);
@@ -474,11 +475,22 @@ export function WorkspaceSettingsPage({
           />
         ) : null}
 
-        <WorkspaceAccessTokensSection
-          workspaceId={workspaceId}
-          canManageMembers={canManageMembers}
-          isArchived={isArchived}
-        />
+        <SettingsSection
+          title="Workspace access tokens"
+          description="Connect external clients to Workbench with a scoped token."
+        >
+          <Link
+            to="/$workspaceSlug/agents"
+            params={{ workspaceSlug }}
+            search={{ tab: "connections" }}
+            hash="workbench-clients"
+            className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+          >
+            {!isArchived && session.data && !session.data.impersonation
+              ? "Manage workspace access tokens"
+              : "View workspace access tokens"}
+          </Link>
+        </SettingsSection>
 
         <SettingsSection
           title="Workspace lifecycle"

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const workspaceId = "10000000-0000-4000-8000-000000000042";
 
-test("member can create, inspect, copy snippet, and revoke Workspace Access Tokens in Workspace Settings", async ({
+test("member can open Connections from settings to create, inspect, copy, and revoke a workspace access token", async ({
   page,
 }) => {
   const member = {
@@ -162,9 +162,16 @@ test("member can create, inspect, copy snippet, and revoke Workspace Access Toke
   });
 
   await page.goto("/bridge-workspace/settings");
+  await page
+    .getByRole("link", { name: "Manage workspace access tokens" })
+    .click();
+  await expect(page.getByRole("tab", { name: "Connections" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 
   const section = page.getByRole("region", {
-    name: "Workspace access tokens",
+    name: "Workbench clients (ACP)",
   });
   await expect(section).toBeVisible();
 
@@ -311,10 +318,14 @@ test("workspace admin with members.manage can view and revoke another member's t
     return route.fulfill({ status: 404 });
   });
 
-  await page.goto("/admin-workspace/settings");
+  await page.goto("/admin-workspace/agents?tab=mcp");
+  await expect(page).toHaveURL(/\/agents\?tab=connections#mcp-server$/);
+  await expect(
+    page.getByRole("heading", { name: "MCP server", exact: true }),
+  ).toBeInViewport();
 
   const section = page.getByRole("region", {
-    name: "Workspace access tokens",
+    name: "Workbench clients (ACP)",
   });
   await expect(section).toBeVisible();
 

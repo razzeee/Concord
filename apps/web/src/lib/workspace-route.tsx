@@ -40,7 +40,7 @@ export const AGENTS_TABS = [
   "usage",
   "skills",
   "prompts",
-  "mcp",
+  "connections",
 ] as const;
 
 export type AgentsTab = (typeof AGENTS_TABS)[number];

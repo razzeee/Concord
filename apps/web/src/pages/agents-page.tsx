@@ -1,6 +1,7 @@
 import { omitUndefined } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3Icon,
@@ -19,7 +20,6 @@ import {
   RotateCcwIcon,
   SearchIcon,
   SparklesIcon,
-  TerminalIcon,
   Trash2Icon,
   UserIcon,
   XIcon,
@@ -36,6 +36,7 @@ import type {
   WorkspacePromptKey,
 } from "@concord/contracts";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { WorkspaceAccessTokensSection } from "@/components/workspace-access-tokens-section";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   Dialog,
@@ -61,7 +62,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { pagePad, pageTitle } from "@/lib/page-primitives";
+import { pagePad, pageTitle, RequestErrorAlert } from "@/lib/page-primitives";
 import { isAgentsTab, type AgentsTab } from "@/lib/workspace-route";
 import { AgentsViewSection, AiUsagePanel } from "./ai-usage";
 
@@ -257,8 +258,6 @@ export function WorkspaceAgentsView({
   const skillsQuery = concord.useGetApiWorkspacesWorkspaceIdSkills(workspaceId);
   const promptsQuery =
     concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId);
-  const mcpTokensQuery =
-    concord.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
 
   const activeProvidersCount = (agentsQuery.data ?? []).filter(
     (a) => a.enabled,
@@ -267,9 +266,6 @@ export function WorkspaceAgentsView({
   const totalSkillsCount = skillsQuery.data?.length ?? 0;
   const customizedPromptsCount = (promptsQuery.data ?? []).filter(
     (p) => p.isCustomized,
-  ).length;
-  const activeTokensCount = (mcpTokensQuery.data ?? []).filter(
-    (t) => !t.revokedAt,
   ).length;
   const isArchived = Boolean(workspace?.archivedAt);
   const canManageBots =
@@ -281,6 +277,15 @@ export function WorkspaceAgentsView({
       workspace?.actions.includes("product.use"),
     );
   const canManageAiAssets = canManageBots || canManagePersonalAgents;
+  const hash = useLocation({ select: (location) => location.hash });
+  useEffect(() => {
+    if (
+      activeTab === "connections" &&
+      (hash === "mcp-server" || hash === "workbench-clients")
+    ) {
+      document.getElementById(hash)?.scrollIntoView();
+    }
+  }, [activeTab, hash]);
 
   return (
     <section className={`${pagePad} max-w-6xl`}>
@@ -290,7 +295,7 @@ export function WorkspaceAgentsView({
           <h1 className={pageTitle}>Agents &amp; skills</h1>
           <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
             Manage AI providers, usage, reusable workspace skills, workflow
-            prompts, and MCP access.
+            prompts, and connections to external clients.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
@@ -369,14 +374,11 @@ export function WorkspaceAgentsView({
               )}
             </TabsTrigger>
             <TabsTrigger
-              value="mcp"
+              value="connections"
               className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!"
             >
-              <TerminalIcon className="size-4" />
-              <span>MCP server</span>
-              <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
-                {activeTokensCount}
-              </span>
+              <PlugIcon className="size-4" />
+              <span>Connections</span>
             </TabsTrigger>
           </TabsList>
         </div>
@@ -425,12 +427,16 @@ export function WorkspaceAgentsView({
           />
         </TabsContent>
 
-        <TabsContent value="mcp">
-          <McpServerTab
+        <TabsContent value="connections" className="space-y-8">
+          <WorkspaceAccessTokensSection
+            key={workspaceId}
             workspaceId={workspaceId}
-            tokens={mcpTokensQuery.data ?? []}
+            canManageMembers={
+              workspace?.actions.includes("members.manage") ?? false
+            }
             isArchived={isArchived}
           />
+          <McpServerSection workspaceId={workspaceId} isArchived={isArchived} />
         </TabsContent>
       </Tabs>
     </section>
@@ -2918,20 +2924,19 @@ function WorkflowPromptsTab({
   );
 }
 
-/* ==================== TAB 4: MCP SERVER ==================== */
-
-function McpServerTab({
+function McpServerSection({
   workspaceId,
-  tokens,
   isArchived,
 }: {
   workspaceId: string;
-  tokens: McpToken[];
   isArchived: boolean;
 }) {
   const client = useQueryClient();
   const mcpTokensKey =
     concord.getGetApiWorkspacesWorkspaceIdMcpTokensQueryKey(workspaceId);
+  const tokensQuery =
+    concord.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
+  const tokens = tokensQuery.data;
   const mcpUrl = new URL(
     concord.getPostApiWorkspacesWorkspaceIdMcpUrl(workspaceId),
     window.location.origin,
@@ -2951,7 +2956,7 @@ function McpServerTab({
     "Send my personal Bearer token in the Authorization header as Bearer <token>. Read the token from the client's secret store or the CONCORD_MCP_TOKEN environment variable.",
     isArchived || isImpersonating
       ? "Token creation is unavailable in this session. If I have no token, pause setup."
-      : "If I need a token, tell me to open Agents & skills, select MCP server, and create one under Personal Bearer tokens.",
+      : "If I need a token, tell me to open Agents & skills, select Connections, and create one under Personal Bearer tokens.",
     "Show me how to set the token locally. Keep it out of chat and version control.",
     "Connect to the server and list its tools to verify the setup.",
   ].join("\n\n");
@@ -3026,10 +3031,13 @@ function McpServerTab({
   return (
     <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
       {/* Left: Server Endpoint & Tools */}
-      <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
+      <section
+        id="mcp-server"
+        className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
+      >
         <div className="border-b border-border/80 px-5 py-4">
           <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
-            Workspace MCP server
+            MCP server
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Expose this workspace&apos;s documents, code index, sessions,
@@ -3167,8 +3175,13 @@ function McpServerTab({
       {/* Right: Personal Bearer Tokens */}
       <section className="flex flex-col overflow-hidden rounded-lg border border-border bg-card">
         <div className="border-b border-border/80 px-5 py-4">
-          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+          <h2 className="flex items-center gap-2 text-[0.9375rem] font-semibold tracking-tight text-foreground">
             Personal Bearer tokens
+            {tokens && (
+              <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                {tokens.filter((token) => !token.revokedAt).length} active
+              </span>
+            )}
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
             Authenticate external clients like Claude Code or Codex with your
@@ -3266,7 +3279,11 @@ function McpServerTab({
             </div>
           ) : null}
 
-          {tokens.length === 0 ? (
+          {tokensQuery.isError ? (
+            <RequestErrorAlert error={tokensQuery.error} />
+          ) : !tokens ? (
+            <p className="text-xs text-muted-foreground">Loading tokens...</p>
+          ) : tokens.length === 0 ? (
             <div className="rounded-md border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">
               No personal MCP tokens created yet.
             </div>
