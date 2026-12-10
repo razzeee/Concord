@@ -33,6 +33,25 @@ describe("GitLab provider registry and HTTP auth helpers", () => {
 });
 
 describe("createGitLabProvider", () => {
+  it("uses the current merge request approval list", async () => {
+    const request = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        jsonResponse({ approved_by: [{ user: { username: "reviewer" } }] }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ approved_by: [] }));
+    const provider = createGitLabProvider(
+      "https://git.example.test",
+      "token",
+      request,
+    );
+    expect(
+      await provider.hasPullRequestApproval!("team/app", 7, "reviewer"),
+    ).toBe(true);
+    expect(
+      await provider.hasPullRequestApproval!("team/app", 7, "reviewer"),
+    ).toBe(false);
+  });
   it("uses the last file commit to guard an update against concurrent edits", async () => {
     const fetchMock = vi
       .fn<typeof fetch>()

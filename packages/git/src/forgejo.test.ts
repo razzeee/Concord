@@ -18,6 +18,60 @@ import {
 } from "./index.js";
 
 describe("createForgejoProvider", () => {
+  it.each([
+    [false, false, true],
+    [true, false, false],
+    [false, true, false],
+  ])(
+    "checks the target rule for an older approval (dismiss %s, ignore %s)",
+    async (dismiss, ignore, expected) => {
+      const request = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          Response.json([
+            {
+              user: { login: "reviewer" },
+              id: 1,
+              state: "APPROVED",
+              commit_id: "a".repeat(40),
+              stale: true,
+              dismissed: false,
+            },
+          ]),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            number: 7,
+            title: "Refunds",
+            head: { sha: "b".repeat(40) },
+            base: { ref: "release/1" },
+          }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            protected: true,
+            effective_branch_protection_name: "release/*",
+          }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            dismiss_stale_approvals: dismiss,
+            ignore_stale_approvals: ignore,
+          }),
+        );
+      const provider = createForgejoProvider(
+        "https://forge.example.test",
+        "token",
+        request,
+      );
+      expect(
+        await provider.hasPullRequestApproval!("team/app", 7, "reviewer"),
+      ).toBe(expected);
+      expect(request.mock.calls[3]![0].toString()).toContain(
+        "branch_protections/release%2F",
+      );
+    },
+  );
   it("tests a connection with a normalized base URL and safe request options", async () => {
     const request = vi
       .fn<typeof fetch>()

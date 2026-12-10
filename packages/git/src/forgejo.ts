@@ -713,6 +713,73 @@ export function createForgejoProvider(
       await assertOk(res);
       return parsePullRequestDetail(await res.json(), fullName);
     },
+    async hasPullRequestApproval(fullName, number, reviewer) {
+      let approved = false;
+      let approvalCommit: unknown;
+      let stale = false;
+      let latest = 0;
+      for (let page = 1; ; page++) {
+        const response = await repoFetch(
+          fullName,
+          `pulls/${number}/reviews?page=${page}&limit=50`,
+        );
+        await assertOk(response);
+        const reviews: unknown = await response.json();
+        if (!Array.isArray(reviews))
+          throw new ForgejoError("git_forge_unavailable");
+        for (const review of reviews) {
+          if (
+            !isRecord(review) ||
+            !isRecord(review.user) ||
+            review.user.login !== reviewer ||
+            typeof review.id !== "number" ||
+            review.id < latest ||
+            !["APPROVED", "REQUEST_CHANGES"].includes(String(review.state))
+          )
+            continue;
+          latest = review.id;
+          approved = review.state === "APPROVED" && !review.dismissed;
+          approvalCommit = review.commit_id;
+          stale = review.stale === true;
+        }
+        if (
+          reviews.length < 50 &&
+          !response.headers.get("link")?.includes('rel="next"')
+        )
+          break;
+      }
+      if (!approved) return false;
+      const pull = await this.getPullRequest(fullName, number);
+      if (!pull || pull.state !== "open") return false;
+      if (!stale && approvalCommit === pull.headSha) return true;
+      const branchResponse = await repoFetch(
+        fullName,
+        `branches/${encodeURIComponent(pull.baseRef)}`,
+      );
+      await assertOk(branchResponse);
+      const branch: unknown = await branchResponse.json();
+      if (!isRecord(branch) || typeof branch.protected !== "boolean")
+        throw new ForgejoError("git_forge_unavailable");
+      if (!branch.protected) return true;
+      if (
+        typeof branch.effective_branch_protection_name !== "string" ||
+        !branch.effective_branch_protection_name
+      )
+        return false;
+      const policyResponse = await repoFetch(
+        fullName,
+        `branch_protections/${encodeURIComponent(branch.effective_branch_protection_name)}`,
+      );
+      if (policyResponse.status === 403 || policyResponse.status === 404)
+        return false;
+      await assertOk(policyResponse);
+      const policy: unknown = await policyResponse.json();
+      return (
+        isRecord(policy) &&
+        policy.dismiss_stale_approvals === false &&
+        policy.ignore_stale_approvals === false
+      );
+    },
     async getPullRequestFiles(fullName, number, options) {
       const limit = options?.limit ?? 100;
       const res = await repoFetch(
