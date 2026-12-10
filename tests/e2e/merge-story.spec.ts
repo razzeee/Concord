@@ -352,6 +352,11 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               diff: `diff --git a/src/checkout.ts b/src/checkout.ts\n@@ -1 +1 @@\n-total = subtotal\n+total = subtotal + tax`,
             },
             [`${base}/pull-requests/7/merge`]: mergeReceipt,
+            [`${base}/pull-requests/8/diff`]: {
+              headSha: head,
+              changedFiles: [],
+              diff: "",
+            },
             [`${base}/artifacts`]: {
               artifacts: [story],
               indexedRevision: "a".repeat(40),
@@ -503,12 +508,6 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         name: "Open current story",
       });
       if (scenario === "editor") {
-        if (entry.startsWith("delivery"))
-          await expect(
-            page
-              .locator("#delivery-pr-8")
-              .getByRole("button", { name: "Merge PR" }),
-          ).toBeEnabled();
         await page.clock.fastForward(6000);
         storyLookup.resolve();
         await action.click();
@@ -521,6 +520,16 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           await expect(
             page.getByText(mergeReceipt.mergeCommitSha, { exact: true }),
           ).toBeVisible();
+        if (entry.startsWith("delivery")) {
+          await page.goto(deliveryPath);
+          await page.getByRole("link", { name: "All pull requests" }).click();
+          await page.getByRole("link", { name: /Update invoices/ }).click();
+          await expect(
+            page
+              .locator("#delivery-pr-8")
+              .getByRole("button", { name: "Merge PR" }),
+          ).toBeEnabled();
+        }
       } else {
         if (scenario === "deleted story")
           await expect(receipt).toContainText("unavailable for editing");

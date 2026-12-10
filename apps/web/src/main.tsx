@@ -8265,9 +8265,11 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
       title={moduleMeta.title}
     >
       <section className={pagePad}>
-        <PageHeading description={moduleMeta.description}>
-          {moduleMeta.title}
-        </PageHeading>
+        {module !== "delivery" || !capabilityEnabled ? (
+          <PageHeading description={moduleMeta.description}>
+            {moduleMeta.title}
+          </PageHeading>
+        ) : null}
         {workspaces.isError ? (
           <ErrorAlert
             title="Could not check workspace access"

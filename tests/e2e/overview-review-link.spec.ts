@@ -111,4 +111,19 @@ test("Overview review links keep the selected primary repository after replaceme
     ),
   ).toBeVisible();
   await expect(page.locator("#delivery-pr-7")).toHaveCount(0);
+  const queueUrl = await page
+    .getByRole("link", { name: "All pull requests" })
+    .getAttribute("href");
+  expect(
+    new URL(queueUrl!, originalReview).searchParams.get("repositoryKind"),
+  ).toBeNull();
+  const selector = page.getByRole("combobox", {
+    name: "Repository under review",
+  });
+  await expect(selector).toHaveValue("");
+  await selector.selectOption("primary_application");
+  await expect(
+    page.getByRole("link", { name: /Review replacement/ }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("sourceGeneration")).toBe(false);
 });
