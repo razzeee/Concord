@@ -1482,12 +1482,12 @@ export async function readInteractiveRunBusy(storageDir: string) {
   );
 }
 
-export async function readParkedWorkbenchCommands(storageDir: string) {
+export async function readWorkbenchCommandsToResume(storageDir: string) {
   const path = interactiveSqlitePath(storageDir);
   if (!existsSync(path)) return [];
   const db = await openNodeSqliteDatabase(path, { mode: "read-only" });
   try {
-    return await db.all<{ taskId: string; commandId: string }>(
+    const parked = await db.all<{ taskId: string; commandId: string }>(
       `SELECT CAST(id AS TEXT) AS taskId,
               json_extract(record, '$.state.checkpoint.checkpoint.commandId') AS commandId
        FROM tasks WHERE conversation_id = ? AND kind = ? AND status = 'sleeping' AND abort_requested = 0
@@ -1498,6 +1498,27 @@ export async function readParkedWorkbenchCommands(storageDir: string) {
       ROOT_CONVERSATION_ID,
       ToolTask.definition.name,
       commandResultSignal.name,
+    );
+    if (parked.length) return parked;
+    const live = await readInteractiveLiveDocument(storageDir);
+    const run = live?.run;
+    if (
+      !run ||
+      typeof run !== "object" ||
+      Array.isArray(run) ||
+      typeof run.first !== "number"
+    )
+      return [];
+    return await db.all<{ taskId: string; commandId: string }>(
+      `SELECT CAST(json_extract(record, '$.byTaskId') AS TEXT) AS taskId,
+              json_extract(record, '$.model[0].details.commandId') AS commandId
+       FROM entries WHERE conversation_id = ? AND id >= ?
+         AND json_extract(record, '$.kind') = 'pi.tool-result'
+         AND json_extract(record, '$.model[0].toolName') = 'request_command'
+         AND json_type(record, '$.model[0].details.commandId') = 'text'
+       ORDER BY id DESC LIMIT 1`,
+      ROOT_CONVERSATION_ID,
+      run.first,
     );
   } finally {
     await db.close();

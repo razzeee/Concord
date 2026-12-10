@@ -262,7 +262,7 @@ import {
   listWorktreeSkills,
   readInteractiveSubmissionId,
   readInteractiveRunBusy,
-  readParkedWorkbenchCommands,
+  readWorkbenchCommandsToResume,
   readInteractiveSubmissionReceipt,
   WorkbenchImageError,
   WorkbenchModelSwitchError,
@@ -13345,7 +13345,8 @@ export function registerPlatformExtensionRoutes(
     const { handle, result: signalResult } = delivered;
     if (
       thread.scheduleRunId &&
-      (signalResult === "delivered" ||
+      (expected ||
+        signalResult === "delivered" ||
         signalResult === "duplicate" ||
         signalResult === "not_terminal")
     ) {
@@ -13440,9 +13441,10 @@ export function registerPlatformExtensionRoutes(
       for (const thread of threads) {
         if (stopping) return;
         try {
-          for (const { commandId, taskId } of await readParkedWorkbenchCommands(
-            thread.storagePath,
-          ))
+          for (const {
+            commandId,
+            taskId,
+          } of await readWorkbenchCommandsToResume(thread.storagePath))
             await notifyWorkbenchCommandTerminal(commandId, {
               threadId: thread.id,
               taskId,
