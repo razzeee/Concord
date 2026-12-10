@@ -44,6 +44,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gt,
   ilike,
   inArray,
@@ -7325,8 +7326,7 @@ export function registerPlatformExtensionRoutes(
       .where(
         and(
           eq(workbenchMessageRequests.threadId, thread.id),
-          isNull(workbenchMessageRequests.submissionId),
-          isNotNull(workbenchMessageRequests.modelUpdate),
+          pendingWorkbenchModelUpdate(),
         ),
       );
     for (const plan of pending) {
@@ -7350,6 +7350,55 @@ export function registerPlatformExtensionRoutes(
         "Interactive thread not found",
       );
     return current;
+  }
+
+  function pendingWorkbenchModelUpdate() {
+    return and(
+      isNull(workbenchMessageRequests.submissionId),
+      isNotNull(workbenchMessageRequests.modelUpdate),
+    );
+  }
+
+  async function reconcileSearchMessageModels(workspaceId: string) {
+    const switching = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.workspaceId, workspaceId),
+          exists(
+            db
+              .select({ requestId: workbenchMessageRequests.requestId })
+              .from(workbenchMessageRequests)
+              .where(
+                and(
+                  eq(workbenchMessageRequests.threadId, interactiveThreads.id),
+                  pendingWorkbenchModelUpdate(),
+                ),
+              ),
+          ),
+        ),
+      );
+    const unreadableJournals = new Set<string>();
+    for (const thread of switching) {
+      try {
+        await withThreadMutation(thread.id, () =>
+          reconcileAcceptedMessageModels(thread, "opening"),
+        );
+      } catch (error) {
+        unreadableJournals.add(thread.id);
+        if (!(
+          error instanceof ExtensionHttpError &&
+          error.errorCode === "thread_not_found"
+        )) {
+          app.log.warn(
+            { threadId: thread.id },
+            "Could not reconcile Workbench profile for search",
+          );
+        }
+      }
+    }
+    return unreadableJournals;
   }
 
   async function clearUnacceptedModelUpdate(plan: MessagePlan) {
@@ -7435,10 +7484,9 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
-  async function readThreadJournal<T>(
+  async function requireReadableJournalThread(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
-    read: (current: typeof interactiveThreads.$inferSelect) => T | Promise<T>,
   ) {
     return withThreadMutation(thread.id, async () => {
       const current = await requireReadableThreadProfile(ctx, thread);
@@ -7447,7 +7495,7 @@ export function registerPlatformExtensionRoutes(
         current,
         await getCachedInteractiveSession(thread.id),
       );
-      return read(current);
+      return current;
     });
   }
 
@@ -8002,39 +8050,15 @@ export function registerPlatformExtensionRoutes(
   app.get(
     "/api/workspaces/:workspaceId/workbench/search",
     async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
       if (!ctx) return;
       const query = workbenchSearchQuerySchema.parse(request.query);
-      const switching = await db
-        .select()
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.workspaceId, ctx.workspaceId),
-            sql`exists (
-          select 1 from ${workbenchMessageRequests}
-          where ${workbenchMessageRequests.threadId} = ${interactiveThreads.id}
-          and ${workbenchMessageRequests.modelUpdate} is not null
-        )`,
-          ),
-        );
-      const unreadableJournals = new Set<string>();
-      for (const thread of switching) {
-        await withThreadMutation(thread.id, () =>
-          reconcileAcceptedMessageModels(thread, "opening"),
-        ).catch((error: unknown) => {
-          unreadableJournals.add(thread.id);
-          if (!(
-            error instanceof ExtensionHttpError &&
-            error.errorCode === "thread_not_found"
-          )) {
-            app.log.warn(
-              { threadId: thread.id },
-              "Could not reconcile Workbench profile for search",
-            );
-          }
-        });
-      }
+      const unreadableJournals = await reconcileSearchMessageModels(
+        ctx.workspaceId,
+      );
       reply.header("Cache-Control", "private, no-store");
       return searchWorkbench(
         db,
@@ -9531,14 +9555,14 @@ export function registerPlatformExtensionRoutes(
       };
       const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
       const target = workbenchNonNegativeIntParamSchema.parse(entryId);
-      const page = await readThreadJournal(ctx, thread, (current) =>
-        readInteractiveEntryContext(
-          current.storagePath,
-          target,
-          legacyWorkbenchQuestionAttribution(db, current.id),
-        ),
+      const current = await requireReadableJournalThread(ctx, thread);
+      const page = await readInteractiveEntryContext(
+        current.storagePath,
+        target,
+        legacyWorkbenchQuestionAttribution(db, current.id),
       );
-      if (!page)
+      const confirmed = await requireReadableJournalThread(ctx, current);
+      if (!page || confirmed.storagePath !== current.storagePath)
         throw new ExtensionHttpError(
           404,
           "message_not_found",

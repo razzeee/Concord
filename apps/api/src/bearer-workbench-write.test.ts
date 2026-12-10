@@ -724,6 +724,21 @@ describe.skipIf(!url)(
       }
     });
 
+    test("searches Workbench messages with a Workbench read token", async () => {
+      const url = `/api/workspaces/${workspaceId}/workbench/search?q=sprocket`;
+      const accepted = await app.inject({
+        url,
+        headers: { authorization: `Bearer ${readToken}` },
+      });
+      expect(accepted.statusCode, accepted.body).toBe(200);
+      const rejected = await app.inject({
+        url,
+        headers: { authorization: `Bearer ${approveToken}` },
+      });
+      expect(rejected.statusCode).toBe(403);
+      expect(rejected.json().error.code).toBe("insufficient_scope");
+    });
+
     test("creates an idle Workbench thread without a prompt via workbench:write bearer token and rejects read-only tokens", async () => {
       const readReject = await app.inject({
         method: "POST",

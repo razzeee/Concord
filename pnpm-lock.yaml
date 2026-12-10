@@ -95,6 +95,9 @@ importers:
       openid-client:
         specifier: ^6.9.1
         version: 6.9.1
+      unicode-case-folding:
+        specifier: ^2.1.0
+        version: 2.1.0
       zod:
         specifier: ^4.5.4
         version: 4.5.4
@@ -441,6 +444,9 @@ importers:
 
   packages/contracts:
     dependencies:
+      mdast-util-from-markdown:
+        specifier: ^2.0.3
+        version: 2.0.3
       zod:
         specifier: ^4.1.5
         version: 4.5.4
@@ -4957,6 +4963,9 @@ packages:
   undici@8.14.0:
     resolution: {integrity: sha512-MqM6wqORYo0jb1WFUwFKZTFWFz6VeBMPj9op5Hq+RvlrQjISQCyLEfx5+/iqOLWC/LL1HliJ5t0NP1BgYpXeVQ==}
     engines: {node: '>=22.19.0'}
+
+  unicode-case-folding@2.1.0:
+    resolution: {integrity: sha512-2eASTy6/kWvKIQbh4QSbfDN7yoT9QhV083XaOg1Yn7jFCX81R1OnuAr13G2nNYC/BOzeIDCfjj0uC39P/R5Sxw==}
 
   unicorn-magic@0.3.0:
     resolution: {integrity: sha512-+QBBXBCvifc56fsbuxZQ6Sic3wqqc3WWaqxs58gvJrcOuN83HGTCwz3oS5phzU9LthRNE9VrJCFCLUgHeeFnfA==}
@@ -9624,6 +9633,8 @@ snapshots:
   undici@7.30.5: {}
 
   undici@8.14.0: {}
+
+  unicode-case-folding@2.1.0: {}
 
   unicorn-magic@0.3.0: {}
 

@@ -35,8 +35,7 @@ export function WorkbenchSearchView({
     {
       query: {
         enabled: Boolean(q),
-        refetchInterval: (query) =>
-          query.state.data?.complete === false ? 2500 : false,
+        refetchInterval: 2500,
       },
     },
   );

@@ -1,4 +1,5 @@
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item } from "@/api/generated/models";
+import { replaceWorkbenchPromptBlocks } from "@concord/contracts";
 
 export type ComposerSkill =
   GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item;
@@ -182,10 +183,10 @@ export interface ParsedSkillMessage {
 export function parseInvokedSkillBlocks(text: string): ParsedSkillMessage {
   const loadedSkills: Array<{ name: string; source?: string }> = [];
   const seen = new Set<string>();
-  const blockRegex =
-    /\s*<skill_content\s+([^>]+)>[\s\S]*?<\/skill_content>\s*/g;
-  const displayText = text
-    .replace(blockRegex, (_full, attrStr: string) => {
+  const displayText = replaceWorkbenchPromptBlocks(
+    text,
+    (block, tag, attrStr) => {
+      if (tag !== "skill_content") return block;
       const nameMatch = /\bname="([^"]+)"/.exec(attrStr);
       const sourceMatch = /\bsource="([^"]+)"/.exec(attrStr);
       const name = nameMatch?.[1];
@@ -197,8 +198,8 @@ export function parseInvokedSkillBlocks(text: string): ParsedSkillMessage {
         });
       }
       return "\n";
-    })
-    .trim();
+    },
+  ).trim();
 
   return { displayText, loadedSkills };
 }

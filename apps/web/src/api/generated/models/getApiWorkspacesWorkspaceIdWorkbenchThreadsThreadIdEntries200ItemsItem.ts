@@ -14,6 +14,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsIt
   id: string;
   kind: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemKind;
   text: string;
+  submittedText?: string;
   author?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor;
   /** @minItems 1 */
   questionAnswers?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemQuestionAnswersItem[];

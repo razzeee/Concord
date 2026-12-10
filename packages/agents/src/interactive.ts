@@ -1,4 +1,6 @@
+import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -25,8 +27,8 @@ import {
   type CompactionPolicy,
   type CompactionSettings,
   type EntryId,
-  type EntryQuery,
   type EntryRecord,
+  type EntryQuery,
   type Report,
   type SessionEnd,
   type SignalResult,
@@ -48,6 +50,7 @@ import type {
   CacheRetention,
   ImageContent,
   TextContent,
+  ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -125,6 +128,7 @@ import {
   type WorkbenchTranscriptAttachment,
   type WorkbenchTranscriptImage,
   type WorkbenchUploadedAttachment,
+  replaceWorkbenchPromptBlocks,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -960,13 +964,67 @@ function asUnknownRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function modelRecords(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === "object" && !Array.isArray(item),
+      )
+    : [];
+}
+
+function transcriptModelMessages(value: unknown) {
+  return modelRecords(value).map((item) => {
+    const {
+      role,
+      content,
+      timestamp,
+      stopReason,
+      type,
+      text,
+      thinking,
+      toolName,
+      toolCallId,
+      isError,
+    } = item;
+    return {
+      role:
+        role === "system" ||
+        role === "user" ||
+        role === "assistant" ||
+        role === "toolResult"
+          ? role
+          : undefined,
+      content:
+        typeof content === "string" || Array.isArray(content)
+          ? content
+          : undefined,
+      timestamp:
+        typeof timestamp === "number" || typeof timestamp === "string"
+          ? timestamp
+          : undefined,
+      stopReason: typeof stopReason === "string" ? stopReason : undefined,
+      type: typeof type === "string" ? type : undefined,
+      text: typeof text === "string" ? text : undefined,
+      thinking: typeof thinking === "string" ? thinking : undefined,
+      toolName: typeof toolName === "string" ? toolName : undefined,
+      toolCallId: typeof toolCallId === "string" ? toolCallId : undefined,
+      isError: typeof isError === "boolean" ? isError : undefined,
+      id: typeof item.id === "string" ? item.id : undefined,
+      name: typeof item.name === "string" ? item.name : undefined,
+      input: item.input,
+      arguments: item.arguments,
+      details: item.details,
+      usage: item.usage,
+    };
+  });
+}
+
 function extractEntryImages(
   rawEntry: unknown,
 ): Array<{ data: string; mimeType: string }> {
   const entry = asUnknownRecord(rawEntry);
-  const modelMessages = Array.isArray(entry.model)
-    ? (entry.model as Array<Record<string, unknown>>)
-    : [];
+  const modelMessages = transcriptModelMessages(entry.model);
   const collected: Array<{ data: string; mimeType: string }> = [];
   for (const msg of modelMessages) {
     collected.push(...extractModelImageBlocks(msg.content ?? msg));
@@ -1034,25 +1092,37 @@ function normalizeTranscriptEntries(
     const entry = asUnknownRecord(rawEntry);
     const id = String(entry.id ?? items.length);
     const kind = String(entry.kind ?? "");
-    const modelMessages = Array.isArray(entry.model)
-      ? (entry.model as Array<Record<string, unknown>>)
-      : [];
+    const modelMessages = transcriptModelMessages(entry.model);
     const time = entry.createdAt ?? modelMessages[0]?.timestamp;
     const timestamp =
-      typeof time === "number" && Number.isFinite(time)
-        ? new Date(time).toISOString()
+      typeof time === "number"
+        ? journalTimestamp(time)
         : typeof time === "string"
           ? time
           : undefined;
 
     if (kind === "pi.user" || kind === "concord.user") {
+      const entryData = asUnknownRecord(entry.data);
+      if (searchOnly && typeof entryData.submittedText === "string") {
+        const author = actorSchema.safeParse(entryData.author);
+        const text = entryData.submittedText.trim();
+        if (text) {
+          items.push({
+            id,
+            kind: "user",
+            text,
+            ...(author.success ? { author: author.data } : {}),
+            timestamp,
+          });
+        }
+        continue;
+      }
       const textParts: string[] = [];
       for (const msg of modelMessages) {
         const content = msg.content ?? msg;
         const t = extractModelText(content, !searchOnly);
         if (t) textParts.push(t);
       }
-      const entryData = entry.data as Record<string, unknown> | undefined;
       if (textParts.length === 0) {
         const fallback = extractModelText(
           entryData?.content ?? "",
@@ -1071,10 +1141,13 @@ function normalizeTranscriptEntries(
             .map((parsed) => parsed.data)
         : [];
       const rawText = textParts.join("\n\n").trim();
-      const text =
+      const visibleText =
         attachments.length > 0
           ? stripAttachedFilePromptLines(rawText)
           : rawText;
+      const text = searchOnly
+        ? replaceWorkbenchPromptBlocks(visibleText, () => "\n").trim()
+        : visibleText;
       const images: WorkbenchTranscriptImage[] = (
         searchOnly ? [] : extractEntryImages(entry)
       ).map((img, index) => ({ index, mimeType: img.mimeType }));
@@ -1083,6 +1156,9 @@ function normalizeTranscriptEntries(
           id,
           kind: "user",
           text,
+          ...(typeof entryData.submittedText === "string"
+            ? { submittedText: entryData.submittedText }
+            : {}),
           ...(author ? { author } : {}),
           ...(images.length > 0 ? { images } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
@@ -1135,7 +1211,7 @@ function normalizeTranscriptEntries(
           if (msgTokens > 0) latestContextTokens = msgTokens;
         }
         const blocks = Array.isArray(msg.content)
-          ? (msg.content as Array<Record<string, unknown>>)
+          ? transcriptModelMessages(msg.content)
           : [msg];
         for (const b of blocks) {
           if (
@@ -1158,7 +1234,7 @@ function normalizeTranscriptEntries(
             textParts.push(b.text.trim());
           } else if (b.type === "toolCall" || b.type === "tool_use") {
             if (searchOnly) continue;
-            const toolName = String(b.name ?? "tool");
+            const toolName = typeof b.name === "string" ? b.name : "tool";
             const toolCallId = typeof b.id === "string" ? b.id : undefined;
             const args = b.arguments ?? b.input ?? {};
             items.push({
@@ -1182,7 +1258,7 @@ function normalizeTranscriptEntries(
         });
       }
     } else if (kind === "pi.tool-result") {
-      const data = (entry.data ?? {}) as Record<string, unknown>;
+      const data = asUnknownRecord(entry.data);
       const firstMsg = modelMessages[0];
       const toolName =
         (typeof firstMsg?.toolName === "string" && firstMsg.toolName) ||
@@ -1193,16 +1269,14 @@ function normalizeTranscriptEntries(
         (typeof firstMsg?.toolCallId === "string" && firstMsg.toolCallId) ||
         (typeof data.toolCallId === "string" ? data.toolCallId : undefined);
       const isError = Boolean(firstMsg?.isError ?? data.isError);
-      if (toolName === "question" && !isError) {
-        const details = asUnknownRecord(
-          asUnknownRecord(firstMsg?.details).concordQuestion,
-        );
+      const questionResult = readJournalQuestionResult(firstMsg);
+      if (questionResult) {
         const answer = questionTranscriptItem(
           id,
-          details,
-          toolCallId,
+          questionResult.details,
+          questionResult.toolCallId,
           timestamp,
-          extractModelText(firstMsg?.content),
+          questionResult.rawResponse,
         );
         if (answer) {
           items.push(answer);
@@ -1455,22 +1529,212 @@ type LegacyQuestionAttribution = (
   taskId: string,
 ) => Promise<{ author: Actor; respondedAt: string } | undefined>;
 
+type JournalRow = { id: number; record?: string };
+type JournalDatabase = Awaited<ReturnType<typeof openNodeSqliteDatabase>>;
+type VerifiedJournal = { version: string; cursor: number; hash: Hash };
+const verifiedJournalVersions = new Map<string, VerifiedJournal>();
+
+async function journalVersion(file: string) {
+  const [main, wal] = await Promise.all([
+    stat(file),
+    stat(`${file}-wal`).catch(() => null),
+  ]);
+  return `${main.dev}:${main.ino}:${main.birthtimeMs}/${main.ctimeMs}:${main.size}/${wal?.ctimeMs}:${wal?.size}`;
+}
+
+async function verifyJournalEntries(
+  db: JournalDatabase,
+  file: string,
+  version: string,
+) {
+  if ((await journalVersion(file)) !== version) {
+    throw new Error("Workbench journal changed during verification");
+  }
+  const cached = verifiedJournalVersions.get(file);
+  if (cached?.version === version) return cached;
+  const check = await db.get<{ quick_check: string }>(
+    "PRAGMA quick_check('entries')",
+  );
+  if (check?.quick_check !== "ok") return null;
+  if ((await journalVersion(file)) !== version) {
+    throw new Error("Workbench journal changed during verification");
+  }
+  if (
+    !verifiedJournalVersions.has(file) &&
+    verifiedJournalVersions.size >= 2048
+  ) {
+    const oldest = verifiedJournalVersions.keys().next().value;
+    if (oldest !== undefined) verifiedJournalVersions.delete(oldest);
+  }
+  const verified = { version, cursor: -1, hash: startJournalHash(version) };
+  verifiedJournalVersions.set(file, verified);
+  return verified;
+}
+
+function startJournalHash(version: string) {
+  return createHash("sha256").update(version.slice(0, version.indexOf("/")));
+}
+
+async function journalPrefixIdentity(
+  tx: Pick<JournalDatabase, "all">,
+  file: string,
+  verified: VerifiedJournal,
+  lastEntryId: number,
+) {
+  const canResume = verified.cursor <= lastEntryId;
+  let cursor = canResume ? verified.cursor : -1;
+  const hash = canResume
+    ? verified.hash.copy()
+    : startJournalHash(verified.version);
+  while (cursor < lastEntryId) {
+    const rows = await tx.all<{ id: number; record: string }>(
+      `SELECT id, record FROM entries WHERE conversation_id = ? AND id > ? AND id <= ? ORDER BY id LIMIT 16`,
+      ROOT_CONVERSATION_ID,
+      cursor,
+      lastEntryId,
+    );
+    if (!rows.length) break;
+    for (const { id, record } of rows) {
+      hash.update(`${id}:${Buffer.byteLength(record)}:`).update(record);
+      cursor = id;
+    }
+  }
+  if ((await journalVersion(file)) !== verified.version) {
+    throw new Error("Workbench journal changed during verification");
+  }
+  if (verified.cursor <= lastEntryId) {
+    verified.cursor = lastEntryId;
+    verified.hash = hash.copy();
+  }
+  return hash.digest("hex");
+}
+
+async function withReadableInteractiveJournal<T>(
+  storageDir: string,
+  read: (db: JournalDatabase, file: string, version: string) => Promise<T>,
+): Promise<T | null> {
+  const file = interactiveSqlitePath(storageDir);
+  if (!existsSync(file)) return null;
+  try {
+    const version = await journalVersion(file);
+    const db = await openNodeSqliteDatabase(file, { mode: "read-only" });
+    try {
+      return await read(db, file, version);
+    } finally {
+      await db.close();
+    }
+  } catch (error) {
+    const { code, errcode } = asUnknownRecord(error);
+    if (
+      code === "ENOENT" ||
+      (code === "ERR_SQLITE_ERROR" &&
+        typeof errcode === "number" &&
+        [1, 3, 10, 11, 14, 26].includes(errcode & 255))
+    )
+      return null;
+    throw error;
+  }
+}
+
+export function readInteractiveJournalIdentity(
+  storageDir: string,
+  lastEntryId: number,
+) {
+  return withReadableInteractiveJournal(
+    storageDir,
+    async (db, file, version) => {
+      const verified = await verifyJournalEntries(db, file, version);
+      return (
+        verified &&
+        db.transaction((tx) =>
+          journalPrefixIdentity(tx, file, verified, lastEntryId),
+        )
+      );
+    },
+  );
+}
+
+function decodeJournalEntry(payload: string, id: number) {
+  const source = asUnknownRecord(parseJson(payload));
+  if (
+    !Number.isSafeInteger(id) ||
+    source.id !== id ||
+    typeof source.kind !== "string"
+  ) {
+    return null;
+  }
+  return {
+    id,
+    kind: source.kind satisfies EntryRecord["kind"],
+    byTaskId:
+      typeof source.byTaskId === "number" &&
+      Number.isSafeInteger(source.byTaskId)
+        ? source.byTaskId
+        : undefined,
+    model: transcriptModelMessages(source.model),
+    data: asUnknownRecord(source.data),
+    createdAt: source.createdAt,
+  };
+}
+
+function readJournalQuestionResult(
+  message: ReturnType<typeof transcriptModelMessages>[number] | undefined,
+) {
+  if (
+    message?.role !== "toolResult" ||
+    message.toolName !== "question" ||
+    typeof message.toolCallId !== "string" ||
+    message.isError !== false
+  )
+    return null;
+  return {
+    role: message.role,
+    toolName: message.toolName,
+    toolCallId: message.toolCallId,
+    isError: message.isError,
+    timestamp: journalTimestamp(message.timestamp),
+    details: questionResultDetails(message),
+    rawResponse: extractModelText(message.content, false),
+  } satisfies Pick<
+    ToolResultMessage,
+    "role" | "toolName" | "toolCallId" | "isError"
+  > & {
+    timestamp: string | undefined;
+    details: Record<string, unknown>;
+    rawResponse: string;
+  };
+}
+
+function questionResultDetails(message: Record<string, unknown> | undefined) {
+  return asUnknownRecord(asUnknownRecord(message?.details).concordQuestion);
+}
+
+function journalTimestamp(value: unknown) {
+  if (typeof value !== "number") return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 async function readJournalTranscript(
-  tx: Pick<Awaited<ReturnType<typeof openNodeSqliteDatabase>>, "get">,
-  rows: { id: number }[],
+  tx: Pick<JournalDatabase, "get">,
+  rows: JournalRow[],
   searchOnly: boolean,
   attributeQuestion: LegacyQuestionAttribution,
 ) {
   const items: NormalizedTranscriptItem[] = [];
-  for (const { id } of rows) {
-    const row = await tx.get<{ record: string }>(
-      "SELECT record FROM entries WHERE conversation_id = ? AND id = ?",
-      ROOT_CONVERSATION_ID,
-      id,
-    );
-    if (!row) continue;
-    const entry: EntryRecord = JSON.parse(row.record);
-    if (entry?.id !== id || typeof entry.kind !== "string") continue;
+  for (const { id, record } of rows) {
+    const payload =
+      record ??
+      (
+        await tx.get<{ record: string }>(
+          "SELECT record FROM entries WHERE conversation_id = ? AND id = ?",
+          ROOT_CONVERSATION_ID,
+          id,
+        )
+      )?.record;
+    if (!payload) continue;
+    const entry = decodeJournalEntry(payload, id);
+    if (!entry) continue;
     if (
       searchOnly &&
       entry.kind === "pi.user" &&
@@ -1478,25 +1742,18 @@ async function readJournalTranscript(
     ) {
       const submitted = await tx.get<{ id: number }>(
         `SELECT id FROM submissions WHERE conversation_id = ?
-         AND json_extract(record, '$.entry') = ? AND json_extract(record, '$.type') = 'input' LIMIT 1`,
+         AND CASE WHEN json_valid(record) THEN
+           json_extract(record, '$.entry') = ? AND json_extract(record, '$.type') = 'input'
+         END LIMIT 1`,
         ROOT_CONVERSATION_ID,
         id,
       );
       if (!submitted) continue;
     }
     if (entry.kind === "pi.tool-result") {
-      const result = entry.model?.[0];
-      if (
-        result?.role === "toolResult" &&
-        result.toolName === "question" &&
-        !result.isError &&
-        entry.byTaskId !== undefined
-      ) {
-        const details = asUnknownRecord(
-          asUnknownRecord(result.details).concordQuestion,
-        );
-        const rawResponse = extractModelText(result.content, false);
-        const timestamp = new Date(result.timestamp).toISOString();
+      const result = readJournalQuestionResult(entry.model[0]);
+      if (result && entry.byTaskId !== undefined) {
+        const { details, rawResponse, timestamp } = result;
         const recorded = questionTranscriptItem(
           String(id),
           details,
@@ -1526,17 +1783,17 @@ async function readJournalTranscript(
         const input = await tx.get<{ record: string }>(
           `SELECT entries.record FROM tasks JOIN entries
            ON entries.conversation_id = tasks.conversation_id
-           AND entries.id = json_extract(tasks.record, '$.input.assistant')
+           AND entries.id = CASE WHEN json_valid(tasks.record)
+             THEN json_extract(tasks.record, '$.input.assistant') END
            WHERE tasks.id = ? AND tasks.conversation_id = ?`,
           entry.byTaskId,
           ROOT_CONVERSATION_ID,
         );
-        const assistant: EntryRecord | undefined =
-          input && JSON.parse(input.record);
-        const message = assistant?.model?.[0];
-        const call =
+        const assistant = asUnknownRecord(input && parseJson(input.record));
+        const [message] = transcriptModelMessages(assistant.model);
+        const matchesQuestion =
           message?.role === "assistant"
-            ? message.content.find(
+            ? transcriptModelMessages(message.content).find(
                 (block) =>
                   block.type === "toolCall" &&
                   block.id === result.toolCallId &&
@@ -1544,7 +1801,7 @@ async function readJournalTranscript(
               )
             : undefined;
         const parameters = questionParametersSchema.safeParse(
-          call?.type === "toolCall" ? call.arguments : undefined,
+          matchesQuestion?.arguments,
         );
         const response = questionResponseSchema.safeParse(
           parseJson(rawResponse),
@@ -1588,56 +1845,75 @@ export async function readInteractiveSearchBatch(
     lastEntryId: number;
     beforeEntryId: number | null;
     complete: boolean;
+    journalIdentity?: string;
   },
   limit: number,
   attributeQuestion: LegacyQuestionAttribution,
 ) {
-  const file = interactiveSqlitePath(storageDir);
-  if (!existsSync(file)) return null;
-  const db = await openNodeSqliteDatabase(file, { mode: "read-only" });
-  try {
-    return await db.transaction(async (tx) => {
-      type Row = { id: number };
-      const { lastEntryId, beforeEntryId, complete } = state;
-      const initial = lastEntryId === 0 && !complete;
-      const historical = initial
-        ? await tx.all<Row>(
-            `SELECT id FROM entries WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`,
-            ROOT_CONVERSATION_ID,
-            limit + 1,
-          )
-        : beforeEntryId !== null
+  return withReadableInteractiveJournal(
+    storageDir,
+    async (db, file, version) => {
+      const verified = await verifyJournalEntries(db, file, version);
+      if (!verified) return null;
+      return db.transaction(async (tx) => {
+        type Row = { id: number };
+        const { lastEntryId, beforeEntryId, complete } = state;
+        const previousIdentity = await journalPrefixIdentity(
+          tx,
+          file,
+          verified,
+          lastEntryId,
+        );
+        if (state.journalIdentity && state.journalIdentity !== previousIdentity)
+          return null;
+        const initial = lastEntryId === 0 && !complete;
+        const historical = initial
           ? await tx.all<Row>(
-              `SELECT id FROM entries WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+              `SELECT id FROM entries WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`,
               ROOT_CONVERSATION_ID,
-              beforeEntryId,
+              limit + 1,
+            )
+          : beforeEntryId !== null
+            ? await tx.all<Row>(
+                `SELECT id FROM entries WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+                ROOT_CONVERSATION_ID,
+                beforeEntryId,
+                limit + 1,
+              )
+            : [];
+        const recent = !initial
+          ? await tx.all<Row>(
+              `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?`,
+              ROOT_CONVERSATION_ID,
+              lastEntryId,
               limit + 1,
             )
           : [];
-      const recent = !initial
-        ? await tx.all<Row>(
-            `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?`,
-            ROOT_CONVERSATION_ID,
-            lastEntryId,
-            limit + 1,
-          )
-        : [];
-      const remainingBefore =
-        historical.length > limit ? historical[limit - 1]!.id : null;
-      const batch = [
-        ...historical.slice(0, limit).reverse(),
-        ...recent.slice(0, limit),
-      ];
-      return {
-        lastEntryId: Math.max(lastEntryId, batch.at(-1)?.id ?? 0),
-        beforeEntryId: remainingBefore,
-        complete: remainingBefore === null && recent.length <= limit,
-        items: await readJournalTranscript(tx, batch, true, attributeQuestion),
-      };
-    });
-  } finally {
-    await db.close();
-  }
+        const remainingBefore =
+          historical.length > limit ? historical[limit - 1]!.id : null;
+        const batch = [
+          ...historical.slice(0, limit).reverse(),
+          ...recent.slice(0, limit),
+        ];
+        const nextEntryId = Math.max(lastEntryId, batch.at(-1)?.id ?? 0);
+        return {
+          lastEntryId: nextEntryId,
+          journalIdentity:
+            nextEntryId === lastEntryId
+              ? previousIdentity
+              : await journalPrefixIdentity(tx, file, verified, nextEntryId),
+          beforeEntryId: remainingBefore,
+          complete: remainingBefore === null && recent.length <= limit,
+          items: await readJournalTranscript(
+            tx,
+            batch,
+            true,
+            attributeQuestion,
+          ),
+        };
+      });
+    },
+  );
 }
 
 export async function readInteractiveEntryContext(
@@ -1645,41 +1921,79 @@ export async function readInteractiveEntryContext(
   entryId: number,
   attributeQuestion: LegacyQuestionAttribution,
 ): Promise<WorkbenchThreadEntriesPage | null> {
-  const file = interactiveSqlitePath(storageDir);
-  if (!existsSync(file)) return null;
-  const db = await openNodeSqliteDatabase(file, { mode: "read-only" });
-  try {
-    return await db.transaction(async (tx) => {
-      const before = await tx.all<{ id: number }>(
-        `SELECT id FROM entries WHERE conversation_id = ? AND id <= ? ORDER BY id DESC LIMIT 26`,
+  return withReadableInteractiveJournal(storageDir, (db) =>
+    db.transaction(async (tx) => {
+      const target = await tx.get<JournalRow>(
+        `SELECT id, record FROM entries WHERE conversation_id = ? AND id = ?`,
         ROOT_CONVERSATION_ID,
         entryId,
       );
-      if (before[0]?.id !== entryId) return null;
-      const target = (
-        await readJournalTranscript(tx, [before[0]], true, attributeQuestion)
-      ).find((item) => item.id === String(entryId) && item.text);
       if (!target) return null;
-      const after = await tx.all<{ id: number }>(
-        `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 24`,
-        ROOT_CONVERSATION_ID,
-        entryId,
+      const [searchableTarget] = await readJournalTranscript(
+        tx,
+        [target],
+        true,
+        attributeQuestion,
       );
-      const older = before.length === 26 ? before.pop() : undefined;
+      if (!searchableTarget?.text) return null;
+      async function readSide(earlier: boolean) {
+        let cursor = entryId;
+        let items: NormalizedTranscriptItem[] = [];
+        while (true) {
+          const direction = earlier ? "id < ?" : "id > ?";
+          const order = earlier ? "DESC" : "ASC";
+          const visible =
+            cursor === entryId
+              ? ""
+              : `AND CASE WHEN json_valid(record) THEN
+            json_extract(record, '$.kind') IN ('pi.user', 'concord.user', 'pi.assistant')
+            OR (json_extract(record, '$.kind') = 'pi.tool-result'
+              AND json_extract(record, '$.model[0].toolName') = 'question') END`;
+          const rows = await tx.all<JournalRow>(
+            `SELECT id, record FROM entries WHERE conversation_id = ? AND ${direction}
+             ${visible} ORDER BY id ${order} LIMIT 25`,
+            ROOT_CONVERSATION_ID,
+            cursor,
+          );
+          const hasMore = rows.length > 24;
+          if (hasMore) rows.pop();
+          const page = await readJournalTranscript(
+            tx,
+            earlier ? rows.reverse() : rows,
+            false,
+            attributeQuestion,
+          );
+          const conversational = page.some(
+            ({ kind }) =>
+              kind === "user" || kind === "assistant" || kind === "question",
+          );
+          if (cursor === entryId || conversational) {
+            items = earlier ? [...page, ...items] : [...items, ...page];
+          }
+          if (!hasMore || conversational) {
+            return {
+              items,
+              beforeEntryId:
+                earlier && hasMore ? String(rows[0]!.id - 1) : null,
+            };
+          }
+          cursor = earlier ? rows[0]!.id : rows.at(-1)!.id;
+        }
+      }
+      const [before, after, displayTarget] = await Promise.all([
+        readSide(true),
+        readSide(false),
+        searchableTarget.kind === "question"
+          ? [searchableTarget]
+          : readJournalTranscript(tx, [target], false, attributeQuestion),
+      ]);
       return {
-        items: await readJournalTranscript(
-          tx,
-          [...before.reverse(), ...after],
-          false,
-          attributeQuestion,
-        ),
-        beforeEntryId: older ? String(older.id) : null,
-        hasEarlier: Boolean(older),
+        items: [...before.items, ...displayTarget, ...after.items],
+        beforeEntryId: before.beforeEntryId,
+        hasEarlier: before.beforeEntryId !== null,
       };
-    });
-  } finally {
-    await db.close();
-  }
+    }),
+  );
 }
 
 export async function readInteractiveSubmissionId(
@@ -2974,12 +3288,12 @@ export async function openInteractivePiSession(
         sizeBytes: file.sizeBytes,
       }));
       const entryData = {
+        submittedText: trimmedContent,
         ...(author ? { author } : {}),
         ...(transcriptAttachments.length > 0
           ? { attachments: transcriptAttachments }
           : {}),
       };
-      const hasEntryData = Boolean(author) || transcriptAttachments.length > 0;
 
       const sub = await conversation.submit(
         {
@@ -2991,9 +3305,7 @@ export async function openInteractivePiSession(
                 requestId: `${actorId}:${typeof actor === "object" && "requestId" in actor ? actor.requestId : crypto.randomUUID()}`,
               }
             : {}),
-          ...(hasEntryData
-            ? { entry: { kind: "concord.user", data: entryData } }
-            : {}),
+          entry: { kind: "concord.user", data: entryData },
         },
         BACKGROUND_CONTEXT,
       );

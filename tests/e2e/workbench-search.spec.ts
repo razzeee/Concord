@@ -45,6 +45,8 @@ test("searches Workbench messages from the rail and command palette", async ({
     commands: [],
   };
   const passage = "The importer still uses the legacy format.";
+  const quotedCode =
+    '<mentioned_file path="example">quoted_marker</mentioned_file>';
   const historical = {
     ...thread,
     id: "153483ba-6d51-49cd-b3b7-e4f9157eb741",
@@ -67,6 +69,9 @@ test("searches Workbench messages from the rail and command palette", async ({
   };
   let backfilling = true;
   let answered = false;
+  let copperArrived = false;
+  const followUp = "We can ship the importer fix.";
+  let followUpSent = false;
   const resultFor = (entryId: string, snippet: string) => ({
     entryId,
     kind: "user",
@@ -99,7 +104,9 @@ test("searches Workbench messages from the rail and command palette", async ({
       const query = url.searchParams.get("q");
       const items =
         query === "copper"
-          ? []
+          ? copperArrived
+            ? [resultFor("8", "We found the copper fitting.")]
+            : []
           : query === "request_command"
             ? [resultFor("4", "Call `request_command` before the importer.")]
             : query === question.answer || query === "Remove the importer"
@@ -154,6 +161,11 @@ test("searches Workbench messages from the rail and command palette", async ({
       answered = true;
       return route.fulfill({ json: { responded: true } });
     }
+    if (path === `${root}/threads/${thread.id}/messages`) {
+      expect(route.request().postDataJSON().content).toBe(followUp);
+      followUpSent = true;
+      return route.fulfill({ status: 201, json: { submissionId: "51" } });
+    }
     const responses: Record<string, unknown> = {
       "/api/account/theme": { themePreference: "system" },
       "/api/session": { user: { ...user, themePreference: "system" } },
@@ -168,6 +180,9 @@ test("searches Workbench messages from the rail and command palette", async ({
         ...detail,
         view: {
           ...detail.view,
+          items: followUpSent
+            ? [...detail.view.items, { id: "51", kind: "user", text: followUp }]
+            : detail.view.items,
           pendingQuestions: answered
             ? []
             : [
@@ -229,7 +244,13 @@ test("searches Workbench messages from the rail and command palette", async ({
       [`${root}/threads/${thread.id}/entries/4`]: {
         items: [
           { id: "3", kind: "assistant", text: "What does the importer use?" },
-          { id: "4", kind: "user", text: passage, author: user },
+          {
+            id: "4",
+            kind: "user",
+            text: `${passage}\n\n\`\`\`xml\n${quotedCode}\n\`\`\`\n\n<mentioned_file path="context">injected_context</mentioned_file>`,
+            submittedText: `${passage}\n\n\`\`\`xml\n${quotedCode}\n\`\`\``,
+            author: user,
+          },
           { id: "5", kind: "assistant", text: "That explains the old output." },
         ],
         beforeEntryId: null,
@@ -272,6 +293,10 @@ test("searches Workbench messages from the rail and command palette", async ({
   ).toBeVisible();
   backfilling = false;
   await expect(page.getByText("No matching messages.")).toBeVisible();
+  copperArrived = true;
+  await expect(
+    page.getByRole("link", { name: /copper fitting/ }),
+  ).toBeVisible();
 
   await searchFor("request_command");
   await expect(
@@ -286,6 +311,9 @@ test("searches Workbench messages from the rail and command palette", async ({
   await expect(
     page.getByRole("region", { name: "Linked message" }),
   ).toContainText(passage);
+  await expect(
+    page.getByRole("region", { name: "Linked message" }),
+  ).toContainText(quotedCode);
   await expect(page.getByText("That explains the old output.")).toBeVisible();
   await page.goBack();
   await expect(input).toHaveValue("legacy importer");
@@ -371,4 +399,11 @@ test("searches Workbench messages from the rail and command palette", async ({
   await composer.fill("Preserve this draft.");
   await page.getByRole("link", { name: "Jump to latest" }).click();
   await expect(composer).toHaveValue("Preserve this draft.");
+
+  await page.goto(`/platform/workbench/${thread.number}?message=4`);
+  await expect(linked).toContainText(passage);
+  await composer.fill(followUp);
+  await composer.press("Enter");
+  await expect(linked).toHaveCount(0);
+  await expect(page.getByText(followUp, { exact: true })).toBeVisible();
 });

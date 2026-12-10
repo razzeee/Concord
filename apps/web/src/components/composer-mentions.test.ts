@@ -93,4 +93,19 @@ describe("composer-mentions", () => {
       ],
     });
   });
+
+  it("preserves quoted mention tags and strips generated context with fenced code", () => {
+    const literal = '<mentioned_file path="example">quoted</mentioned_file>';
+    const text = [
+      `Test \`${literal}\``,
+      `- \`\`\`xml\n  ${literal}\n  \`\`\`\``,
+      `> \`\`\`xml\n> ${literal}`,
+    ].join("\n\n");
+    const context =
+      '<mentioned_file path="src/app.md">\n```ts\nconst hidden = true;\n```\n</mentioned_file>';
+    expect(parseMentionContextBlocks(`${text}\n\n${context}`)).toEqual({
+      displayText: text,
+      loadedMentions: [{ kind: "file", path: "src/app.md" }],
+    });
+  });
 });

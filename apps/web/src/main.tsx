@@ -62,6 +62,7 @@ import {
   type UpdateThemePreference,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
+  workbenchNonNegativeIntParamSchema,
   workbenchSearchQuerySchema,
   type IndexedContextArtifact,
 } from "@concord/contracts";
@@ -903,21 +904,22 @@ const workbenchThreadRoute = createRoute({
   path: "/workbench/$threadNumber",
   validateSearch: (
     search: Record<string, unknown>,
-  ): { draft?: string; findingDraft?: string; message?: string } => ({
-    ...(typeof search.draft === "string" && search.draft
-      ? { draft: search.draft }
-      : {}),
-    ...(typeof search.findingDraft === "string" && search.findingDraft
-      ? { findingDraft: search.findingDraft }
-      : {}),
-    ...(typeof search.message === "string" && /^\d+$/.test(search.message)
-      ? { message: search.message }
-      : typeof search.message === "number" &&
-          Number.isSafeInteger(search.message) &&
-          search.message >= 0
-        ? { message: String(search.message) }
+  ): { draft?: string; findingDraft?: string; message?: string } => {
+    const message = workbenchNonNegativeIntParamSchema.safeParse(
+      typeof search.message === "number"
+        ? String(search.message)
+        : search.message,
+    );
+    return {
+      ...(typeof search.draft === "string" && search.draft
+        ? { draft: search.draft }
         : {}),
-  }),
+      ...(typeof search.findingDraft === "string" && search.findingDraft
+        ? { findingDraft: search.findingDraft }
+        : {}),
+      ...(message.success ? { message: String(message.data) } : {}),
+    };
+  },
   beforeLoad: ({ params: { threadNumber } }) => {
     if (!/^[1-9]\d*$/.test(threadNumber)) throw notFound();
   },
