@@ -49,7 +49,10 @@ import {
   ReviewFindingsBar,
   type ReviewFindingFilter,
 } from "@/components/review-findings-bar";
-import type { WorkbenchRouteSearch } from "@/interactive-workbench-view";
+import type {
+  SelectWorkbenchThread,
+  WorkbenchRouteSearch,
+} from "@/interactive-workbench-view";
 const InteractiveWorkbenchPanel = lazy(() =>
   import("@/interactive-workbench-view").then((m) => ({
     default: m.InteractiveWorkbenchPanel,
@@ -492,13 +495,7 @@ export function AgentWorkbenchView({
   workspace: Workspace | undefined;
   workspaceId: string;
   search: WorkbenchRouteSearch;
-  onSelect: (
-    selection: {
-      id: string;
-      number?: number | undefined;
-    } | null,
-    opts?: { replace?: boolean },
-  ) => void;
+  onSelect: SelectWorkbenchThread;
   onClearDraft: () => void;
 }) {
   return (

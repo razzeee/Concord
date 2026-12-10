@@ -4039,11 +4039,13 @@ export async function processContextDraftPublication(
         encryptionKey,
       )
     : undefined;
-  const snapshot = await reader({
-    url: prepared.connection.url!,
-    revision: prepared.draft.baseRevision,
-    ...(credential !== undefined ? { credential } : {}),
-  });
+  const snapshot = await reader(
+    omitUndefined({
+      url: prepared.connection.url!,
+      revision: prepared.draft.baseRevision,
+      credential,
+    }),
+  );
   if (snapshot.revision !== prepared.draft.baseRevision)
     throw new Error("revision_mismatch");
   const errors = validateContextDraft(
@@ -4940,11 +4942,13 @@ export async function processContextIndex(
           encryptionKey,
         )
       : undefined;
-    const snapshot = await reader({
-      url: prepared.revision.url,
-      revision: data.revision,
-      ...(credential !== undefined ? { credential } : {}),
-    });
+    const snapshot = await reader(
+      omitUndefined({
+        url: prepared.revision.url,
+        revision: data.revision,
+        credential,
+      }),
+    );
     if (snapshot.revision !== data.revision)
       throw new Error("revision_mismatch");
     const parsed = parseContextSnapshot(
@@ -5358,12 +5362,14 @@ export async function processApplicationIndex(
           encryptionKey,
         )
       : undefined;
-    const snapshot = await reader({
-      url: prepared.revision.url,
-      revision: data.revision,
-      isolationKey: data.connectionId,
-      ...(credential !== undefined ? { credential } : {}),
-    });
+    const snapshot = await reader(
+      omitUndefined({
+        url: prepared.revision.url,
+        revision: data.revision,
+        isolationKey: data.connectionId,
+        credential,
+      }),
+    );
     if (snapshot.revision !== data.revision)
       throw new Error("revision_mismatch");
     const index = deriveApplicationIndex(snapshot.files);

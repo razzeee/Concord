@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
 import { reactErrorOptions } from "@/lib/reporting";
 import {
   StrictMode,
@@ -3208,28 +3209,25 @@ const analysisStatusLabel = (status: AnalysisSession["status"]) =>
 
 function useWorkbenchThreadSelect(workspaceSlug: string) {
   const navigate = useNavigate();
-  return useCallback(
-    (
-      next: { id: string; number?: number | undefined } | null,
-      opts?: { replace?: boolean },
-    ) => {
+  return useCallback<SelectWorkbenchThread>(
+    (next, opts) => {
       if (next) {
         if (!next.number) return;
         void navigate({
+          ...opts,
           to: "/$workspaceSlug/workbench/$threadNumber",
           params: {
             workspaceSlug,
             threadNumber: String(next.number),
           },
-          ...(opts?.replace !== undefined ? { replace: opts.replace } : {}),
         });
         return;
       }
       void navigate({
+        ...opts,
         to: "/$workspaceSlug/workbench",
         params: { workspaceSlug },
         search: {},
-        ...(opts?.replace !== undefined ? { replace: opts.replace } : {}),
       });
     },
     [navigate, workspaceSlug],

@@ -773,6 +773,11 @@ export type WorkbenchRouteSearch = {
   title?: string | undefined;
 };
 
+export type SelectWorkbenchThread = (
+  selection: { id: string; number?: number | undefined } | null,
+  opts?: { replace?: boolean },
+) => void;
+
 export function InteractiveWorkbenchPanel({
   workspaceId,
   search,
@@ -783,10 +788,7 @@ export function InteractiveWorkbenchPanel({
 }: {
   workspaceId: string;
   search: WorkbenchRouteSearch;
-  onSelect: (
-    selection: { id: string; number?: number | undefined } | null,
-    opts?: { replace?: boolean },
-  ) => void;
+  onSelect: SelectWorkbenchThread;
   onClearDraft: () => void;
   canEdit: boolean;
   canManageSchedules?: boolean;

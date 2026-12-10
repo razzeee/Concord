@@ -8,6 +8,9 @@ import {
   workbenchThreadNextCursorHeader,
   workbenchThreadSchema,
   workbenchThreadSummarySchema,
+  type Actor,
+  type InteractiveTranscriptItem,
+  type WorkbenchTranscriptAttachment,
   type WorkbenchThreadEntriesPage,
   type WorkbenchSnapshotCursor,
   type WorkbenchThread,
@@ -27,24 +30,16 @@ export type {
   WorkbenchThreadSummary,
 };
 
-export interface WorkbenchActor {
-  id: string;
-  name: string;
-  email?: string;
+export interface WorkbenchActor extends Pick<Actor, "id" | "name"> {
+  email?: Actor["email"];
 }
 
-export interface WorkbenchViewItem {
-  id: string;
-  kind:
-    "user" | "assistant" | "thinking" | "tool_call" | "tool_result" | "system";
-  text: string;
+export interface WorkbenchViewItem extends Omit<
+  InteractiveTranscriptItem,
+  "author" | "attachments"
+> {
   author?: WorkbenchActor | undefined;
-  images?: Array<{ index: number; mimeType: string }> | undefined;
-  attachments?: Array<{ name: string }> | undefined;
-  toolName?: string | undefined;
-  toolCallId?: string | undefined;
-  isError?: boolean | undefined;
-  timestamp?: string | undefined;
+  attachments?: Pick<WorkbenchTranscriptAttachment, "name">[] | undefined;
 }
 
 export interface WorkbenchActiveTool {

@@ -8060,14 +8060,7 @@ export function registerPlatformExtensionRoutes(
         params.threadId,
       );
       return readThreadSession(ctx, thread, (handle) =>
-        handle.entries({
-          ...(parsedQuery.data.before !== undefined
-            ? { before: parsedQuery.data.before }
-            : {}),
-          ...(parsedQuery.data.limit !== undefined
-            ? { limit: parsedQuery.data.limit }
-            : {}),
-        }),
+        handle.entries(omitUndefined(parsedQuery.data)),
       );
     },
   );

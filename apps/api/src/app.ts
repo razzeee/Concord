@@ -961,11 +961,13 @@ export async function createApp(options: AppOptions) {
         : undefined;
       let snapshot;
       try {
-        snapshot = await options.repositorySnapshotReader({
-          url: connection.url,
-          revision: connection.currentRevision,
-          ...(credential !== undefined ? { credential } : {}),
-        });
+        snapshot = await options.repositorySnapshotReader(
+          omitUndefined({
+            url: connection.url,
+            revision: connection.currentRevision,
+            credential,
+          }),
+        );
       } catch {
         throw new HttpError(
           502,
