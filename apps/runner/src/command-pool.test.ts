@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createCommandPool } from "./command-pool.js";
 import { inventory } from "./command-runtime-fixtures.js";
-import { spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
+import { promisify } from "node:util";
 
 test("a quota slot is exclusive across restart and cannot be reused before verified cleanup", async () => {
   const root = await mkdtemp(join(tmpdir(), "runtime-pool-"));
@@ -17,30 +18,15 @@ test("a quota slot is exclusive across restart and cannot be reused before verif
     await pool.verify();
     expect((await pool.lease("one"))?.id).toBe("slot-01");
     expect(await pool.lease("two")).toBeNull();
-    const script = `import {createCommandPool} from ${JSON.stringify(new URL("./command-pool.ts", import.meta.url).href)}; const pool=await createCommandPool(${JSON.stringify(root)},${JSON.stringify(inventory)},async()=>{throw Error("unexpected revalidation")}); console.log(JSON.stringify([await pool.lease("one"),await pool.lease("other")]));pool.close();`;
-    const output = await new Promise<string>((resolve, reject) => {
-      const child = spawn(
-        process.execPath,
-        [
-          "--import",
-          createRequire(import.meta.url).resolve("tsx"),
-          "--input-type=module",
-          "-e",
-          script,
-        ],
-        { stdio: ["ignore", "pipe", "pipe"] },
-      );
-      let stdout = "";
-      child.stdout.on("data", (bytes) => {
-        stdout += bytes;
-      });
-      child.stderr.on("data", () => {});
-      child.once("error", reject);
-      child.once("close", (code) =>
-        code === 0 ? resolve(stdout) : reject(new Error("pool child failed")),
-      );
-    });
-    expect(JSON.parse(output)).toMatchObject([{ id: "slot-01" }, null]);
+    const script = `import {createCommandPool} from ${JSON.stringify(new URL("./command-pool.js", import.meta.url).href)}; const pool=await createCommandPool(${JSON.stringify(root)},${JSON.stringify(inventory)},async()=>{throw Error("unexpected revalidation")}); console.log(JSON.stringify([await pool.lease("one"),await pool.lease("other")]));pool.close();`;
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "--import",
+      createRequire(import.meta.url).resolve("tsx"),
+      "--input-type=module",
+      "-e",
+      script,
+    ]);
+    expect(JSON.parse(stdout)).toMatchObject([{ id: "slot-01" }, null]);
     pool.close();
     pool = await open();
     expect((await pool.lease("one"))?.id).toBe("slot-01");
