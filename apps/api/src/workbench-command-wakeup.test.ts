@@ -392,11 +392,17 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     });
 
     const signalCommandResult = vi.fn(async () => "delivered" as const);
+    let journalReadFailed = false;
     const journal = vi
       .spyOn(interactive, "readWorkbenchCommandsToResume")
-      .mockImplementation(async (path) =>
-        path === thread!.storagePath ? [{ commandId, taskId: "7" }] : [],
-      );
+      .mockImplementation(async (path) => {
+        if (path !== thread!.storagePath) return [];
+        if (terminalAtRestart && !journalReadFailed) {
+          journalReadFailed = true;
+          throw new Error("Temporary journal read failure");
+        }
+        return [{ commandId, taskId: "7" }];
+      });
     const openSpy = vi
       .spyOn(workbench, "getOrOpenInteractiveSession")
       .mockResolvedValue({
@@ -411,7 +417,9 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
           .where(eq(commandRequests.id, commandId));
       }
       await app.listen({ host: "127.0.0.1", port: 0 });
-      await expect.poll(() => openSpy.mock.calls.length).toBe(1);
+      await expect
+        .poll(() => openSpy.mock.calls.length, { timeout: 5000 })
+        .toBe(1);
       if (terminalAtRestart) {
         expect(signalCommandResult).toHaveBeenCalledWith("7", loaded);
       } else {

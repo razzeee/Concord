@@ -793,6 +793,9 @@ test("request_command reuses memoized idempotencyKey when interrupted before par
     });
     await session.submit("Run status");
     await firstCallStarted;
+    expect(await readWorkbenchCommandsToResume(storageDir)).toEqual([
+      { taskId: expect.any(String), commandId: seenKeys[0] },
+    ]);
 
     const closing = session.close();
     rejectFirstCall(new Error("simulated crash"));

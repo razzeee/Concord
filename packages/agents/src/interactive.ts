@@ -1489,11 +1489,12 @@ export async function readWorkbenchCommandsToResume(storageDir: string) {
   try {
     const parked = await db.all<{ taskId: string; commandId: string }>(
       `SELECT CAST(id AS TEXT) AS taskId,
-              json_extract(record, '$.state.checkpoint.checkpoint.commandId') AS commandId
+              coalesce(json_extract(record, '$.state.checkpoint.checkpoint.commandId'),
+                       json_extract(record, '$.memos.command_idempotency_key')) AS commandId
        FROM tasks WHERE conversation_id = ? AND kind = ? AND abort_requested = 0
          AND status IN ('sleeping', 'running', 'pending')
          AND json_extract(record, '$.state.checkpoint.phase') IN ('parked', 'execute')
-         AND json_type(record, '$.state.checkpoint.checkpoint.commandId') = 'text'`,
+         AND typeof(commandId) = 'text'`,
       ROOT_CONVERSATION_ID,
       ToolTask.definition.name,
     );

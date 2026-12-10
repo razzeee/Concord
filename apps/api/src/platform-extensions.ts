@@ -13417,47 +13417,61 @@ export function registerPlatformExtensionRoutes(
   );
 
   let stopping = false;
+  const recoveryTimers = new Set<NodeJS.Timeout>();
+  async function retryRecovery(operation: () => Promise<void>, delay = 1000) {
+    if (stopping) return;
+    try {
+      await operation();
+    } catch (err) {
+      if (stopping) return;
+      app.log.warn({ err }, "Retrying Workbench command recovery");
+      const timer = setTimeout(() => {
+        recoveryTimers.delete(timer);
+        void retryRecovery(operation, Math.min(delay * 2, 60_000));
+      }, delay);
+      recoveryTimers.add(timer.unref());
+    }
+  }
   app.addHook("onClose", async () => {
     stopping = true;
+    for (const timer of recoveryTimers) clearTimeout(timer);
+    recoveryTimers.clear();
   });
   app.addHook("onListen", async () => {
     let cursor: string | undefined;
-    while (!stopping) {
-      const threads = await db
-        .select({
-          id: interactiveThreads.id,
-          storagePath: interactiveThreads.storagePath,
-        })
-        .from(interactiveThreads)
-        .where(
-          and(
-            eq(interactiveThreads.status, "active"),
-            cursor ? gt(interactiveThreads.id, cursor) : undefined,
-          ),
-        )
-        .orderBy(asc(interactiveThreads.id))
-        .limit(100);
-      if (!threads.length) break;
-      for (const thread of threads) {
-        if (stopping) return;
-        try {
-          for (const {
-            commandId,
-            taskId,
-          } of await readWorkbenchCommandsToResume(thread.storagePath))
-            await notifyWorkbenchCommandTerminal(commandId, {
-              threadId: thread.id,
+    await retryRecovery(async () => {
+      while (!stopping) {
+        const threads = await db
+          .select({
+            id: interactiveThreads.id,
+            storagePath: interactiveThreads.storagePath,
+          })
+          .from(interactiveThreads)
+          .where(
+            and(
+              eq(interactiveThreads.status, "active"),
+              cursor ? gt(interactiveThreads.id, cursor) : undefined,
+            ),
+          )
+          .orderBy(asc(interactiveThreads.id))
+          .limit(100);
+        if (!threads.length) break;
+        for (const thread of threads) {
+          if (stopping) return;
+          await retryRecovery(async () => {
+            for (const {
+              commandId,
               taskId,
-            });
-        } catch (err) {
-          app.log.warn(
-            { err, threadId: thread.id },
-            "Could not recover parked Workbench commands",
-          );
+            } of await readWorkbenchCommandsToResume(thread.storagePath))
+              await notifyWorkbenchCommandTerminal(commandId, {
+                threadId: thread.id,
+                taskId,
+              });
+          });
         }
+        cursor = threads.at(-1)!.id;
       }
-      cursor = threads.at(-1)!.id;
-    }
+    });
   });
 
   const withRunCancellationAccess: ScheduleRouteDependencies["withRunCancellationAccess"] =
