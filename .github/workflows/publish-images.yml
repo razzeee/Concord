@@ -29,6 +29,7 @@ jobs:
         run: |
           export CONCORD_IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY,,}"
           export CONCORD_IMAGE_TAG="$GITHUB_SHA"
+          export CONCORD_BUILD_COMMIT="$GITHUB_SHA"
           services=(api worker runner web)
           latest_tags=()
           for service in "${services[@]}"; do

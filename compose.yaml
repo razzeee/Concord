@@ -161,6 +161,7 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
+        CONCORD_BUILD_COMMIT: ${CONCORD_BUILD_COMMIT:-}
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
         VITE_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     ports:
