@@ -1,0 +1,7 @@
+{
+  "name": "concord-command-browser-runtime",
+  "private": true,
+  "dependencies": {
+    "specpi-browser-qa": "0.3.0"
+  }
+}

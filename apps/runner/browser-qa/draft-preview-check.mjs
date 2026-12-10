@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import assert from "node:assert/strict";
 
 const fixture = process.argv[2];
@@ -11,10 +11,15 @@ let server;
 let outcome = "Blocked";
 let observation = "The disposable preview could not start.";
 let screenshot = null;
+let profileRoot;
 try {
-  const { startDraftPreview } = await import("./draft-preview.mjs");
+  const { startDraftPreview } = await import("/inputs/code/draft-preview.mjs");
   server = await startDraftPreview(fixture);
   observation = "The pinned browser QA runtime is unavailable.";
+  process.env.PLAYWRIGHT_BROWSERS_PATH = "/opt/concord/browser-qa/browsers";
+  profileRoot = await mkdtemp("/workspace/browser-");
+  process.env.TMPDIR = profileRoot;
+  process.env.HOME = profileRoot;
   const { loadBrowserRuntime } =
     await import("/opt/concord/browser-qa/node_modules/specpi-browser-qa/src/core.mjs");
   const { playwright } = await loadBrowserRuntime();
@@ -99,6 +104,7 @@ try {
 } finally {
   await browser?.close();
   server?.close();
+  if (profileRoot) await rm(profileRoot, { recursive: true, force: true });
 }
 console.log(
   JSON.stringify({

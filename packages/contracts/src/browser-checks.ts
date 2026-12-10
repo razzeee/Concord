@@ -45,13 +45,10 @@ export function draftPreviewInstructions(action: string, expected: string) {
       : "The list is empty after reload.",
   };
 }
-export const browserPreviewConfigSchema =
-  browserCheckProposalSchema.shape.application
-    .extend({
-      fixture: z.enum(["persistent", "transient", "missing"]),
-      requireScreenshot: z.boolean().default(false),
-    })
-    .strict();
+export const browserPreviewConfigSchema = z.strictObject({
+  fixture: z.enum(["persistent", "transient", "missing"]),
+  requireScreenshot: z.boolean().default(false),
+});
 export type BrowserPreviewConfig = z.infer<typeof browserPreviewConfigSchema>;
 export const draftPreviewRecordSchema = z.strictObject({
   id: z.uuid(),

@@ -24,6 +24,7 @@ import {
   repositoryConnections,
   contextIndexRuns,
   indexedContextArtifacts,
+  indexedApplicationFiles,
   applicationIndexRuns,
   jobOutbox,
   commandExecutions,
@@ -42,13 +43,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
     const { db, pool } = createDatabase(url);
     const dir = await mkdtemp(join(tmpdir(), "story-checks-"));
     const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: dir })!;
-    const config = {
-      connectionId: randomUUID(),
-      generation: 1,
-      revision: "b".repeat(40),
-      fixture: "persistent" as const,
-      requireScreenshot: false,
-    };
+    const applicationRevision = "b".repeat(40);
     let ready = false;
     const app = await createApp({
       databaseUrl: url,
@@ -57,7 +52,6 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       logger: false,
       repositoryEncryptionKey: Buffer.alloc(32, 1).toString("base64"),
       commandArtifacts: store,
-      browserPreview: config,
       browserRunnerReady: async () => ready,
     });
     const workspaceId = randomUUID(),
@@ -113,10 +107,9 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .values({
           workspaceId,
           kind: "primary_application",
-          id: config.connectionId,
           url: "https://example.test/disposable.git",
           status: "current",
-          currentRevision: "b".repeat(40),
+          currentRevision: applicationRevision,
         })
         .returning();
       const [run] = await db
@@ -223,35 +216,63 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         ...proposal,
         confirmedBy: engineer,
         outcome: "Blocked",
+        observation:
+          "This application revision has no indexed concord-draft-preview.json.",
         hasScreenshot: false,
       });
       const png = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzezAAAAQElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACANwOk2AABTsCd1wAAAABJRU5ErkJggg==",
         "base64",
       );
-      await db.insert(applicationIndexRuns).values({
-        workspaceId,
-        connectionId: code!.id,
-        revision: config.revision,
-        sourceUrl: code!.url!,
-        sourceRef: "main",
-        jobId: randomUUID(),
-        status: "completed",
-        current: true,
-        coverage: {
-          totalFileCount: 0,
-          indexedFileCount: 0,
-          excludedFileCount: 0,
-          exclusionCounts: {
-            binary: 0,
-            generated: 0,
-            oversized: 0,
-            ignored: 0,
-            policyDenied: 0,
-            symlink: 0,
+      const [applicationRun] = await db
+        .insert(applicationIndexRuns)
+        .values({
+          workspaceId,
+          connectionId: code!.id,
+          revision: applicationRevision,
+          sourceUrl: code!.url!,
+          sourceRef: "main",
+          jobId: randomUUID(),
+          status: "completed",
+          current: true,
+          coverage: {
+            totalFileCount: 0,
+            indexedFileCount: 0,
+            excludedFileCount: 0,
+            exclusionCounts: {
+              binary: 0,
+              generated: 0,
+              oversized: 0,
+              ignored: 0,
+              policyDenied: 0,
+              symlink: 0,
+            },
           },
-        },
+        })
+        .returning();
+      const previewFile = (runId: string, content: string) => ({
+        runId,
+        path: "concord-draft-preview.json",
+        content,
+        byteCount: Buffer.byteLength(content),
+        checksum: createHash("sha256").update(content).digest("hex"),
+        searchDocument: "",
       });
+      const [invalidFile] = await db
+        .insert(indexedApplicationFiles)
+        .values(previewFile(applicationRun!.id, '{"fixture":"live"}'))
+        .returning();
+      expect((await get(path, reviewer)).json().previewDefaults).toBeNull();
+      const invalid = (await post(proposal)).json();
+      expect(invalid).toMatchObject({
+        outcome: "Blocked",
+        observation: "The application's concord-draft-preview.json is invalid.",
+      });
+      const manifest = '{"fixture":"persistent","requireScreenshot":true}';
+      await db
+        .update(indexedApplicationFiles)
+        .set(previewFile(applicationRun!.id, manifest))
+        .where(eq(indexedApplicationFiles.id, invalidFile!.id));
       const second = await post({ ...proposal, width: 420 });
       expect(second.statusCode).toBe(201);
       expect(second.json().id).not.toBe(first.json().id);
@@ -302,14 +323,14 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(body.command.sources).toContainEqual(
         expect.objectContaining({
           kind: "code",
-          revision: config.revision,
+          revision: applicationRevision,
           connectionId: code!.id,
         }),
       );
       const output = Buffer.from(
         JSON.stringify({
           id: captured.id,
-          revision: config.revision,
+          revision: applicationRevision,
           viewport: { width: 390, height: 844 },
           outcome: "Passed",
           observation: draftPreviewExpectation,
@@ -387,6 +408,67 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       const image = await get(imagePath, reviewer);
       expect(image.rawPayload).toEqual(png);
       expect(image.headers["cache-control"]).toContain("no-store");
+      const updatedRevision = "d".repeat(40);
+      await db
+        .update(repositoryConnections)
+        .set({ currentRevision: updatedRevision })
+        .where(eq(repositoryConnections.id, code!.id));
+      expect((await get(path, reviewer)).json().previewDefaults).toBeNull();
+      expect((await post(proposal)).statusCode).toBe(409);
+      await db
+        .update(applicationIndexRuns)
+        .set({ current: false })
+        .where(eq(applicationIndexRuns.id, applicationRun!.id));
+      const [updatedRun] = await db
+        .insert(applicationIndexRuns)
+        .values({
+          ...applicationRun!,
+          id: randomUUID(),
+          jobId: randomUUID(),
+          revision: updatedRevision,
+          current: true,
+        })
+        .returning();
+      await db
+        .insert(indexedApplicationFiles)
+        .values(previewFile(updatedRun!.id, manifest));
+      const nextAttempt = (
+        await post({
+          ...proposal,
+          application: { ...proposal.application, revision: updatedRevision },
+        })
+      ).json();
+      expect(nextAttempt).toMatchObject({
+        outcome: "Pending",
+        application: { revision: updatedRevision },
+      });
+      const [nextJob] = await db
+        .select()
+        .from(jobOutbox)
+        .where(
+          and(
+            eq(jobOutbox.queue, "command-execute"),
+            sql`${jobOutbox.payload}->>'commandId' = ${nextAttempt.id}`,
+          ),
+        );
+      const dispatched = await prepareCommandExecution(
+        db,
+        commandJobSchema.parse(nextJob!.payload),
+      );
+      if (dispatched?.version !== "command-execution-v1")
+        throw Error("Updated preview was not dispatched");
+      expect(dispatched.command.sources).toContainEqual(
+        expect.objectContaining({
+          kind: "code",
+          revision: updatedRevision,
+          snapshotId: updatedRun!.id,
+        }),
+      );
+      expect(dispatched.command.command.arguments.slice(0, 3)).toEqual([
+        "/opt/concord/browser-qa/draft-preview-check.mjs",
+        "persistent",
+        "required",
+      ]);
       const [otherSource] = await db
         .insert(repositoryConnections)
         .values({
@@ -459,11 +541,17 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .where(eq(repositoryConnections.id, code!.id));
       const history = (await get(path, reviewer)).json();
       expect(history.storyRevision).toBe(next);
-      expect(history.attempts).toHaveLength(4);
+      expect(history.attempts).toHaveLength(6);
       for (const attempt of history.attempts)
         expect(attempt).toMatchObject({
           storyRevision: revision,
-          application: proposal.application,
+          application: {
+            ...proposal.application,
+            revision:
+              attempt.id === nextAttempt.id
+                ? updatedRevision
+                : applicationRevision,
+          },
           criterion: proposal.criterion,
         });
       expect((await post(proposal)).statusCode).toBe(409);

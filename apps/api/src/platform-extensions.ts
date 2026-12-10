@@ -60,6 +60,7 @@ import {
   omitUndefined,
   agentProfileSchema,
   browserCheckProposalSchema,
+  browserPreviewConfigSchema,
   draftPreviewAction,
   draftPreviewExpectation,
   aiUsageQuerySchema,
@@ -365,8 +366,6 @@ export type PlatformExtensionOptions = {
     applicationId?: string,
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore | undefined;
-  browserPreview?:
-    import("@concord/contracts").BrowserPreviewConfig | undefined;
   browserRunnerReady?: () => Promise<boolean>;
   internalToken?: string;
 };
@@ -5202,18 +5201,53 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
-  function configuredPreview(
+  async function configuredPreview(
+    tx: CheckTransaction,
+    workspaceId: string,
     application:
       import("@concord/contracts").BrowserCheckProposal["application"] | null,
   ) {
-    const config = options.browserPreview;
-    return config &&
-      application &&
-      config.connectionId === application.connectionId &&
-      config.generation === application.generation &&
-      config.revision === application.revision
-      ? config
-      : null;
+    if (!application)
+      return {
+        config: null,
+        reason: "No synchronized application revision is available.",
+      };
+    const [manifest] = await tx
+      .select({ content: indexedApplicationFiles.content })
+      .from(indexedApplicationFiles)
+      .innerJoin(
+        applicationIndexRuns,
+        eq(indexedApplicationFiles.runId, applicationIndexRuns.id),
+      )
+      .where(
+        and(
+          eq(applicationIndexRuns.workspaceId, workspaceId),
+          eq(applicationIndexRuns.connectionId, application.connectionId),
+          eq(applicationIndexRuns.sourceGeneration, application.generation),
+          eq(applicationIndexRuns.revision, application.revision),
+          eq(applicationIndexRuns.status, "completed"),
+          eq(applicationIndexRuns.current, true),
+          eq(indexedApplicationFiles.path, "concord-draft-preview.json"),
+        ),
+      )
+      .limit(1);
+    if (!manifest)
+      return {
+        config: null,
+        reason:
+          "This application revision has no indexed concord-draft-preview.json.",
+      };
+    try {
+      return {
+        config: browserPreviewConfigSchema.parse(JSON.parse(manifest.content)),
+        reason: null,
+      };
+    } catch {
+      return {
+        config: null,
+        reason: "The application's concord-draft-preview.json is invalid.",
+      };
+    }
   }
 
   function visibleChecks(
@@ -5279,7 +5313,9 @@ export function registerPlatformExtensionRoutes(
           story.sourceRevision === story.revision,
         criteria: storyCriterionPassages(story.markdown),
         application,
-        previewDefaults: configuredPreview(application)
+        previewDefaults: (
+          await configuredPreview(tx, ctx.workspaceId, application)
+        ).config
           ? { action: draftPreviewAction, expected: draftPreviewExpectation }
           : null,
         attempts: rows.map(publicCheck),
@@ -5355,10 +5391,15 @@ export function registerPlatformExtensionRoutes(
           "stale_base",
           "Review the current application revision before confirming a browser check",
         );
-      const config = configuredPreview(application);
+      const { config, reason } = await configuredPreview(
+        tx,
+        ctx.workspaceId,
+        application,
+      );
       const id = crypto.randomUUID();
       let queued = false;
-      let observation = "This application has no configured preview.";
+      let observation =
+        reason ?? "The confirmed source revisions are unavailable.";
       if (config) {
         const code = await options.pinnedAnalysisSource(
           ctx.workspaceId,
