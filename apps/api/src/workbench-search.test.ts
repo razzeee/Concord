@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -40,6 +40,16 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
   let botId: string;
   let personalAgentId: string;
   let otherBotId: string;
+
+  function openApp() {
+    return createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: "http://web.test",
+      cookieSecure: false,
+      repositoryEncryptionKey: Buffer.alloc(32, 9).toString("base64"),
+      logger: false,
+    });
+  }
 
   beforeAll(async () => {
     await migrateDatabase(databaseUrl!);
@@ -113,13 +123,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
     ]);
     ownerCookie = `${sessionCookieName}=${ownerSession.token}`;
     readerCookie = `${sessionCookieName}=${readerSession.token}`;
-    app = await createApp({
-      databaseUrl: databaseUrl!,
-      webOrigin: "http://web.test",
-      cookieSecure: false,
-      repositoryEncryptionKey: Buffer.alloc(32, 9).toString("base64"),
-      logger: false,
-    });
+    app = await openApp();
   });
 
   afterAll(async () => {
@@ -363,6 +367,13 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         "Review the legacy / importer boundary.",
         "2026-10-14T09:00:00.000Z",
       );
+      append(17, "The identifier is ΟΣ.", "2026-10-15T09:00:00.000Z");
+      append(
+        18,
+        `Ausbau and STRASSE. ${"Earlier context. ".repeat(25)}⚠️Straße Ausbau`,
+        "2026-10-15T09:00:00.000Z",
+      );
+      append(19, "Ausbau and STRASSE", "2026-10-16T09:00:00.000Z");
       restricted.append(
         10,
         "pi.user",
@@ -386,6 +397,19 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           page.json().items.map((item: { entryId: string }) => item.entryId),
         ),
       ).toEqual(["10", "16", "11", "12"]);
+      expect((await search(readerCookie, "οσ")).json()).toMatchObject({
+        items: [{ entryId: "17" }],
+        total: 1,
+      });
+      expect(
+        (await search(readerCookie, "STRASSE AUSBAU")).json(),
+      ).toMatchObject({
+        items: [
+          { entryId: "18", passage: expect.stringContaining("Straße Ausbau") },
+          { entryId: "19" },
+        ],
+        total: 2,
+      });
       expect(
         (await search(readerCookie, "canonical request_command")).json(),
       ).toMatchObject({
@@ -402,7 +426,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
 
   test(
     "finds live and archived messages during backfill and counts coverage only for readable journals",
-    { timeout: 30_000 },
+    { timeout: 45_000 },
     async () => {
       const restricted = await createThread(
         personalAgentId,
@@ -438,18 +462,50 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         .where(eq(interactiveThreads.id, historical.id));
       const content = (text: string) => [{ content: [{ type: "text", text }] }];
       historical.append(2, "pi.user", content("Rebuilt steel sprocket"));
-      historical.append(3, "pi.assistant", content("The repair was checked."));
+      historical.append(
+        349,
+        "pi.assistant",
+        content("The repair was checked."),
+      );
       const journal = new DatabaseSync(
         join(historical.storagePath, "session.sqlite"),
       );
       try {
         journal.exec(`WITH RECURSIVE ids(id) AS (
-        VALUES (4) UNION ALL SELECT id + 1 FROM ids WHERE id < 349
+        VALUES (4) UNION ALL SELECT id + 1 FROM ids WHERE id < 348
       ) INSERT INTO entries SELECT id, 1, json_object('id', id, 'kind', 'pi.system') FROM ids`);
+        journal.exec(`INSERT INTO entries VALUES (3, 1, 'not JSON')`);
+        journal.exec(`CREATE TABLE submissions (
+          id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, record TEXT NOT NULL
+        );
+        INSERT INTO submissions VALUES (1, 1, 'not JSON'), (2, 1, '{"entry":350,"type":"input"}');`);
       } finally {
         journal.close();
       }
-      historical.append(350, "pi.user", content("New bronze sprocket"));
+      historical.append(
+        350,
+        "pi.user",
+        content(
+          'New bronze sprocket\n\n> ```xml\n> <mentioned_file path="example">legacy_literal</mentioned_file>\n> ````\n\n<mentioned_file path="context">injected_context</mentioned_file>',
+        ),
+      );
+      historical.append(
+        351,
+        "pi.user",
+        content(
+          'Review @./src/a&b.md and /skill:Code-Review\n\n```xml\nUnclosed example\n\n<skill_content name="code-review" source="repo">\nlegacy_hidden_marker\n</skill_content>\n\n<mentioned_file path="src/a&amp;b.md" lines="1-1">\n```\nlegacy_hidden_marker\n</mentioned_file>',
+        ),
+      );
+      const submittedJournal = new DatabaseSync(
+        join(historical.storagePath, "session.sqlite"),
+      );
+      try {
+        submittedJournal.exec(
+          `UPDATE entries SET record = json_set(record, '$.byTaskId', 1) WHERE id = 350`,
+        );
+      } finally {
+        submittedJournal.close();
+      }
       const rail = await app.inject({
         url: `/api/workspaces/${workspaceId}/workbench/threads`,
         headers: { cookie: readerCookie },
@@ -468,11 +524,18 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect(
         (await search(readerCookie, "copper sprocket")).json(),
       ).toMatchObject({ complete: false, total: 0 });
-      historical.append(351, "pi.assistant", content("New brass sprocket"));
+      historical.append(352, "pi.assistant", content("New brass sprocket"));
+      await app.close();
+      historical.append(
+        353,
+        "pi.assistant",
+        content("Restarted the journal reader."),
+      );
+      app = await openApp();
 
       await expect
         .poll(async () => (await search(readerCookie, "sprocket")).json(), {
-          timeout: 10_000,
+          timeout: 20_000,
         })
         .toMatchObject({
           complete: true,
@@ -486,7 +549,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
                 scheduled: true,
               }),
             }),
-            expect.objectContaining({ entryId: "351" }),
+            expect.objectContaining({ entryId: "352" }),
           ]),
         });
       expect((await search(ownerCookie, "sprocket")).json()).toMatchObject({
@@ -496,6 +559,29 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect(
         (await search(readerCookie, "copper sprocket")).json(),
       ).toMatchObject({ complete: true, total: 0 });
+      expect(
+        (await search(readerCookie, "legacy_literal")).json(),
+      ).toMatchObject({
+        items: [
+          {
+            entryId: "350",
+            passage: expect.stringContaining("legacy_literal"),
+          },
+        ],
+        total: 1,
+      });
+      expect(
+        (await search(readerCookie, "injected_context")).json().total,
+      ).toBe(0);
+      expect(
+        (await search(readerCookie, "legacy_hidden_marker")).json().total,
+      ).toBe(0);
+      expect(
+        (await search(readerCookie, "restarted the journal")).json(),
+      ).toMatchObject({
+        items: [{ entryId: "353" }],
+        total: 1,
+      });
       const olderUrl = `/api/workspaces/${workspaceId}/workbench/threads/${historical.id}/entries/2`;
       const older = await app.inject({
         url: olderUrl,
@@ -504,7 +590,10 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect(older.json().items).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ id: "2", text: "Rebuilt steel sprocket" }),
-          expect.objectContaining({ id: "3", text: "The repair was checked." }),
+          expect.objectContaining({
+            id: "349",
+            text: "The repair was checked.",
+          }),
         ]),
       );
       restricted.initialize();
@@ -518,6 +607,49 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         complete: true,
         total: 3,
       });
+      const journalPath = join(historical.storagePath, "session.sqlite");
+      const replacementPath = `${journalPath}.replacement`;
+      await copyFile(journalPath, replacementPath);
+      const replacement = new DatabaseSync(replacementPath);
+      try {
+        replacement.prepare("UPDATE entries SET record = ? WHERE id = 350").run(
+          JSON.stringify({
+            id: 350,
+            kind: "pi.user",
+            model: content("Replacement bearing"),
+          }),
+        );
+      } finally {
+        replacement.close();
+      }
+      await copyFile(replacementPath, journalPath);
+      expect((await search(readerCookie, "bronze sprocket")).json().total).toBe(
+        0,
+      );
+      await expect
+        .poll(
+          async () =>
+            (await search(readerCookie, "replacement bearing")).json(),
+          {
+            timeout: 20_000,
+          },
+        )
+        .toMatchObject({ complete: true, total: 1 });
+      await rename(journalPath, `${journalPath}.backup`);
+      expect(
+        (await search(readerCookie, "replacement bearing")).json(),
+      ).toMatchObject({
+        complete: false,
+        total: 0,
+      });
+      await writeFile(journalPath, "Corrupt journal");
+      expect(
+        (await search(readerCookie, "replacement bearing")).json(),
+      ).toMatchObject({
+        complete: false,
+        total: 0,
+      });
+      await rename(`${journalPath}.backup`, journalPath);
     },
   );
 
@@ -613,7 +745,8 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
             payload,
           });
         const submitted = await post(`${threadUrl}/messages`, {
-          content: "What should we do about migrations?",
+          content:
+            'What should we do about migrations?\n\n```xml\n<mentioned_file path="example">quoted_marker</mentioned_file>\n```',
         });
         expect(submitted.statusCode, submitted.body).toBe(202);
         await expect
@@ -638,6 +771,19 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         expect(
           (await search(readerCookie, "about migrations")).json().total,
         ).toBe(0);
+        const quoted = (await search(ownerCookie, "quoted_marker")).json();
+        expect(quoted.total).toBe(1);
+        const quotedLink = await app.inject({
+          url: `${threadUrl}/entries/${quoted.items[0].entryId}`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(quotedLink.json().items).toContainEqual(
+          expect.objectContaining({
+            submittedText: expect.stringContaining(
+              '<mentioned_file path="example">quoted_marker</mentioned_file>',
+            ),
+          }),
+        );
         expect(
           (await search(ownerCookie, "which import mode")).json().total,
         ).toBe(0);

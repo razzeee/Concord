@@ -1904,6 +1904,12 @@ export function InteractiveWorkbenchPanel({
           pendingSend.current = null;
           setComposer("");
           attachments.clearAfterSend(variables.threadId);
+          if (linkedMessageId && thread?.id === variables.threadId) {
+            onSelect(
+              { id: thread.id, number: thread.number },
+              { replace: true },
+            );
+          }
           await Promise.all([
             client.invalidateQueries({ queryKey: detailKey }),
             client.invalidateQueries({ queryKey: threadsKey }),
@@ -3411,12 +3417,18 @@ export function InteractiveWorkbenchPanel({
                           {groupedTurns.map((turn) => {
                             if (turn.kind === "user") {
                               const mentionParsed = parseMentionContextBlocks(
-                                turn.item.text,
+                                turn.item.submittedText === undefined
+                                  ? turn.item.text
+                                  : turn.item.text.slice(
+                                      turn.item.submittedText.length,
+                                    ),
                               );
                               const skillParsed = parseInvokedSkillBlocks(
                                 mentionParsed.displayText,
                               );
-                              const displayText = skillParsed.displayText;
+                              const displayText =
+                                turn.item.submittedText ??
+                                skillParsed.displayText;
                               const loadedSkills = skillParsed.loadedSkills;
                               const loadedMentions =
                                 mentionParsed.loadedMentions;

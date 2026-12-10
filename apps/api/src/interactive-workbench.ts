@@ -787,6 +787,10 @@ export function getActiveWorkbenchProfileId(threadId: string) {
   return activeHandles.get(threadId)?.handle?.getModel().agentProfileId;
 }
 
+export function getManagedWorkbenchThreadIds() {
+  return Array.from(activeHandles.keys());
+}
+
 export async function evictIdleInteractiveSessions(
   options: { maxIdleMs?: number; now?: number } = {},
 ): Promise<string[]> {

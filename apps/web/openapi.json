@@ -19855,6 +19855,9 @@
                               "text": {
                                 "type": "string"
                               },
+                              "submittedText": {
+                                "type": "string"
+                              },
                               "author": {
                                 "type": "object",
                                 "properties": {
@@ -23062,6 +23065,9 @@
                           "text": {
                             "type": "string"
                           },
+                          "submittedText": {
+                            "type": "string"
+                          },
                           "author": {
                             "type": "object",
                             "properties": {
@@ -23345,6 +23351,9 @@
                             ]
                           },
                           "text": {
+                            "type": "string"
+                          },
+                          "submittedText": {
                             "type": "string"
                           },
                           "author": {

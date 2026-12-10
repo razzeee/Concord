@@ -2804,6 +2804,7 @@ export const workbenchSearchState = pgTable("workbench_search_state", {
   lastEntryId: bigint("last_entry_id", { mode: "number" }).notNull().default(0),
   beforeEntryId: bigint("before_entry_id", { mode: "number" }),
   complete: boolean("complete").notNull().default(false),
+  journalIdentity: text("journal_identity").notNull(),
 });
 
 export const workbenchSearchEntries = pgTable(
@@ -2818,6 +2819,8 @@ export const workbenchSearchEntries = pgTable(
       .notNull(),
     text: text("text").notNull(),
     prompt: text("prompt"),
+    foldedText: text("folded_text").notNull(),
+    foldedPrompt: text("folded_prompt"),
     terms: text("terms").array().notNull(),
     speaker: text("speaker").notNull(),
     timestamp: timestamp("timestamp", { withTimezone: true }).notNull(),

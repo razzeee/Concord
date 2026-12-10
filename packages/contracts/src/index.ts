@@ -2797,6 +2797,7 @@ export const interactiveTranscriptItemSchema = z.object({
   id: z.string(),
   kind: interactiveTranscriptItemKindSchema,
   text: z.string(),
+  submittedText: z.string().optional(),
   author: actorSchema.optional(),
   questionAnswers: workbenchQuestionAnswersSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
@@ -3005,5 +3006,6 @@ export type ResetWorkbenchThreadInput = z.infer<
 export * from "./prompts.js";
 export * from "./workbench-files.js";
 export * from "./workbench-images.js";
+export * from "./workbench-prompt.js";
 export * from "./workbench-question.js";
 export * from "./workspace-imports.js";
