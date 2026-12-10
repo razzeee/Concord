@@ -56873,6 +56873,16 @@
         "parameters": [
           {
             "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "in": "query",
+            "name": "artifactId",
+            "required": false
+          },
+          {
+            "schema": {
               "type": "string"
             },
             "in": "path",
@@ -57377,6 +57387,16 @@
     "/api/workspaces/{workspaceId}/analysis-sessions/{sessionId}": {
       "get": {
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255
+            },
+            "in": "query",
+            "name": "artifactId",
+            "required": false
+          },
           {
             "schema": {
               "type": "string"
@@ -60576,6 +60596,9 @@
                         ],
                         "additionalProperties": false
                       }
+                    },
+                    "canRetryValidation": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

@@ -80,6 +80,7 @@ export * from './getApiWorkspacesWorkspaceIdAnalysisSessions200SessionsItemExecu
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessions200SessionsItemOrigin';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessions200SessionsItemSourcesItem';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessions200SessionsItemStatus';
+export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsParams';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItemAuditItem';
@@ -180,6 +181,7 @@ export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200SessionE
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200SessionOrigin';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200SessionSourcesItem';
 export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200SessionStatus';
+export * from './getApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdParams';
 export * from './getApiWorkspacesWorkspaceIdArtifact200';
 export * from './getApiWorkspacesWorkspaceIdArtifact200Artifact';
 export * from './getApiWorkspacesWorkspaceIdArtifact200ArtifactCapabilitiesItem';

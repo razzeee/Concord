@@ -1,7 +1,25 @@
 import { expect, test } from "vitest";
-import { matchesStoryValidation } from "./story-validation";
+import {
+  storyValidationRevision,
+  validationRefreshInterval,
+} from "./story-validation";
+import { ApiError } from "./api-client";
 
-test("only actions for the displayed story and its available context revision match", () => {
+test("validation refresh recovers from transport failures and stops on denied reads", () => {
+  expect(validationRefreshInterval([{ status: "queued" }], null)).toBe(2_000);
+  expect(validationRefreshInterval([], null)).toBe(15_000);
+  expect(
+    validationRefreshInterval(
+      [{ status: "queued" }],
+      new TypeError("fetch failed"),
+    ),
+  ).toBe(15_000);
+  expect(
+    validationRefreshInterval([], new ApiError("Forbidden", undefined, 403)),
+  ).toBe(false);
+});
+
+test("validation history uses the story's available context pin", () => {
   const origin = { kind: "artifact", artifactId: "story" } as const;
   const available = {
     availability: "available",
@@ -18,11 +36,10 @@ test("only actions for the displayed story and its available context revision ma
       { ...available, kind: "code" as const, revision: "second" },
     ],
   };
-  expect(matchesStoryValidation(session, "story", "first")).toBe(true);
-  expect(matchesStoryValidation(session, "story", "second")).toBe(false);
-  expect(matchesStoryValidation(session, "other-story", "first")).toBe(false);
+  expect(storyValidationRevision(session, "story")).toBe("first");
+  expect(storyValidationRevision(session, "other-story")).toBeUndefined();
   expect(
-    matchesStoryValidation(
+    storyValidationRevision(
       {
         origin,
         sources: [
@@ -34,7 +51,6 @@ test("only actions for the displayed story and its available context revision ma
         ],
       },
       "story",
-      "first",
     ),
-  ).toBe(false);
+  ).toBeUndefined();
 });

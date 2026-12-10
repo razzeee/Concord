@@ -176,6 +176,9 @@ function read(schema: z.ZodType, querystring?: z.ZodType): HttpContract {
 }
 const noContent = response(204, z.null());
 const session = c.analysisSessionResponseSchema;
+export const artifactValidationQuery = object({
+  artifactId: z.string().min(1).max(255).optional(),
+});
 const stream = { ...response(200, sse), headers: eventCursor };
 const accountQuery = object({ workspaceId: optionalString });
 const commandReview = response(
@@ -549,6 +552,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /drafts/:draftId/ai-review": response(200, c.retainedDraftReviewSchema),
   "GET /analysis-sessions": read(
     object({ sessions: z.array(c.analysisSessionSchema) }),
+    artifactValidationQuery,
   ),
   "POST /analysis-sessions": response(
     202,
@@ -560,7 +564,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
       findings: z.array(c.analysisSessionFindingSchema),
       events: z.array(c.analysisSessionEventSchema),
       commands: z.array(c.commandReceiptSchema),
+      canRetryValidation: boolean.optional(),
     }),
+    artifactValidationQuery,
   ),
   "POST /analysis-sessions/:sessionId/cancel": response(
     200,

@@ -14,4 +14,5 @@ export type GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200 = {
   findings: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200FindingsItem[];
   events: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200EventsItem[];
   commands: GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem[];
+  canRetryValidation?: boolean;
 };
