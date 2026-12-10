@@ -488,7 +488,7 @@ for (const theme of ["light", "dark"] as const) {
     const observer = await page.context().newPage();
     await observer.goto(deliveryPath);
     await observer
-      .getByRole("button", { name: "Inspect diff & findings" })
+      .getByRole("link", { name: /Clamp partial refund balances/ })
       .click();
     const observedFinding = observer.locator(
       `[data-finding-id="${findings[0]!.id}"]`,
@@ -546,7 +546,9 @@ for (const theme of ["light", "dark"] as const) {
     await page
       .context()
       .grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.getByRole("button", { name: "Inspect diff & findings" }).click();
+    await page
+      .getByRole("link", { name: /Clamp partial refund balances/ })
+      .click();
     await historicalFinding.screenshot({
       path: test.info().outputPath("copy-finding.png"),
     });
@@ -609,7 +611,11 @@ for (const theme of ["light", "dark"] as const) {
       body: await deliveryFirstFinding.screenshot(),
       contentType: "image/png",
     });
-    await page.getByRole("button", { name: "Context", exact: true }).click();
+    await page.getByLabel("Repository under review").selectOption("context");
+    await page
+      .getByRole("link", { name: /Clamp partial refund balances/ })
+      .click();
+    await page.getByRole("button", { name: "Hide diff" }).click();
     await expect(page.getByText("Review the context proposal")).toBeVisible();
     await page.getByRole("button", { name: "Inspect diff & findings" }).click();
     await expect(deliveryFirstFinding).toBeVisible();
@@ -622,6 +628,10 @@ for (const theme of ["light", "dark"] as const) {
     linked = true;
     thread.status = "archived";
     await page.goto(deliveryPath);
+    await page
+      .getByRole("link", { name: /Clamp partial refund balances/ })
+      .click();
+    await page.getByRole("button", { name: "Hide diff" }).click();
     await page.getByText("Show 3 review findings as list").click();
     await page
       .getByRole("button", { name: "Copy finding" })
@@ -635,6 +645,7 @@ for (const theme of ["light", "dark"] as const) {
     );
     thread.status = "active";
     await page.reload();
+    await page.getByRole("button", { name: "Hide diff" }).click();
     await page.getByText("Show 3 review findings as list").click();
     await page
       .getByRole("button", { name: "Ask agent to fix" })
@@ -649,7 +660,9 @@ for (const theme of ["light", "dark"] as const) {
       "/acme-billing/workbench/42?findingDraft=Address%20the%20finding",
     );
     await expect(
-      page.getByText("Return to Delivery to copy the finding."),
+      page.getByText("Return to Delivery to copy the finding.", {
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(
       page.getByRole("dialog", { name: "New coding thread" }),

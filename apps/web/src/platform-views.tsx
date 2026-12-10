@@ -1,9 +1,12 @@
 import * as concord from "@/api/generated/concord";
-import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
+import {
+  deliveryPullRequestSearch,
+  matchesStoryPullRequest,
+} from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
 import { DeliveryMergeReceipt, ReviewMergeButton } from "./merge-receipt";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -79,6 +82,11 @@ import type {
   Workspace,
 } from "@concord/contracts";
 import {
+  ArrowLeftIcon,
+  BookOpenIcon,
+  ChevronRightIcon,
+  GitMergeIcon,
+  MoreHorizontalIcon,
   ExternalLinkIcon,
   FileDiffIcon,
   GitPullRequestIcon,
@@ -101,6 +109,13 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
 import { Button, buttonVariants } from "./components/ui/button.js";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./components/ui/dropdown-menu.js";
 import {
   Card,
   CardContent,
@@ -2688,7 +2703,6 @@ export function DeliveryHubView({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
-  const scrolledPrRef = useRef<number | null>(null);
   const isDiffExpanded = (
     prNumber: number,
     state: Record<number, boolean> = expandedDiffPrs,
@@ -2822,15 +2836,18 @@ export function DeliveryHubView({
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
 
+  const selectedPr = prs.find((pr) => pr.number === initialPrNumber);
+  const repositorySearch = omitUndefined({
+    repositoryKind: prsQuery.data?.repositoryKind ?? initialKind,
+    connectionId: source.connectionId ?? connectionId,
+    sourceGeneration: source.sourceGeneration ?? sourceGeneration,
+  });
+  const repositoryChanged = prsQuery.error?.code === "repository_changed";
+  const { refetch: refreshRepositories } = repositories;
   useEffect(() => {
-    if (!initialPrNumber || scrolledPrRef.current === initialPrNumber) return;
-    if (!prs.some((pr) => pr.number === initialPrNumber)) return;
-    const el = document.getElementById(`delivery-pr-${initialPrNumber}`);
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
-      scrolledPrRef.current = initialPrNumber;
-    }
-  }, [initialPrNumber, prs]);
+    if (repositoryChanged) void refreshRepositories();
+  }, [repositoryChanged, refreshRepositories]);
+  const failedReview = reviewPrMutation.variables?.data;
 
   const reviewsByPr = new Map<string, CodeReview[]>();
   const unattachedReviews: CodeReview[] = [];
@@ -3108,19 +3125,11 @@ export function DeliveryHubView({
       ? latestReview.findings.filter((f) => f.decision === "open").length
       : 0;
     const diffExpanded = isDiffExpanded(pr.number);
-    const isFocusedPr = initialPrNumber === pr.number;
     return (
-      <div
-        key={pr.number}
-        id={`delivery-pr-${pr.number}`}
-        className={`scroll-mt-6 flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm ${isFocusedPr ? "border-primary/60 ring-1 ring-primary/20" : ""}`}
-      >
-        <div className="flex flex-wrap items-start justify-between gap-3">
+      <div key={pr.number} className="flex min-w-0 flex-col gap-4 text-sm">
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-foreground">
-                #{pr.number} {pr.title}
-              </span>
               <Badge
                 variant={pr.state === "open" ? "default" : "outline"}
                 className="capitalize"
@@ -3169,7 +3178,7 @@ export function DeliveryHubView({
                 {openInForgeLabel(prsQuery.data?.provider)}
               </a>
             </div>
-            <p className="mt-1 font-mono text-xs text-muted-foreground">
+            <p className="mt-1 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
               {pr.headRef} into {pr.baseRef}
             </p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
@@ -3281,21 +3290,98 @@ export function DeliveryHubView({
     );
   };
 
+  function queueRow(pr: WorkspacePullRequest) {
+    const latest = reviewsByPr.get(pr.url)?.[0];
+    const open = latest?.findings.filter((f) => f.decision === "open").length;
+    const StateIcon = pr.state === "merged" ? GitMergeIcon : GitPullRequestIcon;
+    return (
+      <Link
+        key={pr.url}
+        to="/$workspaceSlug/delivery"
+        params={{ workspaceSlug }}
+        search={{
+          ...repositorySearch,
+          ...deliveryPullRequestSearch(pr),
+        }}
+        className="group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-3 hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:px-4"
+      >
+        <StateIcon
+          aria-hidden="true"
+          className="size-5 self-start text-muted-foreground"
+        />
+        <div className="min-w-0">
+          <span className="block text-base font-semibold leading-snug group-hover:text-primary [overflow-wrap:anywhere]">
+            {pr.title}
+          </span>
+          <span className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+            <span>#{pr.number}</span>
+            <span className="capitalize">{pr.state}</span>
+            <span className="truncate font-mono">{pr.headRef}</span>
+          </span>
+        </div>
+        <div className="col-start-2 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground sm:col-start-auto">
+          {open ? (
+            <span className="text-destructive">
+              {open} open {open === 1 ? "finding" : "findings"}
+            </span>
+          ) : latest ? (
+            "No open findings"
+          ) : null}
+          <DeliveryRevision
+            pr={pr}
+            delivery={prsQuery.data?.delivery}
+            compact
+          />
+        </div>
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="col-start-3 row-start-1 size-4 text-muted-foreground sm:col-start-4"
+        />
+      </Link>
+    );
+  }
+
   return (
-    <div className="flex flex-col gap-8">
-      <Card>
-        <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+    <div className="mx-auto flex max-w-6xl flex-col gap-6">
+      <section id={selectedPr ? `delivery-pr-${selectedPr.number}` : undefined}>
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b pb-5">
           <div className="flex min-w-0 flex-col gap-1">
-            <CardTitle className="text-base font-semibold tracking-tight">
-              Pull requests &amp; reviews ({prs.length})
-            </CardTitle>
-            <CardDescription className="wrap-break-word">
+            {initialPrNumber ? (
+              <Link
+                to="/$workspaceSlug/delivery"
+                params={{ workspaceSlug }}
+                search={repositorySearch}
+                className="mb-2 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
+              >
+                <ArrowLeftIcon className="size-4" /> All pull requests
+              </Link>
+            ) : null}
+            <h1 className="text-3xl font-semibold tracking-tight [overflow-wrap:anywhere]">
+              {selectedPr ? (
+                <>
+                  <span className="font-normal text-muted-foreground">
+                    #{selectedPr.number}
+                  </span>{" "}
+                  {selectedPr.title}
+                </>
+              ) : initialPrNumber ? (
+                "Pull request review"
+              ) : (
+                "Pull requests"
+              )}
+              {!initialPrNumber && prsQuery.isSuccess && (
+                <span className="ms-3 text-xl font-normal text-muted-foreground">
+                  {prs.length}
+                </span>
+              )}
+            </h1>
+            <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
               {prsQuery.data?.repositoryFullName
-                ? `Repository: ${prsQuery.data.repositoryFullName}`
+                ? prsQuery.data.repositoryFullName
                 : contextRepository
                   ? "Proposed changes to canonical context."
                   : "Pull requests from the application repository, grouped by story."}
-            </CardDescription>
+            </p>
             {prsQuery.isSuccess && !prsQuery.data.repositoryFullName ? (
               <WorkspaceSetupHint
                 workspaceId={workspaceId}
@@ -3312,101 +3398,158 @@ export function DeliveryHubView({
             ) : null}
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <div
-              role="group"
+            <NativeSelect
               aria-label="Repository under review"
-              className="flex flex-wrap gap-1"
+              className="max-w-full"
+              value={
+                repositoryChanged
+                  ? ""
+                  : repositoryKind === "application"
+                    ? connectionId
+                    : repositoryKind
+              }
+              onChange={(event) => {
+                const value = event.currentTarget.value;
+                const repo = repositories.data?.find(
+                  (item) => item.id === value,
+                );
+                if (
+                  !repo &&
+                  value !== "context" &&
+                  value !== "primary_application"
+                )
+                  return;
+                void navigate({
+                  to: "/$workspaceSlug/delivery",
+                  params: { workspaceSlug },
+                  search: omitUndefined({
+                    repositoryKind:
+                      value === "context"
+                        ? "context"
+                        : repo
+                          ? "application"
+                          : "primary_application",
+                    connectionId: repo?.id,
+                    sourceGeneration: repo?.sourceGeneration,
+                  }),
+                });
+              }}
             >
-              {(["primary_application", "context"] as const).map((kind) => (
-                <Button
-                  key={kind}
-                  size="sm"
-                  variant={kind === repositoryKind ? "secondary" : "outline"}
-                  aria-pressed={kind === repositoryKind}
-                  onClick={() => {
-                    void navigate({
-                      to: "/$workspaceSlug/delivery",
-                      params: { workspaceSlug },
-                      search: { repositoryKind: kind },
-                    });
-                    setExpandedDiffPrs({});
-                  }}
-                >
-                  {kind === "context" ? "Context" : "Application"}
-                </Button>
-              ))}
+              {repositoryChanged ? (
+                <NativeSelectOption value="" disabled>
+                  Select a repository
+                </NativeSelectOption>
+              ) : null}
+              <NativeSelectOption value="primary_application">
+                Application
+              </NativeSelectOption>
+              <NativeSelectOption value="context">Context</NativeSelectOption>
               {repositories.data
                 ?.filter((repo) => repo.kind === "application")
                 .map((repo) => (
-                  <Button
+                  <NativeSelectOption
                     key={repo.id}
-                    size="sm"
-                    variant={connectionId === repo.id ? "secondary" : "outline"}
-                    aria-pressed={connectionId === repo.id}
-                    onClick={() =>
-                      void navigate({
-                        to: "/$workspaceSlug/delivery",
-                        params: { workspaceSlug },
-                        search: omitUndefined({
-                          repositoryKind: "application",
-                          connectionId: repo.id,
-                          sourceGeneration: repo.sourceGeneration,
-                        }),
-                      })
+                    value={repo.id}
+                    disabled={
+                      repositoryChanged &&
+                      (repositories.isFetching || repositories.isError)
                     }
                   >
                     {repo.activeRepository?.fullName ??
                       repo.provider?.fullName ??
                       repo.url}
-                  </Button>
+                  </NativeSelectOption>
                 ))}
-            </div>
-            <WorkspaceModelPicker
-              workspaceId={workspaceId}
-              value={selectedModel}
-              onChange={setSelectedModel}
-              disabled={reviewPrMutation.isPending}
-            />
-            {prsQuery.data?.repositoryFullName ? (
-              <Link
-                to="/$workspaceSlug/workbench"
-                params={{ workspaceSlug }}
-                className={buttonVariants({ variant: "outline" })}
-              >
-                Open workbench
-              </Link>
+            </NativeSelect>
+            {initialPrNumber && canEdit ? (
+              <WorkspaceModelPicker
+                workspaceId={workspaceId}
+                value={selectedModel}
+                onChange={setSelectedModel}
+                disabled={reviewPrMutation.isPending}
+              />
             ) : null}
-            {prsQuery.data?.repositoryUrl ? (
-              <a
-                href={forgePullRequestsUrl(
-                  prsQuery.data.repositoryUrl,
-                  prsQuery.data.provider,
-                )}
-                target="_blank"
-                rel="noreferrer"
-                className={buttonVariants({ variant: "ghost" })}
-              >
-                {openInForgeLabel(
-                  prsQuery.data.provider,
-                  undefined,
-                  "Open pull requests",
-                )}
-              </a>
+            {prsQuery.data?.repositoryFullName ||
+            prsQuery.data?.repositoryUrl ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="outline"
+                      size="icon"
+                      aria-label="Repository actions"
+                    />
+                  }
+                >
+                  <MoreHorizontalIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuGroup>
+                    {prsQuery.data.repositoryFullName ? (
+                      <DropdownMenuItem
+                        render={
+                          <Link
+                            to="/$workspaceSlug/workbench"
+                            params={{ workspaceSlug }}
+                          />
+                        }
+                      >
+                        <TerminalSquareIcon />
+                        Open workbench
+                      </DropdownMenuItem>
+                    ) : null}
+                    {prsQuery.data?.repositoryUrl ? (
+                      <DropdownMenuItem
+                        render={
+                          <a
+                            href={forgePullRequestsUrl(
+                              prsQuery.data.repositoryUrl,
+                              prsQuery.data.provider,
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                          />
+                        }
+                      >
+                        <ExternalLinkIcon />
+                        {openInForgeLabel(
+                          prsQuery.data.provider,
+                          undefined,
+                          "Open pull requests",
+                        )}
+                      </DropdownMenuItem>
+                    ) : null}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
           </div>
-        </CardHeader>
+        </header>
         {initialPrNumber &&
         prsQuery.isSuccess &&
         !prsQuery.data.delivery?.unavailable &&
         !prs.some((pr) => pr.number === initialPrNumber) ? (
-          <CardContent className="pt-4">
+          <div className="pt-4">
             <p role="status" className="text-sm text-muted-foreground">
               Pull request #{initialPrNumber} is unavailable.
             </p>
-          </CardContent>
+          </div>
         ) : null}
-        <CardContent className="flex flex-col gap-6 pt-5">
-          {reviewPrMutation.isError ? (
+        <div className="flex flex-col gap-6 pt-5">
+          {repositoryChanged && repositories.isError ? (
+            <ErrorAlert
+              title="Could not load repositories"
+              message={repositories.error.message}
+              onRetry={() => void refreshRepositories()}
+            />
+          ) : null}
+          {reviewPrMutation.isError &&
+          selectedPr &&
+          failedReview?.pullRequestNumber === selectedPr.number &&
+          failedReview.expectedPullRequestUrl === selectedPr.url &&
+          failedReview.repositoryKind === repositoryKind &&
+          failedReview.connectionId === source.connectionId &&
+          failedReview.sourceGeneration === source.sourceGeneration ? (
             <Alert variant="destructive">
               <AlertTitle>Code review failed</AlertTitle>
               <AlertDescription>
@@ -3415,20 +3558,7 @@ export function DeliveryHubView({
                 reviewPrMutation.error.code === "review_context_not_indexed" &&
                 reviewPrMutation.error.requestId &&
                 reviewPrMutation.variables.workspaceId === workspaceId &&
-                source.connectionId &&
-                source.connectionId ===
-                  reviewPrMutation.variables.data?.connectionId &&
-                source.sourceGeneration ===
-                  reviewPrMutation.variables.data?.sourceGeneration &&
-                prs.some(
-                  (pr) =>
-                    pr.number ===
-                      reviewPrMutation.variables.data?.pullRequestNumber &&
-                    pr.url ===
-                      reviewPrMutation.variables.data?.expectedPullRequestUrl,
-                ) &&
-                reviewPrMutation.variables.data?.repositoryKind ===
-                  repositoryKind ? (
+                source.connectionId ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -3450,36 +3580,44 @@ export function DeliveryHubView({
               </AlertDescription>
             </Alert>
           ) : null}
-          {prGroups.map(({ story, prs: storyPrs }) => (
-            <div key={story.path} className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2 border-b pb-2">
-                <Link
-                  to="/$workspaceSlug/artifacts/$"
-                  params={{ workspaceSlug, _splat: story.path }}
-                  search={{ product: true }}
-                  className="text-sm font-semibold text-foreground hover:underline"
-                >
-                  {story.title ?? story.path}
-                </Link>
-                {story.status ? (
-                  <Badge variant="secondary" className="capitalize">
-                    {story.status}
-                  </Badge>
-                ) : null}
-              </div>
-              <div className="flex flex-col gap-3">
-                {storyPrs.map(renderPrRow)}
-              </div>
-            </div>
-          ))}
-          {ungroupedPrs.length > 0 ? (
+          {selectedPr ? renderPrRow(selectedPr) : null}
+          {!initialPrNumber &&
+            prGroups.map(({ story, prs: storyPrs }) => (
+              <section key={story.path} className="flex flex-col gap-2">
+                <div className="flex items-center gap-2">
+                  <BookOpenIcon
+                    aria-hidden="true"
+                    className="size-4 text-muted-foreground"
+                  />
+                  <Link
+                    to="/$workspaceSlug/artifacts/$"
+                    params={{ workspaceSlug, _splat: story.path }}
+                    search={{ product: true }}
+                    className="text-sm font-semibold text-foreground hover:underline"
+                  >
+                    {story.title ?? story.path}
+                  </Link>
+                  {story.status ? (
+                    <Badge variant="secondary" className="capitalize">
+                      {story.status}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="divide-y overflow-hidden rounded-lg border bg-card">
+                  {storyPrs.map(queueRow)}
+                </div>
+              </section>
+            ))}
+          {!initialPrNumber && ungroupedPrs.length > 0 ? (
             <div className="flex flex-col gap-3">
               {prGroups.length > 0 ? (
                 <span className="text-xs font-medium text-muted-foreground">
                   Other pull requests
                 </span>
               ) : null}
-              {ungroupedPrs.map((pr) => renderPrRow(pr))}
+              <div className="divide-y overflow-hidden rounded-lg border bg-card">
+                {ungroupedPrs.map(queueRow)}
+              </div>
             </div>
           ) : null}
           {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? (
@@ -3502,7 +3640,7 @@ export function DeliveryHubView({
               title="No repository to track"
               description={`Pull requests appear here once ${contextRepository ? "a context" : "an application"} repository from a git host is connected.`}
             />
-          ) : prs.length === 0 ? (
+          ) : !initialPrNumber && prs.length === 0 ? (
             <Empty variant="outline">
               <EmptyHeader>
                 <EmptyMedia variant="icon">
@@ -3526,23 +3664,18 @@ export function DeliveryHubView({
               </EmptyContent>
             </Empty>
           ) : null}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      {unattachedReviews.length > 0 ? (
-        <Card>
-          <CardHeader className="border-b pb-4">
-            <CardTitle className="text-base font-semibold tracking-tight">
-              Other code reviews ({unattachedReviews.length})
-            </CardTitle>
-            <CardDescription>
-              Reviews recorded outside an open pull request.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 pt-4">
+      {!initialPrNumber && unattachedReviews.length > 0 ? (
+        <details>
+          <summary className="cursor-pointer text-sm font-medium">
+            Other code reviews ({unattachedReviews.length})
+          </summary>
+          <div className="flex flex-col gap-3 pt-4">
             {unattachedReviews.map((review) => renderReviewBlock(review))}
-          </CardContent>
-        </Card>
+          </div>
+        </details>
       ) : null}
     </div>
   );
