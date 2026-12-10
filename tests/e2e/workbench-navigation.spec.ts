@@ -158,6 +158,9 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     storyPath: "context/product/stories/cube.md",
     storyRevision,
     pullRequestNumber: 1,
+    pullRequestUrl: "https://forge.example/team/app/pulls/1",
+    applicationConnectionId: "55555555-5555-4555-8555-555555555555",
+    applicationSourceGeneration: 1,
     updatedAt: now,
   };
   const pendingCmd = {
@@ -319,6 +322,8 @@ test("workbench rail keeps active sessions open at the top and collapses settled
         [`/api/workspaces/${workspaceId}/pull-requests`]: {
           provider: "forgejo",
           repositoryFullName: "team/app",
+          connectionId: mergedThread.applicationConnectionId,
+          sourceGeneration: mergedThread.applicationSourceGeneration,
           delivery: { unavailable: false },
           pullRequests: [
             ...(currentRevision === "d".repeat(40) &&
@@ -343,7 +348,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
               headRef: mergedThread.branch,
               baseRef: mergedThread.baseBranch,
               body: "",
-              url: "https://forge.example/team/app/pulls/1",
+              url: mergedThread.pullRequestUrl,
               workbenchThreadId: mergedThread.id,
               workbenchThreadNumber: mergedThread.number,
               storyPath: mergedThread.storyPath,
@@ -384,7 +389,7 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     "href",
     new RegExp(`rev=${storyRevision}`),
   );
-  await page.getByRole("link", { name: "Review PR #1" }).click();
+  await page.getByRole("link", { name: "Review PR #1" }).press("Enter");
   await expect(page).toHaveURL(/delivery\?pr=1/);
   await expect(pinnedStory).toHaveAttribute(
     "href",
@@ -398,14 +403,16 @@ test("workbench rail keeps active sessions open at the top and collapses settled
     page.getByRole("heading", { name: "Original cube story" }),
   ).toBeVisible();
   await expect(
-    page.getByText("Shipped", { exact: true }).first(),
+    page
+      .locator("header")
+      .getByText("Pull requests: 1 merged", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("AI validation", { exact: true })).toHaveCount(0);
   await page.getByRole("link", { name: "Open current artifact" }).click();
   await expect(
     page.getByRole("heading", { name: "Current cube story" }),
   ).toBeVisible();
-  await expect(page.getByText("Shipped", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Pull requests: 1 merged")).toHaveCount(0);
   await expect(page.getByText("AI validation", { exact: true })).toBeVisible();
   await page.goBack();
   await expect(
