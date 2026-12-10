@@ -2,6 +2,7 @@
   "name": "concord-command-browser-runtime",
   "private": true,
   "dependencies": {
+    "deno": "2.9.9",
     "specpi-browser-qa": "0.3.0"
   }
 }

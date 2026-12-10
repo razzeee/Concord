@@ -108,6 +108,7 @@ export async function queueBrowserCheck(
             revision: proposal.application.revision,
             width: proposal.width,
             height: proposal.height,
+            expectedListState: instructions?.listState ?? null,
           }),
           instructions ? draftPreviewAction : proposal.action,
           instructions?.expected ?? proposal.expected,

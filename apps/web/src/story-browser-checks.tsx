@@ -2,6 +2,8 @@ import { useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
   browserCheckProposalSchema,
+  matchesCheckApplication,
+  matchesCheckCriterion,
   type BrowserCheckProposal,
 } from "@concord/contracts";
 import * as api from "@/api/generated/concord";
@@ -70,18 +72,11 @@ export function StoryBrowserChecks({
   const staleCriterion =
     proposal &&
     data &&
-    (proposal.storyRevision !== data.storyRevision ||
-      !criteria.some(
-        (c) =>
-          c.offset === proposal.criterion.offset &&
-          c.text === proposal.criterion.text,
-      ));
+    !matchesCheckCriterion(data.storyRevision, criteria, proposal);
   const applicationChanged =
     proposal &&
     application &&
-    (proposal.application.connectionId !== application.connectionId ||
-      proposal.application.generation !== application.generation ||
-      proposal.application.revision !== application.revision);
+    !matchesCheckApplication(application, proposal.application);
   function prepare(offset: number, previous = retryDefaults) {
     const criterion = criteria.find((item) => item.offset === offset);
     if (!application || !criterion) return setProposal(null);

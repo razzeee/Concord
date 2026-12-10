@@ -3,9 +3,11 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 
 export async function startDraftPreview(fixture) {
+  console.log("Starting the disposable draft preview");
   const html = await readFile(new URL("./draft-preview.html", import.meta.url));
   const contributor = fixture === "missing" ? null : "Disposable contributor";
-  const drafts = [];
+  const drafts =
+    fixture === "preexisting" ? [" Disposable  contributor draft "] : [];
   const server = createServer(async (request, reply) => {
     if (request.method === "GET" && request.url === "/")
       return reply.writeHead(200, { "content-type": "text/html" }).end(html);
@@ -15,6 +17,7 @@ export async function startDraftPreview(fixture) {
     if (request.method !== "POST" || request.url !== "/drafts")
       return reply.writeHead(404).end();
     if (!contributor) return reply.writeHead(403).end();
+    if (fixture === "rejected") return reply.writeHead(422).end();
     let name = "";
     for await (const chunk of request) {
       name += chunk;

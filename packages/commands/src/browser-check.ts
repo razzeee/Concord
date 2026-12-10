@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { PNG } from "pngjs";
+import { crc32 } from "node:zlib";
+import sharp from "sharp";
 import {
   draftPreviewRecordSchema,
   draftPreviewInstructions,
@@ -8,6 +9,62 @@ import {
   type CommandResult,
 } from "@concord/contracts";
 import type { CommandArtifactStore } from "./artifact-store.js";
+import { and, eq } from "drizzle-orm";
+import { storyBrowserChecks, type createDatabase } from "@concord/database";
+
+type Transaction = Parameters<
+  Parameters<ReturnType<typeof createDatabase>["db"]["transaction"]>[0]
+>[0];
+const blockedTransitions: Record<string, string> = {
+  source_preparation_failed: "The runner could not prepare the pinned source.",
+  verification_denied:
+    "The runner could not verify permission to execute the check.",
+  cancelled_before_sandbox: "The check was cancelled before it started.",
+  source_provenance_invalid: "The runner could not verify the pinned source.",
+  authority_rejected: "Permission to run this check changed.",
+  stale: "The pinned source changed before the check started.",
+  runner_unavailable: "No runner started this check within 15 minutes.",
+};
+export async function blockBrowserCheckOnTransition(
+  tx: Transaction,
+  command: { id: string; workspaceId: string },
+  action: string,
+) {
+  const observation = blockedTransitions[action];
+  if (!observation) return;
+  await tx
+    .update(storyBrowserChecks)
+    .set({ outcome: "Blocked", observation })
+    .where(
+      and(
+        eq(storyBrowserChecks.id, command.id),
+        eq(storyBrowserChecks.workspaceId, command.workspaceId),
+        eq(storyBrowserChecks.outcome, "Pending"),
+      ),
+    );
+}
+
+const commandFailures: Record<CommandResult["reason"], string> = {
+  process_exited: "The preview command exited with an error.",
+  cancelled: "The preview command was cancelled.",
+  wall_time_limit: "The preview exceeded its time limit.",
+  memory_limit: "The preview exceeded its memory limit.",
+  process_limit: "The preview started too many processes.",
+  disk_limit: "The preview exceeded its storage limit.",
+  stdout_limit: "The preview produced too much output.",
+  stderr_limit: "The preview produced too much error output.",
+  changed_file_limit: "The preview changed too many files.",
+  diff_limit: "The preview produced too many file changes.",
+  sandbox_setup_failed: "The runner could not start the sandbox.",
+  collection_failed: "The runner could not collect the result.",
+  object_upload_failed: "The runner could not store the result.",
+  cleanup_failed: "The runner could not clean up the sandbox.",
+};
+const listObservations = {
+  listed: "The submitted draft is listed after reload.",
+  empty: "The list is empty after reload.",
+  missing: "The submitted draft is missing from the list after reload.",
+};
 
 type Evidence = {
   outcome: DraftPreviewRecord["outcome"];
@@ -15,7 +72,11 @@ type Evidence = {
   screenshot: { bytes: number; checksum: string } | null;
 };
 
-function isViewportScreenshot(png: Buffer, width: number, height: number) {
+async function isViewportScreenshot(
+  png: Buffer,
+  width: number,
+  height: number,
+) {
   if (
     png.length < 45 ||
     png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
@@ -26,16 +87,28 @@ function isViewportScreenshot(png: Buffer, width: number, height: number) {
     png[28] !== 0
   )
     return false;
-  for (let offset = 33; offset + 12 <= png.length;) {
+  for (let offset = 8; offset + 12 <= png.length;) {
     const length = png.readUInt32BE(offset);
     const type = png.toString("latin1", offset + 4, offset + 8);
+    const start = offset;
     offset += length + 12;
-    if (type === "IHDR" || offset > png.length) return false;
+    if (
+      (type === "IHDR" && start !== 8) ||
+      offset > png.length ||
+      crc32(png.subarray(start + 4, offset - 4)) !==
+        png.readUInt32BE(offset - 4)
+    )
+      return false;
     if (type === "IEND") {
       if (length !== 0 || offset !== png.length) return false;
       try {
-        PNG.sync.read(png, { checkCRC: true });
-        return true;
+        const { info } = await sharp(png, {
+          limitInputPixels: width * height,
+          failOn: "warning",
+        })
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        return info.width === width && info.height === height;
       } catch {
         return false;
       }
@@ -64,7 +137,9 @@ export async function collectBrowserCheck(
     result.cleanup !== "completed"
   )
     return blocked(
-      `The preview command did not complete successfully (${result.reason}).`,
+      result.cleanup !== "completed"
+        ? commandFailures.cleanup_failed
+        : commandFailures[result.reason],
     );
   if (!store || !result.stdout.artifact)
     return blocked("The runner observation is unavailable.");
@@ -80,6 +155,14 @@ export async function collectBrowserCheck(
     check.proposal.action,
     check.proposal.expected,
   );
+  const listState =
+    record.listState ??
+    (
+      Object.keys(listObservations) as Array<keyof typeof listObservations>
+    ).find((state) => listObservations[state] === record.observation);
+  const rejected =
+    record.submissionStatus !== undefined &&
+    (record.submissionStatus < 200 || record.submissionStatus >= 300);
   if (
     record.id !== check.id ||
     record.revision !== check.proposal.application.revision ||
@@ -87,28 +170,28 @@ export async function collectBrowserCheck(
     record.viewport.height !== check.proposal.height ||
     (record.outcome !== "Blocked" &&
       (!instructions ||
-        ![
-          "The submitted draft is listed after reload.",
-          "The list is empty after reload.",
-          "The submitted draft is missing from the list after reload.",
-        ].includes(record.observation) ||
+        !listState ||
         instructions.name !==
           (record.draftName ?? "Disposable contributor draft") ||
         (record.outcome === "Passed") !==
-          (record.observation === instructions.expected)))
+          (!rejected && listState === instructions.listState)))
   )
     return blocked(
       "The runner observation does not match the confirmed check.",
     );
   const evidence: Evidence = {
     outcome: record.outcome,
-    observation: record.observation,
+    observation: `${rejected ? `The preview returned HTTP ${record.submissionStatus} for the submission. ` : ""}${record.outcome !== "Blocked" && listState ? listObservations[listState] : record.observation}`,
     screenshot: null,
   };
   if (typeof record.screenshot === "string") {
     const png = Buffer.from(record.screenshot, "base64");
     if (
-      isViewportScreenshot(png, check.proposal.width, check.proposal.height)
+      await isViewportScreenshot(
+        png,
+        check.proposal.width,
+        check.proposal.height,
+      )
     ) {
       const checksum = createHash("sha256").update(png).digest("hex");
       try {
