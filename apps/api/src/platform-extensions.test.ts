@@ -35,6 +35,8 @@ import {
 } from "@concord/database";
 import {
   contextDrafts,
+  codeReviews,
+  codeReviewFindings,
   createDatabase,
   gitForgeConnections,
   migrateDatabase,
@@ -4348,6 +4350,92 @@ describe.skipIf(!url)(
           (f: { id: string }) => f.id === remainingBug.id,
         ),
       ).toMatchObject({ decision: "open" });
+    });
+
+    test("loads review history for the exact pull request and repository version before limiting", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const pin = {
+        kind: "application" as const,
+        connectionId: randomUUID(),
+        sourceGeneration: 3,
+        forgeId: randomUUID(),
+        externalRepositoryId: 1,
+      };
+      const target = {
+        workspaceId,
+        createdByUserId: owner!.id,
+        baseRevision: "a".repeat(40),
+        headRevision: "b".repeat(40),
+        model: "reviewer",
+        summary: "Review",
+        mergeAdvice: "Reviewed",
+        pullRequestNumber: 12,
+        pullRequestUrl: "https://forge.example/app/pulls/12",
+        repositoryPin: pin,
+      };
+      const [saved] = await database.db
+        .insert(codeReviews)
+        .values({ ...target, createdAt: new Date(0) })
+        .returning();
+      await database.db.insert(codeReviews).values([
+        ...Array.from({ length: 50 }, (_, i) => ({
+          ...target,
+          pullRequestNumber: i + 13,
+          pullRequestUrl: `https://forge.example/app/pulls/${i + 13}`,
+        })),
+        { ...target, repositoryPin: { ...pin, connectionId: randomUUID() } },
+        { ...target, repositoryPin: { ...pin, sourceGeneration: 2 } },
+        { ...target, pullRequestUrl: "https://other.example/app/pulls/12" },
+        { ...target, repositoryPin: null },
+      ]);
+      const query = new URLSearchParams({
+        repositoryKind: pin.kind,
+        connectionId: pin.connectionId,
+        sourceGeneration: "3",
+        pullRequestUrl: target.pullRequestUrl,
+        pullRequestNumber: "12",
+      });
+      const list = await app.inject({
+        url: `/api/workspaces/${workspaceId}/code-reviews?${query}`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(list.statusCode).toBe(200);
+      expect(list.json()).toMatchObject([{ id: saved!.id }]);
+      query.delete("repositoryKind");
+      const historical = await app.inject({
+        url: `/api/workspaces/${workspaceId}/code-reviews?${query}`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(historical.json()).toMatchObject([{ id: saved!.id }]);
+      await database.db.insert(codeReviewFindings).values({
+        workspaceId,
+        reviewId: saved!.id,
+        filePath: "src/checkout.ts",
+        startLine: 10,
+        endLine: 10,
+        severity: "medium",
+        title: "Check retry handling",
+        body: "Retrying can charge twice.",
+      });
+      await database.db.insert(codeReviews).values(target);
+      query.delete("pullRequestUrl");
+      query.delete("pullRequestNumber");
+      query.append("pullRequestNumbers", "12");
+      query.append("pullRequestNumbers", "13");
+      const summary = await app.inject({
+        url: `/api/workspaces/${workspaceId}/code-reviews/summary?${query}`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(summary.statusCode).toBe(200);
+      expect(summary.json()).toHaveLength(3);
+      expect(summary.json()).toContainEqual({
+        pullRequestNumber: 12,
+        pullRequestUrl: target.pullRequestUrl,
+        openFindings: 1,
+      });
     });
 
     test("handles workbench retry, model-switch errors, and SSE stream_error events", async () => {

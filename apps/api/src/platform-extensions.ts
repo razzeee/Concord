@@ -76,6 +76,8 @@ import {
   workbenchThreadPresenceEventSchema,
   workbenchThreadNextCursorHeader,
   codeReviewSchema,
+  reviewHistoryQuerySchema,
+  reviewQueueQuerySchema,
   createAgentProfileSchema,
   createAgentSkillSchema,
   commitShaSchema,
@@ -588,6 +590,30 @@ function publicCodeReviewFinding(row: typeof codeReviewFindings.$inferSelect) {
     decidedAt: row.decidedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   });
+}
+
+function reviewRepositoryFilter({
+  repositoryKind,
+  connectionId,
+  sourceGeneration,
+  unversionedOnly,
+}: Pick<
+  ReturnType<typeof reviewHistoryQuerySchema.parse>,
+  "repositoryKind" | "connectionId" | "sourceGeneration" | "unversionedOnly"
+>) {
+  if (unversionedOnly)
+    return repositoryKind === "application" || connectionId || sourceGeneration
+      ? sql`false`
+      : isNull(codeReviews.repositoryPin);
+  if (!repositoryKind && !connectionId && sourceGeneration === undefined)
+    return undefined;
+  const pin = codeReviews.repositoryPin;
+  return or(
+    repositoryKind && repositoryKind !== "application"
+      ? isNull(pin)
+      : undefined,
+    sql`${pin} @> ${JSON.stringify({ kind: repositoryKind, connectionId, sourceGeneration })}::jsonb`,
+  );
 }
 
 function publicCodeReview(
@@ -2865,27 +2891,40 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const query = request.query as { sessionId?: string };
-      const sessionId = query.sessionId
-        ? idSchema.parse(query.sessionId)
-        : undefined;
-      const reviews = await db
+      const { sessionId, pullRequestNumber, pullRequestUrl, ...source } =
+        reviewHistoryQuerySchema.parse(request.query);
+      const history = db
         .select()
         .from(codeReviews)
         .where(
-          sessionId
-            ? and(
-                eq(codeReviews.workspaceId, ctx.workspaceId),
-                eq(codeReviews.analysisSessionId, sessionId),
-              )
-            : eq(codeReviews.workspaceId, ctx.workspaceId),
+          and(
+            eq(codeReviews.workspaceId, ctx.workspaceId),
+            sessionId
+              ? eq(codeReviews.analysisSessionId, sessionId)
+              : undefined,
+            pullRequestNumber
+              ? eq(codeReviews.pullRequestNumber, pullRequestNumber)
+              : undefined,
+            pullRequestUrl !== undefined
+              ? eq(codeReviews.pullRequestUrl, pullRequestUrl)
+              : undefined,
+            reviewRepositoryFilter(source),
+          ),
         )
-        .orderBy(desc(codeReviews.createdAt))
-        .limit(50);
+        .orderBy(desc(codeReviews.createdAt), desc(codeReviews.id));
+      const reviews = await (pullRequestNumber && pullRequestUrl
+        ? history
+        : history.limit(50));
+      if (!reviews.length) return [];
       const findings = await db
         .select()
         .from(codeReviewFindings)
-        .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId))
+        .where(
+          and(
+            eq(codeReviewFindings.workspaceId, ctx.workspaceId),
+            sql`${codeReviewFindings.reviewId} = ANY(${sql.param(reviews.map((review) => review.id))}::uuid[])`,
+          ),
+        )
         .orderBy(
           asc(codeReviewFindings.filePath),
           asc(codeReviewFindings.startLine),
@@ -2902,6 +2941,43 @@ export function registerPlatformExtensionRoutes(
       return reviews.map((review) =>
         publicCodeReview(review, findingsByReview.get(review.id) ?? []),
       );
+    },
+  );
+
+  app.get(
+    "/api/workspaces/:workspaceId/code-reviews/summary",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const { pullRequestNumbers, ...source } = reviewQueueQuerySchema.parse(
+        request.query,
+      );
+      return db
+        .select({
+          pullRequestNumber: codeReviews.pullRequestNumber,
+          pullRequestUrl: codeReviews.pullRequestUrl,
+          openFindings: sql<number>`count(${codeReviewFindings.id})`.mapWith(
+            Number,
+          ),
+        })
+        .from(codeReviews)
+        .leftJoin(
+          codeReviewFindings,
+          and(
+            eq(codeReviewFindings.reviewId, codeReviews.id),
+            eq(codeReviewFindings.workspaceId, ctx.workspaceId),
+            eq(codeReviewFindings.decision, "open"),
+          ),
+        )
+        .where(
+          and(
+            eq(codeReviews.workspaceId, ctx.workspaceId),
+            reviewRepositoryFilter(source),
+            inArray(codeReviews.pullRequestNumber, [pullRequestNumbers].flat()),
+            isNotNull(codeReviews.pullRequestUrl),
+          ),
+        )
+        .groupBy(codeReviews.pullRequestNumber, codeReviews.pullRequestUrl);
     },
   );
 

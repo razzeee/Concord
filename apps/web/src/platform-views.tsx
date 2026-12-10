@@ -2754,10 +2754,41 @@ export function DeliveryHubView({
   const hasReviewModels = reviewModels.data?.some(
     (agent) => agent.models.length > 0,
   );
+  const prs = (prsQuery.isSuccess ? prsQuery.data.pullRequests : []).filter(
+    (pr) =>
+      !initialPrUrl || pr.number !== initialPrNumber || pr.url === initialPrUrl,
+  );
+  const selectedPr = prs.find((pr) => pr.number === initialPrNumber);
+  const historySource = omitUndefined({
+    ...source,
+    repositoryKind,
+    unversionedOnly: source.connectionId ? undefined : ("true" as const),
+  });
+  const queueSummary = concord.useGetApiWorkspacesWorkspaceIdCodeReviewsSummary(
+    workspaceId,
+    { ...historySource, pullRequestNumbers: prs.map((pr) => pr.number) },
+    {
+      query: {
+        enabled: !initialPrNumber && prs.length > 0,
+        retry: false,
+        refetchInterval: 5000,
+      },
+    },
+  );
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
-    undefined,
-    { query: { refetchInterval: 5000 } },
+    omitUndefined({
+      ...historySource,
+      pullRequestNumber: selectedPr?.number,
+      pullRequestUrl: selectedPr?.url,
+    }),
+    {
+      query: {
+        enabled: prsQuery.isSuccess && (!initialPrNumber || !!selectedPr),
+        refetchInterval: initialPrNumber ? 5000 : false,
+        retry: false,
+      },
+    },
   );
   const reviewPrMutation =
     concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
@@ -2834,14 +2865,9 @@ export function DeliveryHubView({
     });
   }
   const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
-  const prs = (prsQuery.isSuccess ? prsQuery.data.pullRequests : []).filter(
-    (pr) =>
-      !initialPrUrl || pr.number !== initialPrNumber || pr.url === initialPrUrl,
-  );
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
 
-  const selectedPr = prs.find((pr) => pr.number === initialPrNumber);
   const repositorySearch = omitUndefined({
     repositoryKind: prsQuery.data?.repositoryKind ?? initialKind,
     connectionId: source.connectionId ?? connectionId,
@@ -2856,18 +2882,12 @@ export function DeliveryHubView({
 
   const reviewsByPr = new Map<string, CodeReview[]>();
   const unattachedReviews: CodeReview[] = [];
-  const knownPrUrls = new Set(prs.map((p) => p.url));
+  const knownPrNumbers = new Map(prs.map((p) => [p.url, p.number]));
   for (const review of reviews) {
     if (
-      review.connectionId &&
-      (review.connectionId !== source.connectionId ||
-        review.sourceGeneration !== source.sourceGeneration)
-    )
-      continue;
-    if (repositoryKind === "application" && !review.connectionId) continue;
-    if (review.repositoryKind && review.repositoryKind !== repositoryKind)
-      continue;
-    if (review.pullRequestUrl && knownPrUrls.has(review.pullRequestUrl)) {
+      review.pullRequestUrl &&
+      knownPrNumbers.get(review.pullRequestUrl) === review.pullRequestNumber
+    ) {
       const list = reviewsByPr.get(review.pullRequestUrl) ?? [];
       list.push(review);
       reviewsByPr.set(review.pullRequestUrl, list);
@@ -2960,11 +2980,13 @@ export function DeliveryHubView({
       />
     );
   }
-  const renderReviewBlock = (review: CodeReview, pr?: WorkspacePullRequest) => {
+  const renderReviewBlock = (
+    review: CodeReview,
+    pr?: WorkspacePullRequest,
+    earlier = false,
+  ) => {
     const prNumber = pr?.number;
-    const openCount = review.findings.filter(
-      (f) => f.decision === "open",
-    ).length;
+    const openCount = openFindings(review).length;
     const fixedCount = review.findings.filter(
       (f) => f.decision === "fixed",
     ).length;
@@ -2993,7 +3015,7 @@ export function DeliveryHubView({
             />
             {prNumber &&
             pr &&
-            reviewsByPr.get(pr.url)?.[0]?.id === review.id &&
+            !earlier &&
             !diffExpanded &&
             review.findings.length > 0 ? (
               <Button
@@ -3016,7 +3038,7 @@ export function DeliveryHubView({
           {review.summary}
         </p>
         {review.findings.length > 0 ? (
-          <details className="pt-1">
+          <details className="pt-1" open={earlier && openCount > 0}>
             <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">
               Show {review.findings.length} review{" "}
               {review.findings.length === 1 ? "finding" : "findings"} as list
@@ -3025,6 +3047,8 @@ export function DeliveryHubView({
               {review.findings.map((finding) => (
                 <div
                   key={finding.id}
+                  id={`finding-${finding.id}`}
+                  data-finding-id={finding.id}
                   className="flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3126,9 +3150,12 @@ export function DeliveryHubView({
   const renderPrRow = (pr: WorkspacePullRequest) => {
     const attached = reviewsByPr.get(pr.url) ?? [];
     const latestReview = attached[0] ?? null;
-    const openCount = latestReview
-      ? latestReview.findings.filter((f) => f.decision === "open").length
-      : 0;
+    const earlierReviews = attached.slice(1);
+    const earlierFindings = earlierReviews.flatMap(openFindings);
+    const firstEarlierFinding = earlierFindings[0];
+    const openCount =
+      earlierFindings.length +
+      (latestReview ? openFindings(latestReview).length : 0);
     const diffExpanded = isDiffExpanded(pr.number);
     return (
       <div key={pr.number} className="flex min-w-0 flex-col gap-4 text-sm">
@@ -3146,6 +3173,14 @@ export function DeliveryHubView({
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
+              {firstEarlierFinding && (
+                <a
+                  href={`#finding-${firstEarlierFinding.id}`}
+                  className="text-xs text-primary underline"
+                >
+                  {earlierFindings.length} in earlier reviews
+                </a>
+              )}
               {!contextRepository && pr.workbenchThreadNumber ? (
                 <Link
                   to="/$workspaceSlug/workbench/$threadNumber"
@@ -3275,19 +3310,23 @@ export function DeliveryHubView({
           />
         ) : latestReview ? (
           renderReviewBlock(latestReview, pr)
-        ) : (
+        ) : reviewsQuery.isSuccess ? (
           <p className="text-xs text-muted-foreground">
             No AI code review on this pull request yet.
           </p>
-        )}
+        ) : null}
         {attached.length > 1 ? (
-          <details className="text-xs">
+          <details
+            id="earlier-reviews"
+            className="text-xs"
+            open={!!firstEarlierFinding}
+          >
             <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
               {attached.length - 1} earlier{" "}
               {attached.length - 1 === 1 ? "review" : "reviews"}
             </summary>
             <div className="mt-2 flex flex-col gap-2">
-              {attached.slice(1).map((r) => renderReviewBlock(r, pr))}
+              {earlierReviews.map((r) => renderReviewBlock(r, pr, true))}
             </div>
           </details>
         ) : null}
@@ -3295,9 +3334,16 @@ export function DeliveryHubView({
     );
   };
 
+  function openFindings(review: CodeReview) {
+    return review.findings.filter((finding) => finding.decision === "open");
+  }
+
   function queueRow(pr: WorkspacePullRequest) {
-    const latest = reviewsByPr.get(pr.url)?.[0];
-    const open = latest?.findings.filter((f) => f.decision === "open").length;
+    const summary = queueSummary.data?.find(
+      (row) =>
+        row.pullRequestNumber === pr.number && row.pullRequestUrl === pr.url,
+    );
+    const open = summary?.openFindings;
     const StateIcon = pr.state === "merged" ? GitMergeIcon : GitPullRequestIcon;
     return (
       <Link
@@ -3329,7 +3375,7 @@ export function DeliveryHubView({
             <span className="text-destructive">
               {open} open {open === 1 ? "finding" : "findings"}
             </span>
-          ) : latest ? (
+          ) : summary ? (
             "No open findings"
           ) : null}
           <DeliveryRevision
@@ -3550,6 +3596,18 @@ export function DeliveryHubView({
           </div>
         ) : null}
         <div className="flex flex-col gap-6 pt-5">
+          {reviewsQuery.isError ||
+          (queueSummary.isError && !initialPrNumber) ? (
+            <ErrorAlert
+              title="Could not load review history"
+              message={(reviewsQuery.error ?? queueSummary.error)!.message}
+              onRetry={() => {
+                if (reviewsQuery.isError) void reviewsQuery.refetch();
+                if (!initialPrNumber && queueSummary.isError)
+                  void queueSummary.refetch();
+              }}
+            />
+          ) : null}
           {repositoryChanged && repositories.isError ? (
             <ErrorAlert
               title="Could not load repositories"

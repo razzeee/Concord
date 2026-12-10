@@ -1965,6 +1965,31 @@ export const updateAgentProfileSchema = z
 
 // Automated Code Reviews & Inline Comments
 export const codeReviewModeSchema = z.enum(["human", "agent"]);
+export const codeReviewSourceQuerySchema = z.object({
+  repositoryKind: connectedRepositoryKindSchema.optional(),
+  connectionId: idSchema.optional(),
+  sourceGeneration: z.coerce.number().int().positive().optional(),
+});
+const reviewHistorySourceQuerySchema = codeReviewSourceQuerySchema.extend({
+  unversionedOnly: z.literal("true").optional(),
+});
+export const reviewHistoryQuerySchema = reviewHistorySourceQuerySchema.extend({
+  sessionId: idSchema.optional(),
+  pullRequestNumber: z.coerce.number().int().positive().optional(),
+  pullRequestUrl: z.string().min(1).optional(),
+});
+const reviewQueuePrNumber = z.coerce.number().int().positive().max(2147483647);
+export const reviewQueueQuerySchema = reviewHistorySourceQuerySchema.extend({
+  pullRequestNumbers: z.union([
+    reviewQueuePrNumber,
+    z.array(reviewQueuePrNumber).min(1).max(30),
+  ]),
+});
+export const reviewQueueSummarySchema = z.object({
+  pullRequestNumber: z.number().int().positive(),
+  pullRequestUrl: z.string(),
+  openFindings: z.number().int().nonnegative(),
+});
 export const codeReviewSeveritySchema = z.enum([
   "low",
   "medium",
