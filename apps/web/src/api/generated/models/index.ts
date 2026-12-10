@@ -929,6 +929,7 @@ export * from './postApiWorkspacesWorkspaceIdChangesRebase200ArtifactStatus';
 export * from './postApiWorkspacesWorkspaceIdChangesRebase200ArtifactType';
 export * from './postApiWorkspacesWorkspaceIdChangesRebase200ConflictsItem';
 export * from './postApiWorkspacesWorkspaceIdChangesRebase200ConflictsItemField';
+export * from './postApiWorkspacesWorkspaceIdChangesRebase200ReviewUpdate';
 export * from './postApiWorkspacesWorkspaceIdChangesRebaseBody';
 export * from './postApiWorkspacesWorkspaceIdChangesRebaseBodyArtifact';
 export * from './postApiWorkspacesWorkspaceIdChangesRebaseBodyArtifactCapabilitiesItem';

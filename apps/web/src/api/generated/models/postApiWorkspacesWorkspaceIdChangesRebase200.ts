@@ -6,10 +6,12 @@
  */
 import type { PostApiWorkspacesWorkspaceIdChangesRebase200Artifact } from './postApiWorkspacesWorkspaceIdChangesRebase200Artifact';
 import type { PostApiWorkspacesWorkspaceIdChangesRebase200ConflictsItem } from './postApiWorkspacesWorkspaceIdChangesRebase200ConflictsItem';
+import type { PostApiWorkspacesWorkspaceIdChangesRebase200ReviewUpdate } from './postApiWorkspacesWorkspaceIdChangesRebase200ReviewUpdate';
 
 export type PostApiWorkspacesWorkspaceIdChangesRebase200 = {
   baseRevision: string;
   existing: boolean;
+  reviewUpdate?: PostApiWorkspacesWorkspaceIdChangesRebase200ReviewUpdate;
   artifact: PostApiWorkspacesWorkspaceIdChangesRebase200Artifact;
   conflicts: PostApiWorkspacesWorkspaceIdChangesRebase200ConflictsItem[];
 };

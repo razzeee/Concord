@@ -1337,6 +1337,14 @@ export const draftAiReviews = pgTable(
   ],
 );
 
+export const contextChangeSubmissions = pgTable("context_change_submissions", {
+  requestId: uuid("request_id").primaryKey(),
+  draftId: uuid("draft_id")
+    .notNull()
+    .references(() => contextDrafts.id, { onDelete: "cascade" }),
+  draftSnapshot: jsonb("draft_snapshot").notNull(),
+});
+
 export const contextReviews = pgTable(
   "context_reviews",
   {

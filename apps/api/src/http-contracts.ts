@@ -561,6 +561,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({
       baseRevision: string,
       existing: z.boolean(),
+      reviewUpdate: c.contextChangeSchema.shape.reviewUpdate,
       artifact: c.draftArtifactInputSchema,
       conflicts: z.array(c.contextDraftConflictSchema),
     }),
