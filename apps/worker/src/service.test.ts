@@ -7294,21 +7294,27 @@ integration("workspace worker durability", () => {
     ]);
   });
 
-  test.each(["feature", "story"] as const)(
+  test.each([
+    ["feature", "product", "features"],
+    ["story", "product", "stories"],
+    ["requirement", "product", "requirements"],
+    ["flow", "design", "flows"],
+    ["plan", "delivery", "plans"],
+  ] as const)(
     "draft publication records one runner commit, read-back, revision, event, and audit after retry for %s",
-    async (type) => {
+    async (type, capability, directory) => {
       await database.db
         .update(workspaces)
-        .set({ capabilities: ["core", "product"] })
+        .set({ capabilities: ["core", capability] })
         .where(eq(workspaces.id, workspaceId));
       const baseRevision = "d".repeat(40);
       const publishedRevision = "e".repeat(40);
-      const path = `context/product/${type === "story" ? "stories" : "features"}/payments.md`;
+      const path = `context/${capability}/${directory}/payments.md`;
       const markdown =
         type === "story"
           ? "## Description\nPublished.\n\n## Acceptance criteria\n- Retained.\n"
           : "Published.\n";
-      const content = `---\nid: ${type}-payments\ntype: ${type}\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\n${markdown}`;
+      const content = `---\nid: ${type}-payments\ntype: ${type}\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [${capability}]\nrelationships: []\n---\n${markdown}`;
       const [connection] = await database.db
         .insert(repositoryConnections)
         .values({
@@ -7336,7 +7342,7 @@ integration("workspace worker durability", () => {
             title: "Payments",
             status: "active",
             owners: ["product@example.com"],
-            capabilities: ["product"],
+            capabilities: [capability],
             relationships: [],
             markdown,
           },
@@ -7351,7 +7357,7 @@ integration("workspace worker durability", () => {
         draftId: draft!.id,
         operationId,
         requestedByUserId: userId,
-        action: "product.use" as const,
+        action: `${capability}.use` as const,
       };
       const publisher = vi.fn<RepositoryDraftPublisher>(async (input) => {
         if (type === "story") {
@@ -8249,6 +8255,7 @@ integration("workspace worker durability", () => {
       );
 
       expect(fixture.publisher).toHaveBeenCalledOnce();
+      expect(fixture.publisher.mock.calls[0]?.[0].advanceSource).toBe(false);
       const [review] = await database.db.select().from(contextReviews);
       expect(review).toMatchObject({
         draftId: fixture.draft.id,
