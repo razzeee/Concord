@@ -428,8 +428,17 @@ export async function loadWorkbenchCommandResult(
   commandId: string,
 ): Promise<WorkbenchCommandResult | null> {
   const [command] = await db
-    .select()
+    .select({
+      id: commandRequests.id,
+      status: commandRequests.status,
+      errorCode: analysisSessionAttempts.errorCode,
+      errorMessage: analysisSessionAttempts.errorMessage,
+    })
     .from(commandRequests)
+    .innerJoin(
+      analysisSessionAttempts,
+      eq(analysisSessionAttempts.id, commandRequests.attemptId),
+    )
     .where(eq(commandRequests.id, commandId))
     .limit(1);
   if (!command || !isTerminalWorkbenchCommandStatus(command.status)) {
@@ -484,7 +493,11 @@ export async function loadWorkbenchCommandResult(
         }
       : command.status === "policy_denied" && decision?.reason
         ? { reason: decision.reason }
-        : {}),
+        : command.status === "failed" &&
+            command.errorCode === "command_runtime_unavailable" &&
+            command.errorMessage
+          ? { reason: command.errorMessage }
+          : {}),
     ...(review?.note ? { note: review.note } : {}),
   };
 }

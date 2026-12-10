@@ -4,7 +4,10 @@ import { resolveWorktreeRoot } from "./interactive-workbench.js";
 import { startWorkbenchAttachmentSweeper } from "./workbench-attachments.js";
 import { prepareAgentsViewArchive } from "./agentsview-archive.js";
 import { idSchema } from "@concord/contracts";
-import { readRunnerCapabilities } from "@concord/commands/protocol";
+import {
+  readRunnerCapabilities,
+  workbenchNotificationToken,
+} from "@concord/commands/protocol";
 import { readOidcOptions } from "./oidc.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
@@ -53,6 +56,9 @@ const app = await createApp({
   databaseUrl,
   oidc: readOidcOptions(process.env),
   runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN,
+  workbenchNotificationToken:
+    process.env.RUNNER_VERIFICATION_TOKEN ||
+    workbenchNotificationToken(repositoryEncryptionKey),
   commandArtifacts,
   browserRunnerReady: async () => {
     const capabilities = await readRunnerCapabilities(

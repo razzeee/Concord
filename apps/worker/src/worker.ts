@@ -1,6 +1,10 @@
 import { initReporting, flushReporting } from "@concord/reporting/node";
 import { startWorker } from "./service.js";
-import { createCommandRunnerClient } from "./commands.js";
+import {
+  createCommandRunnerClient,
+  createHttpWorkbenchCommandNotifier,
+} from "./commands.js";
+import { workbenchNotificationToken } from "@concord/commands/protocol";
 import {
   createDeterministicCommandAnalysisAdapter,
   piDurableAdapterName,
@@ -87,6 +91,13 @@ const stopWorker = await startWorker(
             key: process.env.RUNNER_SIGNING_KEY,
           }
         : undefined,
+    ),
+    workbenchCommandNotifier: createHttpWorkbenchCommandNotifier(
+      process.env.INTERNAL_API_URL ??
+        process.env.PUBLIC_API_URL ??
+        "http://127.0.0.1:4100",
+      process.env.RUNNER_VERIFICATION_TOKEN ||
+        workbenchNotificationToken(repositoryEncryptionKey),
     ),
     penpot: {
       encryptionKey: repositoryEncryptionKey,

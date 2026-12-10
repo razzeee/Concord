@@ -2008,6 +2008,18 @@ export async function openInteractivePiSession(
   const requestCommand = config.requestCommand;
   const cancelCommand = config.cancelCommand;
   const lookupCommandResult = config.lookupCommandResult;
+  const parkedCommands = new Map<TaskId, string>();
+  let commandRecheck: NodeJS.Timeout | undefined;
+  let closing = false;
+  function scheduleCommandRecheck() {
+    if (closing || commandRecheck || !parkedCommands.size) return;
+    commandRecheck = setTimeout(async () => {
+      await reconcileParkedCommands();
+      commandRecheck = undefined;
+      scheduleCommandRecheck();
+    }, 5000);
+    commandRecheck.unref();
+  }
   const abortActorByTaskId = new Map<TaskId, string>();
   const activeAbortActors: string[] = [];
   if (requestCommand) {
@@ -2038,6 +2050,7 @@ export async function openInteractivePiSession(
                 context,
               );
               if (delivered?.kind === "value") {
+                parkedCommands.delete(api.taskId);
                 return formatWorkbenchCommandResult(
                   workbenchCommandResultSchema.parse(delivered.value),
                 );
@@ -2046,22 +2059,39 @@ export async function openInteractivePiSession(
               const checkpointCommandId = extractCheckpointCommandId(
                 api.checkpoint,
               );
+              const park = (commandId: string) => {
+                if (lookupCommandResult && !config.openForAbort) {
+                  parkedCommands.set(api.taskId, commandId);
+                  scheduleCommandRecheck();
+                }
+                return {
+                  kind: "sleep" as const,
+                  signals: [commandResultSignal.key("result")],
+                  checkpoint: { commandId },
+                };
+              };
 
               if (checkpointCommandId) {
                 if (lookupCommandResult) {
-                  const reconciled =
-                    await lookupCommandResult(checkpointCommandId);
+                  const reconciled = await lookupCommandResult(
+                    checkpointCommandId,
+                  ).catch((error) => {
+                    config.onReport?.({
+                      kind: "extension_error",
+                      extension: "concord-request-command",
+                      conversationId: conversation.id,
+                      error,
+                    });
+                    return null;
+                  });
                   if (reconciled) {
+                    parkedCommands.delete(api.taskId);
                     return formatWorkbenchCommandResult(
                       workbenchCommandResultSchema.parse(reconciled),
                     );
                   }
                 }
-                return {
-                  kind: "sleep",
-                  signals: [commandResultSignal.key("result")],
-                  checkpoint: { commandId: checkpointCommandId },
-                };
+                return park(checkpointCommandId);
               }
 
               const idempotencyKey = await api.memo(
@@ -2113,13 +2143,10 @@ export async function openInteractivePiSession(
                 },
                 context,
               );
-              return {
-                kind: "sleep",
-                signals: [commandResultSignal.key("result")],
-                checkpoint: { commandId: receipt.id },
-              };
+              return park(receipt.id);
             },
             cancel: async (_args, api, context) => {
+              parkedCommands.delete(api.taskId);
               if (!cancelCommand) return;
               const attributedActorId =
                 abortActorByTaskId.get(api.taskId) ?? activeAbortActors[0];
@@ -2270,6 +2297,8 @@ export async function openInteractivePiSession(
     config.closeEnvironment?.();
   };
   void harness.closed.then((end) => {
+    closing = true;
+    clearTimeout(commandRecheck);
     if (end.kind === "failed") {
       closeEnvironmentOnce();
     }
@@ -2280,13 +2309,15 @@ export async function openInteractivePiSession(
     const inspection = await harness.inspect(BACKGROUND_CONTEXT);
     for (const item of inspection.tasks) {
       if (
-        item.state.kind !== "sleeping" ||
         item.record.kind !== ToolTask.definition.name ||
-        item.record.conversationId !== conversation.id ||
-        item.record.state.status !== "sleeping"
-      ) {
+        item.record.conversationId !== conversation.id
+      )
         continue;
-      }
+      if (
+        item.state.kind !== "sleeping" ||
+        item.record.state.status !== "sleeping"
+      )
+        continue;
       const waitsForCommandResult = item.record.state.signals?.some(
         (sig) =>
           sig.signal === commandResultSignal.name && sig.key === "result",
@@ -2298,17 +2329,26 @@ export async function openInteractivePiSession(
         outer?.phase === "parked"
           ? extractCheckpointCommandId(outer.checkpoint)
           : undefined;
-      if (!commandId) continue;
+      if (commandId) parkedCommands.set(item.record.id, commandId);
+    }
+    await reconcileParkedCommands();
+    scheduleCommandRecheck();
+  }
+  async function reconcileParkedCommands() {
+    if (!harness || !lookupCommandResult) return;
+    for (const [taskId, commandId] of parkedCommands) {
+      if (closing) return;
       try {
         const reconciled = await lookupCommandResult(commandId);
-        if (reconciled) {
+        if (reconciled && !closing) {
           await harness.signal(
-            item.record.id,
+            taskId,
             commandResultSignal,
             "result",
             workbenchCommandResultSchema.parse(reconciled),
             BACKGROUND_CONTEXT,
           );
+          parkedCommands.delete(taskId);
         }
       } catch (error) {
         config.onReport?.({
@@ -2777,6 +2817,8 @@ export async function openInteractivePiSession(
       };
     },
     async close() {
+      closing = true;
+      clearTimeout(commandRecheck);
       try {
         await harness.close(BACKGROUND_CONTEXT);
       } finally {

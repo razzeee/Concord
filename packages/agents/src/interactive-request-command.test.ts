@@ -202,6 +202,95 @@ test("request_command parks durably across close/reopen and resumes when signale
   }
 });
 
+test.each([false, true])(
+  "three parked commands resume from stored results without a notification (reopened: %s)",
+  async (reopen) => {
+    const storageDir = await mkdtemp(
+      join(tmpdir(), "concord-queued-commands-"),
+    );
+    const config = { storageDir, model: "fixture", provider: "fixture" };
+    const models = await pi.createConfiguredModelsWithStore(config);
+    const faux = fauxProvider({
+      provider: config.provider,
+      models: [{ id: config.model }],
+    });
+    faux.setResponses([
+      fauxAssistantMessage(
+        ["node", "pnpm", "git"].map((executable) =>
+          fauxToolCall("request_command", {
+            executable,
+            arguments: ["--version"],
+            workingDirectory: ".",
+          }),
+        ),
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("The commands could not run."),
+    ]);
+    models.models.setProvider(faux.provider);
+    const provider = vi
+      .spyOn(pi, "createConfiguredModelsWithStore")
+      .mockResolvedValue(models);
+    const requestCommand = vi.fn(async () => ({
+      id: crypto.randomUUID(),
+      status: "execution_queued" as const,
+    }));
+    let terminal = false;
+    const options = {
+      ...config,
+      env: new NodeExecutionEnv({ cwd: storageDir }),
+      requestCommand,
+      lookupCommandResult: async (
+        commandId: string,
+      ): Promise<WorkbenchCommandResult | null> =>
+        terminal
+          ? {
+              commandId,
+              status: "failed",
+              reason: "Workbench command execution is unavailable.",
+            }
+          : null,
+    };
+    let session = await openInteractivePiSession(
+      reopen ? { ...config, env: options.env, requestCommand } : options,
+    );
+    try {
+      await session.submit(
+        "Check the versions",
+        "follow-up",
+        crypto.randomUUID(),
+      );
+      await waitUntil(
+        async () =>
+          (await session.snapshot()).activeTools.filter(
+            (tool) =>
+              tool.name === "request_command" && tool.status === "sleeping",
+          ).length === 3,
+      );
+      if (reopen) {
+        await session.close();
+        session = await openInteractivePiSession(options);
+      }
+      terminal = true;
+      await waitUntil(async () => !(await session.snapshot()).busy, 12_000);
+      const view = await session.snapshot();
+      expect(
+        view.items.filter((item) => item.kind === "tool_result"),
+      ).toHaveLength(3);
+      expect(view.items.at(-1)).toMatchObject({
+        kind: "assistant",
+        text: "The commands could not run.",
+      });
+      expect(requestCommand).toHaveBeenCalledTimes(3);
+    } finally {
+      await session.close();
+      provider.mockRestore();
+      await rm(storageDir, { recursive: true, force: true });
+    }
+  },
+  18_000,
+);
+
 test("aborting a Workbench thread while request_command is parked invokes cancelCommand", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-req-cmd-abort-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };
