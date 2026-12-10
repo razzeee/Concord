@@ -2450,7 +2450,12 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                           <Link
                             to="/$workspaceSlug/delivery"
                             params={{ workspaceSlug }}
-                            search={{ pr: pr.number }}
+                            search={deliveryPullRequestSearch({
+                              ...pr,
+                              connectionId: prsSummary.data?.connectionId,
+                              sourceGeneration:
+                                prsSummary.data?.sourceGeneration,
+                            })}
                             className="block truncate font-medium text-primary hover:underline"
                           >
                             #{pr.number} {pr.title}
