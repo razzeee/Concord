@@ -105,29 +105,14 @@ export function replaceWorkbenchPromptBlocks(
   });
   const quoted = codeRanges(fromMarkdown(text));
   const byEnd = new Map<number, (typeof candidates)[number]>();
-  const remainingOpeners = new Map<number, number>();
-  for (const { blockEnd } of candidates) {
-    remainingOpeners.set(blockEnd, (remainingOpeners.get(blockEnd) ?? 0) + 1);
-  }
   for (const candidate of candidates) {
-    const laterOpeners = remainingOpeners.get(candidate.blockEnd)! - 1;
-    remainingOpeners.set(candidate.blockEnd, laterOpeners);
     const earlier = byEnd.get(candidate.blockEnd);
     const earlierQuote =
       earlier &&
       quoted.find(
         ({ start, end }) => start <= earlier.index && earlier.index < end,
       );
-    if (
-      !earlier ||
-      (earlierQuote &&
-        earlierQuote.end <= candidate.index &&
-        text
-          .slice(candidate.index, candidate.blockEnd)
-          .split(`&lt;/${candidate.tag}&gt;`).length -
-          1 <=
-          laterOpeners)
-    ) {
+    if (!earlier || (earlierQuote && earlierQuote.end <= candidate.index)) {
       byEnd.set(candidate.blockEnd, candidate);
     }
   }
