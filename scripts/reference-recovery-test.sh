@@ -177,6 +177,7 @@ start_db "$dst"
 "$engine" cp "$dst:/worktrees" "$CONCORD_WORKTREE_ROOT"
 workbench "$dst" restored answer
 workbench "$dst" restored reopen
+echo 'PASS: reopened the restored Workbench thread with one attributed answer and one resumed reply.'
 "$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"
 DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
   node scripts/reference-recovery-artifacts-test.mjs verify "$dir"

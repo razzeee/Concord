@@ -46,6 +46,15 @@ const model = createServer(async (req, res) => {
     (m) => m.role === "tool" && m.tool_call_id === callId,
   );
   requests++;
+  if (result) {
+    try {
+      assert.deepEqual(JSON.parse(result.content), answer);
+    } catch {
+      res.writeHead(400);
+      res.end("Expected the selected answer in the resumed model request");
+      return;
+    }
+  }
   res.writeHead(200, { "content-type": "text/event-stream" });
   const send = (delta, finish_reason) =>
     res.write(
@@ -98,16 +107,50 @@ try {
     rows: [workspace],
   } = await pool.query("select id from workspaces where slug='recovery'");
   const base = `/api/workspaces/${workspace.id}`;
-  let actorId = saved.participantId;
-  let profileId;
-  let participantId = saved.participantId;
+  const writeScopes = ["workbench:read", "workbench:write"];
+  async function workbenchRequest(session, scopes) {
+    const pat = await api.inject({
+      method: "POST",
+      url: `${base}/access-tokens`,
+      cookies: { [sessionCookieName]: session.token },
+      payload: { name: `Recovery ${phase}`, scopes },
+    });
+    assert.equal(pat.statusCode, 201, pat.body);
+    const headers = { authorization: `Bearer ${pat.json().secret}` };
+    return async (path, status, payload) => {
+      const res = await api.inject({
+        method: payload ? "POST" : "GET",
+        url: `${base}/workbench/threads${path}`,
+        headers,
+        payload,
+      });
+      assert.equal(res.statusCode, status, res.body);
+      return res.json();
+    };
+  }
+  async function view(request) {
+    const detail = await request(`/${threadId}`, 200);
+    assert.equal(detail.thread.id, threadId);
+    return detail.view;
+  }
+  async function waitForView(request, predicate) {
+    const deadline = Date.now() + 30000;
+    for (;;) {
+      const current = await view(request);
+      if (predicate(current)) return current;
+      assert.ok(
+        Date.now() < deadline,
+        `Timed out during ${phase}: ${JSON.stringify(current)}`,
+      );
+      await delay(200);
+    }
+  }
   if (phase === "park") {
     const {
       rows: [owner],
     } = await pool.query(
       "select id from users where email='reviewer@example.test'",
     );
-    actorId = owner.id;
     const [participant] = await db
       .insert(users)
       .values({
@@ -116,10 +159,9 @@ try {
         passwordHash: "fixture",
       })
       .returning();
-    participantId = participant.id;
     await db.insert(workspaceMemberships).values({
       workspaceId: workspace.id,
-      userId: participantId,
+      userId: participant.id,
       roles: ["engineer"],
     });
     const encrypt = (token) => encryptRepositoryCredential({ token }, key);
@@ -153,75 +195,49 @@ try {
         baseUrl: `http://127.0.0.1:${port}/v1`,
       })
       .returning();
-    profileId = profile.id;
-  }
-  const session = await createSession(db, actorId);
-  const pat = await api.inject({
-    method: "POST",
-    url: `${base}/access-tokens`,
-    cookies: { [sessionCookieName]: session.token },
-    payload: {
-      name: `Recovery ${phase}`,
-      scopes:
-        phase === "reopen"
-          ? ["workbench:read"]
-          : ["workbench:read", "workbench:write"],
-    },
-  });
-  assert.equal(pat.statusCode, 201, pat.body);
-  const headers = { authorization: `Bearer ${pat.json().secret}` };
-  async function request(path, status, payload) {
-    const res = await api.inject({
-      method: payload ? "POST" : "GET",
-      url: `${base}/workbench/threads${path}`,
-      headers,
-      payload,
-    });
-    assert.equal(res.statusCode, status, res.body);
-    return res.json();
-  }
-  async function view() {
-    const detail = await request(`/${threadId}`, 200);
-    assert.equal(detail.thread.id, threadId);
-    return detail.view;
-  }
-  async function waitForView(predicate) {
-    const deadline = Date.now() + 30000;
-    for (;;) {
-      const current = await view();
-      if (predicate(current)) return current;
-      assert.ok(
-        Date.now() < deadline,
-        `Timed out during ${phase}: ${JSON.stringify(current)}`,
-      );
-      await delay(200);
-    }
-  }
-  if (phase === "park") {
+    const request = await workbenchRequest(
+      await createSession(db, owner.id),
+      writeScopes,
+    );
     ({ id: threadId } = await request("", 201, {
       prompt: "Choose the sample color.",
-      agentProfileId: profileId,
+      agentProfileId: profile.id,
     }));
-    const current = await waitForView((v) => v.pendingQuestions.length > 0);
+    const current = await waitForView(
+      request,
+      (v) => v.pendingQuestions.length > 0,
+    );
     assert.equal(current.pendingQuestions.length, 1);
     const [pending] = current.pendingQuestions;
     assert.deepEqual(pending.questions, questions);
     await writeFile(
       receipt,
-      JSON.stringify({ threadId, pending, participantId, port }),
+      JSON.stringify({
+        threadId,
+        pending,
+        participantId: participant.id,
+        port,
+      }),
     );
   } else if (phase === "answer") {
-    assert.deepEqual((await view()).pendingQuestions, [saved.pending]);
+    const request = await workbenchRequest(
+      await createSession(db, saved.participantId),
+      writeScopes,
+    );
+    assert.deepEqual((await view(request)).pendingQuestions, [saved.pending]);
     await request(
       `/${threadId}/questions/${saved.pending.taskId}/respond`,
       200,
       answer,
     );
     await waitForView(
+      request,
       (v) => !v.busy && v.items.some((i) => i.text === completion),
     );
   } else {
-    const current = await view();
+    const session = await createSession(db, saved.participantId);
+    const request = await workbenchRequest(session, ["workbench:read"]);
+    const current = await view(request);
     assert.equal(current.busy, false);
     assert.deepEqual(current.pendingQuestions, []);
     const exchange = current.items.filter((i) =>
@@ -238,20 +254,25 @@ try {
     assert.equal(result.toolCallId, callId);
     assert.deepEqual(JSON.parse(result.text), answer);
     assert.equal(reply.text, completion);
-    const audit = await pool.query(
-      `select actor_id, metadata from audit_events where workspace_id=$1
-      and target_id=$2 and action='workbench.question_responded' and outcome='succeeded'`,
-      [workspace.id, threadId],
-    );
-    assert.deepEqual(audit.rows, [
-      {
-        actor_id: participantId,
-        metadata: { kind: "answered", taskId: saved.pending.taskId },
-      },
-    ]);
-    console.log(
-      "PASS: reopened the restored Workbench thread with one attributed answer and one resumed reply.",
-    );
+    const activity = await api.inject({
+      url: `${base}/activity`,
+      cookies: { [sessionCookieName]: session.token },
+    });
+    assert.equal(activity.statusCode, 200, activity.body);
+    const responses = activity
+      .json()
+      .filter(
+        (event) =>
+          event.targetId === threadId &&
+          event.action === "workbench.question_responded",
+      );
+    assert.equal(responses.length, 1);
+    assert.equal(responses[0].actor.id, saved.participantId);
+    assert.equal(responses[0].outcome, "succeeded");
+    assert.deepEqual(responses[0].metadata, {
+      kind: "answered",
+      taskId: saved.pending.taskId,
+    });
   }
   assert.equal(requests, phase === "reopen" ? 0 : 1);
 } finally {
