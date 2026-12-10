@@ -140,6 +140,7 @@ const ArtifactMarkdown = lazy(() =>
 import { StoryForm } from "@/story-form";
 import { editableArtifactFields } from "@concord/context/editable";
 import { SubmitContextChange } from "@/components/submit-context-change";
+import { ChangeComparison } from "@/components/change-comparison";
 import {
   ContextReviewList,
   isUnfinishedDraft,
@@ -148,6 +149,7 @@ import { LocalEditList } from "@/components/local-edit-list";
 import {
   localEdits,
   rememberEdit,
+  discardEdit,
   forgetEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
@@ -3997,15 +3999,6 @@ function ArtifactPage() {
 
         {detail.data && artifact ? (
           <div className="flex flex-col gap-7">
-            {canEditDraft && session && (
-              <LocalEditList
-                workspaceId={workspaceId}
-                workspaceSlug={workspaceSlug}
-                user={session.user.email}
-                stories={artifact.type === "story"}
-                path={artifact.path}
-              />
-            )}
             {canEditDraft &&
               (relatedDrafts.data?.drafts ?? [])
                 .filter(
@@ -5605,6 +5598,18 @@ function NewDraftPage() {
 }
 
 function NewStoryPage() {
+  const { editId } = newStoryRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
+  const [generation, setGeneration] = useState(0);
+  return (
+    <LocalChangeEditor
+      key={`${workspaceId}:${editId}:${generation}`}
+      onResume={() => setGeneration((value) => value + 1)}
+    />
+  );
+}
+
+function LocalChangeEditor({ onResume }: { onResume: () => void }) {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { editId } = newStoryRoute.useParams();
   const search = newStoryRoute.useSearch();
@@ -5645,7 +5650,15 @@ function NewStoryPage() {
     recovered || (path ? editableArtifactFields(source.data?.artifact) : null);
   const initialArtifact: DraftArtifactInput | null =
     initial && "artifact" in initial
-      ? initial.artifact
+      ? {
+          ...initial.artifact,
+          ...(initial.customCapabilities !== undefined && {
+            capabilities: initial.customCapabilities
+              .split(",")
+              .map((value) => value.trim())
+              .filter(Boolean) as Capability[],
+          }),
+        }
       : initial ||
         (path || !user
           ? null
@@ -5659,13 +5672,13 @@ function NewStoryPage() {
               relationships: [],
               markdown: "## Description\n\n## Acceptance criteria\n",
             });
-  const change = initialArtifact && {
+  const initialChange = initialArtifact && {
     requestId: editId,
     ...omitUndefined({
       mergeReceiptId: recovered?.mergeReceiptId ?? search.mergeReceiptId,
     }),
-    existing: Boolean(path),
-    path: path || (recovered && recovered.path) || newPath,
+    existing: recovered?.existing ?? Boolean(path),
+    path: recovered?.path || path || newPath,
     baseRevision:
       (recovered && recovered.baseRevision) ||
       source.data?.indexedRevision ||
@@ -5675,39 +5688,68 @@ function NewStoryPage() {
     ...(recovered?.reviewUpdate && { reviewUpdate: recovered.reviewUpdate }),
     ...(recovered?.savedDraft && { savedDraft: recovered.savedDraft }),
   };
+  const [change, setChange] = useState<typeof initialChange>(null);
+  if (!change && initialChange?.baseRevision && user) setChange(initialChange);
+  const latest = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
+    workspaceId,
+    change?.savedDraft?.id ?? "",
+    {
+      query: { enabled: Boolean(change?.savedDraft), refetchInterval: 5000 },
+    },
+  );
+  const competing =
+    change?.savedDraft &&
+    latest.data &&
+    (latest.data.updatedAt !== change.savedDraft.updatedAt ||
+      latest.data.status !== "draft");
+  const separateSave =
+    change?.savedDraft &&
+    latest.data &&
+    (latest.data.baseRevision !== change.baseRevision ||
+      latest.data.reviewUpdate?.head !== change.reviewUpdate?.head ||
+      (latest.data.existing ?? true) !== change.existing);
+  const saveLabel = separateSave ? "Save as separate draft" : "Save draft";
+  const saveBlocked = Boolean(
+    competing || (change?.savedDraft && !latest.data),
+  );
   const story = change?.artifact.type === "story";
   const title = `${path ? "Edit" : "New"} ${story ? "story" : "document"}`;
   const error =
     saveExisting.error ??
     saveDocument.error ??
+    latest.error ??
     (!recovered ? source.error : null);
   const done = (number: number) => {
     if (user) forgetEdit(workspaceId, user, editId);
     setSavedNumber(number);
   };
   async function save(artifact: DraftArtifactInput) {
-    if (!change) return;
-    const saved = change.savedDraft
-      ? await saveExisting.mutateAsync({
-          workspaceId,
-          draftId: change.savedDraft.id,
-          data: omitUndefined({
-            ...artifact,
-            expectedUpdatedAt: change.savedDraft.updatedAt,
-          }),
-        })
-      : await saveDocument.mutateAsync({
-          workspaceId,
-          data: {
-            path: change.path,
-            requestId: editId,
-            baseRevision: change.baseRevision,
-            ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
-            ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
-            ...(change.existing ? { existing: true as const } : {}),
-            artifact: omitUndefined(artifact),
-          },
-        });
+    if (!change || saveBlocked) return;
+    const saved =
+      change.savedDraft && !separateSave
+        ? await saveExisting.mutateAsync(
+            {
+              workspaceId,
+              draftId: change.savedDraft.id,
+              data: omitUndefined({
+                ...artifact,
+                expectedUpdatedAt: change.savedDraft.updatedAt,
+              }),
+            },
+            { onError: () => void latest.refetch() },
+          )
+        : await saveDocument.mutateAsync({
+            workspaceId,
+            data: {
+              path: change.path,
+              requestId: editId,
+              baseRevision: change.baseRevision,
+              ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
+              ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
+              ...(change.existing ? { existing: true as const } : {}),
+              artifact: omitUndefined(artifact),
+            },
+          });
     done(saved.number);
     void queryClient.invalidateQueries({
       queryKey:
@@ -5725,14 +5767,40 @@ function NewStoryPage() {
       rememberEdit(workspaceId, user, { ...change, artifact });
   };
   const submitAction = (artifact: DraftArtifactInput) =>
-    change && (
-      <SubmitContextChange
-        workspaceId={workspaceId}
-        {...change}
-        artifact={artifact}
-        mode={workspace?.contextPublicationMode}
-        onSubmitted={done}
-      />
+    competing && latest.data && user ? (
+      <section className="w-full space-y-3" aria-label="Compare shared draft">
+        <h2 className="font-semibold">The shared draft changed</h2>
+        <ChangeComparison
+          before={latest.data.artifact}
+          after={artifact}
+          previousLabel="Latest shared draft"
+        />
+        <Button
+          type="button"
+          onClick={() => {
+            const {
+              savedDraft: _savedDraft,
+              reviewUpdate: _reviewUpdate,
+              ...separate
+            } = change;
+            if (rememberEdit(workspaceId, user, { ...separate, artifact }))
+              onResume();
+          }}
+        >
+          Continue as a separate proposal
+        </Button>
+      </section>
+    ) : (
+      change && (
+        <SubmitContextChange
+          workspaceId={workspaceId}
+          {...change}
+          artifact={artifact}
+          mode={workspace?.contextPublicationMode}
+          onSubmitted={done}
+          onResume={onResume}
+        />
+      )
     );
   const domain =
     change && !change.existing
@@ -5753,6 +5821,7 @@ function NewStoryPage() {
       <NewDocumentDraftPageView
         workspaceId={workspaceId}
         initial={recovered}
+        onResume={onResume}
         key={editId}
       />
     );
@@ -5791,6 +5860,8 @@ function NewStoryPage() {
                   renderSubmission={submitAction}
                   onDraftChange={cache}
                   onSave={save}
+                  saveLabel={saveLabel}
+                  saveDisabled={saveBlocked}
                 />
               ) : (
                 <LocalDocumentForm
@@ -5799,7 +5870,12 @@ function NewStoryPage() {
                   change={change}
                   onChange={cache}
                   onSave={(artifact) => void save(artifact).catch(() => {})}
-                  saving={saveDocument.isPending || saveExisting.isPending}
+                  saving={
+                    saveDocument.isPending ||
+                    saveExisting.isPending ||
+                    saveBlocked
+                  }
+                  saveLabel={saveLabel}
                   submitAction={submitAction}
                 />
               )}
@@ -5816,6 +5892,7 @@ function LocalDocumentForm({
   onChange,
   onSave,
   saving,
+  saveLabel,
   submitAction,
 }: {
   workspaceId: string;
@@ -5823,6 +5900,7 @@ function LocalDocumentForm({
   onChange: (artifact: DraftArtifactInput) => void;
   onSave: (artifact: DraftArtifactInput) => void;
   saving: boolean;
+  saveLabel: string;
   submitAction: (artifact: DraftArtifactInput) => React.ReactNode;
 }) {
   const [artifact, setArtifact] = useState(change.artifact);
@@ -5853,7 +5931,7 @@ function LocalDocumentForm({
       />
       <div className="mt-4 flex flex-wrap gap-3">
         <Button type="submit" variant="outline" disabled={saving}>
-          Save draft
+          {saveLabel}
         </Button>
         {submitAction(artifact)}
       </div>
@@ -6436,7 +6514,7 @@ function DraftPage() {
         <Button
           variant="outline"
           onClick={() => {
-            if (localUser) forgetEdit(workspaceId, localUser, submissionId);
+            if (localUser) discardEdit(workspaceId, localUser, submissionId);
             setEditedDraft(undefined);
             setLiveArtifact(undefined);
           }}

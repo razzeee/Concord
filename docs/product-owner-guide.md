@@ -51,7 +51,7 @@ Concord checks the context branch after Git rejects a publication and about ever
 
 For unsaved edits, choose **Review inputs for AI**, then **Review with AI**. A shared draft is optional. You need an enabled agent profile with Product access. Workspace admins can change an individual contributor's **AI validation** permission under **Members**. Turning it off prevents new reviews and retries. The contributor can still edit and save drafts.
 
-Read **Review inputs** to see which saved draft, context commit, and indexed revisions the model used. For a linked story, check the parent feature excerpt. Concord reports a parent it cannot resolve. **Evidence coverage** lists sources the profile cannot read, including application code for a Product-only profile.
+Read **Review inputs** to see the proposal, context commit, and indexed revisions the model used. For a linked story, check the parent feature excerpt. Concord reports a parent it cannot resolve. **Evidence coverage** lists sources the profile cannot read, including application code for a Product-only profile.
 
 Use the evidence beside each finding:
 

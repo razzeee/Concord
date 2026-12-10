@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -38,6 +38,7 @@ import { LocalEditList } from "@/components/local-edit-list";
 import {
   rememberEdit,
   forgetEdit,
+  discardEdit,
   type LocalContextEdit,
 } from "@/lib/local-context-edit";
 import { createUuid } from "@/lib/uuid";
@@ -806,9 +807,11 @@ export function DocumentsPage({
 export function NewDocumentDraftPage({
   workspaceId,
   initial,
+  onResume,
 }: {
   workspaceId: string;
   initial?: LocalContextEdit;
+  onResume?: () => void;
 }) {
   const [requestId] = useState(() => initial?.requestId ?? createUuid());
   const repositories =
@@ -852,8 +855,12 @@ export function NewDocumentDraftPage({
   const markdown = editedMarkdown ?? defaultMarkdownForType(docType);
 
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [customId, setCustomId] = useState(initial?.artifact.id ?? "");
-  const [customPath, setCustomPath] = useState(initial?.path ?? "");
+  const [customId, setCustomId] = useState(
+    initial?.customId ?? initial?.artifact.id ?? "",
+  );
+  const [customPath, setCustomPath] = useState(
+    initial?.customPath ?? initial?.path ?? "",
+  );
   const [customCapabilities, setCustomCapabilities] = useState(
     initial?.customCapabilities ??
       initial?.artifact.capabilities.join(", ") ??
@@ -873,30 +880,47 @@ export function NewDocumentDraftPage({
   const defaults = documentDirectories[docType];
   const effectivePath =
     customPath.trim() || `${defaults.folder}/${derivedSlug}.md`;
-  const effectiveCapabilities: Capability[] = customCapabilities.trim()
-    ? (customCapabilities
-        .split(",")
-        .map((c) => c.trim())
-        .filter(Boolean) as Capability[])
-    : [
-        workspace?.capabilities.includes(defaults.capability)
-          ? defaults.capability
-          : "core",
-      ];
+  const defaultCapability = workspace?.capabilities.includes(
+    defaults.capability,
+  )
+    ? defaults.capability
+    : "core";
+  const effectiveCapabilities = useMemo<Capability[]>(
+    () =>
+      customCapabilities.trim()
+        ? (customCapabilities
+            .split(",")
+            .map((c) => c.trim())
+            .filter(Boolean) as Capability[])
+        : [defaultCapability],
+    [customCapabilities, defaultCapability],
+  );
 
   const validPath =
     contextDraftPathSchema.safeParse(effectivePath).success &&
     effectivePath.startsWith(`${defaults.folder}/`);
-  const artifact = {
-    id: effectiveId,
-    type: docType,
-    title: title.trim(),
-    status,
-    owners,
-    capabilities: effectiveCapabilities,
-    relationships,
-    markdown,
-  };
+  const artifact = useMemo(
+    () => ({
+      id: effectiveId,
+      type: docType,
+      title: title.trim(),
+      status,
+      owners,
+      capabilities: effectiveCapabilities,
+      relationships,
+      markdown,
+    }),
+    [
+      effectiveId,
+      docType,
+      title,
+      status,
+      owners,
+      effectiveCapabilities,
+      relationships,
+      markdown,
+    ],
+  );
   const [pinnedRevision, setPinnedRevision] = useState(initial?.baseRevision);
   const baseRevision =
     pinnedRevision ??
@@ -921,6 +945,8 @@ export function NewDocumentDraftPage({
         ),
       },
       customCapabilities,
+      customId,
+      customPath,
     });
   }, [
     workspaceId,
@@ -930,6 +956,9 @@ export function NewDocumentDraftPage({
     baseRevision,
     touched,
     artifact,
+    customCapabilities,
+    customId,
+    customPath,
   ]);
 
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({
@@ -1248,7 +1277,7 @@ export function NewDocumentDraftPage({
                     onClick={() => {
                       if (!window.confirm("Discard these unsaved edits?"))
                         return;
-                      forgetEdit(workspaceId, currentUserEmail, requestId);
+                      discardEdit(workspaceId, currentUserEmail, requestId);
                       void navigate({
                         to: "/$workspaceSlug/artifacts",
                         params: { workspaceSlug },
@@ -1273,6 +1302,7 @@ export function NewDocumentDraftPage({
                 </Button>
                 <SubmitContextChange
                   workspaceId={workspaceId}
+                  {...(onResume && { onResume })}
                   requestId={requestId}
                   path={effectivePath}
                   baseRevision={baseRevision}

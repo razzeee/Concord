@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
-import { localEdits, forgetEdit } from "@/lib/local-context-edit";
+import { localEdits, discardEdit } from "@/lib/local-context-edit";
 import { Button } from "@/components/ui/button";
 
 export function LocalEditList({
@@ -8,19 +8,24 @@ export function LocalEditList({
   workspaceSlug,
   user,
   stories,
-  path,
 }: {
   workspaceId: string;
   workspaceSlug: string;
   user: string;
   stories: boolean;
-  path?: string;
 }) {
   const [, refresh] = useState(0);
+  useEffect(() => {
+    const changed = () => refresh((value) => value + 1);
+    window.addEventListener("context-edits-changed", changed);
+    window.addEventListener("storage", changed);
+    return () => {
+      window.removeEventListener("context-edits-changed", changed);
+      window.removeEventListener("storage", changed);
+    };
+  }, []);
   const entries = localEdits(workspaceId, user).filter(
-    ({ edit }) =>
-      (edit.artifact.type === "story") === stories &&
-      (!path || edit.path === path),
+    ({ edit }) => (edit.artifact.type === "story") === stories,
   );
   if (!entries.length) return null;
   return (
@@ -47,10 +52,7 @@ export function LocalEditList({
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => {
-                forgetEdit(workspaceId, user, edit.requestId);
-                refresh((value) => value + 1);
-              }}
+              onClick={() => discardEdit(workspaceId, user, edit.requestId)}
             >
               Discard unsaved edits
             </Button>

@@ -1,4 +1,4 @@
-import { contextChangeSchema } from "@concord/contracts";
+import { capabilitySchema, contextChangeSchema } from "@concord/contracts";
 import { z } from "zod";
 import { toast } from "@/components/ui/toast";
 
@@ -6,8 +6,28 @@ const localEditSchema = contextChangeSchema.extend({
   path: z.string(),
   baseRevision: z.string(),
   customCapabilities: z.string().optional(),
+  customId: z.string().optional(),
+  customPath: z.string().optional(),
 });
 export type LocalContextEdit = ReturnType<typeof localEditSchema.parse>;
+const storedEditSchema = localEditSchema
+  .extend({
+    artifact: localEditSchema.shape.artifact.extend({
+      capabilities: z.array(z.string()),
+      markdown: z.string(),
+    }),
+  })
+  .transform(({ artifact, ...edit }) => ({
+    ...edit,
+    customCapabilities:
+      edit.customCapabilities ?? artifact.capabilities.join(", "),
+    artifact: {
+      ...artifact,
+      capabilities: artifact.capabilities.filter(
+        (value) => capabilitySchema.safeParse(value).success,
+      ) as LocalContextEdit["artifact"]["capabilities"],
+    },
+  }));
 
 const reviewInputSchema = z.object({
   id: z.uuid(),
@@ -76,7 +96,7 @@ export function localEdits(workspaceId: string, user: string) {
     if (!key.startsWith(start)) continue;
     try {
       const { edit, savedAt } = JSON.parse(localStorage.getItem(key) ?? "null");
-      const parsed = localEditSchema.safeParse(edit);
+      const parsed = storedEditSchema.safeParse(edit);
       if (parsed.success && typeof savedAt === "number")
         entries.push({ edit: parsed.data, savedAt });
     } catch {
@@ -108,4 +128,28 @@ export function rememberEdit(
 
 export function forgetEdit(workspaceId: string, user: string, id: string) {
   localStorage.removeItem(prefix(workspaceId, user) + id);
+}
+
+export function discardEdit(workspaceId: string, user: string, id: string) {
+  const entry = localEdits(workspaceId, user).find(
+    ({ edit }) => edit.requestId === id,
+  );
+  if (!entry) return;
+  forgetEdit(workspaceId, user, id);
+  window.dispatchEvent(new Event("context-edits-changed"));
+  toast({
+    title: "Unsaved edits discarded",
+    action: {
+      label: "Undo",
+      onAction: () => {
+        if (
+          !localEdits(workspaceId, user).some(
+            ({ edit }) => edit.requestId === id,
+          )
+        )
+          rememberEdit(workspaceId, user, entry.edit);
+        window.dispatchEvent(new Event("context-edits-changed"));
+      },
+    },
+  });
 }

@@ -1,7 +1,9 @@
 import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import * as concord from "@/api/generated/concord";
 import {
   omitUndefined,
+  type contextChangeSchema,
   type ContextPublicationMode,
   type DraftArtifactInput,
 } from "@concord/contracts";
@@ -18,7 +20,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { useWorkspace } from "@/lib/page-primitives";
-import { retainedInputs, retainInput } from "@/lib/local-context-edit";
+import {
+  rememberEdit,
+  retainedInputs,
+  retainInput,
+} from "@/lib/local-context-edit";
 
 export function SubmitContextChange({
   workspaceId,
@@ -29,23 +35,18 @@ export function SubmitContextChange({
   artifact,
   mode,
   onSubmitted,
+  onResume,
   savedDraft,
   reviewUpdate,
   mergeReceiptId,
-}: {
+}: ReturnType<typeof contextChangeSchema.parse> & {
   workspaceId: string;
-  requestId: string;
-  path: string;
-  existing: boolean;
-  baseRevision: string;
-  artifact: DraftArtifactInput;
   mode: ContextPublicationMode | undefined;
   onSubmitted: (number: number) => void;
-  savedDraft?: { id: string; updatedAt: string };
-  mergeReceiptId?: number | undefined;
-  reviewUpdate?: { draftId: string; head: string };
+  onResume?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession();
   const user = session.data?.user.email;
@@ -59,6 +60,9 @@ export function SubmitContextChange({
   >({});
   const [rebased, setRebased] = useState<{
     original: string;
+    reviewUpdate?: NonNullable<
+      ReturnType<typeof contextChangeSchema.parse>["reviewUpdate"]
+    >;
     baseRevision: string;
     existing: boolean;
     artifact: DraftArtifactInput;
@@ -85,7 +89,12 @@ export function SubmitContextChange({
     baseRevision: version.baseRevision,
     artifact: omitUndefined(version.artifact),
     ...(savedDraft && { savedDraft }),
-    ...(reviewUpdate && { reviewUpdate }),
+    ...(reviewUpdate && {
+      reviewUpdate:
+        rebased?.original === original
+          ? (rebased.reviewUpdate ?? reviewUpdate)
+          : reviewUpdate,
+    }),
     ...(mergeReceiptId && { mergeReceiptId }),
   };
   const current =
@@ -123,6 +132,20 @@ export function SubmitContextChange({
     savedDraft?.id ?? requestId,
     { query: { enabled: false, retry: false } },
   );
+  function changeOpen(next: boolean) {
+    if (!next && rebased?.original === original) {
+      if (!user || !workspace || !rememberEdit(workspaceId, user, data)) return;
+      if (onResume) onResume();
+      else
+        void navigate({
+          to: "/$workspaceSlug/changes/$editId",
+          params: { workspaceSlug: workspace.slug, editId: requestId },
+          search: { restore: true },
+          ignoreBlocker: true,
+        });
+    }
+    setOpen(next);
+  }
   return (
     <>
       <Button type="button" disabled={!baseRevision || !mode} onClick={check}>
@@ -191,7 +214,7 @@ export function SubmitContextChange({
             )}
           </>
         )}
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Check changes</DialogTitle>
@@ -211,8 +234,9 @@ export function SubmitContextChange({
               </AlertDescription>
             </Alert>
           )}
-          {(submit.error?.code === "stale_base" ||
-            preview.error?.code === "stale_base") && (
+          {[submit.error?.code, preview.error?.code].some(
+            (code) => code === "stale_base" || code === "review_changed",
+          ) && (
             <Button
               type="button"
               disabled={rebase.isPending}
@@ -283,6 +307,12 @@ export function SubmitContextChange({
                       });
                   }
                   const version = {
+                    ...(result.reviewUpdate || data.reviewUpdate
+                      ? {
+                          reviewUpdate:
+                            result.reviewUpdate ?? data.reviewUpdate!,
+                        }
+                      : {}),
                     baseRevision: result.baseRevision,
                     existing: result.existing,
                     artifact: merged,
@@ -322,7 +352,7 @@ export function SubmitContextChange({
               type="button"
               variant="outline"
               disabled={submit.isPending}
-              onClick={() => setOpen(false)}
+              onClick={() => changeOpen(false)}
             >
               Continue editing
             </Button>

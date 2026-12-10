@@ -54,11 +54,13 @@ export function ChangeComparison({
   after,
   diff,
   updating,
+  previousLabel = updating ? "Previously submitted" : "Published",
 }: {
   before?: DraftArtifactInput | null | undefined;
   after: DraftArtifactInput;
-  diff: string;
-  updating: boolean;
+  diff?: string;
+  updating?: boolean;
+  previousLabel?: string;
 }) {
   const changes: { label: string; previous: string; proposed: string }[] = [];
   if (before) {
@@ -90,9 +92,7 @@ export function ChangeComparison({
         <section key={label}>
           <h3 className="mb-2 font-semibold">{label}</h3>
           <div className="border-s-2 border-primary ps-4">
-            <p className="text-sm text-muted-foreground">
-              {updating ? "Previously submitted" : "Published"}
-            </p>
+            <p className="text-sm text-muted-foreground">{previousLabel}</p>
             <p className="mb-3 whitespace-pre-wrap break-words">{previous}</p>
             <p className="text-sm text-muted-foreground">Proposed</p>
             <p className="whitespace-pre-wrap break-words">{proposed}</p>
@@ -128,12 +128,14 @@ export function ChangeComparison({
           )}
         </section>
       )}
-      <details>
-        <summary>Exact Git diff</summary>
-        <pre className="whitespace-pre-wrap break-words">
-          {diff || "No changes"}
-        </pre>
-      </details>
+      {diff !== undefined && (
+        <details>
+          <summary>Exact Git diff</summary>
+          <pre className="whitespace-pre-wrap break-words">
+            {diff || "No changes"}
+          </pre>
+        </details>
+      )}
     </div>
   );
 }

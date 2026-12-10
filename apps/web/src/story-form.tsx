@@ -126,6 +126,8 @@ export function StoryForm({
   onChange,
   onDraftChange,
   onSave,
+  saveLabel = "Save draft",
+  saveDisabled = false,
   onDelete,
   resolveMode,
   activeFindingId,
@@ -154,6 +156,8 @@ export function StoryForm({
   onChange?: (fields?: Record<string, unknown>) => void;
   onDraftChange?: (artifact: DraftArtifactInput) => void;
   onSave?: (artifact: DraftArtifactInput) => Promise<unknown>;
+  saveLabel?: string;
+  saveDisabled?: boolean;
   onDelete?: () => void;
   resolveMode?: {
     submitLabel: string;
@@ -803,9 +807,9 @@ export function StoryForm({
               <Button
                 type="submit"
                 variant={dirty || !ready ? "default" : "outline"}
-                disabled={pending || Boolean(localError)}
+                disabled={pending || saveDisabled || Boolean(localError)}
               >
-                {pending ? "Saving..." : "Save draft"}
+                {pending ? "Saving..." : saveLabel}
               </Button>
               {!localError && renderSubmission?.(artifact)}
               {preview ? (
