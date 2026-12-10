@@ -4728,6 +4728,150 @@ integration("workspace worker durability", () => {
     }
   });
 
+  test.each(["before resolution", "during resolution"])(
+    "repository synchronization clears its refresh when access is revoked %s",
+    async (timing) => {
+      const [repository] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "primary_application",
+          url: "https://git.example/app.git",
+          ref: "main",
+          status: "stale",
+          currentRevision: "a".repeat(40),
+          refreshGeneration: 1,
+        })
+        .returning();
+      const revoke = () =>
+        database.db
+          .update(workspaceMemberships)
+          .set({ roles: ["viewer"] })
+          .where(eq(workspaceMemberships.userId, userId));
+      const resolver = vi.fn<RepositoryResolver>(async () => {
+        await revoke();
+        return {
+          revision: "b".repeat(40),
+          sourceTimestamp: "2026-09-03T10:30:00.000Z",
+        };
+      });
+      if (timing === "before resolution") await revoke();
+
+      await processRepositorySynchronization(
+        database.db,
+        {
+          workspaceId,
+          connectionId: repository!.id,
+          generation: 1,
+          operationId: crypto.randomUUID(),
+          requestedByUserId: userId,
+          action: "repositories.manage",
+        },
+        "denied-sync",
+        resolver,
+        encryptionKey,
+      );
+
+      expect(resolver).toHaveBeenCalledTimes(
+        timing === "before resolution" ? 0 : 1,
+      );
+      expect(
+        await database.db.select().from(repositoryConnections),
+      ).toMatchObject([
+        {
+          id: repository!.id,
+          status: "current",
+          currentRevision: "a".repeat(40),
+          refreshGeneration: null,
+        },
+      ]);
+    },
+  );
+
+  test.each([
+    [1, false],
+    [null, false],
+    [1, true],
+  ] as const)(
+    "a failed synchronization job retires its generation (refresh: %s, missing requester: %s)",
+    async (refreshGeneration, missingRequester) => {
+      const [repository] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "primary_application",
+          url: "https://git.example/app.git",
+          ref: "main",
+          status: "stale",
+          currentRevision: "a".repeat(40),
+          refreshGeneration,
+        })
+        .returning();
+      const data = {
+        workspaceId,
+        connectionId: repository!.id,
+        generation: 1,
+        operationId: crypto.randomUUID(),
+        requestedByUserId: missingRequester ? crypto.randomUUID() : userId,
+        action: "repositories.manage" as const,
+      };
+      const stop = await startWorker(databaseUrl!, 0);
+      const boss = new PgBoss(databaseUrl!);
+      try {
+        await boss.start();
+        await boss.send("repository-synchronize", data, { retryLimit: 0 });
+        await expect
+          .poll(
+            async () =>
+              (
+                await database.db
+                  .select()
+                  .from(repositoryConnections)
+                  .where(eq(repositoryConnections.id, repository!.id))
+              )[0],
+            { timeout: 15_000 },
+          )
+          .toMatchObject({
+            status: "unavailable",
+            refreshGeneration: null,
+            errorCode: "repository_unavailable",
+            generation: 2,
+          });
+        const lateResolver = vi.fn<RepositoryResolver>();
+        await processRepositorySynchronization(
+          database.db,
+          data,
+          "expired-sync",
+          lateResolver,
+          encryptionKey,
+        );
+        expect(lateResolver).not.toHaveBeenCalled();
+        expect(
+          await database.db
+            .select({ type: sessionEvents.type })
+            .from(sessionEvents)
+            .where(
+              eq(
+                sessionEvents.operationKey,
+                `repository-synchronize:${data.operationId}`,
+              ),
+            ),
+        ).toEqual([{ type: "repository.unavailable" }]);
+        expect(await database.db.select().from(auditEvents)).toMatchObject([
+          {
+            actorId: missingRequester ? null : userId,
+            action: "repository.synchronization_failed",
+            outcome: "failed",
+            targetId: repository!.id,
+          },
+        ]);
+      } finally {
+        await boss.stop();
+        await stop();
+      }
+    },
+  );
+
   test("repository synchronization records one exact revision without exposing its credential", async () => {
     const secret = "worker-repository-secret";
     const [legacy] = await database.db
@@ -4964,6 +5108,35 @@ integration("workspace worker durability", () => {
     expect(
       JSON.stringify(await database.db.select().from(sessionEvents)),
     ).not.toContain("remote included a secret");
+
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        pendingUrl: "https://git.example/replacement.git",
+        pendingRef: "main",
+        pendingSourceGeneration: 2,
+        generation: 2,
+      })
+      .where(eq(repositoryConnections.id, connection!.id));
+    await processRepositorySynchronization(
+      database.db,
+      { ...data, generation: 2, operationId: crypto.randomUUID() },
+      "rejected-replacement",
+      async () => {
+        throw new Error("replacement unavailable");
+      },
+      encryptionKey,
+    );
+    expect(
+      await database.db.select().from(repositoryConnections),
+    ).toMatchObject([
+      {
+        status: "unavailable",
+        pendingUrl: null,
+        sourceGeneration: 1,
+        currentRevision: "b".repeat(40),
+      },
+    ]);
   });
 
   test("primary application synchronization schedules its exact revision for indexing", async () => {
@@ -7195,80 +7368,101 @@ integration("workspace worker durability", () => {
     },
   );
 
-  test("a transient Forgejo resolution failure remains pending and succeeds on retry without leaking secrets", async () => {
-    const fixture = await createForgejoDelivery();
-    await database.db
-      .update(repositoryConnections)
-      .set({ status: "current", currentRevision: "b".repeat(40) })
-      .where(eq(repositoryConnections.id, fixture.repository.id));
-    const resolver = vi
-      .fn<RepositoryResolver>()
-      .mockRejectedValueOnce(
-        new Error(`remote rejected ${fixture.token} and payload-secret`),
-      )
-      .mockResolvedValueOnce({
-        revision: fixture.after,
-        sourceTimestamp: "2026-09-03T10:30:00.000Z",
+  test.each([false, true])(
+    "a transient Forgejo resolution failure remains pending and succeeds on retry without leaking secrets (pending replacement: %s)",
+    async (pendingReplacement) => {
+      const fixture = await createForgejoDelivery({
+        kind: "primary_application",
       });
-    const job = {
-      connectionId: fixture.forgejoConnection.id,
-      deliveryId: fixture.delivery.deliveryId,
-    };
+      await database.db
+        .update(repositoryConnections)
+        .set({
+          status: "stale",
+          currentRevision: "b".repeat(40),
+          refreshGeneration: 1,
+          ...(pendingReplacement
+            ? {
+                pendingUrl: "https://git.example/replacement.git",
+                pendingRef: "main",
+                pendingSourceGeneration: 2,
+              }
+            : {}),
+        })
+        .where(eq(repositoryConnections.id, fixture.repository.id));
+      const resolver = vi
+        .fn<RepositoryResolver>()
+        .mockRejectedValueOnce(
+          new Error(`remote rejected ${fixture.token} and payload-secret`),
+        )
+        .mockResolvedValueOnce({
+          revision: fixture.after,
+          sourceTimestamp: "2026-09-03T10:30:00.000Z",
+        });
+      const job = {
+        connectionId: fixture.forgejoConnection.id,
+        deliveryId: fixture.delivery.deliveryId,
+      };
 
-    await expect(
-      processForgejoWebhookDelivery(
+      await expect(
+        processForgejoWebhookDelivery(
+          database.db,
+          job,
+          "failed-job",
+          resolver,
+          encryptionKey,
+        ),
+      ).rejects.toThrow();
+      expect(
+        await database.db.select().from(repositoryConnections),
+      ).toMatchObject([
+        {
+          status: pendingReplacement ? "unavailable" : "stale",
+          currentRevision: "b".repeat(40),
+          refreshGeneration: null,
+          errorCode: "git_forge_unavailable",
+        },
+      ]);
+      expect(
+        await database.db.select().from(gitForgeConnections),
+      ).toMatchObject([
+        { status: "unavailable", errorCode: "git_forge_unavailable" },
+      ]);
+      expect(
+        await database.db.select().from(gitForgeWebhookDeliveries),
+      ).toMatchObject([
+        {
+          status: "pending",
+          attempts: 1,
+          errorCode: "git_forge_unavailable",
+          processedAt: null,
+        },
+      ]);
+
+      await processForgejoWebhookDelivery(
         database.db,
         job,
-        "failed-job",
+        "retry-job",
         resolver,
         encryptionKey,
-      ),
-    ).rejects.toThrow();
-    expect(
-      await database.db.select().from(repositoryConnections),
-    ).toMatchObject([
-      {
-        status: "stale",
-        currentRevision: "b".repeat(40),
-        errorCode: "git_forge_unavailable",
-      },
-    ]);
-    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
-      { status: "unavailable", errorCode: "git_forge_unavailable" },
-    ]);
-    expect(
-      await database.db.select().from(gitForgeWebhookDeliveries),
-    ).toMatchObject([
-      {
-        status: "pending",
-        attempts: 1,
-        errorCode: "git_forge_unavailable",
-        processedAt: null,
-      },
-    ]);
+      );
 
-    await processForgejoWebhookDelivery(
-      database.db,
-      job,
-      "retry-job",
-      resolver,
-      encryptionKey,
-    );
-
-    expect(resolver).toHaveBeenCalledTimes(2);
-    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([
-      { operationId: fixture.delivery.id, revision: fixture.after },
-    ]);
-    expect(
-      await database.db.select().from(gitForgeWebhookDeliveries),
-    ).toMatchObject([{ status: "processed", attempts: 2, errorCode: null }]);
-    const visibleRecords = JSON.stringify({
-      events: await database.db.select().from(sessionEvents),
-      audits: await database.db.select().from(auditEvents),
-    });
-    expect(visibleRecords).not.toContain(fixture.token);
-    expect(visibleRecords).not.toContain("payload-secret");
-  });
+      expect(resolver).toHaveBeenCalledTimes(2);
+      expect(
+        await database.db.select().from(repositoryRevisions),
+      ).toMatchObject([
+        { operationId: fixture.delivery.id, revision: fixture.after },
+      ]);
+      expect(
+        await database.db.select().from(gitForgeWebhookDeliveries),
+      ).toMatchObject([{ status: "processed", attempts: 2, errorCode: null }]);
+      const visibleRecords = JSON.stringify({
+        events: await database.db.select().from(sessionEvents),
+        audits: await database.db.select().from(auditEvents),
+      });
+      expect(visibleRecords).not.toContain(fixture.token);
+      expect(visibleRecords).not.toContain("payload-secret");
+    },
+  );
 
   test("an exhausted Forgejo delivery retains its final attempt and error", async () => {
     const fixture = await createForgejoDelivery();

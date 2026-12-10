@@ -124,10 +124,14 @@ test.each(["answer", "dismiss", "abort"] as const)(
         );
         await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
         expect((await session.snapshot()).items).toContainEqual(
-          expect.objectContaining({
-            kind: "tool_result",
-            text: JSON.stringify(response),
-          }),
+          expect.objectContaining(
+            outcome === "answer"
+              ? {
+                  kind: "question",
+                  questionAnswers: [{ prompt: "Which color?", answer: "Blue" }],
+                }
+              : { kind: "tool_result", text: JSON.stringify(response) },
+          ),
         );
       }
       expect((await session.snapshot()).pendingQuestions).toEqual([]);

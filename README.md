@@ -29,7 +29,9 @@ docker compose run --rm \
 
 Sign in at <http://localhost:4180>. If you change `WEB_PORT`, update `WEB_ORIGIN` to match.
 
-If you enable the Penpot profile, download [`scripts/penpot-security-headers.conf`](scripts/penpot-security-headers.conf) from the same commit and keep it under `scripts/`. To build Concord from a source checkout, omit the override and run `docker compose up -d --build`.
+If you enable the Penpot profile, download [`scripts/penpot-security-headers.conf`](scripts/penpot-security-headers.conf) from the same commit and keep it under `scripts/`. To build Concord from a source checkout, omit the override and run `CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" docker compose up -d --build`.
+
+**Admin > System settings** shows the web version and commit. Published images include the commit automatically. Source container builds show `Unknown` if you omit `CONCORD_BUILD_COMMIT`. A checkout's hash identifies its commit and does not account for uncommitted changes.
 
 ### Create your first workspace
 

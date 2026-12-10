@@ -20,6 +20,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { withThreadMutation } from "./workbench-thread-lock.js";
+import {
+  legacyWorkbenchQuestionAttribution,
+  searchWorkbench,
+  startWorkbenchSearchIndex,
+} from "./workbench-search.js";
 import type { Readable } from "node:stream";
 import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
@@ -39,6 +44,7 @@ import {
   asc,
   desc,
   eq,
+  exists,
   gt,
   ilike,
   inArray,
@@ -112,6 +118,8 @@ import {
   postWorkbenchMessageSchema,
   workbenchMessageRequestIdSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchMessageLinkSchema,
+  workbenchSearchQuerySchema,
   workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
@@ -263,6 +271,7 @@ import {
   formatRunGuidance,
   listWorktreeSkills,
   readInteractiveSubmissionId,
+  readInteractiveEntryContext,
   readInteractiveRunBusy,
   readWorkbenchCommandsToResume,
   readInteractiveSubmissionReceipt,
@@ -325,6 +334,7 @@ import { DeliveryError, forgeDelivery } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
   loadThreadSystemContext,
+  pinWorkbenchCommandApplication,
   threadApplicationRun,
 } from "./workbench-context.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
@@ -816,6 +826,8 @@ export function registerPlatformExtensionRoutes(
   db: Database,
   options: PlatformExtensionOptions,
 ) {
+  startWorkbenchSearchIndex(app, db);
+
   async function requireWorkspaceMember(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -7319,8 +7331,7 @@ export function registerPlatformExtensionRoutes(
       .where(
         and(
           eq(workbenchMessageRequests.threadId, thread.id),
-          isNull(workbenchMessageRequests.submissionId),
-          isNotNull(workbenchMessageRequests.modelUpdate),
+          pendingWorkbenchModelUpdate(),
         ),
       );
     for (const plan of pending) {
@@ -7344,6 +7355,55 @@ export function registerPlatformExtensionRoutes(
         "Interactive thread not found",
       );
     return current;
+  }
+
+  function pendingWorkbenchModelUpdate() {
+    return and(
+      isNull(workbenchMessageRequests.submissionId),
+      isNotNull(workbenchMessageRequests.modelUpdate),
+    );
+  }
+
+  async function reconcileSearchMessageModels(workspaceId: string) {
+    const switching = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.workspaceId, workspaceId),
+          exists(
+            db
+              .select({ requestId: workbenchMessageRequests.requestId })
+              .from(workbenchMessageRequests)
+              .where(
+                and(
+                  eq(workbenchMessageRequests.threadId, interactiveThreads.id),
+                  pendingWorkbenchModelUpdate(),
+                ),
+              ),
+          ),
+        ),
+      );
+    const unreadableJournals = new Set<string>();
+    for (const thread of switching) {
+      try {
+        await withThreadMutation(thread.id, () =>
+          reconcileAcceptedMessageModels(thread, "opening"),
+        );
+      } catch (error) {
+        unreadableJournals.add(thread.id);
+        if (!(
+          error instanceof ExtensionHttpError &&
+          error.errorCode === "thread_not_found"
+        )) {
+          app.log.warn(
+            { threadId: thread.id },
+            "Could not reconcile Workbench profile for search",
+          );
+        }
+      }
+    }
+    return unreadableJournals;
   }
 
   async function clearUnacceptedModelUpdate(plan: MessagePlan) {
@@ -7408,16 +7468,39 @@ export function registerPlatformExtensionRoutes(
       const handle = await getOrOpenInteractiveSession(thread.id, () =>
         resolveInteractiveContext(ctx.workspaceId, ctx.user.id, current),
       );
-      const activeProfileId = handle.getModel().agentProfileId;
-      if (activeProfileId && activeProfileId !== current.agentProfileId) {
-        await resolveAuthorizedAgentProfile(
-          ctx.workspaceId,
-          ctx.user.id,
-          activeProfileId,
-          "Active agent profile is unavailable",
-        );
-      }
+      await requireReadableActiveProfile(ctx, current, handle);
       return read(handle, current);
+    });
+  }
+
+  async function requireReadableActiveProfile(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+    handle: Awaited<ReturnType<typeof getCachedInteractiveSession>>,
+  ) {
+    const activeProfileId = handle?.getModel().agentProfileId;
+    if (activeProfileId && activeProfileId !== thread.agentProfileId) {
+      await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        activeProfileId,
+        "Active agent profile is unavailable",
+      );
+    }
+  }
+
+  async function requireReadableJournalThread(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    return withThreadMutation(thread.id, async () => {
+      const current = await requireReadableThreadProfile(ctx, thread);
+      await requireReadableActiveProfile(
+        ctx,
+        current,
+        await getCachedInteractiveSession(thread.id),
+      );
+      return current;
     });
   }
 
@@ -7504,34 +7587,21 @@ export function registerPlatformExtensionRoutes(
               baseRevision,
             );
             const sessionInfo = await db.transaction(async (tx) => {
+              await tx
+                .select({ id: workspaces.id })
+                .from(workspaces)
+                .where(eq(workspaces.id, workspaceId))
+                .for("key share");
               const contextPin = await options.pinnedAnalysisSource(
                 workspaceId,
                 "context",
                 tx,
               );
-              const worktreeRun = await threadApplicationRun(
+              const codePin = await pinWorkbenchCommandApplication(
                 tx,
                 workspaceId,
                 thread.id,
               );
-              if (!worktreeRun)
-                throw new Error(
-                  "Workbench source does not have a matching application index.",
-                );
-              const codePin = await options.pinnedAnalysisSource(
-                workspaceId,
-                "code",
-                tx,
-                worktreeRun.connectionId,
-              );
-              if (
-                codePin.availability !== "available" ||
-                codePin.applicationIndexRunId !== worktreeRun.id
-              ) {
-                throw new Error(
-                  "Workbench base revision no longer matches the current indexed application revision.",
-                );
-              }
               const now = new Date();
               const operationId = crypto.randomUUID();
               const [session] = await tx
@@ -7545,6 +7615,7 @@ export function registerPlatformExtensionRoutes(
                   capabilities: ["core"],
                   status: "running",
                   attemptCount: 1,
+                  workbenchCommand: true,
                   executionProvenance: {
                     agent: "pi-durable",
                     adapter: piDurableVersion,
@@ -7566,11 +7637,12 @@ export function registerPlatformExtensionRoutes(
                   startedAt: now,
                 })
                 .returning();
-              await tx.insert(analysisSessionSources).values([
+              const pins: (typeof analysisSessionSources.$inferInsert)[] = [
                 { ...contextPin, workspaceId, analysisSessionId: session!.id },
                 { ...codePin, workspaceId, analysisSessionId: session!.id },
-              ]);
-              const sources = [contextPin, codePin].map((pin) =>
+              ];
+              await tx.insert(analysisSessionSources).values(pins);
+              const sources = pins.map((pin) =>
                 pin.availability === "available"
                   ? {
                       kind: pin.kind as "context" | "code",
@@ -7979,6 +8051,29 @@ export function registerPlatformExtensionRoutes(
   function actorFromUser(user: { id: string; name: string; email: string }) {
     return { id: user.id, name: user.name, email: user.email };
   }
+
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/search",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
+      if (!ctx) return;
+      const query = workbenchSearchQuerySchema.parse(request.query);
+      const unreadableJournals = await reconcileSearchMessageModels(
+        ctx.workspaceId,
+      );
+      reply.header("Cache-Control", "private, no-store");
+      return searchWorkbench(
+        db,
+        ctx.workspaceId,
+        ctx.user.id,
+        unreadableJournals,
+        query,
+      );
+    },
+  );
 
   app.get(
     "/api/workspaces/:workspaceId/workbench/threads",
@@ -9452,6 +9547,44 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries/:entryId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply, {
+        patScope: "workbench:read",
+        requiredAction: "workspace.view",
+      });
+      if (!ctx) return;
+      const { threadId, entryId } = request.params as {
+        threadId: string;
+        entryId: string;
+      };
+      const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+      const linkId = workbenchMessageLinkSchema.parse(entryId);
+      const target = Number(linkId.split(".")[0]);
+      const current = await requireReadableJournalThread(ctx, thread);
+      const page = await readInteractiveEntryContext(
+        current.storagePath,
+        target,
+        legacyWorkbenchQuestionAttribution(db, current.id),
+        current.startedBySchedule,
+      );
+      const confirmed = await requireReadableJournalThread(ctx, current);
+      if (
+        !page ||
+        confirmed.storagePath !== current.storagePath ||
+        linkId !== page.linkId
+      )
+        throw new ExtensionHttpError(
+          404,
+          "message_not_found",
+          "Message not found",
+        );
+      reply.header("Cache-Control", "private, no-store");
+      return page;
+    },
+  );
+
+  app.get(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries/:entryId/images/:imageIndex",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply, {
@@ -10115,7 +10248,7 @@ export function registerPlatformExtensionRoutes(
           getOrOpenInteractiveSession(thread.id, () =>
             resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
           ),
-        (handle) => handle.respond(taskId, response),
+        (handle) => handle.respond(taskId, response, actorFromUser(ctx.user)),
       );
       if (!delivered)
         throw new ExtensionHttpError(

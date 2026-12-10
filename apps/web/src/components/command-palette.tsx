@@ -236,6 +236,13 @@ export function CommandPalette({
           <CommandList>
             <CommandEmpty>No matches.</CommandEmpty>
             <CommandGroup heading="Actions">
+              {workspace
+                ? item(
+                    "Search messages",
+                    `${base}/workbench/search`,
+                    "workbench transcript conversation",
+                  )
+                : null}
               {canUseEngineering &&
               activeWorkbenchThread &&
               !activeWorkbenchThread.profileRestriction &&
@@ -335,6 +342,16 @@ export function CommandPalette({
                   }}
                 >
                   Authentication
+                </CommandItem>
+                <CommandItem
+                  key="/admin/settings"
+                  value="Admin System settings version commit build /admin/settings"
+                  onSelect={() => {
+                    setOpen(false);
+                    void navigate({ to: "/admin/settings" });
+                  }}
+                >
+                  System settings
                 </CommandItem>
               </CommandGroup>
             ) : null}

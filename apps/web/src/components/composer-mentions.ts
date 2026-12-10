@@ -1,4 +1,8 @@
-import type { CodeMentionItem } from "@concord/contracts";
+import {
+  replaceWorkbenchPromptBlocks,
+  readWorkbenchPromptAttribute,
+  type CodeMentionItem,
+} from "@concord/contracts";
 
 export type ActiveMention = {
   start: number;
@@ -60,34 +64,22 @@ export interface ParsedMentionMessage {
   loadedMentions: LoadedMentionContext[];
 }
 
-function unescapeXmlAttr(value: string): string {
-  return value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&gt;", ">")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&amp;", "&");
-}
-
-function readXmlAttr(attrStr: string, name: string): string | undefined {
-  const match = new RegExp(`\\b${name}="([^"]+)"`).exec(attrStr);
-  return match?.[1] ? unescapeXmlAttr(match[1]) : undefined;
-}
-
 export function parseMentionContextBlocks(text: string): ParsedMentionMessage {
   const loadedMentions: LoadedMentionContext[] = [];
   const seen = new Set<string>();
-  const blockRegex =
-    /\s*<(mentioned_file|mentioned_symbol)\s+([^>]+)>[\s\S]*?<\/\1>\s*/g;
-  const displayText = text
-    .replace(blockRegex, (_full, tag: string, attrStr: string) => {
-      const path = readXmlAttr(attrStr, "path");
+  const displayText = replaceWorkbenchPromptBlocks(
+    text,
+    (block, tag, attrStr) => {
+      if (tag === "skill_content") return block;
+      const path = readWorkbenchPromptAttribute(attrStr, "path");
       if (path) {
         const kind = tag === "mentioned_symbol" ? "symbol" : "file";
-        const name = readXmlAttr(attrStr, "name");
-        const rawLine = readXmlAttr(attrStr, "line");
+        const name = readWorkbenchPromptAttribute(attrStr, "name");
+        const rawLine = readWorkbenchPromptAttribute(attrStr, "line");
         const line = rawLine ? Number(rawLine) : undefined;
-        const lines = readXmlAttr(attrStr, "lines");
-        const truncated = readXmlAttr(attrStr, "truncated") === "true";
+        const lines = readWorkbenchPromptAttribute(attrStr, "lines");
+        const truncated =
+          readWorkbenchPromptAttribute(attrStr, "truncated") === "true";
         const key = `${kind}:${path}:${name ?? ""}:${line ?? ""}`;
         if (!seen.has(key)) {
           seen.add(key);
@@ -102,8 +94,8 @@ export function parseMentionContextBlocks(text: string): ParsedMentionMessage {
         }
       }
       return "\n";
-    })
-    .trim();
+    },
+  ).trim();
 
   return { displayText, loadedMentions };
 }

@@ -1,5 +1,5 @@
 {
-  "id": "8741998a-9a32-4a63-a9d7-1f2bbb302d33",
+  "id": "f1ceb737-2789-4700-9edd-5ffbbe60bf2b",
   "prevId": "2a13d588-585c-4830-a6e3-2ab902cc881b",
   "version": "7",
   "dialect": "postgresql",
@@ -980,6 +980,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "workbench_command": {
+          "name": "workbench_command",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "stale_at": {
           "name": "stale_at",
@@ -3259,25 +3266,6 @@
           "notNull": true,
           "default": "'draft'"
         },
-        "submission_hash": {
-          "name": "submission_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "review_input_only": {
-          "name": "review_input_only",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "last_saved_by_user_id": {
-          "name": "last_saved_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "publication_operation_id": {
           "name": "publication_operation_id",
           "type": "uuid",
@@ -3442,19 +3430,6 @@
             "id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "context_drafts_last_saved_by_user_id_users_id_fk": {
-          "name": "context_drafts_last_saved_by_user_id_users_id_fk",
-          "tableFrom": "context_drafts",
-          "tableTo": "users",
-          "columnsFrom": [
-            "last_saved_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },
@@ -7156,6 +7131,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "refresh_generation": {
+          "name": "refresh_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "source_generation": {
           "name": "source_generation",

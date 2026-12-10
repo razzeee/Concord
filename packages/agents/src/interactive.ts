@@ -1,4 +1,6 @@
+import { createHash, type Hash } from "node:crypto";
 import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import {
   basename,
   dirname,
@@ -25,6 +27,7 @@ import {
   type CompactionPolicy,
   type CompactionSettings,
   type EntryId,
+  type EntryRecord,
   type EntryQuery,
   type Report,
   type SessionEnd,
@@ -47,6 +50,7 @@ import type {
   CacheRetention,
   ImageContent,
   TextContent,
+  ToolResultMessage,
 } from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
@@ -88,6 +92,7 @@ import {
   matchesQuestions,
   pendingQuestionSchema,
   questionParametersSchema,
+  questionOptionValue,
   formatWorkbenchAttachmentSize,
   questionResponseSchema,
   TERMINAL_WORKBENCH_COMMAND_STATUSES,
@@ -97,6 +102,8 @@ import {
   workbenchCommandResultSchema,
   workbenchImageMimeTypeSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchQuestionAnswersSchema,
+  workbenchQuestionSignalSchema,
   workbenchSubmissionReceiptSchema,
   workbenchTranscriptAttachmentSchema,
   type Command,
@@ -121,6 +128,7 @@ import {
   type WorkbenchTranscriptAttachment,
   type WorkbenchTranscriptImage,
   type WorkbenchUploadedAttachment,
+  replaceWorkbenchPromptBlocks,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -823,6 +831,59 @@ function stripAttachedFilePromptLines(text: string): string {
 
 export type NormalizedTranscriptItem = InteractiveTranscriptItem;
 
+type SourcedTranscriptItem = NormalizedTranscriptItem & {
+  sourceFingerprint?: string;
+};
+
+export function workbenchSearchEntry(
+  item: SourcedTranscriptItem,
+  startedBySchedule: boolean,
+) {
+  if (
+    item.kind !== "user" &&
+    item.kind !== "assistant" &&
+    item.kind !== "question"
+  )
+    return null;
+  const text = (
+    item.questionAnswers?.map(({ answer }) => answer).join("\n") ?? item.text
+  )
+    .replaceAll("\0", "")
+    .trim();
+  const timestamp = new Date(item.timestamp ?? 0);
+  if (!text || !item.sourceFingerprint || Number.isNaN(timestamp.getTime()))
+    return null;
+  const prompt = item.questionAnswers
+    ?.map(({ prompt }) => prompt.replaceAll("\0", ""))
+    .join("\n");
+  const fingerprint = createHash("sha256")
+    .update(
+      JSON.stringify([
+        item.sourceFingerprint,
+        text,
+        prompt ?? null,
+        item.author?.id ?? null,
+        timestamp.toISOString(),
+      ]),
+    )
+    .digest("hex");
+  return {
+    entryId: Number(item.id),
+    linkId: `${item.id}.${fingerprint}`,
+    kind: item.kind,
+    text,
+    prompt,
+    speaker:
+      item.author?.name.replaceAll("\0", "") ??
+      (item.kind === "assistant"
+        ? "Assistant"
+        : item.kind === "user" && startedBySchedule
+          ? "Schedule"
+          : "Participant"),
+    timestamp,
+  };
+}
+
 export type {
   InteractiveCompactionFailure,
   InteractiveRunFailure,
@@ -907,7 +968,7 @@ function extractContextTokens(usage: unknown): number {
   );
 }
 
-function extractModelText(blocks: unknown): string {
+function extractModelText(blocks: unknown, includeThinking = true): string {
   if (typeof blocks === "string") return blocks;
   if (!Array.isArray(blocks)) return "";
   const parts: string[] = [];
@@ -919,6 +980,7 @@ function extractModelText(blocks: unknown): string {
       if (objBlock.type === "text" && typeof objBlock.text === "string")
         parts.push(objBlock.text);
       else if (
+        includeThinking &&
         objBlock.type === "thinking" &&
         typeof objBlock.thinking === "string"
       )
@@ -955,13 +1017,67 @@ function asUnknownRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
+function modelRecords(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === "object" && !Array.isArray(item),
+      )
+    : [];
+}
+
+function transcriptModelMessages(value: unknown) {
+  return modelRecords(value).map((item) => {
+    const {
+      role,
+      content,
+      timestamp,
+      stopReason,
+      type,
+      text,
+      thinking,
+      toolName,
+      toolCallId,
+      isError,
+    } = item;
+    return {
+      role:
+        role === "system" ||
+        role === "user" ||
+        role === "assistant" ||
+        role === "toolResult"
+          ? role
+          : undefined,
+      content:
+        typeof content === "string" || Array.isArray(content)
+          ? content
+          : undefined,
+      timestamp:
+        typeof timestamp === "number" || typeof timestamp === "string"
+          ? timestamp
+          : undefined,
+      stopReason: typeof stopReason === "string" ? stopReason : undefined,
+      type: typeof type === "string" ? type : undefined,
+      text: typeof text === "string" ? text : undefined,
+      thinking: typeof thinking === "string" ? thinking : undefined,
+      toolName: typeof toolName === "string" ? toolName : undefined,
+      toolCallId: typeof toolCallId === "string" ? toolCallId : undefined,
+      isError: typeof isError === "boolean" ? isError : undefined,
+      id: typeof item.id === "string" ? item.id : undefined,
+      name: typeof item.name === "string" ? item.name : undefined,
+      input: item.input,
+      arguments: item.arguments,
+      details: item.details,
+      usage: item.usage,
+    };
+  });
+}
+
 function extractEntryImages(
   rawEntry: unknown,
 ): Array<{ data: string; mimeType: string }> {
   const entry = asUnknownRecord(rawEntry);
-  const modelMessages = Array.isArray(entry.model)
-    ? (entry.model as Array<Record<string, unknown>>)
-    : [];
+  const modelMessages = transcriptModelMessages(entry.model);
   const collected: Array<{ data: string; mimeType: string }> = [];
   for (const msg of modelMessages) {
     collected.push(...extractModelImageBlocks(msg.content ?? msg));
@@ -974,7 +1090,52 @@ function extractEntryImages(
   return collected;
 }
 
-function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
+function answeredQuestion(
+  questions: PendingQuestion["questions"],
+  response: QuestionResponse,
+) {
+  if (response.kind !== "answered" || !matchesQuestions(questions, response))
+    return null;
+  return questions.flatMap((question) => {
+    const submitted = response.answers.find(({ id }) => id === question.id);
+    if (!submitted) return [];
+    const selected = submitted.values.map(
+      (value) =>
+        question.options.find((option) => questionOptionValue(option) === value)
+          ?.label ?? value,
+    );
+    if (submitted.custom) selected.push(submitted.custom);
+    return [{ prompt: question.question, answer: selected.join("\n") }];
+  });
+}
+
+function questionTranscriptItem(
+  id: string,
+  details: Record<string, unknown>,
+  toolCallId: string | undefined,
+  timestamp: string | undefined,
+  rawResponse: string,
+): NormalizedTranscriptItem | null {
+  const answers = workbenchQuestionAnswersSchema.safeParse(details.answers);
+  if (!answers.success) return null;
+  const author = actorSchema.safeParse(details.author);
+  return {
+    id,
+    kind: "question",
+    text: rawResponse,
+    questionAnswers: answers.data,
+    toolName: "question",
+    toolCallId,
+    timestamp:
+      typeof details.respondedAt === "string" ? details.respondedAt : timestamp,
+    ...(author.success ? { author: author.data } : {}),
+  };
+}
+
+function normalizeTranscriptEntries(
+  rawEntries: readonly unknown[],
+  searchOnly = false,
+): {
   items: NormalizedTranscriptItem[];
   latestContextTokens: number | null;
 } {
@@ -984,26 +1145,42 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
     const entry = asUnknownRecord(rawEntry);
     const id = String(entry.id ?? items.length);
     const kind = String(entry.kind ?? "");
+    const modelMessages = transcriptModelMessages(entry.model);
+    const time = entry.createdAt ?? modelMessages[0]?.timestamp;
     const timestamp =
-      typeof entry.createdAt === "number"
-        ? new Date(entry.createdAt).toISOString()
-        : typeof entry.createdAt === "string"
-          ? entry.createdAt
+      typeof time === "number"
+        ? journalTimestamp(time)
+        : typeof time === "string"
+          ? time
           : undefined;
-    const modelMessages = Array.isArray(entry.model)
-      ? (entry.model as Array<Record<string, unknown>>)
-      : [];
 
     if (kind === "pi.user" || kind === "concord.user") {
+      const entryData = asUnknownRecord(entry.data);
+      if (searchOnly && typeof entryData.submittedText === "string") {
+        const author = actorSchema.safeParse(entryData.author);
+        const text = entryData.submittedText.trim();
+        if (text) {
+          items.push({
+            id,
+            kind: "user",
+            text,
+            ...(author.success ? { author: author.data } : {}),
+            timestamp,
+          });
+        }
+        continue;
+      }
       const textParts: string[] = [];
       for (const msg of modelMessages) {
         const content = msg.content ?? msg;
-        const t = extractModelText(content);
+        const t = extractModelText(content, !searchOnly);
         if (t) textParts.push(t);
       }
-      const entryData = entry.data as Record<string, unknown> | undefined;
       if (textParts.length === 0) {
-        const fallback = extractModelText(entryData?.content ?? "");
+        const fallback = extractModelText(
+          entryData?.content ?? "",
+          !searchOnly,
+        );
         if (fallback) textParts.push(fallback);
       }
       const parsedAuthor = actorSchema.safeParse(entryData?.author);
@@ -1017,18 +1194,24 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
             .map((parsed) => parsed.data)
         : [];
       const rawText = textParts.join("\n\n").trim();
-      const text =
+      const visibleText =
         attachments.length > 0
           ? stripAttachedFilePromptLines(rawText)
           : rawText;
-      const images: WorkbenchTranscriptImage[] = extractEntryImages(entry).map(
-        (img, index) => ({ index, mimeType: img.mimeType }),
-      );
+      const text = searchOnly
+        ? replaceWorkbenchPromptBlocks(visibleText, () => "\n").trim()
+        : visibleText;
+      const images: WorkbenchTranscriptImage[] = (
+        searchOnly ? [] : extractEntryImages(entry)
+      ).map((img, index) => ({ index, mimeType: img.mimeType }));
       if (text || images.length > 0 || attachments.length > 0) {
         items.push({
           id,
           kind: "user",
           text,
+          ...(typeof entryData.submittedText === "string"
+            ? { submittedText: entryData.submittedText }
+            : {}),
           ...(author ? { author } : {}),
           ...(images.length > 0 ? { images } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
@@ -1036,6 +1219,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
         });
       }
     } else if (kind === "pi.compaction" || kind === "pi.reset") {
+      if (searchOnly) continue;
       latestContextTokens = null;
       if (kind === "pi.compaction") {
         const summary =
@@ -1070,12 +1254,17 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
       const textParts: string[] = [];
       let thinkingIdx = 0;
       for (const msg of modelMessages) {
+        if (
+          searchOnly &&
+          (msg.stopReason === "error" || msg.stopReason === "aborted")
+        )
+          continue;
         if (msg.stopReason !== "error" && msg.stopReason !== "aborted") {
           const msgTokens = extractContextTokens(msg.usage);
           if (msgTokens > 0) latestContextTokens = msgTokens;
         }
         const blocks = Array.isArray(msg.content)
-          ? (msg.content as Array<Record<string, unknown>>)
+          ? transcriptModelMessages(msg.content)
           : [msg];
         for (const b of blocks) {
           if (
@@ -1083,6 +1272,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
             typeof b.thinking === "string" &&
             b.thinking.trim()
           ) {
+            if (searchOnly) continue;
             items.push({
               id: `${id}-thinking-${thinkingIdx++}`,
               kind: "thinking",
@@ -1096,7 +1286,8 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
           ) {
             textParts.push(b.text.trim());
           } else if (b.type === "toolCall" || b.type === "tool_use") {
-            const toolName = String(b.name ?? "tool");
+            if (searchOnly) continue;
+            const toolName = typeof b.name === "string" ? b.name : "tool";
             const toolCallId = typeof b.id === "string" ? b.id : undefined;
             const args = b.arguments ?? b.input ?? {};
             items.push({
@@ -1120,7 +1311,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
         });
       }
     } else if (kind === "pi.tool-result") {
-      const data = (entry.data ?? {}) as Record<string, unknown>;
+      const data = asUnknownRecord(entry.data);
       const firstMsg = modelMessages[0];
       const toolName =
         (typeof firstMsg?.toolName === "string" && firstMsg.toolName) ||
@@ -1131,6 +1322,21 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
         (typeof firstMsg?.toolCallId === "string" && firstMsg.toolCallId) ||
         (typeof data.toolCallId === "string" ? data.toolCallId : undefined);
       const isError = Boolean(firstMsg?.isError ?? data.isError);
+      const questionResult = readJournalQuestionResult(firstMsg);
+      if (questionResult) {
+        const answer = questionTranscriptItem(
+          id,
+          questionResult.details,
+          questionResult.toolCallId,
+          timestamp,
+          questionResult.rawResponse,
+        );
+        if (answer) {
+          items.push(answer);
+          continue;
+        }
+      }
+      if (searchOnly) continue;
       const text =
         modelMessages
           .map((m) => extractModelText(m.content ?? m))
@@ -1370,6 +1576,535 @@ export const INTERACTIVE_SQLITE_FILENAME = "session.sqlite";
 
 function interactiveSqlitePath(storageDir: string): string {
   return join(storageDir, INTERACTIVE_SQLITE_FILENAME);
+}
+
+type LegacyQuestionAttribution = (
+  taskId: string,
+) => Promise<{ author: Actor; respondedAt: string } | undefined>;
+
+type JournalRow = { id: number; record?: string };
+type JournalDatabase = Awaited<ReturnType<typeof openNodeSqliteDatabase>>;
+type VerifiedJournal = {
+  version: string;
+  cursor: number;
+  hash: Hash;
+  identity?: string;
+};
+const verifiedJournalVersions = new Map<string, VerifiedJournal>();
+
+async function journalVersion(file: string) {
+  const [main, wal] = await Promise.all([
+    stat(file),
+    stat(`${file}-wal`).catch(() => null),
+  ]);
+  return `${main.dev}:${main.ino}:${main.birthtimeMs}/${main.ctimeMs}:${main.size}/${wal?.ctimeMs}:${wal?.size}`;
+}
+
+async function verifyJournalEntries(
+  db: JournalDatabase,
+  file: string,
+  version: string,
+) {
+  if ((await journalVersion(file)) !== version) {
+    throw new Error("Workbench journal changed during verification");
+  }
+  const cached = verifiedJournalVersions.get(file);
+  if (cached?.version === version) return cached;
+  const check = await db.get<{ quick_check: string }>(
+    "PRAGMA quick_check('entries')",
+  );
+  if (check?.quick_check !== "ok") return null;
+  if ((await journalVersion(file)) !== version) {
+    throw new Error("Workbench journal changed during verification");
+  }
+  if (
+    !verifiedJournalVersions.has(file) &&
+    verifiedJournalVersions.size >= 2048
+  ) {
+    const oldest = verifiedJournalVersions.keys().next().value;
+    if (oldest !== undefined) verifiedJournalVersions.delete(oldest);
+  }
+  const verified = { version, cursor: -1, hash: startJournalHash(version) };
+  verifiedJournalVersions.set(file, verified);
+  return verified;
+}
+
+function startJournalHash(version: string) {
+  return createHash("sha256").update(version.slice(0, version.indexOf("/")));
+}
+
+async function journalPrefixIdentity(
+  tx: Pick<JournalDatabase, "all">,
+  file: string,
+  verified: VerifiedJournal,
+  lastEntryId: number,
+) {
+  if (
+    verified.cursor === lastEntryId &&
+    verified.identity &&
+    (await journalVersion(file)) === verified.version
+  )
+    return verified.identity;
+  const canResume = verified.cursor <= lastEntryId;
+  let cursor = canResume ? verified.cursor : -1;
+  const hash = canResume
+    ? verified.hash.copy()
+    : startJournalHash(verified.version);
+  while (cursor < lastEntryId) {
+    const rows = await tx.all<{ id: number; record: string }>(
+      `SELECT id, record FROM entries WHERE conversation_id = ? AND id > ? AND id <= ? ORDER BY id LIMIT 16`,
+      ROOT_CONVERSATION_ID,
+      cursor,
+      lastEntryId,
+    );
+    if (!rows.length) break;
+    for (const { id, record } of rows) {
+      hash.update(`${id}:${Buffer.byteLength(record)}:`).update(record);
+      cursor = id;
+    }
+  }
+  const tables = await tx.all<{ name: string }>(
+    "SELECT name FROM sqlite_schema WHERE name IN ('submissions', 'tasks') AND type = 'table'",
+  );
+  const accepted = tables.some(({ name }) => name === "submissions")
+    ? await tx.all<{ entry: number }>(
+        `SELECT DISTINCT json_extract(record, '$.entry') AS entry FROM submissions
+         WHERE conversation_id = ? AND CASE WHEN json_valid(record) THEN
+           json_extract(record, '$.type') = 'input'
+           AND json_type(record, '$.entry') IN ('integer', 'real')
+           AND json_extract(record, '$.entry') <= ?
+         END ORDER BY entry`,
+        ROOT_CONVERSATION_ID,
+        lastEntryId,
+      )
+    : [];
+  const questionInputs = tables.some(({ name }) => name === "tasks")
+    ? await tx.all<{ id: number; assistant: number }>(
+        `SELECT entries.id, CASE WHEN json_valid(tasks.record) THEN
+           json_extract(tasks.record, '$.input.assistant') END AS assistant
+         FROM entries JOIN tasks
+           ON tasks.conversation_id = entries.conversation_id
+           AND tasks.id = CASE WHEN json_valid(entries.record) THEN
+             json_extract(entries.record, '$.byTaskId') END
+         WHERE entries.conversation_id = ? AND entries.id <= ?
+           AND CASE WHEN json_valid(entries.record) THEN
+             json_extract(entries.record, '$.kind') = 'pi.tool-result'
+             AND json_extract(entries.record, '$.model[0].toolName') = 'question'
+           END ORDER BY entries.id`,
+        ROOT_CONVERSATION_ID,
+        lastEntryId,
+      )
+    : [];
+  const identity = hash
+    .copy()
+    .update(JSON.stringify([accepted, questionInputs]))
+    .digest("hex");
+  if ((await journalVersion(file)) !== verified.version) {
+    throw new Error("Workbench journal changed during verification");
+  }
+  if (verified.cursor <= lastEntryId) {
+    verified.cursor = lastEntryId;
+    verified.hash = hash.copy();
+    verified.identity = identity;
+  }
+  return identity;
+}
+
+async function withReadableInteractiveJournal<T>(
+  storageDir: string,
+  read: (db: JournalDatabase, file: string, version: string) => Promise<T>,
+): Promise<T | null> {
+  const file = interactiveSqlitePath(storageDir);
+  if (!existsSync(file)) return null;
+  try {
+    const version = await journalVersion(file);
+    const db = await openNodeSqliteDatabase(file, { mode: "read-only" });
+    try {
+      return await read(db, file, version);
+    } finally {
+      await db.close();
+    }
+  } catch (error) {
+    const { code, errcode } = asUnknownRecord(error);
+    if (
+      code === "ENOENT" ||
+      (code === "ERR_SQLITE_ERROR" &&
+        typeof errcode === "number" &&
+        [1, 3, 10, 11, 14, 26].includes(errcode & 255))
+    )
+      return null;
+    throw error;
+  }
+}
+
+export function readInteractiveJournalIdentity(
+  storageDir: string,
+  lastEntryId: number,
+) {
+  return withReadableInteractiveJournal(
+    storageDir,
+    async (db, file, version) => {
+      const verified = await verifyJournalEntries(db, file, version);
+      return (
+        verified &&
+        db.transaction((tx) =>
+          journalPrefixIdentity(tx, file, verified, lastEntryId),
+        )
+      );
+    },
+  );
+}
+
+function decodeJournalEntry(payload: string, id: number) {
+  const source = asUnknownRecord(parseJson(payload));
+  if (
+    !Number.isSafeInteger(id) ||
+    source.id !== id ||
+    typeof source.kind !== "string"
+  ) {
+    return null;
+  }
+  return {
+    id,
+    kind: source.kind satisfies EntryRecord["kind"],
+    byTaskId:
+      typeof source.byTaskId === "number" &&
+      Number.isSafeInteger(source.byTaskId)
+        ? source.byTaskId
+        : undefined,
+    model: transcriptModelMessages(source.model),
+    data: asUnknownRecord(source.data),
+    createdAt: source.createdAt,
+  };
+}
+
+function readJournalQuestionResult(
+  message: ReturnType<typeof transcriptModelMessages>[number] | undefined,
+) {
+  if (
+    message?.role !== "toolResult" ||
+    message.toolName !== "question" ||
+    typeof message.toolCallId !== "string" ||
+    message.isError !== false
+  )
+    return null;
+  return {
+    role: message.role,
+    toolName: message.toolName,
+    toolCallId: message.toolCallId,
+    isError: message.isError,
+    timestamp: journalTimestamp(message.timestamp),
+    details: questionResultDetails(message),
+    rawResponse: extractModelText(message.content, false),
+  } satisfies Pick<
+    ToolResultMessage,
+    "role" | "toolName" | "toolCallId" | "isError"
+  > & {
+    timestamp: string | undefined;
+    details: Record<string, unknown>;
+    rawResponse: string;
+  };
+}
+
+function questionResultDetails(message: Record<string, unknown> | undefined) {
+  return asUnknownRecord(asUnknownRecord(message?.details).concordQuestion);
+}
+
+function journalTimestamp(value: unknown) {
+  if (typeof value !== "number") return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+async function readJournalTranscript(
+  tx: Pick<JournalDatabase, "get">,
+  rows: JournalRow[],
+  searchOnly: boolean,
+  attributeQuestion: LegacyQuestionAttribution,
+) {
+  const items: SourcedTranscriptItem[] = [];
+  for (const { id, record } of rows) {
+    const payload =
+      record ??
+      (
+        await tx.get<{ record: string }>(
+          "SELECT record FROM entries WHERE conversation_id = ? AND id = ?",
+          ROOT_CONVERSATION_ID,
+          id,
+        )
+      )?.record;
+    if (!payload) continue;
+    const entry = decodeJournalEntry(payload, id);
+    if (!entry) continue;
+    const sourceFingerprint = searchOnly
+      ? createHash("sha256").update(payload).digest("hex")
+      : undefined;
+    function append(item: NormalizedTranscriptItem) {
+      items.push(sourceFingerprint ? { ...item, sourceFingerprint } : item);
+    }
+    if (
+      searchOnly &&
+      entry.kind === "pi.user" &&
+      typeof entry.byTaskId === "number"
+    ) {
+      const submitted = await tx.get<{ id: number }>(
+        `SELECT id FROM submissions WHERE conversation_id = ?
+         AND CASE WHEN json_valid(record) THEN
+           json_extract(record, '$.entry') = ? AND json_extract(record, '$.type') = 'input'
+         END LIMIT 1`,
+        ROOT_CONVERSATION_ID,
+        id,
+      );
+      if (!submitted) continue;
+    }
+    if (entry.kind === "pi.tool-result") {
+      const result = readJournalQuestionResult(entry.model[0]);
+      if (result && entry.byTaskId !== undefined) {
+        const { details, rawResponse, timestamp } = result;
+        const recorded = questionTranscriptItem(
+          String(id),
+          details,
+          result.toolCallId,
+          timestamp,
+          rawResponse,
+        );
+        if (recorded) {
+          const attribution =
+            !recorded.author || typeof details.respondedAt !== "string"
+              ? await attributeQuestion(String(entry.byTaskId))
+              : undefined;
+          append(
+            attribution
+              ? {
+                  ...recorded,
+                  author: recorded.author ?? attribution.author,
+                  timestamp:
+                    typeof details.respondedAt === "string"
+                      ? recorded.timestamp
+                      : attribution.respondedAt,
+                }
+              : recorded,
+          );
+          continue;
+        }
+        const input = await tx.get<{ record: string }>(
+          `SELECT entries.record FROM tasks JOIN entries
+           ON entries.conversation_id = tasks.conversation_id
+           AND entries.id = CASE WHEN json_valid(tasks.record)
+             THEN json_extract(tasks.record, '$.input.assistant') END
+           WHERE tasks.id = ? AND tasks.conversation_id = ?`,
+          entry.byTaskId,
+          ROOT_CONVERSATION_ID,
+        );
+        const assistant = asUnknownRecord(input && parseJson(input.record));
+        const [message] = transcriptModelMessages(assistant.model);
+        const matchesQuestion =
+          message?.role === "assistant"
+            ? transcriptModelMessages(message.content).find(
+                (block) =>
+                  block.type === "toolCall" &&
+                  block.id === result.toolCallId &&
+                  block.name === "question",
+              )
+            : undefined;
+        const parameters = questionParametersSchema.safeParse(
+          matchesQuestion?.arguments,
+        );
+        const response = questionResponseSchema.safeParse(
+          parseJson(rawResponse),
+        );
+        const answers =
+          parameters.success && response.success
+            ? answeredQuestion(parameters.data.questions, response.data)
+            : null;
+        if (answers) {
+          const attribution = await attributeQuestion(String(entry.byTaskId));
+          const answer = questionTranscriptItem(
+            String(entry.id),
+            { answers, ...attribution },
+            result.toolCallId,
+            timestamp,
+            rawResponse,
+          );
+          if (answer) {
+            append(answer);
+            continue;
+          }
+        }
+      }
+    }
+    normalizeTranscriptEntries([entry], searchOnly).items.forEach(append);
+  }
+  return items;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function readInteractiveSearchBatch(
+  storageDir: string,
+  state: {
+    lastEntryId: number;
+    beforeEntryId: number | null;
+    complete: boolean;
+    journalIdentity?: string;
+  },
+  limit: number,
+  attributeQuestion: LegacyQuestionAttribution,
+) {
+  return withReadableInteractiveJournal(
+    storageDir,
+    async (db, file, version) => {
+      const verified = await verifyJournalEntries(db, file, version);
+      if (!verified) return null;
+      return db.transaction(async (tx) => {
+        type Row = { id: number };
+        const { lastEntryId, beforeEntryId, complete } = state;
+        const previousIdentity = await journalPrefixIdentity(
+          tx,
+          file,
+          verified,
+          lastEntryId,
+        );
+        if (state.journalIdentity && state.journalIdentity !== previousIdentity)
+          return null;
+        const initial = lastEntryId === 0 && !complete;
+        const historical = initial
+          ? await tx.all<Row>(
+              `SELECT id FROM entries WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`,
+              ROOT_CONVERSATION_ID,
+              limit + 1,
+            )
+          : beforeEntryId !== null
+            ? await tx.all<Row>(
+                `SELECT id FROM entries WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+                ROOT_CONVERSATION_ID,
+                beforeEntryId,
+                limit + 1,
+              )
+            : [];
+        const recent = !initial
+          ? await tx.all<Row>(
+              `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?`,
+              ROOT_CONVERSATION_ID,
+              lastEntryId,
+              limit + 1,
+            )
+          : [];
+        const remainingBefore =
+          historical.length > limit ? historical[limit - 1]!.id : null;
+        const batch = [
+          ...historical.slice(0, limit).reverse(),
+          ...recent.slice(0, limit),
+        ];
+        const nextEntryId = Math.max(lastEntryId, batch.at(-1)?.id ?? 0);
+        return {
+          lastEntryId: nextEntryId,
+          journalIdentity:
+            nextEntryId === lastEntryId
+              ? previousIdentity
+              : await journalPrefixIdentity(tx, file, verified, nextEntryId),
+          beforeEntryId: remainingBefore,
+          complete: remainingBefore === null && recent.length <= limit,
+          items: await readJournalTranscript(
+            tx,
+            batch,
+            true,
+            attributeQuestion,
+          ),
+        };
+      });
+    },
+  );
+}
+
+export async function readInteractiveEntryContext(
+  storageDir: string,
+  entryId: number,
+  attributeQuestion: LegacyQuestionAttribution,
+  startedBySchedule = false,
+): Promise<WorkbenchThreadEntriesPage | null> {
+  return withReadableInteractiveJournal(storageDir, (db) =>
+    db.transaction(async (tx) => {
+      const target = await tx.get<JournalRow>(
+        `SELECT id, record FROM entries WHERE conversation_id = ? AND id = ?`,
+        ROOT_CONVERSATION_ID,
+        entryId,
+      );
+      if (!target) return null;
+      const [searchableTarget] = await readJournalTranscript(
+        tx,
+        [target],
+        true,
+        attributeQuestion,
+      );
+      if (!searchableTarget) return null;
+      const entry = workbenchSearchEntry(searchableTarget, startedBySchedule);
+      if (!entry) return null;
+      async function readSide(earlier: boolean) {
+        let cursor = entryId;
+        let items: NormalizedTranscriptItem[] = [];
+        while (true) {
+          const direction = earlier ? "id < ?" : "id > ?";
+          const order = earlier ? "DESC" : "ASC";
+          const visible =
+            cursor === entryId
+              ? ""
+              : `AND CASE WHEN json_valid(record) THEN
+            json_extract(record, '$.kind') IN ('pi.user', 'concord.user', 'pi.assistant')
+            OR (json_extract(record, '$.kind') = 'pi.tool-result'
+              AND json_extract(record, '$.model[0].toolName') = 'question') END`;
+          const rows = await tx.all<JournalRow>(
+            `SELECT id, record FROM entries WHERE conversation_id = ? AND ${direction}
+             ${visible} ORDER BY id ${order} LIMIT 25`,
+            ROOT_CONVERSATION_ID,
+            cursor,
+          );
+          const hasMore = rows.length > 24;
+          if (hasMore) rows.pop();
+          const page = await readJournalTranscript(
+            tx,
+            earlier ? rows.reverse() : rows,
+            false,
+            attributeQuestion,
+          );
+          const conversational = page.some(
+            ({ kind }) =>
+              kind === "user" || kind === "assistant" || kind === "question",
+          );
+          if (cursor === entryId || conversational) {
+            items = earlier ? [...page, ...items] : [...items, ...page];
+          }
+          if (!hasMore || conversational) {
+            return {
+              items,
+              beforeEntryId:
+                earlier && hasMore ? String(rows[0]!.id - 1) : null,
+            };
+          }
+          cursor = earlier ? rows[0]!.id : rows.at(-1)!.id;
+        }
+      }
+      const [before, after, displayTarget] = await Promise.all([
+        readSide(true),
+        readSide(false),
+        searchableTarget.kind === "question"
+          ? [searchableTarget]
+          : readJournalTranscript(tx, [target], false, attributeQuestion),
+      ]);
+      return {
+        linkId: entry.linkId,
+        items: [...before.items, ...displayTarget, ...after.items],
+        beforeEntryId: before.beforeEntryId,
+        hasEarlier: before.beforeEntryId !== null,
+      };
+    }),
+  );
 }
 
 export async function readInteractiveSubmissionId(
@@ -1639,7 +2374,11 @@ type InteractiveModel = ConfiguredModel & { agentProfileId?: string };
 
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
-  respond(taskId: string, response: QuestionResponse): Promise<SignalResult>;
+  respond(
+    taskId: string,
+    response: QuestionResponse,
+    author?: Actor,
+  ): Promise<SignalResult>;
   signalCommandResult(
     taskId: string,
     result: WorkbenchCommandResult,
@@ -1686,7 +2425,7 @@ export interface InteractiveSessionHandle {
 const questionSignal = defineSignal({
   name: "concord.question-response",
   version: 1,
-  schema: questionResponseSchema.toJSONSchema(),
+  schema: workbenchQuestionSignalSchema.toJSONSchema(),
 });
 const questionExtension = defineExtension({
   name: "concord-question",
@@ -1705,10 +2444,31 @@ const questionExtension = defineExtension({
           "response",
           context,
         );
-        if (response?.kind === "value")
+        if (response?.kind === "value") {
+          const recorded = workbenchQuestionSignalSchema.parse(response.value);
+          const answers = answeredQuestion(questions, recorded);
           return {
-            output: [{ type: "text", text: JSON.stringify(response.value) }],
+            output: [
+              {
+                type: "text",
+                text: JSON.stringify(questionResponseSchema.parse(recorded)),
+              },
+            ],
+            ...(recorded.kind === "answered" && answers
+              ? {
+                  details: {
+                    concordQuestion: {
+                      answers,
+                      ...omitUndefined({
+                        author: recorded.author,
+                        respondedAt: recorded.respondedAt,
+                      }),
+                    },
+                  },
+                }
+              : {}),
           };
+        }
         await api.details(
           {
             questions: questions.map(({ options, ...question }) => ({
@@ -2453,7 +3213,7 @@ export async function openInteractivePiSession(
       );
       return submission ? String(submission.id) : null;
     },
-    async respond(taskId, response) {
+    async respond(taskId, response, author) {
       const owned = await resolveOwnedTaskId(taskId);
       if (!owned) return "not_found";
       const pending = (await snapshot()).pendingQuestions.find(
@@ -2483,7 +3243,13 @@ export async function openInteractivePiSession(
         owned.id,
         questionSignal,
         "response",
-        response,
+        response.kind === "answered"
+          ? {
+              ...response,
+              ...omitUndefined({ author }),
+              respondedAt: new Date().toISOString(),
+            }
+          : response,
         BACKGROUND_CONTEXT,
       );
     },
@@ -2633,12 +3399,12 @@ export async function openInteractivePiSession(
         sizeBytes: file.sizeBytes,
       }));
       const entryData = {
+        submittedText: trimmedContent,
         ...(author ? { author } : {}),
         ...(transcriptAttachments.length > 0
           ? { attachments: transcriptAttachments }
           : {}),
       };
-      const hasEntryData = Boolean(author) || transcriptAttachments.length > 0;
 
       const sub = await conversation.submit(
         {
@@ -2650,9 +3416,7 @@ export async function openInteractivePiSession(
                 requestId: `${actorId}:${typeof actor === "object" && "requestId" in actor ? actor.requestId : crypto.randomUUID()}`,
               }
             : {}),
-          ...(hasEntryData
-            ? { entry: { kind: "concord.user", data: entryData } }
-            : {}),
+          entry: { kind: "concord.user", data: entryData },
         },
         BACKGROUND_CONTEXT,
       );

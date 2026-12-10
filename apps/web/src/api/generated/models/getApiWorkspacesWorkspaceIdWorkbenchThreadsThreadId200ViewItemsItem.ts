@@ -8,12 +8,16 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsIte
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemQuestionAnswersItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemQuestionAnswersItem';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem = {
   id: string;
   kind: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind;
   text: string;
+  submittedText?: string;
   author?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor;
+  /** @minItems 1 */
+  questionAnswers?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemQuestionAnswersItem[];
   images?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem[];
   attachments?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAttachmentsItem[];
   toolName?: string;

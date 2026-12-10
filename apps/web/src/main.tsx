@@ -7,6 +7,7 @@ import {
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
+import { WorkbenchSearchView } from "@/workbench-search-view";
 import { reactErrorOptions } from "@/lib/reporting";
 import {
   StrictMode,
@@ -42,6 +43,7 @@ import {
   createRoute,
   createRouter,
   Link,
+  Navigate,
   Outlet,
   notFound,
   redirect,
@@ -62,6 +64,8 @@ import {
   type UpdateThemePreference,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
+  workbenchMessageLinkSchema,
+  workbenchSearchQuerySchema,
   type IndexedContextArtifact,
 } from "@concord/contracts";
 import type {
@@ -369,6 +373,11 @@ const AdminAuthPageView = lazy(() =>
     default: m.AdminAuthPage,
   })),
 );
+const AdminSettingsPageView = lazy(() =>
+  import("@/pages/admin-settings-page").then((m) => ({
+    default: m.AdminSettingsPage,
+  })),
+);
 const MembersPageView = lazy(() =>
   import("@/pages/members-page").then((m) => ({ default: m.MembersPage })),
 );
@@ -506,6 +515,11 @@ const adminAuthRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/admin/auth",
   component: AdminAuthPage,
+});
+const adminSettingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/settings",
+  component: AdminSettingsPage,
 });
 const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -885,6 +899,19 @@ const workbenchRoute = createRoute({
   },
   component: WorkbenchPage,
 });
+const workbenchSearchRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/workbench/search",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { q?: string; offset?: number } => ({
+    q: workbenchSearchQuerySchema.shape.q.safeParse(search.q).data ?? "",
+    offset:
+      workbenchSearchQuerySchema.shape.offset.safeParse(search.offset).data ??
+      0,
+  }),
+  component: WorkbenchSearchPage,
+});
 const schedulesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/schedules",
@@ -910,14 +937,24 @@ const workbenchThreadRoute = createRoute({
   path: "/workbench/$threadNumber",
   validateSearch: (
     search: Record<string, unknown>,
-  ): { draft?: string; findingDraft?: string } => ({
-    ...(typeof search.draft === "string" && search.draft
-      ? { draft: search.draft }
-      : {}),
-    ...(typeof search.findingDraft === "string" && search.findingDraft
-      ? { findingDraft: search.findingDraft }
-      : {}),
-  }),
+  ): { draft?: string; findingDraft?: string; message?: string } => {
+    const message = workbenchMessageLinkSchema.safeParse(
+      typeof search.message === "number"
+        ? String(search.message)
+        : search.message,
+    );
+    return {
+      ...(typeof search.draft === "string" && search.draft
+        ? { draft: search.draft }
+        : {}),
+      ...(typeof search.findingDraft === "string" && search.findingDraft
+        ? { findingDraft: search.findingDraft }
+        : {}),
+      ...(message.success
+        ? { message: message.data.replace(/^\d+/, (id) => String(Number(id))) }
+        : {}),
+    };
+  },
   beforeLoad: ({ params: { threadNumber } }) => {
     if (!/^[1-9]\d*$/.test(threadNumber)) throw notFound();
   },
@@ -980,6 +1017,7 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminUsersRoute,
     adminAuthRoute,
+    adminSettingsRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       productModuleRoute,
@@ -998,6 +1036,7 @@ const routeTree = rootRoute.addChildren([
       newStoryRoute,
       draftRoute,
       workbenchRoute,
+      workbenchSearchRoute,
       workbenchThreadRoute,
       schedulesRoute,
       agentsRoute,
@@ -1071,6 +1110,25 @@ function AdminAuthPage() {
   return (
     <Suspense fallback={<PageSkeleton />}>
       <AdminAuthPageView />
+    </Suspense>
+  );
+}
+
+function AdminSettingsPage() {
+  const {
+    data: session,
+    error,
+    isPending,
+  } = concord.useGetApiSession(sessionOptions);
+  if (isPending) return <PageSkeleton />;
+  if (error instanceof ApiError && error.status === 401) {
+    return <Navigate to="/login" replace />;
+  }
+  if (!session?.user.isAdministrator) return <Navigate to="/" replace />;
+
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminSettingsPageView />
     </Suspense>
   );
 }
@@ -1239,6 +1297,14 @@ function AppLayout() {
                           >
                             <ShieldCheckIcon />
                             Authentication
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              void router.navigate({ to: "/admin/settings" })
+                            }
+                          >
+                            <SettingsIcon />
+                            System settings
                           </DropdownMenuItem>
                         </DropdownMenuGroup>
                       </>
@@ -2924,6 +2990,13 @@ function WorkspaceLayout() {
     ? "hidden sm:block my-2 border-t border-sidebar-border"
     : "hidden sm:block mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
   const isFullHeightView = active === "workbench";
+  const workbenchHeight = pathname
+    .replace(/\/$/, "")
+    .endsWith("/workbench/search")
+    ? "h-[calc(100dvh-3.25rem)] overflow-hidden"
+    : isFullHeightView
+      ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden"
+      : "";
   if (!workspace && workspacesQuery.isPending) {
     return <PageSkeleton />;
   }
@@ -2944,7 +3017,7 @@ function WorkspaceLayout() {
       value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
     >
       <main
-        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
+        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] bg-sidebar sm:grid-rows-1 transition-[grid-template-columns] duration-150 ${workbenchHeight} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
       >
         <aside
           className={`min-w-0 border-b bg-sidebar py-3 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
@@ -3333,7 +3406,7 @@ function WorkbenchPage() {
 function WorkbenchThreadPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { threadNumber } = workbenchThreadRoute.useParams();
-  const { draft, findingDraft } = workbenchThreadRoute.useSearch();
+  const { draft, findingDraft, message } = workbenchThreadRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3350,9 +3423,25 @@ function WorkbenchThreadPage() {
         key={threadNumber}
         workspace={workspace}
         workspaceId={workspaceId}
-        search={{ thread: threadNumber, draft, findingDraft }}
+        search={{ thread: threadNumber, draft, findingDraft, message }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
+      />
+    </WorkspaceShell>
+  );
+}
+
+function WorkbenchSearchPage() {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const { q, offset } = workbenchSearchRoute.useSearch();
+  return (
+    <WorkspaceShell workspace={workspace} active="workbench">
+      <WorkbenchSearchView
+        workspaceId={workspaceId}
+        workspaceSlug={workspaceSlug}
+        q={q ?? ""}
+        offset={offset ?? 0}
       />
     </WorkspaceShell>
   );

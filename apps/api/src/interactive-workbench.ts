@@ -514,6 +514,7 @@ const DEFAULT_IDLE_HANDLE_TTL_MS = 10 * 60_000;
 const IDLE_EVICTION_SWEEP_INTERVAL_MS = 60_000;
 
 type ActiveHandleEntry = {
+  handle?: InteractiveSessionHandle;
   stopExport?: () => Promise<void>;
   rawPromise: Promise<InteractiveSessionHandle>;
   wrappedPromise: Promise<InteractiveSessionHandle>;
@@ -557,9 +558,9 @@ function wrapManagedHandle(
       touch();
       return raw.findSubmission(actorId, requestId);
     },
-    respond(taskId, response) {
+    respond(taskId, response, author) {
       touch();
-      return raw.respond(taskId, response);
+      return raw.respond(taskId, response, author);
     },
     signalCommandResult(taskId, result) {
       touch();
@@ -734,6 +735,7 @@ export async function getOrOpenInteractiveSession(
     return raw;
   })();
   const wrappedPromise = rawPromise.then((raw) => {
+    entry.handle = raw;
     void raw.closed.then((end) => {
       if (end.kind === "failed" && activeHandles.get(threadId) === entry) {
         activeHandles.delete(threadId);
@@ -779,6 +781,14 @@ export async function getCachedInteractiveSession(threadId: string) {
   const closing = closingHandles.get(threadId);
   if (closing) await closing;
   return activeHandles.get(threadId)?.wrappedPromise;
+}
+
+export function getActiveWorkbenchProfileId(threadId: string) {
+  return activeHandles.get(threadId)?.handle?.getModel().agentProfileId;
+}
+
+export function getManagedWorkbenchThreadIds() {
+  return Array.from(activeHandles.keys());
 }
 
 export async function evictIdleInteractiveSessions(
@@ -1278,7 +1288,7 @@ async function writeThreadExport(
           display: true,
         }),
       );
-    } else if (item.kind === "tool_result") {
+    } else if (item.kind === "tool_result" || item.kind === "question") {
       lines.push(
         JSON.stringify({
           type: "message",

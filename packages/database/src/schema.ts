@@ -18,6 +18,7 @@ import type {
   ScheduleStatus,
   ScheduleTriggerKind,
   WorkbenchCapture,
+  WorkbenchSearchPage,
   WorkspaceAccessTokenScope,
   PenpotObject,
   ThemeConfig,
@@ -664,6 +665,7 @@ export const repositoryConnections = pgTable(
     pendingDefaultBranch: text("pending_default_branch"),
     pendingSourceGeneration: integer("pending_source_generation"),
     generation: integer("generation").notNull().default(1),
+    refreshGeneration: integer("refresh_generation"),
     sourceGeneration: integer("source_generation").notNull().default(1),
     status: repositoryStatus("status").notNull().default("never_synchronized"),
     currentRevision: text("current_revision"),
@@ -1476,6 +1478,7 @@ export const analysisSessions = pgTable(
     capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
     status: analysisSessionLifecycle("status").notNull().default("queued"),
     attemptCount: integer("attempt_count").notNull().default(0),
+    workbenchCommand: boolean("workbench_command").notNull().default(false),
     staleAt: timestamp("stale_at", { withTimezone: true }),
     cancellationRequestedAt: timestamp("cancellation_requested_at", {
       withTimezone: true,
@@ -2748,6 +2751,7 @@ export const interactiveThreads = pgTable(
       onDelete: "set null",
     }),
     scheduleRunId: uuid("schedule_run_id"),
+    startedBySchedule: boolean("started_by_schedule").notNull().default(false),
     parentThreadId: uuid("parent_thread_id").references(
       (): AnyPgColumn => interactiveThreads.id,
       { onDelete: "set null" },
@@ -2809,6 +2813,41 @@ export const analysisContinuations = pgTable("analysis_continuations", {
     .references(() => interactiveThreads.id, { onDelete: "cascade" }),
   pendingPrompt: text("pending_prompt"),
 });
+
+export const workbenchSearchState = pgTable("workbench_search_state", {
+  threadId: uuid("thread_id")
+    .primaryKey()
+    .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+  lastEntryId: bigint("last_entry_id", { mode: "number" }).notNull().default(0),
+  beforeEntryId: bigint("before_entry_id", { mode: "number" }),
+  complete: boolean("complete").notNull().default(false),
+  journalIdentity: text("journal_identity").notNull(),
+});
+
+export const workbenchSearchEntries = pgTable(
+  "workbench_search_entries",
+  {
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => workbenchSearchState.threadId, { onDelete: "cascade" }),
+    entryId: bigint("entry_id", { mode: "number" }).notNull(),
+    kind: text("kind")
+      .$type<WorkbenchSearchPage["items"][number]["kind"]>()
+      .notNull(),
+    text: text("text").notNull(),
+    prompt: text("prompt"),
+    foldedText: text("folded_text").notNull(),
+    foldedPrompt: text("folded_prompt"),
+    linkId: text("link_id").notNull(),
+    terms: text("terms").array().notNull(),
+    speaker: text("speaker").notNull(),
+    timestamp: timestamp("timestamp", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.threadId, table.entryId] }),
+    index("workbench_search_entries_terms_idx").using("gin", table.terms),
+  ],
+);
 
 export const workbenchMessageRequests = pgTable(
   "workbench_message_requests",

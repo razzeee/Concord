@@ -1,8 +1,24 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { execFileSync } from "node:child_process";
 import { basename } from "node:path";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
+
+function getBuildCommit(): string {
+  const buildCommit = process.env.CONCORD_BUILD_COMMIT?.trim();
+  if (buildCommit) return buildCommit;
+
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: fileURLToPath(new URL(".", import.meta.url)),
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
 
 // These modules export static data. Keep their lazy import boundaries without
 // asking the browser's JS parser to compile the embedded grammar or WASM text.
@@ -31,6 +47,9 @@ function highlightingAssets(): Plugin {
 
 export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), highlightingAssets()],
+  define: {
+    __CONCORD_BUILD_COMMIT__: JSON.stringify(getBuildCommit()),
+  },
   build: {
     sourcemap: loadEnv(mode, process.cwd(), "VITE_").VITE_SENTRY_DSN
       ? "hidden"

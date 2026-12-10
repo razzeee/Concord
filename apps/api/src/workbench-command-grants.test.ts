@@ -4,14 +4,16 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { and, eq } from "drizzle-orm";
 import {
   bootstrapAdministrator,
   createSession,
   sessionCookieName,
 } from "@concord/auth";
+import { openInteractivePiSession } from "@concord/agents/interactive";
 import { recordCommandRequest } from "@concord/commands";
+import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { prepareCommandExecution } from "@concord/commands/execution";
 import {
   commandJobSchema,
@@ -25,6 +27,7 @@ import {
   applicationIndexRuns,
   auditEvents,
   createDatabase,
+  gitForgeConnections,
   interactiveThreads,
   jobOutbox,
   migrateDatabase,
@@ -35,10 +38,24 @@ import {
   workspaces,
 } from "@concord/database";
 import { createApp } from "./app.js";
+import * as workbench from "./interactive-workbench.js";
 import { loadWorkbenchCommandResult } from "./platform-extensions.js";
 
 const execFileAsync = promisify(execFile);
 const url = process.env.TEST_DATABASE_URL;
+const coverage = {
+  totalFileCount: 0,
+  indexedFileCount: 0,
+  excludedFileCount: 0,
+  exclusionCounts: {
+    binary: 0,
+    generated: 0,
+    oversized: 0,
+    ignored: 0,
+    policyDenied: 0,
+    symlink: 0,
+  },
+};
 
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
@@ -56,6 +73,9 @@ describe.skipIf(!url)(
     let worktreePath = "";
     let storagePath = "";
     let baseRevision = "";
+    let commandArtifacts: NonNullable<
+      Parameters<typeof createApp>[0]["commandArtifacts"]
+    >;
 
     const ownerEmail = `grant-owner-${randomUUID()}@example.test`;
     const engineerEmail = `grant-eng-${randomUUID()}@example.test`;
@@ -63,6 +83,7 @@ describe.skipIf(!url)(
     const password = "correct-horse-battery-staple";
 
     let ownerId = "";
+    let ownerCookie = "";
     let engineerId = "";
     let viewerId = "";
     let engineerCookie = "";
@@ -151,7 +172,7 @@ describe.skipIf(!url)(
         .values({
           workspaceId,
           kind: "primary_application",
-          url: "http://forgejo.test/org/app.git",
+          url: "https://example.test/app",
           ref: "main",
           status: "current",
         })
@@ -164,6 +185,9 @@ describe.skipIf(!url)(
           workspaceId,
           connectionId: repoId,
           revision: baseRevision,
+          status: "completed",
+          current: true,
+          coverage,
           sourceUrl: "https://example.test/app",
           sourceRef: "main",
           jobId: `grant-index-${randomUUID().slice(0, 8)}`,
@@ -195,6 +219,8 @@ describe.skipIf(!url)(
           branch: "main",
           baseBranch: "main",
           baseRevision,
+          applicationConnectionId: repoId,
+          applicationSourceGeneration: 1,
           worktreePath,
           storagePath,
           permissionMode: "supervised",
@@ -202,17 +228,24 @@ describe.skipIf(!url)(
         .returning();
       threadId = thread!.id;
 
+      const ownerSession = await createSession(database.db, ownerId);
+      ownerCookie = `${sessionCookieName}=${ownerSession.token}`;
       const engSession = await createSession(database.db, engineerId);
       engineerCookie = `${sessionCookieName}=${engSession.token}`;
       const viewSession = await createSession(database.db, viewerId);
       viewerCookie = `${sessionCookieName}=${viewSession.token}`;
 
+      commandArtifacts = createCommandArtifactStore({
+        CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
+      })!;
       app = await createApp({
         databaseUrl: url!,
         webOrigin: "http://web.test",
         publicApiUrl: "https://api.test",
         cookieSecure: false,
         repositoryEncryptionKey: encryptionKey,
+        logger: false,
+        commandArtifacts,
       });
     });
 
@@ -467,6 +500,257 @@ describe.skipIf(!url)(
         "command_grant.created",
         "command_grant.revoked",
       ]);
+    });
+
+    test("requests a command against the thread base after the indexed application advances", async () => {
+      const advanceIndex = (revision: string) =>
+        database.db.transaction(async (tx) => {
+          await tx
+            .update(applicationIndexRuns)
+            .set({ current: false })
+            .where(
+              and(
+                eq(applicationIndexRuns.connectionId, repoId),
+                eq(applicationIndexRuns.current, true),
+              ),
+            );
+          await tx.insert(applicationIndexRuns).values({
+            workspaceId,
+            connectionId: repoId,
+            revision,
+            status: "completed",
+            current: true,
+            coverage,
+            sourceUrl: "https://example.test/app",
+            sourceRef: "main",
+            jobId: randomUUID(),
+          });
+          await tx
+            .update(repositoryConnections)
+            .set({
+              currentRevision: revision,
+              refreshGeneration: null,
+              status: "current",
+            })
+            .where(eq(repositoryConnections.id, repoId));
+        });
+      await advanceIndex("a".repeat(40));
+
+      const session = await openInteractivePiSession({
+        storageDir: join(tempRoot, "fixture-session"),
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      const open = vi.spyOn(workbench, "getOrOpenInteractiveSession");
+      const put = commandArtifacts.put.bind(commandArtifacts);
+      const retain = vi.spyOn(commandArtifacts, "put");
+      try {
+        const compact = vi.spyOn(session, "compact");
+        compact.mockResolvedValue({ taskId: "compact" });
+        open.mockResolvedValue(session);
+        const response = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/compact`,
+          headers: { cookie: engineerCookie, origin: "http://web.test" },
+          payload: {},
+        });
+        expect(response.statusCode).toBe(202);
+        const loader = open.mock.lastCall![1];
+        const { requestCommand } = await loader();
+        const requestGitStatus = () =>
+          requestCommand!(
+            {
+              executable: "git",
+              arguments: ["status", "--short"],
+              workingDirectory: ".",
+            },
+            "git-status",
+            ownerId,
+          );
+        const sessionsUrl = `/api/workspaces/${workspaceId}/analysis-sessions`;
+        const readSessions = async () => {
+          const response = await app.inject({
+            method: "GET",
+            url: sessionsUrl,
+            headers: { cookie: engineerCookie },
+          });
+          expect(response.statusCode).toBe(200);
+          return response.json().sessions;
+        };
+        retain.mockImplementationOnce(async (...args) => {
+          expect(await readSessions()).toContainEqual(
+            expect.objectContaining({
+              instruction: "Workbench command: git status --short",
+              stale: false,
+            }),
+          );
+          await advanceIndex("b".repeat(40));
+          await put(...args);
+        });
+        const gitReceipt = await requestGitStatus();
+        expect(gitReceipt.status).toBe("execution_queued");
+        const receipt = await requestCommand!(
+          { executable: "pnpm", arguments: ["test"], workingDirectory: "." },
+          "pnpm-test",
+          ownerId,
+        );
+        expect(receipt.status).toBe("waiting_for_approval");
+        const sessionId = receipt.sessionId!;
+        const [pin] = await database.db
+          .select()
+          .from(analysisSessionSources)
+          .where(
+            and(
+              eq(analysisSessionSources.analysisSessionId, sessionId),
+              eq(analysisSessionSources.kind, "code"),
+            ),
+          );
+        expect(pin).toMatchObject({
+          applicationIndexRunId: indexRunId,
+          revision: baseRevision,
+        });
+        const sessionUrl = `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`;
+        const readSession = () =>
+          app.inject({
+            method: "GET",
+            url: sessionUrl,
+            headers: { cookie: engineerCookie },
+          });
+        const requestSync = async () => {
+          const response = await app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/repositories/primary_application/synchronize`,
+            headers: { cookie: ownerCookie, origin: "http://web.test" },
+          });
+          expect(response.statusCode).toBe(202);
+        };
+        await requestSync();
+        expect((await readSession()).json().session.stale).toBe(false);
+        expect((await requestGitStatus()).status).toBe("execution_queued");
+        await advanceIndex("c".repeat(40));
+        const current = await readSession();
+        expect(current.statusCode).toBe(200);
+        expect(current.json().session.stale).toBe(false);
+        const approval = await app.inject({
+          method: "POST",
+          url: `${sessionUrl}/commands/${receipt.id}/approve`,
+          headers: { cookie: engineerCookie, origin: "http://web.test" },
+          payload: { expectedDigest: receipt.digest },
+        });
+        expect(approval.statusCode).toBe(200);
+        const queued = await database.db
+          .select()
+          .from(jobOutbox)
+          .where(eq(jobOutbox.queue, "command-execute"));
+        const job = commandJobSchema.parse(
+          queued.find(({ payload }) => payload.commandId === receipt.id)
+            ?.payload,
+        );
+        expect(await prepareCommandExecution(database.db, job)).toMatchObject({
+          version: "workbench-execution-v1",
+          capture: { threadId },
+        });
+
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            pendingUrl: "https://example.test/replacement",
+            pendingSourceGeneration: 2,
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        const [staleSession] = await database.db
+          .select({ staleAt: analysisSessions.staleAt })
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, sessionId));
+        expect(staleSession?.staleAt).toBeInstanceOf(Date);
+        expect((await readSession()).json().session.stale).toBe(true);
+        await expect(requestGitStatus()).rejects.toThrow(
+          "Workbench application repository is no longer available for this thread.",
+        );
+
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            pendingUrl: null,
+            pendingSourceGeneration: null,
+            status: "unavailable",
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        await requestSync();
+        await expect(requestGitStatus()).rejects.toThrow(
+          "Workbench application repository is no longer available for this thread.",
+        );
+
+        const connectForge = async () => {
+          const [forge] = await database.db
+            .insert(gitForgeConnections)
+            .values({
+              workspaceId,
+              baseUrl: "https://forge.example.test",
+              apiTokenEncrypted: "fixture",
+              webhookSecretEncrypted: "fixture",
+              accountId: 1,
+              accountUsername: "test",
+            })
+            .returning();
+          return forge!.id;
+        };
+        const disconnectForge = async () => {
+          const response = await app.inject({
+            method: "DELETE",
+            url: `/api/workspaces/${workspaceId}/git-forge`,
+            headers: { cookie: ownerCookie, origin: "http://web.test" },
+          });
+          expect(response.statusCode).toBe(204);
+        };
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            pendingGitForgeConnectionId: await connectForge(),
+            pendingUrl: "https://forge.example.test/test/app.git",
+            pendingRef: "main",
+            pendingSourceGeneration: 2,
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        await disconnectForge();
+        await expect(requestGitStatus()).rejects.toThrow(
+          "Workbench application repository is no longer available for this thread.",
+        );
+
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            status: "current",
+            gitForgeConnectionId: await connectForge(),
+            externalRepositoryId: 2,
+            fullName: "test/app",
+            defaultBranch: "main",
+          })
+          .where(eq(repositoryConnections.id, repoId));
+        const beforeDetach = await requestGitStatus();
+        await requestSync();
+        await disconnectForge();
+        const [detachedSession] = await database.db
+          .select({ staleAt: analysisSessions.staleAt })
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, beforeDetach.sessionId!));
+        expect(detachedSession?.staleAt).toBeInstanceOf(Date);
+        await expect(requestGitStatus()).rejects.toThrow(
+          "Workbench application repository is no longer available for this thread.",
+        );
+        await database.db
+          .update(repositoryConnections)
+          .set({ status: "current" })
+          .where(eq(repositoryConnections.id, repoId));
+        await expect(requestGitStatus()).rejects.toThrow(
+          "Workbench application repository is no longer available for this thread.",
+        );
+      } finally {
+        retain.mockRestore();
+        open.mockRestore();
+        await session.close();
+      }
     });
   },
 );

@@ -10,6 +10,7 @@ import {
   repositorySnapshotLimits,
 } from "./repository-guidance.js";
 import { workbenchProfileRestrictionSchema } from "./delivery.js";
+import { questionResponseSchema } from "./workbench-question.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
 import {
   workbenchMessageAttachmentIdsSchema,
@@ -2815,6 +2816,7 @@ export type WorkbenchSkillSummary = z.infer<typeof workbenchSkillSummarySchema>;
 export const interactiveTranscriptItemKindSchema = z.enum([
   "user",
   "assistant",
+  "question",
   "thinking",
   "tool_call",
   "tool_result",
@@ -2823,11 +2825,28 @@ export const interactiveTranscriptItemKindSchema = z.enum([
 export type InteractiveTranscriptItemKind = z.infer<
   typeof interactiveTranscriptItemKindSchema
 >;
+export const workbenchQuestionAnswersSchema = z
+  .array(
+    z.object({
+      prompt: z.string(),
+      answer: z.string(),
+    }),
+  )
+  .min(1);
+export const workbenchQuestionSignalSchema = z.discriminatedUnion("kind", [
+  questionResponseSchema.options[0],
+  questionResponseSchema.options[1].extend({
+    author: actorSchema.optional(),
+    respondedAt: z.iso.datetime().optional(),
+  }),
+]);
 export const interactiveTranscriptItemSchema = z.object({
   id: z.string(),
   kind: interactiveTranscriptItemKindSchema,
   text: z.string(),
+  submittedText: z.string().optional(),
   author: actorSchema.optional(),
+  questionAnswers: workbenchQuestionAnswersSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
   attachments: z.array(workbenchTranscriptAttachmentSchema).optional(),
   toolName: z.string().optional(),
@@ -2852,7 +2871,40 @@ export const workbenchThreadEntriesPageSchema = z.object({
   items: z.array(interactiveTranscriptItemSchema),
   beforeEntryId: z.string().nullable(),
   hasEarlier: z.boolean(),
+  linkId: z.string().optional(),
 });
+export const workbenchMessageLinkSchema = z
+  .string()
+  .regex(/^\d+\.[a-f0-9]{64}$/)
+  .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
+export const workbenchSearchQuerySchema = z.object({
+  q: z.string().trim().min(1).max(240),
+  offset: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export const workbenchSearchPageSchema = z.object({
+  items: z.array(
+    z.object({
+      entryId: z.string(),
+      linkId: workbenchMessageLinkSchema,
+      kind: z.enum(["user", "assistant", "question"]),
+      passage: z.string(),
+      prompt: z.string().optional(),
+      speaker: z.string(),
+      timestamp: z.iso.datetime(),
+      thread: workbenchThreadSchema
+        .pick({ id: true, number: true, title: true })
+        .extend({
+          archived: z.boolean(),
+          scheduled: z.boolean(),
+        }),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  complete: z.boolean(),
+});
+export type WorkbenchSearchQuery = z.infer<typeof workbenchSearchQuerySchema>;
+export type WorkbenchSearchPage = z.infer<typeof workbenchSearchPageSchema>;
 export const workbenchSnapshotCursorSchema = z.object({
   lastEntryId: z.number().int().nonnegative().optional(),
 });
@@ -3007,5 +3059,6 @@ export type ResetWorkbenchThreadInput = z.infer<
 export * from "./prompts.js";
 export * from "./workbench-files.js";
 export * from "./workbench-images.js";
+export * from "./workbench-prompt.js";
 export * from "./workbench-question.js";
 export * from "./workspace-imports.js";

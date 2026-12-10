@@ -1022,6 +1022,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.workbenchThreadEntriesPageSchema,
     c.workbenchThreadEntriesQuerySchema,
   ),
+  "GET /workbench/search": read(
+    c.workbenchSearchPageSchema,
+    c.workbenchSearchQuerySchema,
+  ),
+  "GET /workbench/threads/:threadId/entries/:entryId": read(
+    c.workbenchThreadEntriesPageSchema,
+  ),
   "GET /workbench/threads/:threadId/entries/:entryId/images/:imageIndex": {
     response: {
       200: {

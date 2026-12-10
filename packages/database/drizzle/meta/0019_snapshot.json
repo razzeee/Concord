@@ -1,6 +1,6 @@
 {
-  "id": "40b7b80e-520f-4460-93d6-592cb089b7be",
-  "prevId": "78501525-0b25-48fc-bafe-657d40899f2c",
+  "id": "8741998a-9a32-4a63-a9d7-1f2bbb302d33",
+  "prevId": "547b3901-c025-44eb-80ba-030647b0d4c6",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -980,6 +980,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "workbench_command": {
+          "name": "workbench_command",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "stale_at": {
           "name": "stale_at",
@@ -3147,51 +3154,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.context_change_submissions": {
-      "name": "context_change_submissions",
-      "schema": "",
-      "columns": {
-        "request_id": {
-          "name": "request_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "draft_id": {
-          "name": "draft_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "draft_snapshot": {
-          "name": "draft_snapshot",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "context_change_submissions_draft_id_context_drafts_id_fk": {
-          "name": "context_change_submissions_draft_id_context_drafts_id_fk",
-          "tableFrom": "context_change_submissions",
-          "tableTo": "context_drafts",
-          "columnsFrom": [
-            "draft_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.context_drafts": {
       "name": "context_drafts",
       "schema": "",
@@ -3307,12 +3269,6 @@
         "submission_hash": {
           "name": "submission_hash",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "review_update": {
-          "name": "review_update",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },
@@ -5543,6 +5499,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "started_by_schedule": {
+          "name": "started_by_schedule",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "parent_thread_id": {
           "name": "parent_thread_id",
           "type": "uuid",
@@ -7207,6 +7170,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "refresh_generation": {
+          "name": "refresh_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         },
         "source_generation": {
           "name": "source_generation",
@@ -10236,6 +10205,182 @@
           "value": "\n    \"workspaces\".\"capabilities\" @> ARRAY['core']::text[]\n    and cardinality(\"workspaces\".\"capabilities\") =\n      (case when 'core' = any(\"workspaces\".\"capabilities\") then 1 else 0 end) +\n      (case when 'product' = any(\"workspaces\".\"capabilities\") then 1 else 0 end) +\n      (case when 'design' = any(\"workspaces\".\"capabilities\") then 1 else 0 end) +\n      (case when 'delivery' = any(\"workspaces\".\"capabilities\") then 1 else 0 end)\n  "
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.workbench_search_entries": {
+      "name": "workbench_search_entries",
+      "schema": "",
+      "columns": {
+        "thread_id": {
+          "name": "thread_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "prompt": {
+          "name": "prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "folded_text": {
+          "name": "folded_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "folded_prompt": {
+          "name": "folded_prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "link_id": {
+          "name": "link_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terms": {
+          "name": "terms",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "speaker": {
+          "name": "speaker",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "timestamp": {
+          "name": "timestamp",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "workbench_search_entries_terms_idx": {
+          "name": "workbench_search_entries_terms_idx",
+          "columns": [
+            {
+              "expression": "terms",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "workbench_search_entries_thread_id_workbench_search_state_thread_id_fk": {
+          "name": "workbench_search_entries_thread_id_workbench_search_state_thread_id_fk",
+          "tableFrom": "workbench_search_entries",
+          "tableTo": "workbench_search_state",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "columnsTo": [
+            "thread_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "workbench_search_entries_thread_id_entry_id_pk": {
+          "name": "workbench_search_entries_thread_id_entry_id_pk",
+          "columns": [
+            "thread_id",
+            "entry_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.workbench_search_state": {
+      "name": "workbench_search_state",
+      "schema": "",
+      "columns": {
+        "thread_id": {
+          "name": "thread_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "last_entry_id": {
+          "name": "last_entry_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "before_entry_id": {
+          "name": "before_entry_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "complete": {
+          "name": "complete",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "journal_identity": {
+          "name": "journal_identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "workbench_search_state_thread_id_interactive_threads_id_fk": {
+          "name": "workbench_search_state_thread_id_interactive_threads_id_fk",
+          "tableFrom": "workbench_search_state",
+          "tableTo": "interactive_threads",
+          "columnsFrom": [
+            "thread_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

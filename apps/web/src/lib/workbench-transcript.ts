@@ -1,5 +1,5 @@
 export interface TranscriptPaginationState<TItem extends { id: string }> {
-  threadId: string;
+  windowId: string;
   items: TItem[];
   beforeEntryId: string | null;
   hasEarlier: boolean;
@@ -32,18 +32,17 @@ function dedupeOrderedItems<TItem extends { id: string }>(
 
 export function prependEarlierTranscriptPage<TItem extends { id: string }>(
   current: TranscriptPaginationState<TItem> | null,
-  threadId: string,
+  windowId: string,
   page: TranscriptPagePayload<TItem>,
   liveItems?: readonly TItem[],
 ): TranscriptPaginationState<TItem> {
-  const existing =
-    current && current.threadId === threadId ? current.items : [];
+  const existing = current?.windowId === windowId ? current.items : [];
   const batches: (readonly TItem[])[] = [page.items, existing];
   if (liveItems && liveItems.length > 0) {
     batches.push(liveItems);
   }
   return {
-    threadId,
+    windowId,
     items: dedupeOrderedItems(batches),
     beforeEntryId: page.beforeEntryId,
     hasEarlier: Boolean(page.hasEarlier && page.beforeEntryId),
@@ -52,10 +51,10 @@ export function prependEarlierTranscriptPage<TItem extends { id: string }>(
 
 export function retainLiveTranscriptItems<TItem extends { id: string }>(
   current: TranscriptPaginationState<TItem> | null,
-  threadId: string | null,
+  windowId: string | null,
   liveItems: readonly TItem[],
 ): TranscriptPaginationState<TItem> | null {
-  if (!current || !threadId || current.threadId !== threadId) {
+  if (!current || current.windowId !== windowId) {
     return current;
   }
   if (liveItems.length === 0) {
@@ -69,7 +68,7 @@ export function retainLiveTranscriptItems<TItem extends { id: string }>(
 
 export function mergeTranscriptWindow<TItem extends { id: string }>(
   earlier: TranscriptPaginationState<TItem> | null,
-  threadId: string | null,
+  windowId: string | null,
   liveView: {
     items: readonly TItem[];
     beforeEntryId?: string | null;
@@ -80,8 +79,7 @@ export function mergeTranscriptWindow<TItem extends { id: string }>(
   beforeEntryId: string | null;
   hasEarlier: boolean;
 } {
-  const activeEarlier =
-    earlier && threadId && earlier.threadId === threadId ? earlier : null;
+  const activeEarlier = earlier?.windowId === windowId ? earlier : null;
   if (!liveView) {
     if (activeEarlier) {
       return {

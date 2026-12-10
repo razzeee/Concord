@@ -16,7 +16,7 @@ services:
       - postgres-data:/var/lib/postgresql
 
   forgejo:
-    image: codeberg.org/forgejo/forgejo:17.0.2
+    image: codeberg.org/forgejo/forgejo:17.0.3
     environment:
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__server__DOMAIN: forgejo
@@ -161,6 +161,7 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
+        CONCORD_BUILD_COMMIT: ${CONCORD_BUILD_COMMIT:-}
         VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
         VITE_SENTRY_RELEASE: ${SENTRY_RELEASE:-}
     ports:
@@ -183,7 +184,7 @@ services:
       default:
         aliases:
           - agentsview-${AGENTSVIEW_WORKSPACE_ID:-disabled}
-    image: ghcr.io/kenn-io/agentsview:0.49.1@sha256:43960ee6b477dcc006e60a6cc38e4342d8820926c4ab86601743abdfd6fc0113
+    image: ghcr.io/kenn-io/agentsview:0.51.0@sha256:8c5d343764a78e479df2d7bbe0398b30d561ed261af2486861b6c07f12dcaa80
     command:
       [
         "serve",

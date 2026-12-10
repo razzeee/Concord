@@ -52,11 +52,11 @@ See [README.md](README.md) for local setup, ports, and Compose profiles.
 
 ## Verifying
 
-- Iterate quickly with targeted package commands: `pnpm --filter @concord/<pkg> check`, `pnpm --filter @concord/<pkg> test`, or `pnpm exec vitest run <file>`.
-- Before finishing or pushing, run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, and `pnpm lint`, plus `pnpm api:generate` if API schemas changed.
-- Run deeper suites when your change touches their area:
+- While writing code or fixing review findings, run the checks that cover each change: `pnpm --filter @concord/<pkg> check`, `pnpm --filter @concord/<pkg> test`, or `pnpm exec vitest run <file>`.
+- For code changes, run the full checks once on the final revision: `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, and `pnpm lint`. If API schemas changed, run `pnpm api:generate` before those checks. For documentation-only changes, check the formatting of the files you edited.
+- Run the suites that cover the affected areas:
   - Database-backed API and worker integration: `TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:integration`
-  - Playwright desktop and narrow-screen end-to-end: `pnpm test:e2e`
+  - Browser flows: run `pnpm test:e2e <spec>` for each affected flow on desktop and narrow screens. Run `pnpm test:e2e` when a change affects behavior shared across flows.
   - Disposable live Penpot 2.19.5 qualification after `pnpm build`: `pnpm test:penpot`
   - Rootless command runner isolation and full acceptance on a configured runner host: `pnpm test:isolation`, `pnpm test:acceptance`
 - For user-visible UI changes, inspect the rendered flow in a real browser when a dev server or Compose stack is available. Check layout, visual hierarchy, and ergonomics on both desktop and narrow viewports.
@@ -79,9 +79,9 @@ Read the matching document before changing code in that area:
 
 ## Agent skills
 
-Use [Unslop](.agents/skills/unslop/SKILL.md) when writing documentation or UI copy.
+Use [Unslop](.agents/skills/unslop/SKILL.md) every time you write or edit documentation or UI copy.
 
-Run [no-comments](.agents/skills/no-comments/SKILL.md) to review comments and lint suppressions in a diff.
+Run [no-comments](.agents/skills/no-comments/SKILL.md) on every diff before handoff, even if you expect no comments or lint suppressions.
 
 ### Issue tracker
 
