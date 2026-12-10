@@ -393,7 +393,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
 
     const signalCommandResult = vi.fn(async () => "delivered" as const);
     const journal = vi
-      .spyOn(interactive, "readParkedWorkbenchCommands")
+      .spyOn(interactive, "readWorkbenchCommandsToResume")
       .mockImplementation(async (path) =>
         path === thread!.storagePath ? [{ commandId, taskId: "7" }] : [],
       );

@@ -12,7 +12,7 @@ import { expect, test, vi } from "vitest";
 import {
   openInteractivePiSession,
   readInteractiveSubmissionReceipt,
-  readParkedWorkbenchCommands,
+  readWorkbenchCommandsToResume,
   type WorkbenchCommandResult,
 } from "./interactive.js";
 import * as pi from "./pi-durable.js";
@@ -226,7 +226,10 @@ test.each([false, true])(
         ),
         { stopReason: "toolUse" },
       ),
-      fauxAssistantMessage("The commands could not run."),
+      async () => {
+        expect(await readWorkbenchCommandsToResume(storageDir)).toHaveLength(1);
+        return fauxAssistantMessage("The commands could not run.");
+      },
     ]);
     models.models.setProvider(faux.provider);
     const provider = vi
@@ -270,7 +273,7 @@ test.each([false, true])(
       );
       if (reopen) {
         await session.close();
-        expect(await readParkedWorkbenchCommands(storageDir)).toHaveLength(3);
+        expect(await readWorkbenchCommandsToResume(storageDir)).toHaveLength(3);
         session = await openInteractivePiSession(options);
       }
       terminal = true;
@@ -284,6 +287,7 @@ test.each([false, true])(
         text: "The commands could not run.",
       });
       expect(requestCommand).toHaveBeenCalledTimes(3);
+      expect(await readWorkbenchCommandsToResume(storageDir)).toEqual([]);
     } finally {
       await session.close();
       provider.mockRestore();
