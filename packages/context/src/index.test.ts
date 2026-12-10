@@ -5,6 +5,7 @@ import {
   mergeContextDraft,
   parseContextSnapshot,
   projectStoryMarkdown,
+  storyCriterionPassages,
   updateStoryMarkdown,
   renderContextArtifact,
   validateContextDraft,
@@ -222,6 +223,23 @@ describe("parseContextSnapshot", () => {
         }),
       ).toThrow("Repair the Markdown");
     }
+  });
+  test("a criterion pin distinguishes repeated passages and preserves multiline Markdown", () => {
+    const text = "- Save **my draft**\r\n  after reload.";
+    const markdown = `## Description\r\n${text}\r\n\r\n## Acceptance criteria\r\n${text}\r\n${text}\r\n\r\n## Appendix\r\n- Ignore`;
+    const offset = markdown.indexOf(
+      text,
+      markdown.indexOf("## Acceptance criteria"),
+    );
+    expect(storyCriterionPassages(markdown)).toEqual([
+      { offset, text },
+      { offset: markdown.lastIndexOf(text), text },
+    ]);
+    expect(
+      storyCriterionPassages(
+        `${markdown}\n## Acceptance criteria\n- Ambiguous`,
+      ),
+    ).toEqual([]);
   });
   test("a story parent must be a valid feature in the pinned snapshot", () => {
     const path = "context/product/stories/story.md";

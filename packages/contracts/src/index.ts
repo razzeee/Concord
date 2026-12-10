@@ -18,6 +18,7 @@ import {
 
 export { omitUndefined } from "./omit-undefined.js";
 export * from "./admin.js";
+export * from "./browser-checks.js";
 export * from "./commands.js";
 import {
   commitShaSchema,

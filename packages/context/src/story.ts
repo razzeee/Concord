@@ -139,6 +139,32 @@ export function projectStoryMarkdown(markdown: string) {
   };
 }
 
+export function storyCriterionPassages(markdown: string) {
+  const { sections, errors } = projectStoryMarkdown(markdown);
+  const section = sections.acceptanceCriteria;
+  if (!section || errors.length) return [];
+  const nodes = fromMarkdown(
+    markdown.slice(section.start, section.end),
+  ).children;
+  return nodes.flatMap((node) =>
+    (node.type === "list"
+      ? node.children
+      : node.type === "paragraph"
+        ? [node]
+        : []
+    ).map((item) => {
+      const offset = section.start + item.position!.start.offset!;
+      return {
+        offset,
+        text: markdown.slice(
+          offset,
+          section.start + item.position!.end.offset!,
+        ),
+      };
+    }),
+  );
+}
+
 export function updateStoryMarkdown(
   markdown: string,
   values: { description: string; acceptanceCriteria: string },

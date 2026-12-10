@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CodeReviewFinding,
+  BrowserCheckProposal,
+  BrowserCheck,
   ConnectedRepositoryKind,
   CommandPolicyDecision,
   CommandResult,
@@ -957,6 +959,36 @@ export const indexedContextArtifacts = pgTable(
     index("indexed_context_artifact_search_idx").using(
       "gin",
       sql`to_tsvector('simple', ${table.searchDocument})`,
+    ),
+  ],
+);
+
+export const storyBrowserChecks = pgTable(
+  "story_browser_checks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    storyId: text("story_id").notNull(),
+    capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
+    proposal: jsonb("proposal").$type<BrowserCheckProposal>().notNull(),
+    confirmedBy: uuid("confirmed_by").notNull(),
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    outcome: text("outcome").$type<BrowserCheck["outcome"]>().notNull(),
+    observation: text("observation").notNull(),
+    screenshot: jsonb("screenshot").$type<{
+      checksum: string;
+      bytes: number;
+    }>(),
+  },
+  (table) => [
+    index("story_browser_checks_history_idx").on(
+      table.workspaceId,
+      table.storyId,
+      table.confirmedAt,
     ),
   ],
 );

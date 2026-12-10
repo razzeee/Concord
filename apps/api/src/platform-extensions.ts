@@ -57,6 +57,7 @@ import {
 import {
   omitUndefined,
   agentProfileSchema,
+  browserCheckProposalSchema,
   aiUsageQuerySchema,
   agentSkillSchema,
   agentSkillUseCaseSchema,
@@ -148,6 +149,7 @@ import {
   repositoryConnections,
   repositoryRevisions,
   storyDesignLinks,
+  storyBrowserChecks,
   users,
   workspaceAccessTokens,
   workspaceAgentProfiles,
@@ -268,12 +270,14 @@ import {
 import {
   workbenchProfileRestriction,
   decideAnalysisRead,
+  decideBrowserCheckRead,
   decideWorkspaceAction,
 } from "@concord/policy";
 import {
   createContextTargetResolver,
   editableArtifact,
   recordStoryDelivery,
+  storyCriterionPassages,
   parseContextSnapshot,
   renderContextArtifact,
 } from "@concord/context";
@@ -5084,6 +5088,315 @@ export function registerPlatformExtensionRoutes(
       };
     },
   );
+
+  const checksPath =
+    "/api/workspaces/:workspaceId/stories/:storyArtifactId/browser-checks";
+  type CheckTransaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+  async function requireVisibleStory(
+    tx: CheckTransaction,
+    workspaceId: string,
+    storyId: string,
+    access: NonNullable<Awaited<ReturnType<typeof loadWorkspaceAccess>>>,
+  ) {
+    const decision = decideBrowserCheckRead(access.role, access.capabilities);
+    if (decision.outcome === "deny")
+      throw new ExtensionHttpError(
+        403,
+        decision.reason,
+        "You cannot view browser checks in this workspace.",
+      );
+    const [story] = await tx
+      .select({
+        markdown: indexedContextArtifacts.markdown,
+        properties: indexedContextArtifacts.properties,
+        revision: contextIndexRuns.revision,
+        status: indexedContextArtifacts.status,
+        capabilities: indexedContextArtifacts.capabilities,
+        sourceRevision: repositoryConnections.currentRevision,
+        sourceStatus: repositoryConnections.status,
+      })
+      .from(indexedContextArtifacts)
+      .innerJoin(
+        contextIndexRuns,
+        eq(contextIndexRuns.id, indexedContextArtifacts.runId),
+      )
+      .innerJoin(
+        repositoryConnections,
+        eq(repositoryConnections.id, contextIndexRuns.connectionId),
+      )
+      .where(
+        and(
+          eq(contextIndexRuns.workspaceId, workspaceId),
+          eq(contextIndexRuns.current, true),
+          eq(contextIndexRuns.status, "completed"),
+          eq(indexedContextArtifacts.stableId, storyId),
+          eq(indexedContextArtifacts.type, "story"),
+          eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(
+            indexedContextArtifacts.capabilities,
+            access.capabilities,
+          ),
+        ),
+      )
+      .limit(1)
+      .for("share");
+    if (!story)
+      throw new ExtensionHttpError(404, "not_found", "Story not found");
+    return story;
+  }
+
+  async function findCurrentApplicationRevision(
+    tx: CheckTransaction,
+    workspaceId: string,
+    target: unknown,
+  ) {
+    if (target !== undefined && !idSchema.safeParse(target).success)
+      return null;
+    const [source] = await tx
+      .select({
+        connectionId: repositoryConnections.id,
+        generation: repositoryConnections.sourceGeneration,
+        revision: repositoryConnections.currentRevision,
+      })
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          typeof target === "string"
+            ? and(
+                eq(repositoryConnections.id, target),
+                ne(repositoryConnections.kind, "context"),
+              )
+            : eq(repositoryConnections.kind, "primary_application"),
+          eq(repositoryConnections.status, "current"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1)
+      .for("share");
+    return source?.revision &&
+      commitShaSchema.safeParse(source.revision).success
+      ? { ...source, revision: source.revision }
+      : null;
+  }
+
+  function publicCheck(row: typeof storyBrowserChecks.$inferSelect) {
+    return {
+      ...row.proposal,
+      id: row.id,
+      confirmedAt: row.confirmedAt.toISOString(),
+      confirmedBy: row.confirmedBy,
+      outcome: row.outcome,
+      observation: row.observation,
+      hasScreenshot: Boolean(row.screenshot),
+    };
+  }
+
+  function visibleChecks(
+    workspaceId: string,
+    storyId: string,
+    capabilities: Capability[],
+  ) {
+    return and(
+      eq(storyBrowserChecks.workspaceId, workspaceId),
+      eq(storyBrowserChecks.storyId, storyId),
+      arrayContained(storyBrowserChecks.capabilities, capabilities),
+    );
+  }
+
+  app.get(checksPath, async (request, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { storyArtifactId } = request.params as { storyArtifactId: string };
+    return db.transaction(async (tx) => {
+      const story = await requireVisibleStory(
+        tx,
+        ctx.workspaceId,
+        storyArtifactId,
+        ctx.access,
+      );
+      const rows = await tx
+        .select()
+        .from(storyBrowserChecks)
+        .where(
+          visibleChecks(
+            ctx.workspaceId,
+            storyArtifactId,
+            ctx.access.capabilities,
+          ),
+        )
+        .orderBy(
+          desc(storyBrowserChecks.confirmedAt),
+          desc(storyBrowserChecks.id),
+        );
+      return {
+        storyRevision: story.revision,
+        criteria: storyCriterionPassages(story.markdown),
+        application: await findCurrentApplicationRevision(
+          tx,
+          ctx.workspaceId,
+          story.properties.target_repository_id,
+        ),
+        attempts: rows.map(publicCheck),
+      };
+    });
+  });
+
+  app.post(checksPath, async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { storyArtifactId } = request.params as { storyArtifactId: string };
+    const proposal = browserCheckProposalSchema.parse(request.body);
+    const attempt = await db.transaction(async (tx) => {
+      const access = await loadWorkspaceAccess(
+        tx,
+        ctx.user.id,
+        ctx.workspaceId,
+        { forUpdate: true },
+      );
+      if (!access)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Workspace was not found",
+        );
+      const permission = decideWorkspaceAction(
+        access.role,
+        access.capabilities,
+        "engineering.use",
+        access.archived,
+      );
+      if (permission.outcome !== "allow")
+        throw new ExtensionHttpError(
+          403,
+          permission.reason,
+          "Your workspace role cannot run a browser check",
+        );
+      const story = await requireVisibleStory(
+        tx,
+        ctx.workspaceId,
+        storyArtifactId,
+        access,
+      );
+      if (
+        story.status === "archived" ||
+        story.sourceStatus !== "current" ||
+        story.sourceRevision !== story.revision ||
+        story.revision !== proposal.storyRevision ||
+        !storyCriterionPassages(story.markdown).some(
+          (p) =>
+            p.offset === proposal.criterion.offset &&
+            p.text === proposal.criterion.text,
+        )
+      )
+        throw new ExtensionHttpError(
+          409,
+          "stale_base",
+          "Review the current story before confirming a browser check",
+        );
+      const application = await findCurrentApplicationRevision(
+        tx,
+        ctx.workspaceId,
+        story.properties.target_repository_id,
+      );
+      if (
+        !application ||
+        application.connectionId !== proposal.application.connectionId ||
+        application.generation !== proposal.application.generation ||
+        application.revision !== proposal.application.revision
+      )
+        throw new ExtensionHttpError(
+          409,
+          "stale_base",
+          "Review the current application revision before confirming a browser check",
+        );
+      const [row] = await tx
+        .insert(storyBrowserChecks)
+        .values({
+          workspaceId: ctx.workspaceId,
+          storyId: storyArtifactId,
+          capabilities: story.capabilities,
+          confirmedBy: ctx.user.id,
+          proposal,
+          outcome: "Blocked",
+          observation: "This application has no configured preview.",
+        })
+        .returning();
+      return publicCheck(row!);
+    });
+    return reply.code(201).send(attempt);
+  });
+
+  async function readBrowserCheck(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    reply.header("Cache-Control", "private, no-store");
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { storyArtifactId, attemptId } = request.params as {
+      storyArtifactId: string;
+      attemptId: string;
+    };
+    const row = await db.transaction(async (tx) => {
+      await requireVisibleStory(
+        tx,
+        ctx.workspaceId,
+        storyArtifactId,
+        ctx.access,
+      );
+      const [row] = await tx
+        .select()
+        .from(storyBrowserChecks)
+        .where(
+          and(
+            visibleChecks(
+              ctx.workspaceId,
+              storyArtifactId,
+              ctx.access.capabilities,
+            ),
+            eq(storyBrowserChecks.id, idSchema.parse(attemptId)),
+          ),
+        )
+        .limit(1);
+      return row;
+    });
+    if (!row)
+      throw new ExtensionHttpError(404, "not_found", "Browser check not found");
+    return row;
+  }
+
+  app.get(`${checksPath}/:attemptId`, async (request, reply) => {
+    const row = await readBrowserCheck(request, reply);
+    if (row) return publicCheck(row);
+  });
+
+  app.get(`${checksPath}/:attemptId/screenshot`, async (request, reply) => {
+    const row = await readBrowserCheck(request, reply);
+    if (!row) return;
+    const { screenshot } = row;
+    if (!screenshot || !options.commandArtifacts)
+      throw new ExtensionHttpError(404, "not_found", "Screenshot unavailable");
+    const bytes = await options.commandArtifacts
+      .get({
+        ...screenshot,
+        bucket: options.commandArtifacts.bucket,
+        key: `workspaces/${row.workspaceId}/browser-checks/${row.id}/screenshot.png`,
+        mediaType: "application/octet-stream",
+      })
+      .catch(() => {
+        throw new ExtensionHttpError(
+          503,
+          "screenshot_unavailable",
+          "Screenshot unavailable",
+        );
+      });
+    return reply
+      .type("image/png")
+      .header("X-Content-Type-Options", "nosniff")
+      .send(bytes);
+  });
 
   // ==================== 2F. STORY <-> PENPOT DESIGN LINKS ====================
 
