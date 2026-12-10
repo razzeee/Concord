@@ -1,14 +1,37 @@
 import { omitUndefined } from "@concord/contracts";
-import type { PgBoss, WorkHandler } from "pg-boss";
+import type {
+  Job,
+  PgBoss,
+  WorkHandler,
+  WorkWithMetadataHandler,
+} from "pg-boss";
 import { reportException } from "@concord/reporting/node";
 
 export function work<T>(
   boss: PgBoss,
   queue: string,
   handler: WorkHandler<T, void>,
-  options?: { includeMetadata: true },
 ) {
-  const run: WorkHandler<T, void> = async (jobs) => {
+  return boss.work<T>(queue, withJobReporting(queue, handler));
+}
+
+export function workWithMetadata<T>(
+  boss: PgBoss,
+  queue: string,
+  handler: WorkWithMetadataHandler<T, void>,
+) {
+  return boss.work(
+    queue,
+    { includeMetadata: true },
+    withJobReporting(queue, handler),
+  );
+}
+
+function withJobReporting<J extends Job<unknown>>(
+  queue: string,
+  handler: (jobs: J[]) => Promise<void>,
+) {
+  return async (jobs: J[]) => {
     try {
       await handler(jobs);
     } catch (error) {
@@ -30,5 +53,4 @@ export function work<T>(
       throw error;
     }
   };
-  return options ? boss.work<T>(queue, options, run) : boss.work<T>(queue, run);
 }

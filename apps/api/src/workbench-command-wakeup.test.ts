@@ -4,7 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 import {
   analysisSessionAttempts,
   analysisSessions,
@@ -185,7 +194,8 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       })
       .returning();
     profileId = profile!.id;
-
+  });
+  beforeEach(async () => {
     app = await createApp({
       databaseUrl: url!,
       webOrigin,
@@ -196,13 +206,20 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     });
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     await app?.close();
+  });
+  afterAll(async () => {
     await database.pool.end();
     if (tempDir) await rm(tempDir, { recursive: true, force: true });
   });
 
-  test("internal worker notify delivers the completed command result to the parked task", async () => {
+  test.each([true, false])(
+    "restart reopens a parked command (already terminal: %s) and accepts worker notification",
+    verifyRestart,
+  );
+
+  async function verifyRestart(terminalAtRestart: boolean) {
     const [thread] = await database.db
       .insert(interactiveThreads)
       .values({
@@ -212,7 +229,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
         title: "Command wakeup thread",
         branch: "concord/cmd-wakeup",
         worktreePath: join(tempDir, "wt"),
-        storagePath: join(tempDir, "storage"),
+        storagePath: join(tempDir, randomUUID()),
       })
       .returning();
 
@@ -387,9 +404,23 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       } as unknown as InteractiveSessionHandle);
 
     try {
+      if (!terminalAtRestart) {
+        await database.db
+          .update(commandRequests)
+          .set({ status: "running", completedAt: null })
+          .where(eq(commandRequests.id, commandId));
+      }
       await app.listen({ host: "127.0.0.1", port: 0 });
-      await expect.poll(() => signalCommandResult.mock.calls.length).toBe(1);
-      expect(signalCommandResult).toHaveBeenCalledWith("7", loaded);
+      await expect.poll(() => openSpy.mock.calls.length).toBe(1);
+      if (terminalAtRestart) {
+        expect(signalCommandResult).toHaveBeenCalledWith("7", loaded);
+      } else {
+        expect(signalCommandResult).not.toHaveBeenCalled();
+        await database.db
+          .update(commandRequests)
+          .set({ status: "completed", completedAt: now })
+          .where(eq(commandRequests.id, commandId));
+      }
       signalCommandResult.mockClear();
       const response = await app.inject({
         method: "POST",
@@ -408,5 +439,5 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       journal.mockRestore();
       openSpy.mockRestore();
     }
-  });
+  }
 });

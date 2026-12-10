@@ -8,6 +8,7 @@ import {
   vi,
 } from "vitest";
 import { and, eq, isNull, sql } from "drizzle-orm";
+import { PgBoss } from "pg-boss";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -3282,6 +3283,20 @@ integration("workspace worker durability", () => {
       .set({ dispatchedAt: new Date(Date.now() - 16 * 60_000) })
       .where(eq(jobOutbox.id, payload.operationId));
     sender.send.mockClear();
+    const boss = new PgBoss(databaseUrl!);
+    await boss.start();
+    try {
+      await boss.createQueue("command-execute");
+      const liveJob = await boss.send("command-execute", payload, {
+        singletonKey: payload.operationId,
+      });
+      await recoverWorkbenchCommandJobs(database.db);
+      await dispatchOutbox(database.db, sender);
+      expect(sender.send).not.toHaveBeenCalled();
+      await boss.cancel("command-execute", liveJob!);
+    } finally {
+      await boss.stop();
+    }
     await recoverWorkbenchCommandJobs(database.db);
     await dispatchOutbox(database.db, sender);
     expect(sender.send).toHaveBeenCalledWith(
