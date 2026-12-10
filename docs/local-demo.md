@@ -36,7 +36,8 @@ docker compose --env-file .env.local -p concord-demo stop
 To rebuild after a source change:
 
 ```sh
-docker compose --env-file .env.local -p concord-demo up -d --build
+CONCORD_BUILD_COMMIT="$(git rev-parse HEAD)" \
+  docker compose --env-file .env.local -p concord-demo up -d --build
 ```
 
 Data lives in `concord-demo_postgres-data`, `concord-demo_forgejo-data`,

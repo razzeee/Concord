@@ -56,6 +56,9 @@ import {
   getResolvedAppearance,
   useAccountTheme,
 } from "@/theme/use-account-theme";
+import { version as webVersion } from "../package.json";
+
+declare const __CONCORD_BUILD_COMMIT__: string;
 
 async function cropImageToDataUrl(
   imageSrc: string,
@@ -257,6 +260,22 @@ export function AccountSettingsDialog({
             <DialogDescription>
               {user.name} · {user.email}
             </DialogDescription>
+            <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <div className="flex gap-1.5">
+                <dt>Web version</dt>
+                <dd>{webVersion}</dd>
+              </div>
+              <div className="flex min-w-0 gap-1.5">
+                <dt>Commit</dt>
+                <dd className="wrap-anywhere">
+                  {__CONCORD_BUILD_COMMIT__ ? (
+                    <code>{__CONCORD_BUILD_COMMIT__}</code>
+                  ) : (
+                    "Unknown"
+                  )}
+                </dd>
+              </div>
+            </dl>
           </DialogHeader>
 
           <div className="flex flex-1 flex-col gap-5 overflow-y-auto pr-1 pt-2">

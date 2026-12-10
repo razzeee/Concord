@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends zip && rm -rf /
     && sh scripts/build-acp-downloads.sh
 ARG VITE_SENTRY_DSN
 ARG VITE_SENTRY_RELEASE
+ARG CONCORD_BUILD_COMMIT
 RUN pnpm --filter @concord/web... build
 
 FROM ${NGINX_IMAGE}
