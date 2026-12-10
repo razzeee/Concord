@@ -325,6 +325,7 @@ import { DeliveryError, forgeDelivery } from "./delivery.js";
 import {
   createWorkspaceContextLookup,
   loadThreadSystemContext,
+  pinWorkbenchCommandApplication,
   threadApplicationRun,
 } from "./workbench-context.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
@@ -7500,34 +7501,21 @@ export function registerPlatformExtensionRoutes(
               baseRevision,
             );
             const sessionInfo = await db.transaction(async (tx) => {
+              await tx
+                .select({ id: workspaces.id })
+                .from(workspaces)
+                .where(eq(workspaces.id, workspaceId))
+                .for("key share");
               const contextPin = await options.pinnedAnalysisSource(
                 workspaceId,
                 "context",
                 tx,
               );
-              const worktreeRun = await threadApplicationRun(
+              const codePin = await pinWorkbenchCommandApplication(
                 tx,
                 workspaceId,
                 thread.id,
               );
-              if (!worktreeRun)
-                throw new Error(
-                  "Workbench source does not have a matching application index.",
-                );
-              const codePin = await options.pinnedAnalysisSource(
-                workspaceId,
-                "code",
-                tx,
-                worktreeRun.connectionId,
-              );
-              if (
-                codePin.availability !== "available" ||
-                codePin.applicationIndexRunId !== worktreeRun.id
-              ) {
-                throw new Error(
-                  "Workbench base revision no longer matches the current indexed application revision.",
-                );
-              }
               const now = new Date();
               const operationId = crypto.randomUUID();
               const [session] = await tx
@@ -7541,6 +7529,7 @@ export function registerPlatformExtensionRoutes(
                   capabilities: ["core"],
                   status: "running",
                   attemptCount: 1,
+                  workbenchCommand: true,
                   executionProvenance: {
                     agent: "pi-durable",
                     adapter: piDurableVersion,
@@ -7562,11 +7551,12 @@ export function registerPlatformExtensionRoutes(
                   startedAt: now,
                 })
                 .returning();
-              await tx.insert(analysisSessionSources).values([
+              const pins: (typeof analysisSessionSources.$inferInsert)[] = [
                 { ...contextPin, workspaceId, analysisSessionId: session!.id },
                 { ...codePin, workspaceId, analysisSessionId: session!.id },
-              ]);
-              const sources = [contextPin, codePin].map((pin) =>
+              ];
+              await tx.insert(analysisSessionSources).values(pins);
+              const sources = pins.map((pin) =>
                 pin.availability === "available"
                   ? {
                       kind: pin.kind as "context" | "code",

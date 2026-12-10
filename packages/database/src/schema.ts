@@ -663,6 +663,7 @@ export const repositoryConnections = pgTable(
     pendingDefaultBranch: text("pending_default_branch"),
     pendingSourceGeneration: integer("pending_source_generation"),
     generation: integer("generation").notNull().default(1),
+    refreshGeneration: integer("refresh_generation"),
     sourceGeneration: integer("source_generation").notNull().default(1),
     status: repositoryStatus("status").notNull().default("never_synchronized"),
     currentRevision: text("current_revision"),
@@ -1459,6 +1460,7 @@ export const analysisSessions = pgTable(
     capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
     status: analysisSessionLifecycle("status").notNull().default("queued"),
     attemptCount: integer("attempt_count").notNull().default(0),
+    workbenchCommand: boolean("workbench_command").notNull().default(false),
     staleAt: timestamp("stale_at", { withTimezone: true }),
     cancellationRequestedAt: timestamp("cancellation_requested_at", {
       withTimezone: true,

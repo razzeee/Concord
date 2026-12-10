@@ -222,7 +222,10 @@ import {
   type PenpotApiOptions,
 } from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
-import { threadApplicationRun } from "./workbench-context.js";
+import {
+  isWorkbenchApplicationAvailable,
+  threadApplicationRun,
+} from "./workbench-context.js";
 import { registerWorkspaceImportRoutes } from "./workspace-imports.js";
 import {
   browsablePrimaryIndex,
@@ -661,6 +664,48 @@ export async function createApp(options: AppOptions) {
         );
       return eq(repositoryConnections.kind, repositoryKindSchema.parse(key));
     }
+
+    function repositoryStatusWhileSynchronizing(
+      connection: typeof repositoryConnections.$inferSelect | undefined,
+    ): (typeof repositoryConnections.$inferSelect)["status"] {
+      if (!connection?.currentRevision) return "never_synchronized";
+      if (
+        connection.kind !== "context" &&
+        (connection.status === "unavailable" ||
+          (!connection.pendingUrl &&
+            !isWorkbenchApplicationAvailable(connection)))
+      )
+        return "unavailable";
+      return "stale";
+    }
+
+    const detachedForgeRepository = {
+      gitForgeConnectionId: null,
+      externalRepositoryId: null,
+      fullName: null,
+      defaultBranch: null,
+      credentialEncrypted: null,
+      refreshGeneration: null,
+      sourceGeneration: sql`case when ${repositoryConnections.kind} <> 'context' then ${repositoryConnections.sourceGeneration} + 1 else ${repositoryConnections.sourceGeneration} end`,
+    };
+    const clearedPendingRepository = {
+      pendingUrl: null,
+      pendingRef: null,
+      pendingCredentialEncrypted: null,
+      pendingGitForgeConnectionId: null,
+      pendingExternalRepositoryId: null,
+      pendingFullName: null,
+      pendingDefaultBranch: null,
+      pendingSourceGeneration: null,
+      generation: sql`${repositoryConnections.generation} + 1`,
+    };
+    const repositoryStatusAfterCancelingReplacement = sql`
+      case
+        when ${repositoryConnections.currentRevision} is null then 'never_synchronized'::repository_status
+        when ${repositoryConnections.kind} <> 'context' and ${repositoryConnections.status} = 'unavailable' then 'unavailable'::repository_status
+        else 'current'::repository_status
+      end
+    `;
 
     function publicRepository(
       connection: typeof repositoryConnections.$inferSelect,
@@ -1829,7 +1874,7 @@ export async function createApp(options: AppOptions) {
       return session;
     }
 
-    async function currentAnalysisSource(
+    async function currentAnalysisConnection(
       workspaceId: string,
       kind: AnalysisSessionSourceKind,
       executor: SqlExecutor = db,
@@ -1859,6 +1904,21 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .limit(1);
+      return connection;
+    }
+
+    async function currentAnalysisSource(
+      workspaceId: string,
+      kind: AnalysisSessionSourceKind,
+      executor: SqlExecutor = db,
+      applicationId?: string,
+    ) {
+      const connection = await currentAnalysisConnection(
+        workspaceId,
+        kind,
+        executor,
+        applicationId,
+      );
       if (!connection) return { connection, run: undefined };
       const [run] =
         kind === "context"
@@ -1983,14 +2043,30 @@ export async function createApp(options: AppOptions) {
       if (session.staleAt) return true;
       let stale = false;
       for (const source of sources) {
-        const current = await currentAnalysisSource(
-          session.workspaceId,
-          source.kind,
-          db,
+        const applicationId =
           source.kind === "code"
             ? (source.connectionId ?? undefined)
-            : undefined,
-        );
+            : undefined;
+        const workbenchCode =
+          session.workbenchCommand &&
+          source.kind === "code" &&
+          source.availability === "available";
+        const current = workbenchCode
+          ? {
+              connection: await currentAnalysisConnection(
+                session.workspaceId,
+                source.kind,
+                db,
+                applicationId,
+              ),
+              run: undefined,
+            }
+          : await currentAnalysisSource(
+              session.workspaceId,
+              source.kind,
+              db,
+              applicationId,
+            );
         const currentIsAvailable = Boolean(
           current.run && current.connection?.status === "current",
         );
@@ -1999,16 +2075,16 @@ export async function createApp(options: AppOptions) {
             source.kind === "context"
               ? source.contextIndexRunId
               : source.applicationIndexRunId;
-          if (
-            !current.run ||
-            !current.connection ||
-            current.run.id !== snapshotId ||
-            current.connection.id !== source.connectionId ||
-            current.connection.sourceGeneration !== source.sourceGeneration ||
-            current.connection.currentRevision !== source.revision ||
-            current.connection.status !== "current"
-          )
-            stale = true;
+          const connection = current.connection;
+          stale =
+            !connection ||
+            connection.id !== source.connectionId ||
+            connection.sourceGeneration !== source.sourceGeneration ||
+            (workbenchCode
+              ? !isWorkbenchApplicationAvailable(connection)
+              : connection.status !== "current" ||
+                current.run?.id !== snapshotId ||
+                connection.currentRevision !== source.revision);
         } else if (
           currentIsAvailable ||
           analysisSourceUnavailableReason(source.kind, current.connection) !==
@@ -3646,25 +3722,13 @@ export async function createApp(options: AppOptions) {
             existing.id,
           );
           const clearedPendingFields = {
-            pendingUrl: null,
-            pendingRef: null,
-            pendingCredentialEncrypted: null,
-            pendingGitForgeConnectionId: null,
-            pendingExternalRepositoryId: null,
-            pendingFullName: null,
-            pendingDefaultBranch: null,
-            pendingSourceGeneration: null,
-            generation: sql`${repositoryConnections.generation} + 1`,
+            ...clearedPendingRepository,
             updatedAt: now,
           };
           await tx
             .update(repositoryConnections)
             .set({
-              gitForgeConnectionId: null,
-              externalRepositoryId: null,
-              fullName: null,
-              defaultBranch: null,
-              credentialEncrypted: null,
+              ...detachedForgeRepository,
               status: sql`case when ${repositoryConnections.currentRevision} is not null then 'stale'::repository_status else ${repositoryConnections.status} end`,
               ...clearedPendingFields,
             })
@@ -3675,7 +3739,7 @@ export async function createApp(options: AppOptions) {
             .update(repositoryConnections)
             .set({
               ...clearedPendingFields,
-              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`,
+              status: repositoryStatusAfterCancelingReplacement,
             })
             .where(
               and(
@@ -3864,20 +3928,8 @@ export async function createApp(options: AppOptions) {
             await tx
               .update(repositoryConnections)
               .set({
-                gitForgeConnectionId: null,
-                externalRepositoryId: null,
-                fullName: null,
-                defaultBranch: null,
-                credentialEncrypted: null,
-                pendingUrl: null,
-                pendingRef: null,
-                pendingCredentialEncrypted: null,
-                pendingGitForgeConnectionId: null,
-                pendingExternalRepositoryId: null,
-                pendingFullName: null,
-                pendingDefaultBranch: null,
-                pendingSourceGeneration: null,
-                generation: sql`${repositoryConnections.generation} + 1`,
+                ...detachedForgeRepository,
+                ...clearedPendingRepository,
                 updatedAt: now,
               })
               .where(
@@ -3886,16 +3938,8 @@ export async function createApp(options: AppOptions) {
             await tx
               .update(repositoryConnections)
               .set({
-                pendingUrl: null,
-                pendingRef: null,
-                pendingCredentialEncrypted: null,
-                pendingGitForgeConnectionId: null,
-                pendingExternalRepositoryId: null,
-                pendingFullName: null,
-                pendingDefaultBranch: null,
-                pendingSourceGeneration: null,
-                status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`,
-                generation: sql`${repositoryConnections.generation} + 1`,
+                ...clearedPendingRepository,
+                status: repositoryStatusAfterCancelingReplacement,
                 updatedAt: now,
               })
               .where(
@@ -4225,9 +4269,7 @@ export async function createApp(options: AppOptions) {
             pendingDefaultBranch: repository.defaultBranch,
             pendingSourceGeneration,
             generation,
-            status: existing?.currentRevision
-              ? ("stale" as const)
-              : ("never_synchronized" as const),
+            status: repositoryStatusWhileSynchronizing(existing),
             currentRevision: existing?.currentRevision ?? null,
             sourceTimestamp: existing?.sourceTimestamp ?? null,
             synchronizedAt: existing?.synchronizedAt ?? null,
@@ -6736,9 +6778,7 @@ export async function createApp(options: AppOptions) {
             pendingDefaultBranch: null,
             pendingSourceGeneration,
             generation,
-            status: existing?.currentRevision
-              ? ("stale" as const)
-              : ("never_synchronized" as const),
+            status: repositoryStatusWhileSynchronizing(existing),
             currentRevision: existing?.currentRevision ?? null,
             sourceTimestamp: existing?.sourceTimestamp ?? null,
             synchronizedAt: existing?.synchronizedAt ?? null,
@@ -6889,13 +6929,21 @@ export async function createApp(options: AppOptions) {
               "Repository connection was not found",
             );
           const operationId = crypto.randomUUID();
-          const status = current.currentRevision
-            ? ("stale" as const)
-            : ("never_synchronized" as const);
+          const status = repositoryStatusWhileSynchronizing(current);
           const generation = current.generation + 1;
           const [updated] = await tx
             .update(repositoryConnections)
-            .set({ status, generation, errorCode: null, updatedAt: new Date() })
+            .set({
+              status,
+              generation,
+              refreshGeneration:
+                current.kind !== "context" &&
+                isWorkbenchApplicationAvailable(current)
+                  ? generation
+                  : null,
+              errorCode: null,
+              updatedAt: new Date(),
+            })
             .where(eq(repositoryConnections.id, current.id))
             .returning();
           await tx.insert(jobOutbox).values({

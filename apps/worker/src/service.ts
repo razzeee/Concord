@@ -59,9 +59,21 @@ import {
   gitForgeWebhookRetryLimit,
   workspaceProvisioningRetryLimit,
   contextIndexRetryDelaySeconds,
+  repositorySynchronizationFailureQueue,
 } from "./queue-bootstrap.js";
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  notExists,
+  or,
+  sql,
+} from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as databaseSchema from "@concord/database/schema";
 import { recordAudit } from "@concord/audit";
@@ -2244,7 +2256,11 @@ async function persistBranchRevision(
     .set({
       ...(repository.pendingUrl
         ? {}
-        : { status: "current" as const, errorCode: null }),
+        : {
+            status: "current" as const,
+            refreshGeneration: null,
+            errorCode: null,
+          }),
       currentRevision: head.revision,
       sourceTimestamp,
       synchronizedAt,
@@ -2563,6 +2579,105 @@ export async function retryDraftBranchCheck(
     .where(pending);
 }
 
+function repositorySynchronizationGeneration(
+  data: RepositorySynchronizationJob,
+) {
+  return and(
+    eq(repositoryConnections.id, data.connectionId),
+    eq(repositoryConnections.workspaceId, data.workspaceId),
+    eq(repositoryConnections.generation, data.generation),
+    isNull(repositoryConnections.deletedAt),
+  );
+}
+
+function repositorySynchronizationKeys(data: RepositorySynchronizationJob) {
+  return {
+    operationKey: `repository-synchronize:${data.operationId}`,
+    connectionLock: `repository:${data.connectionId}`,
+  };
+}
+
+async function recordRepositorySynchronizationFailure(
+  tx: Transaction,
+  data: RepositorySynchronizationJob,
+  jobId: string,
+  kind: (typeof repositoryConnections.$inferSelect)["kind"],
+  operationKey: string,
+  actorId: string | null = data.requestedByUserId,
+) {
+  const metadata = {
+    operationId: data.operationId,
+    kind,
+    errorCode: "repository_unavailable",
+  };
+  await tx.insert(sessionEvents).values({
+    workspaceId: data.workspaceId,
+    type: "repository.unavailable",
+    operationKey,
+    payload: { connectionId: data.connectionId, ...metadata },
+  });
+  await recordAudit(tx, {
+    workspaceId: data.workspaceId,
+    actorId,
+    action: "repository.synchronization_failed",
+    targetType: "repository",
+    targetId: data.connectionId,
+    requestId: jobId,
+    outcome: "failed",
+    metadata,
+  });
+}
+
+async function processExhaustedRepositorySynchronization(
+  db: Database,
+  input: RepositorySynchronizationJob,
+  jobId: string,
+) {
+  const data = repositorySynchronizationJobSchema.parse(input);
+  const { operationKey, connectionLock } = repositorySynchronizationKeys(data);
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`,
+    );
+    const [requester] = await tx
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.id, data.requestedByUserId))
+      .for("key share");
+    const [repository] = await tx
+      .update(repositoryConnections)
+      .set({
+        refreshGeneration: null,
+        status: "unavailable",
+        errorCode: "repository_unavailable",
+        generation: sql`${repositoryConnections.generation} + 1`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          repositorySynchronizationGeneration(data),
+          ne(repositoryConnections.status, "current"),
+          notExists(
+            tx
+              .select({ id: sessionEvents.id })
+              .from(sessionEvents)
+              .where(eq(sessionEvents.operationKey, operationKey)),
+          ),
+        ),
+      )
+      .returning({ kind: repositoryConnections.kind });
+    if (repository)
+      await recordRepositorySynchronizationFailure(
+        tx,
+        data,
+        jobId,
+        repository.kind,
+        operationKey,
+        requester?.id ?? null,
+      );
+  });
+}
+
 export async function processRepositorySynchronization(
   db: Database,
   input: RepositorySynchronizationJob,
@@ -2572,8 +2687,18 @@ export async function processRepositorySynchronization(
   snapshotReader?: RepositorySnapshotReader,
 ) {
   const data = repositorySynchronizationJobSchema.parse(input);
-  const operationKey = `repository-synchronize:${data.operationId}`;
-  const connectionLock = `repository:${data.connectionId}`;
+  const { operationKey, connectionLock } = repositorySynchronizationKeys(data);
+  const clearDeniedRefresh = (tx: Transaction) =>
+    tx
+      .update(repositoryConnections)
+      .set({ refreshGeneration: null, status: "current" })
+      .where(
+        and(
+          repositorySynchronizationGeneration(data),
+          eq(repositoryConnections.status, "stale"),
+          eq(repositoryConnections.refreshGeneration, data.generation),
+        ),
+      );
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${connectionLock}))`,
@@ -2626,6 +2751,7 @@ export async function processRepositorySynchronization(
     }
     const reason =
       decision.outcome === "allow" ? "superseded" : decision.reason;
+    await clearDeniedRefresh(tx);
     await tx
       .insert(sessionEvents)
       .values({
@@ -2753,6 +2879,7 @@ export async function processRepositorySynchronization(
     ) {
       const reason =
         decision.outcome === "allow" ? "superseded" : decision.reason;
+      await clearDeniedRefresh(tx);
       await tx.insert(sessionEvents).values({
         workspaceId: data.workspaceId,
         type: "repository.synchronization_denied",
@@ -2854,6 +2981,7 @@ export async function processRepositorySynchronization(
           pendingFullName: null,
           pendingDefaultBranch: null,
           pendingSourceGeneration: null,
+          refreshGeneration: null,
           status: "current",
           currentRevision: resolved.revision,
           sourceTimestamp,
@@ -2914,36 +3042,22 @@ export async function processRepositorySynchronization(
           pendingSourceGeneration: rejectedUpdate
             ? null
             : current.pendingSourceGeneration,
-          status: rejectedUpdate ? "current" : "unavailable",
+          refreshGeneration: null,
+          status:
+            rejectedUpdate && current.status !== "unavailable"
+              ? "current"
+              : "unavailable",
           errorCode: "repository_unavailable",
           updatedAt: synchronizedAt,
         })
         .where(eq(repositoryConnections.id, current.id));
-      await tx.insert(sessionEvents).values({
-        workspaceId: data.workspaceId,
-        type: "repository.unavailable",
+      await recordRepositorySynchronizationFailure(
+        tx,
+        data,
+        jobId,
+        current.kind,
         operationKey,
-        payload: {
-          connectionId: current.id,
-          kind: current.kind,
-          operationId: data.operationId,
-          errorCode: "repository_unavailable",
-        },
-      });
-      await recordAudit(tx, {
-        workspaceId: data.workspaceId,
-        actorId: data.requestedByUserId,
-        action: "repository.synchronization_failed",
-        targetType: "repository",
-        targetId: current.id,
-        requestId: jobId,
-        outcome: "failed",
-        metadata: {
-          operationId: data.operationId,
-          kind: current.kind,
-          errorCode: "repository_unavailable",
-        },
-      });
+      );
     }
   });
 }
@@ -4031,11 +4145,15 @@ export async function processForgejoWebhookDelivery(
       }
       if (!repositoryObservationMatches(repository!, prepared.repository))
         return deferChangedObservation(tx);
-      if (!repository!.pendingUrl)
+      if (!repository!.pendingUrl || repository!.kind !== "context")
         await tx
           .update(repositoryConnections)
           .set({
-            status: repository!.currentRevision ? "stale" : "unavailable",
+            status:
+              repository!.currentRevision && !repository!.pendingUrl
+                ? "stale"
+                : "unavailable",
+            refreshGeneration: null,
             errorCode,
             updatedAt: failedAt,
           })
@@ -6496,18 +6614,25 @@ export async function startWorker(
       "repository-synchronize",
       async (jobs) => {
         const job = jobs[0];
-        if (job) {
-          if (!repositoryOptions)
-            throw new Error("Repository worker configuration is required");
-          await processRepositorySynchronization(
-            db,
-            job.data,
-            job.id,
-            repositoryOptions.resolver,
-            repositoryOptions.encryptionKey,
-            repositoryOptions.snapshotReader,
-          );
-        }
+        if (!job) return;
+        if (!repositoryOptions)
+          throw new Error("Repository worker configuration is required");
+        await processRepositorySynchronization(
+          db,
+          job.data,
+          job.id,
+          repositoryOptions.resolver,
+          repositoryOptions.encryptionKey,
+          repositoryOptions.snapshotReader,
+        );
+      },
+    );
+    await work<RepositorySynchronizationJob>(
+      boss,
+      repositorySynchronizationFailureQueue,
+      async ([job]) => {
+        if (job)
+          await processExhaustedRepositorySynchronization(db, job.data, job.id);
       },
     );
     await work<ContextDraftPublicationJob>(
