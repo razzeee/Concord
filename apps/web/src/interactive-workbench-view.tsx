@@ -234,7 +234,7 @@ import {
   type TranscriptPaginationState,
 } from "@/lib/workbench-transcript";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
-import { useMergeReceipt } from "./merge-receipt";
+import { ReviewMergeButton } from "./merge-receipt";
 import {
   getWorkbenchThreadUnreadState,
   markWorkbenchThreadSeen,
@@ -1396,17 +1396,37 @@ export function InteractiveWorkbenchPanel({
   const [showReviewSummary, setShowReviewSummary] = useState(false);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
 
-  const primaryThread =
-    !thread?.applicationConnectionId ||
-    thread.applicationConnectionId ===
-      coding.applications.find((repo) => repo.kind === "primary_application")
-        ?.id;
+  const connectionId = thread?.applicationConnectionId ?? undefined;
+  const threadSource = omitUndefined({
+    connectionId,
+    sourceGeneration: connectionId
+      ? (thread?.applicationSourceGeneration ?? 1)
+      : undefined,
+  });
+  const remotePrs = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+    workspaceId,
+    omitUndefined({
+      ...threadSource,
+      include: thread?.pullRequestNumber ?? undefined,
+    }),
+    {
+      query: {
+        enabled: Boolean(connectionId && thread?.pullRequestUrl),
+        refetchInterval: 15000,
+      },
+    },
+  );
+  const repositoryKind =
+    remotePrs.data?.repositoryKind ??
+    coding.applications.find((repo) => repo.id === threadSource.connectionId)
+      ?.kind ??
+    "primary_application";
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
     undefined,
     {
       query: {
-        enabled: primaryThread && Boolean(thread?.pullRequestNumber),
+        enabled: Boolean(thread?.pullRequestNumber),
         refetchInterval: 5000,
       },
     },
@@ -1414,30 +1434,25 @@ export function InteractiveWorkbenchPanel({
   const prReviews = (reviewsQuery.data ?? []).filter(
     (r) =>
       r.repositoryKind !== "context" &&
+      ((!r.connectionId && repositoryKind !== "application") ||
+        (r.connectionId === threadSource.connectionId &&
+          r.sourceGeneration === (threadSource.sourceGeneration ?? 1))) &&
       thread?.pullRequestUrl &&
       r.pullRequestNumber === thread.pullRequestNumber &&
       r.pullRequestUrl === thread.pullRequestUrl,
   );
-  const remotePrs = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
-    workspaceId,
-    omitUndefined({
-      repositoryKind: "primary_application",
-      include: thread?.pullRequestNumber ?? undefined,
-    }),
-    {
-      query: {
-        enabled: Boolean(
-          diffOpen && thread?.pullRequestUrl && prReviews.length,
-        ),
-        refetchInterval: 15000,
-      },
-    },
-  );
-  const pushedHead = remotePrs.data?.pullRequests.find(
+  const remotePr = remotePrs.data?.pullRequests.find(
     (pr) =>
       pr.number === thread?.pullRequestNumber &&
       pr.url === thread?.pullRequestUrl,
-  )?.headSha;
+  );
+  const sourceAvailable =
+    !!remotePr &&
+    !remotePrs.isError &&
+    !!connectionId &&
+    remotePrs.data?.connectionId === connectionId &&
+    remotePrs.data?.sourceGeneration === threadSource.sourceGeneration;
+  const pushedHead = sourceAvailable ? remotePr.headSha : undefined;
   const [selectedReviewId, setSelectedReviewId] = useState<string | null>(null);
   const selectedPrReview =
     prReviews.find((review) => review.id === selectedReviewId) ??
@@ -1529,12 +1544,14 @@ export function InteractiveWorkbenchPanel({
     sendReview();
   }
   function sendReview(recheck?: FindingRecheckTarget) {
+    if (!sourceAvailable) return;
     reviewPr.mutate({
       workspaceId,
       data: omitUndefined({
         mode: "human",
         pullRequestNumber: thread!.pullRequestNumber!,
-        repositoryKind: "primary_application",
+        repositoryKind,
+        ...threadSource,
         expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
         ...recheck,
         ...(selectedModel
@@ -2032,43 +2049,6 @@ export function InteractiveWorkbenchPanel({
         },
       },
     });
-
-  const showMergeReceipt = useMergeReceipt(workspaceId);
-  const mergePr =
-    concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
-      mutation: {
-        onError: (error) =>
-          toast.add({
-            type: "error",
-            title: "Merge failed",
-            description: error.message,
-          }),
-        onSuccess: async (res) => {
-          void showMergeReceipt(res);
-          await Promise.all([
-            client.invalidateQueries({ queryKey: threadsKey }),
-            client.invalidateQueries({ queryKey: detailKey }),
-            client.invalidateQueries({
-              queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
-                  workspaceId,
-                ),
-            }),
-          ]);
-        },
-      },
-    });
-  function submitMergePr(prNumber: number) {
-    mergePr.mutate({
-      workspaceId,
-      number: String(prNumber),
-      data: omitUndefined({
-        strategy: "merge",
-        deleteBranch: true,
-        expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
-      }),
-    });
-  }
 
   const assistantProse =
     "prose-sm max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
@@ -2797,7 +2777,7 @@ export function InteractiveWorkbenchPanel({
                         : "Push PR"}
                   </Button>
                 ) : null}
-                {primaryThread &&
+                {sourceAvailable &&
                 thread.pullRequestNumber &&
                 workspace?.capabilities.includes("delivery") ? (
                   <Link
@@ -2806,6 +2786,7 @@ export function InteractiveWorkbenchPanel({
                     search={omitUndefined({
                       pr: thread.pullRequestNumber,
                       prUrl: thread.pullRequestUrl ?? undefined,
+                      ...threadSource,
                     })}
                     className={buttonVariants({
                       variant: "outline",
@@ -2849,51 +2830,54 @@ export function InteractiveWorkbenchPanel({
                           : ""}
                   </a>
                 ) : null}
-                {canPush && primaryThread && thread.pullRequestNumber ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-2.5 text-xs"
-                      disabled={reviewPr.isPending}
-                      onClick={() => {
-                        if (selectedPrReview) {
-                          setShowInlineFindings(true);
-                          const firstOpen =
-                            selectedPrReview.findings.find(
-                              (f) => f.decision === "open",
-                            ) ?? selectedPrReview.findings[0];
-                          if (firstOpen) focusReviewFinding(firstOpen);
-                          setDiffOpen(true);
-                        } else {
-                          submitReviewPr();
-                        }
-                      }}
-                    >
-                      {reviewPr.isPending ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : null}
-                      {reviewPr.isPending
-                        ? "Reviewing..."
-                        : selectedPrReview
-                          ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
-                          : "Review PR"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      className="h-7 px-2.5 text-xs"
-                      disabled={mergePr.isPending}
-                      onClick={() => submitMergePr(thread.pullRequestNumber!)}
-                    >
-                      {mergePr.isPending ? (
-                        <Spinner data-icon="inline-start" />
-                      ) : (
-                        <GitMergeIcon data-icon="inline-start" />
-                      )}
-                      {mergePr.isPending ? "Merging..." : "Merge PR"}
-                    </Button>
-                  </>
+                {sourceAvailable && canPush && thread.pullRequestNumber ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-xs"
+                    disabled={reviewPr.isPending}
+                    onClick={() => {
+                      if (selectedPrReview) {
+                        setShowInlineFindings(true);
+                        const firstOpen =
+                          selectedPrReview.findings.find(
+                            (f) => f.decision === "open",
+                          ) ?? selectedPrReview.findings[0];
+                        if (firstOpen) focusReviewFinding(firstOpen);
+                        setDiffOpen(true);
+                      } else {
+                        submitReviewPr();
+                      }
+                    }}
+                  >
+                    {reviewPr.isPending ? (
+                      <Spinner data-icon="inline-start" />
+                    ) : null}
+                    {reviewPr.isPending
+                      ? "Reviewing..."
+                      : selectedPrReview
+                        ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
+                        : "Review PR"}
+                  </Button>
                 ) : null}
+                {sourceAvailable &&
+                  thread?.pullRequestNumber &&
+                  thread.pullRequestUrl &&
+                  !remotePr?.mergeReceipt &&
+                  !remotePr?.unverifiedMergeReceipt &&
+                  (canPush || (canEditRun && remotePr?.state === "merged")) && (
+                    <ReviewMergeButton
+                      recordHostMerge={remotePr?.state === "merged"}
+                      key={thread.id}
+                      threadId={thread.id}
+                      workspaceId={workspaceId}
+                      number={thread.pullRequestNumber}
+                      url={thread.pullRequestUrl}
+                      head={pushedHead}
+                      connectionId={remotePrs.data?.connectionId}
+                      sourceGeneration={remotePrs.data?.sourceGeneration}
+                    />
+                  )}
                 {canManageRun && thread.status === "archived" ? (
                   <Button
                     type="button"
@@ -4081,12 +4065,17 @@ export function InteractiveWorkbenchPanel({
                     All files
                   </Button>
                 ) : null}
-                {canEdit && primaryThread && thread.pullRequestNumber ? (
+                {canEdit && thread.pullRequestNumber ? (
                   <Button
                     size="sm"
                     variant="outline"
                     className="h-7 px-2.5 text-xs"
-                    disabled={reviewPr.isPending}
+                    disabled={!sourceAvailable || reviewPr.isPending}
+                    title={
+                      sourceAvailable
+                        ? undefined
+                        : "Concord could not verify this pull request in the thread's repository."
+                    }
                     onClick={submitReviewPr}
                   >
                     {reviewPr.isPending ? (
@@ -4125,6 +4114,7 @@ export function InteractiveWorkbenchPanel({
                     {reviewPr.error.message}
                     {canEdit &&
                     reviewPr.error.code === "review_context_not_indexed" &&
+                    sourceAvailable &&
                     reviewPr.error.requestId &&
                     reviewPr.variables.workspaceId === workspaceId &&
                     reviewPr.variables.data?.pullRequestNumber ===
@@ -4205,7 +4195,12 @@ export function InteractiveWorkbenchPanel({
                     size="sm"
                     variant="outline"
                     className="h-6 px-2 text-[11px]"
-                    disabled={reviewPr.isPending}
+                    disabled={!sourceAvailable || reviewPr.isPending}
+                    title={
+                      sourceAvailable
+                        ? undefined
+                        : "Concord could not verify this pull request in the thread's repository."
+                    }
                     onClick={submitReviewPr}
                   >
                     {reviewPr.isPending ? "Reviewing..." : "Run code review"}
@@ -4250,11 +4245,11 @@ export function InteractiveWorkbenchPanel({
                       }
                       onSelectFinding={setActiveFindingId}
                       renderFindingActions={
-                        canEdit && selectedPrReview
+                        canEdit && sourceAvailable && selectedPrReview
                           ? (finding) => (
                               <FindingRecheck
                                 review={selectedPrReview}
-                                repositoryKind="primary_application"
+                                repositoryKind={repositoryKind}
                                 head={pushedHead}
                                 disabled={reviewPr.isPending}
                                 onRecheck={(head) =>

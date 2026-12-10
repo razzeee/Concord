@@ -85,6 +85,7 @@ export interface GitForgePullRequestFile {
   additions: number;
   deletions: number;
   patch: string;
+  patchOmitted?: boolean;
 }
 
 export interface GitForgePullRequestDiffFile {
@@ -95,6 +96,7 @@ export interface GitForgePullRequestDiffFile {
 }
 
 export interface GitForgePullRequestDiff {
+  partial?: boolean;
   pullRequestNumber: number;
   diff: string;
   changedFiles: GitForgePullRequestDiffFile[];
@@ -135,6 +137,7 @@ export interface GitForgeCreatePullRequestInput {
 }
 
 export interface GitForgeMergePullRequestInput {
+  expectedHeadRevision: string;
   strategy: "merge" | "squash" | "rebase";
   deleteBranch?: boolean;
   message?: string;

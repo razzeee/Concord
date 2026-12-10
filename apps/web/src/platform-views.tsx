@@ -2,7 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
 import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
-import { DeliveryMergeReceipt, useMergeReceipt } from "./merge-receipt";
+import { DeliveryMergeReceipt, ReviewMergeButton } from "./merge-receipt";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -75,7 +75,7 @@ import type {
   RequirementImpact,
   CodeReview,
   CodeReviewFinding,
-  RepositoryKind,
+  ConnectedRepositoryKind,
   Workspace,
 } from "@concord/contracts";
 import {
@@ -1397,6 +1397,7 @@ export function ImplementStoryCard({
         title: `Implement: ${title}`,
         storyArtifactId: artifactId,
         repositoryId: readiness.application?.id,
+        sourceGeneration: readiness.application?.sourceGeneration,
         storyPath: path,
         storyRevision: revision,
         prompt: [
@@ -1504,7 +1505,7 @@ export function ImplementStoryCard({
                       : "bg-muted-foreground/60";
                 return (
                   <div
-                    key={pr.number}
+                    key={pr.url}
                     className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-muted/30"
                   >
                     <div className="min-w-0 space-y-0.5">
@@ -2405,6 +2406,8 @@ export function StoryDesignLinksCard({
 function DeliveryPrDiffPanel({
   workspaceId,
   repositoryKind,
+  source,
+  prUrl,
   prNumber,
   headRevision,
   review,
@@ -2414,7 +2417,9 @@ function DeliveryPrDiffPanel({
   renderFindingActions,
 }: {
   workspaceId: string;
-  repositoryKind: RepositoryKind;
+  repositoryKind: ConnectedRepositoryKind;
+  source: { connectionId?: string; sourceGeneration?: number };
+  prUrl: string;
   prNumber: number;
   headRevision: string | null;
   review: CodeReview | null;
@@ -2436,7 +2441,9 @@ function DeliveryPrDiffPanel({
       workspaceId,
       String(prNumber),
       omitUndefined({
+        ...source,
         repositoryKind,
+        expectedPullRequestUrl: prUrl,
         expectedHeadRevision: headRevision ?? undefined,
       }),
     );
@@ -2652,22 +2659,25 @@ export function DeliveryHubView({
   canUseEngineering = false,
   initialPrNumber,
   initialPrUrl,
+  connectionId,
+  sourceGeneration,
+  initialKind,
 }: {
   workspaceId: string;
   canEdit: boolean;
   canUseEngineering?: boolean;
   initialPrNumber?: number | undefined;
   initialPrUrl?: string | undefined;
+  connectionId?: string | undefined;
+  sourceGeneration?: number | undefined;
+  initialKind?: ConnectedRepositoryKind | undefined;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
-  const [repositoryKind, setRepositoryKind] = useState<RepositoryKind>(
-    "primary_application",
-  );
-  const contextRepository = repositoryKind === "context";
-  const [mergingPr, setMergingPr] = useState<number | null>(null);
+  const repositories =
+    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
   const [expandedDiffPrs, setExpandedDiffPrs] = useState<
     Record<number, boolean>
   >({});
@@ -2691,17 +2701,29 @@ export function DeliveryHubView({
   );
   const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
-    {
+    omitUndefined({
       delivery: "true",
-      ...(initialPrNumber !== undefined ? { include: initialPrNumber } : {}),
-      ...(contextRepository ? { repositoryKind } : {}),
-    },
+      include: initialPrNumber,
+      connectionId,
+      sourceGeneration,
+      repositoryKind: initialKind,
+    }),
     {
       query: {
         refetchInterval: 15_000,
       },
     },
   );
+  const repositoryKind =
+    prsQuery.data?.repositoryKind ??
+    initialKind ??
+    repositories.data?.find((repo) => repo.id === connectionId)?.kind ??
+    "primary_application";
+  const contextRepository = repositoryKind === "context";
+  const source = omitUndefined({
+    connectionId: prsQuery.data?.connectionId,
+    sourceGeneration: prsQuery.data?.sourceGeneration,
+  });
   const reviewModels = useWorkspaceModels(
     workspaceId,
     canEdit && !!prsQuery.data?.repositoryFullName,
@@ -2742,6 +2764,7 @@ export function DeliveryHubView({
         mode: "human",
         pullRequestNumber,
         expectedPullRequestUrl,
+        ...source,
         repositoryKind,
         ...recheck,
         ...(selectedModel
@@ -2788,52 +2811,7 @@ export function DeliveryHubView({
     });
   }
   const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
-  const showMergeReceipt = useMergeReceipt(workspaceId);
-  const mergePrMutation =
-    concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
-      mutation: {
-        onError: (error) =>
-          toast.add({
-            type: "error",
-            title: "Merge failed",
-            description: error.message,
-          }),
-        onSuccess: async (res) => {
-          void showMergeReceipt(res);
-          await Promise.all([
-            client.invalidateQueries({
-              queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
-                  workspaceId,
-                ),
-            }),
-            client.invalidateQueries({
-              queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
-                  workspaceId,
-                ),
-            }),
-          ]);
-        },
-        onSettled: () => setMergingPr(null),
-      },
-    });
-  function submitMergePrMutation(
-    pullRequestNumber: number,
-    expectedPullRequestUrl: string,
-  ) {
-    setMergingPr(pullRequestNumber);
-    mergePrMutation.mutate({
-      workspaceId,
-      number: String(pullRequestNumber),
-      data: {
-        strategy: "merge",
-        deleteBranch: true,
-        expectedPullRequestUrl,
-      },
-    });
-  }
-  const prs = (prsQuery.data?.pullRequests ?? []).filter(
+  const prs = (prsQuery.isSuccess ? prsQuery.data.pullRequests : []).filter(
     (pr) =>
       !initialPrUrl || pr.number !== initialPrNumber || pr.url === initialPrUrl,
   );
@@ -2854,6 +2832,13 @@ export function DeliveryHubView({
   const unattachedReviews: CodeReview[] = [];
   const knownPrUrls = new Set(prs.map((p) => p.url));
   for (const review of reviews) {
+    if (
+      review.connectionId &&
+      (review.connectionId !== source.connectionId ||
+        review.sourceGeneration !== source.sourceGeneration)
+    )
+      continue;
+    if (repositoryKind === "application" && !review.connectionId) continue;
     if (review.repositoryKind && review.repositoryKind !== repositoryKind)
       continue;
     if (review.pullRequestUrl && knownPrUrls.has(review.pullRequestUrl)) {
@@ -3184,6 +3169,11 @@ export function DeliveryHubView({
               {pr.headRef} into {pr.baseRef}
             </p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
+            {pr.unverifiedMergeReceipt && (
+              <p>
+                An earlier merge receipt has no verified repository version.
+              </p>
+            )}
             {pr.mergeReceipt && (
               <DeliveryMergeReceipt
                 workspaceId={workspaceId}
@@ -3226,23 +3216,31 @@ export function DeliveryHubView({
                       ? "Re-run review"
                       : "Review PR"}
                 </Button>
-                {!contextRepository && (
-                  <Button
-                    size="sm"
-                    disabled={mergePrMutation.isPending}
-                    onClick={() => submitMergePrMutation(pr.number, pr.url)}
-                  >
-                    {mergingPr === pr.number ? "Merging..." : "Merge PR"}
-                  </Button>
-                )}
               </>
             ) : null}
+            {canEdit &&
+              !contextRepository &&
+              (pr.state === "open" ||
+                (pr.state === "merged" &&
+                  !pr.mergeReceipt &&
+                  !pr.unverifiedMergeReceipt)) && (
+                <ReviewMergeButton
+                  workspaceId={workspaceId}
+                  number={pr.number}
+                  url={pr.url}
+                  head={pr.headSha}
+                  recordHostMerge={pr.state === "merged"}
+                  {...source}
+                />
+              )}
           </div>
         </div>
         {diffExpanded ? (
           <DeliveryPrDiffPanel
             workspaceId={workspaceId}
             repositoryKind={repositoryKind}
+            source={source}
+            prUrl={pr.url}
             prNumber={pr.number}
             headRevision={pr.headSha}
             review={latestReview}
@@ -3314,7 +3312,7 @@ export function DeliveryHubView({
             <div
               role="group"
               aria-label="Repository under review"
-              className="flex gap-1"
+              className="flex flex-wrap gap-1"
             >
               {(["primary_application", "context"] as const).map((kind) => (
                 <Button
@@ -3323,13 +3321,42 @@ export function DeliveryHubView({
                   variant={kind === repositoryKind ? "secondary" : "outline"}
                   aria-pressed={kind === repositoryKind}
                   onClick={() => {
-                    setRepositoryKind(kind);
+                    void navigate({
+                      to: "/$workspaceSlug/delivery",
+                      params: { workspaceSlug },
+                      search: { repositoryKind: kind },
+                    });
                     setExpandedDiffPrs({});
                   }}
                 >
                   {kind === "context" ? "Context" : "Application"}
                 </Button>
               ))}
+              {repositories.data
+                ?.filter((repo) => repo.kind === "application")
+                .map((repo) => (
+                  <Button
+                    key={repo.id}
+                    size="sm"
+                    variant={connectionId === repo.id ? "secondary" : "outline"}
+                    aria-pressed={connectionId === repo.id}
+                    onClick={() =>
+                      void navigate({
+                        to: "/$workspaceSlug/delivery",
+                        params: { workspaceSlug },
+                        search: omitUndefined({
+                          repositoryKind: "application",
+                          connectionId: repo.id,
+                          sourceGeneration: repo.sourceGeneration,
+                        }),
+                      })
+                    }
+                  >
+                    {repo.activeRepository?.fullName ??
+                      repo.provider?.fullName ??
+                      repo.url}
+                  </Button>
+                ))}
             </div>
             <WorkspaceModelPicker
               workspaceId={workspaceId}
@@ -3385,6 +3412,18 @@ export function DeliveryHubView({
                 reviewPrMutation.error.code === "review_context_not_indexed" &&
                 reviewPrMutation.error.requestId &&
                 reviewPrMutation.variables.workspaceId === workspaceId &&
+                source.connectionId &&
+                source.connectionId ===
+                  reviewPrMutation.variables.data?.connectionId &&
+                source.sourceGeneration ===
+                  reviewPrMutation.variables.data?.sourceGeneration &&
+                prs.some(
+                  (pr) =>
+                    pr.number ===
+                      reviewPrMutation.variables.data?.pullRequestNumber &&
+                    pr.url ===
+                      reviewPrMutation.variables.data?.expectedPullRequestUrl,
+                ) &&
                 reviewPrMutation.variables.data?.repositoryKind ===
                   repositoryKind ? (
                   <Button
@@ -3447,7 +3486,10 @@ export function DeliveryHubView({
                   ? `Could not load pull requests from ${deliveryForgeName}`
                   : "Could not load pull requests from the git host"
               }
-              message="Check the repository connection, then retry."
+              message={
+                prsQuery.error?.message ??
+                "Check the repository connection, then retry."
+              }
               onRetry={() => void prsQuery.refetch()}
             />
           ) : prsQuery.isPending ? (

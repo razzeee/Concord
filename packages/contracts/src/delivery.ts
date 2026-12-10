@@ -5,6 +5,12 @@ export const workbenchProfileRestrictionSchema = z.enum([
   "disabled",
 ]);
 
+export const connectedRepositoryKindSchema = z.enum([
+  "context",
+  "primary_application",
+  "application",
+]);
+
 export const gitForgeProviderSchema = z.enum(["forgejo", "gitlab"]);
 export const commitShaSchema = z
   .string()
@@ -27,6 +33,11 @@ export const commitStatusSchema = z.enum([
 export type CommitStatus = z.infer<typeof commitStatusSchema>;
 
 export const mergeReceiptSchema = z.object({
+  connectionId: z.string().uuid().optional(),
+  sourceGeneration: z.number().int().positive().optional(),
+  repositoryFullName: z.string().optional(),
+  pullRequestUrl: z.string().optional(),
+  reviewedHead: commitShaSchema.optional(),
   merged: z.boolean(),
   pullRequestNumber: z.number(),
   mergeCommitSha: z.string().nullable(),
@@ -47,6 +58,9 @@ export const mergeReceiptSchema = z.object({
 export type MergeReceipt = z.infer<typeof mergeReceiptSchema>;
 
 export const deliveryPullRequestsSchema = z.object({
+  repositoryKind: connectedRepositoryKindSchema.optional(),
+  connectionId: z.string().uuid().optional(),
+  sourceGeneration: z.number().int().positive().optional(),
   repositoryFullName: z.string().nullable(),
   repositoryUrl: z.string().nullable(),
   provider: gitForgeProviderSchema.nullable().optional(),
@@ -64,6 +78,7 @@ export const deliveryPullRequestsSchema = z.object({
       updatedAt: z.string(),
       mergeSha: commitShaSchema.nullable().optional(),
       mergeReceipt: mergeReceiptSchema.optional(),
+      unverifiedMergeReceipt: z.boolean().optional(),
       commitStatus: commitStatusSchema.optional(),
       workbenchThreadId: z.string().nullable().optional(),
       workbenchThreadNumber: z.number().int().positive().nullable().optional(),

@@ -336,6 +336,10 @@ describe("createGitLabProvider", () => {
       { path: "README.md", status: "M", additions: 1, deletions: 0 },
     ]);
     expect(diff.diff).toContain("+world");
+    const partial = await provider.getPullRequestDiff("org/sub/repo", 12, {
+      maxBytes: 4,
+    });
+    expect(partial.partial).toBe(true);
 
     expect(await provider.getCommitStatus("org/sub/repo", sha)).toBe("pending");
     expect(await provider.getCommitStatus("org/sub/repo", baseSha)).toBe(

@@ -7,8 +7,17 @@
 import type { GetApiWorkspacesWorkspaceIdPullRequests200Delivery } from './getApiWorkspacesWorkspaceIdPullRequests200Delivery';
 import type { GetApiWorkspacesWorkspaceIdPullRequests200Provider } from './getApiWorkspacesWorkspaceIdPullRequests200Provider';
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
+import type { GetApiWorkspacesWorkspaceIdPullRequests200RepositoryKind } from './getApiWorkspacesWorkspaceIdPullRequests200RepositoryKind';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200 = {
+  repositoryKind?: GetApiWorkspacesWorkspaceIdPullRequests200RepositoryKind;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  connectionId?: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  sourceGeneration?: number;
   /** @nullable */
   repositoryFullName: string | null;
   /** @nullable */

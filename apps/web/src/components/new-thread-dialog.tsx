@@ -128,6 +128,7 @@ function NewThreadDialogForm({
             }),
             ...(readiness.application && {
               repositoryId: readiness.application.id,
+              sourceGeneration: readiness.application.sourceGeneration,
             }),
             ...(permissionModeOverride !== null
               ? { permissionMode: permissionModeOverride }

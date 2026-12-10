@@ -64,9 +64,19 @@ const binary = {
   description: "Verified command artifact bytes",
 };
 
-const reviewRepositoryKind = c.repositoryKindSchema.optional();
+const reviewSource = {
+  repositoryKind: c.connectedRepositoryKindSchema.optional(),
+  connectionId: c.idSchema.optional(),
+  sourceGeneration: z.coerce.number().int().positive().optional(),
+};
+export type ReviewSource = Pick<
+  z.infer<typeof reviewRunRequestSchema>,
+  keyof typeof reviewSource
+>;
 export const reviewDiffQuerySchema = object({
-  repositoryKind: reviewRepositoryKind,
+  threadId: c.idSchema.optional(),
+  expectedPullRequestUrl: optionalString,
+  ...reviewSource,
   expectedHeadRevision: c.commitShaSchema.optional(),
 });
 export const reviewRunRequestSchema = object({
@@ -74,7 +84,7 @@ export const reviewRunRequestSchema = object({
   recheckReviewId: z.string().uuid().optional(),
   recheckFindingId: z.string().uuid().optional(),
   expectedHeadRevision: c.commitShaSchema.optional(),
-  repositoryKind: reviewRepositoryKind,
+  ...reviewSource,
   analysisSessionId: optionalString,
   mode: z.enum(["human", "agent"]).optional(),
   agentProfileId: optionalString,
@@ -84,13 +94,17 @@ export const reviewRunRequestSchema = object({
 });
 
 export const mergePullRequestRequestSchema = object({
+  recordHostMerge: boolean.optional(),
+  connectionId: c.idSchema,
+  sourceGeneration: z.number().int().positive(),
+  expectedHeadRevision: c.commitShaSchema,
   strategy: optionalString,
   deleteBranch: boolean.optional(),
-  expectedPullRequestUrl: optionalString,
+  expectedPullRequestUrl: string,
 });
 
 export const pullRequestsQuerySchema = object({
-  repositoryKind: reviewRepositoryKind,
+  ...reviewSource,
   delivery: z.literal("true").optional(),
   include: z.coerce.number().int().positive().optional(),
   storyPath: z
@@ -105,6 +119,7 @@ export const pullRequestsQuerySchema = object({
 
 export const createWorkbenchRequestSchema = object({
   repositoryId: c.idSchema.optional(),
+  sourceGeneration: z.number().int().positive().optional(),
   title: optionalString,
   prompt: optionalString,
   ...c.workbenchStorySelectionSchema.shape,
@@ -818,6 +833,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /pull-requests/:number/diff": read(
     object({
       pullRequestNumber: number,
+      partial: boolean.optional(),
       baseSha: nullableString,
       headSha: nullableString,
       diff: string,
@@ -835,7 +851,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /pull-requests/:number/merge": response(
     200,
     c.mergeReceiptSchema,
-    mergePullRequestRequestSchema.optional(),
+    mergePullRequestRequestSchema,
   ),
   "GET /activity": read(
     z.array(

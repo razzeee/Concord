@@ -43,6 +43,7 @@ import {
 import {
   omitUndefined,
   DEFAULT_THEME_CONFIG,
+  connectedRepositoryKindSchema,
   applicationRepositoryPathSchema,
   artifactSearchFiltersSchema,
   artifactTypeSchema,
@@ -84,7 +85,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
 import {
-  batchStoryPaths,
+  useStoryPullRequests,
+  deliveryPullRequestSearch,
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
 import { matchesStoryValidation } from "@/lib/story-validation";
@@ -755,9 +757,19 @@ function mergeReference(search: Record<string, unknown>) {
 }
 function moduleSearch(search: Record<string, unknown>) {
   const pr = parsePrSearchParam(search.pr);
+  const repositoryKind = connectedRepositoryKindSchema.safeParse(
+    search.repositoryKind,
+  ).data;
   return {
     ...productSearch(search),
     ...(pr ? { pr } : {}),
+    ...(typeof search.connectionId === "string" && {
+      connectionId: search.connectionId,
+    }),
+    ...(positiveIntegerSearch(search.sourceGeneration) && {
+      sourceGeneration: positiveIntegerSearch(search.sourceGeneration),
+    }),
+    ...(repositoryKind && { repositoryKind }),
     ...(typeof search.prUrl === "string" ? { prUrl: search.prUrl } : {}),
   };
 }
@@ -3667,23 +3679,16 @@ function ArtifactPage() {
     );
   const storyThreads = storyThreadsQuery.data ?? [];
   const showDelivery = workspace?.capabilities.includes("delivery");
-  const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+  const storyLists = useStoryPullRequests(
     workspaceId,
-    omitUndefined({
-      ...(showDelivery && { delivery: "true" }),
-      storyPath: artifact ? [artifact.path] : undefined,
-      storyRevision: detail.data?.indexedRevision,
-      historical: detail.data?.historical ? "true" : undefined,
-    }),
-    {
-      query: {
-        enabled: isStoryOrFeature,
-        refetchInterval: showDelivery ? 30_000 : false,
-        retry: false,
-      },
-    },
+    isStoryOrFeature && artifact
+      ? [{ path: artifact.path, threads: storyThreads }]
+      : [],
+    detail.data?.indexedRevision,
+    showDelivery,
+    detail.data?.historical,
   );
-  const storyPrForgeName = gitForgeDisplayName(storyPrsQuery.data?.provider);
+  const storyList = artifact ? storyLists.get(artifact.path) : undefined;
   const storyValidationSessions = (
     storySessionsQuery.data?.sessions ?? []
   ).filter((s) =>
@@ -3702,9 +3707,7 @@ function ArtifactPage() {
         t.storyRevision === detail.data?.indexedRevision ||
         (!detail.data?.historical && t.storyMatchesCurrent)),
   );
-  const storyPrs = (
-    storyPrsQuery.isError ? [] : (storyPrsQuery.data?.pullRequests ?? [])
-  ).filter(
+  const storyPrs = (storyList?.pullRequests ?? []).filter(
     (pr) =>
       artifact &&
       matchesStoryPullRequest(pr, artifact, {
@@ -3715,6 +3718,9 @@ function ArtifactPage() {
   );
   const openStoryPr = storyPrs.find((pr) => pr.state === "open");
   const mergedStoryPr = storyPrs.find((pr) => pr.state === "merged");
+  const storyPrForgeName = gitForgeDisplayName(
+    openStoryPr?.provider ?? storyList?.provider,
+  );
   const hasCompletedValidation = storyValidationSessions.some(
     (s) => s.status === "completed",
   );
@@ -3966,10 +3972,7 @@ function ArtifactPage() {
                       <Link
                         to="/$workspaceSlug/delivery"
                         params={{ workspaceSlug }}
-                        search={{
-                          pr: openStoryPr.number,
-                          prUrl: openStoryPr.url,
-                        }}
+                        search={deliveryPullRequestSearch(openStoryPr)}
                         className={buttonVariants({ size: "default" })}
                       >
                         <GitPullRequestIcon data-icon="inline-start" />
@@ -3984,7 +3987,7 @@ function ArtifactPage() {
                           variant: "ghost",
                         })}
                       >
-                        {openInForgeLabel(storyPrsQuery.data?.provider)}
+                        {openInForgeLabel(openStoryPr.provider)}
                       </a>
                     </>
                   ) : (
@@ -4263,15 +4266,13 @@ function ArtifactPage() {
                       </div>
                     ) : null}
 
-                    {showDelivery &&
-                      (storyPrsQuery.isError ||
-                        storyPrsQuery.data?.delivery?.unavailable) && (
-                        <p role="status">
-                          {storyPrForgeName
-                            ? `${storyPrForgeName} pull requests are unavailable.`
-                            : "Pull requests are unavailable."}
-                        </p>
-                      )}
+                    {showDelivery && storyList?.unavailable && (
+                      <p role="status">
+                        {storyPrForgeName
+                          ? `${storyPrForgeName} pull requests are unavailable.`
+                          : "Pull requests are unavailable."}
+                      </p>
+                    )}
                     {activeStoryThread ||
                     openStoryPr ||
                     mergedStoryPr ||
@@ -4300,10 +4301,9 @@ function ArtifactPage() {
                                 <Link
                                   to="/$workspaceSlug/delivery"
                                   params={{ workspaceSlug }}
-                                  search={{
-                                    pr: openStoryPr.number,
-                                    prUrl: openStoryPr.url,
-                                  }}
+                                  search={deliveryPullRequestSearch(
+                                    openStoryPr,
+                                  )}
                                   className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
                                 >
                                   <GitPullRequestIcon className="size-3.5 shrink-0" />
@@ -4317,9 +4317,7 @@ function ArtifactPage() {
                                   rel="noreferrer"
                                   className="text-xs text-muted-foreground hover:text-foreground hover:underline"
                                 >
-                                  {openInForgeLabel(
-                                    storyPrsQuery.data?.provider,
-                                  )}
+                                  {openInForgeLabel(openStoryPr.provider)}
                                 </a>
                               </>
                             ) : (
@@ -4346,11 +4344,11 @@ function ArtifactPage() {
                         ) : null}
                         {showDelivery &&
                           storyPrs.map((pr) => (
-                            <div key={pr.number}>
+                            <div key={pr.url}>
                               <span className="text-xs">PR #{pr.number}</span>
                               <DeliveryRevision
                                 pr={pr}
-                                delivery={storyPrsQuery.data?.delivery}
+                                delivery={pr.delivery}
                               />
                             </div>
                           ))}
@@ -7262,25 +7260,13 @@ function ProductStories({
       ),
     ),
   });
-  const pathBatches = batchStoryPaths(storyList);
-  const prQueries = useQueries({
-    queries: pathBatches.map((paths) =>
-      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
-        workspaceId,
-        {
-          storyPath: paths,
-          ...(stories.data?.indexedRevision !== undefined
-            ? { storyRevision: stories.data?.indexedRevision }
-            : {}),
-        },
-        { query: { retry: false } },
-      ),
-    ),
-  });
-  const prsByPath = new Map(
-    pathBatches.flatMap((paths, i) =>
-      paths.map((path) => [path, prQueries[i]?.data] as const),
-    ),
+  const prsByPath = useStoryPullRequests(
+    workspaceId,
+    storyList.map((story, index) => ({
+      path: story.path,
+      threads: storyThreadQueries[index]?.data ?? [],
+    })),
+    stories.data?.indexedRevision,
   );
 
   const options =
@@ -7697,10 +7683,7 @@ function ProductStories({
                                 <Link
                                   to="/$workspaceSlug/delivery"
                                   params={{ workspaceSlug }}
-                                  search={{
-                                    pr: openPr.number,
-                                    prUrl: openPr.url,
-                                  }}
+                                  search={deliveryPullRequestSearch(openPr)}
                                   className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
                                 >
                                   <GitPullRequestIcon className="size-3" />
@@ -7724,7 +7707,7 @@ function ProductStories({
                                   rel="noreferrer"
                                   className="text-[.7rem] text-muted-foreground hover:text-foreground hover:underline"
                                 >
-                                  {openInForgeLabel(prs?.provider)}
+                                  {openInForgeLabel(openPr.provider)}
                                 </a>
                               ) : null}
                             </>
@@ -8051,7 +8034,10 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
           />
         ) : (
           <DeliveryHubView
-            key={workspaceId}
+            key={`${workspaceId}:${search.connectionId}:${search.sourceGeneration}:${search.repositoryKind}`}
+            connectionId={search.connectionId}
+            sourceGeneration={search.sourceGeneration}
+            initialKind={search.repositoryKind}
             workspaceId={workspaceId}
             canEdit={Boolean(workspace?.actions.includes("delivery.use"))}
             canUseEngineering={Boolean(

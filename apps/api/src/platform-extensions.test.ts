@@ -37,6 +37,7 @@ import {
   migrateDatabase,
   recordProfileUsage,
   repositoryConnections,
+  repositoryRevisions,
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
@@ -551,6 +552,11 @@ describe.skipIf(!url)(
       const storyRevision = "a".repeat(40);
       const mergeCommitSha = "b".repeat(40);
       const pullRequestUrl = "https://forge.test/team/app/pulls/7";
+      let head = "c".repeat(40);
+      let inspected = head;
+      let pushDuringMerge = false;
+      let mergeOnHost = false;
+      const mergeTargets: string[] = [];
       let rejectMerge = true;
       let merged = false;
       let currentBlob = "changed";
@@ -561,8 +567,28 @@ describe.skipIf(!url)(
       const original = story;
       const forge = createServer(async (req, res) => {
         res.setHeader("content-type", "application/json");
+        if (req.url === "/swagger.v1.json")
+          return void res.end(
+            JSON.stringify({
+              definitions: {
+                MergePullRequestOption: {
+                  properties: { head_commit_id: { type: "string" } },
+                },
+              },
+            }),
+          );
         if (req.url?.endsWith("/merge")) {
-          if (rejectMerge || merged) res.statusCode = 409;
+          mergeTargets.push(req.url);
+          let payload = "";
+          for await (const chunk of req) payload += chunk;
+          if (pushDuringMerge) head = "e".repeat(40);
+          if (mergeOnHost) merged = true;
+          if (
+            rejectMerge ||
+            merged ||
+            JSON.parse(payload).head_commit_id !== head
+          )
+            res.statusCode = 409;
           else merged = true;
           res.end("{}");
         } else if (
@@ -572,9 +598,13 @@ describe.skipIf(!url)(
           const pr = {
             number: 7,
             title: "Checkout",
-            html_url: pullRequestUrl,
-            state: merged ? "closed" : "open",
-            merged,
+            html_url: req.url.includes("team/primary")
+              ? pullRequestUrl.replace("team/app", "team/primary")
+              : pullRequestUrl,
+            head: { sha: head, ref: "implementation" },
+            state:
+              merged && !req.url.includes("team/primary") ? "closed" : "open",
+            merged: merged && !req.url.includes("team/primary"),
             merge_commit_sha: merged ? mergeCommitSha : null,
           };
           res.end(JSON.stringify(req.url.endsWith("/pulls/7") ? pr : [pr]));
@@ -640,14 +670,16 @@ describe.skipIf(!url)(
         const [repo] = await database.db
           .insert(repositoryConnections)
           .values(
-            (["primary_application", "context"] as const).map((kind, i) => ({
-              workspaceId,
-              kind,
-              fullName: i ? "team/context" : "team/app",
-              externalRepositoryId: i + 1,
-              gitForgeConnectionId: connection!.id,
-              defaultBranch: "main",
-            })),
+            (["application", "context", "primary_application"] as const).map(
+              (kind, i) => ({
+                workspaceId,
+                kind,
+                fullName: ["team/app", "team/context", "team/primary"][i],
+                externalRepositoryId: i + 1,
+                gitForgeConnectionId: connection!.id,
+                defaultBranch: "main",
+              }),
+            ),
           )
           .returning();
         await database.db.insert(auditEvents).values({
@@ -664,28 +696,56 @@ describe.skipIf(!url)(
             pullRequestUrl,
           },
         });
-        const merge = async (expectedStatus = 200) => {
+        const merge = async (expectedStatus = 200, recordHostMerge = false) => {
           const response = await app.inject({
             method: "POST",
             url: `/api/workspaces/${workspaceId}/pull-requests/7/merge`,
             headers: { cookie: ownerCookie },
-            payload: { expectedPullRequestUrl: pullRequestUrl },
+            payload: {
+              connectionId: repo!.id,
+              sourceGeneration: 1,
+              recordHostMerge,
+              expectedHeadRevision: inspected,
+              expectedPullRequestUrl: pullRequestUrl,
+            },
           });
           expect(response.statusCode, response.body).toBe(expectedStatus);
           return response.json();
         };
+        expect((await merge(409, true)).error.code).toBe(
+          "pull_request_not_merged",
+        );
         expect((await merge(502)).error.code).toBe("git_forge_merge_failed");
         rejectMerge = false;
+        head = "d".repeat(40);
+        expect((await merge(409)).error.code).toBe("review_head_changed");
+        expect(mergeTargets).toHaveLength(1);
+        inspected = head;
+        pushDuringMerge = true;
+        expect((await merge(409)).error.code).toBe("review_head_changed");
+        expect(merged).toBe(false);
+        inspected = head;
+        pushDuringMerge = false;
         const reviewReceipt = await merge();
+        expect(mergeTargets).toEqual(
+          Array(3).fill("/api/v1/repos/team/app/pulls/7/merge"),
+        );
+        expect(reviewReceipt).toMatchObject({
+          connectionId: repo!.id,
+          sourceGeneration: 1,
+          repositoryFullName: "team/app",
+          pullRequestUrl,
+          reviewedHead: head,
+        });
         expect(reviewReceipt).toMatchObject({
           merged: true,
           mergeCommitSha,
           linkedStoryPath: storyPath,
           storyOutcome: "requires_review",
         });
-        const readDelivery = async () => {
+        const readDelivery = async (sourceGeneration = 1) => {
           const response = await app.inject({
-            url: `/api/workspaces/${workspaceId}/pull-requests?delivery=true`,
+            url: `/api/workspaces/${workspaceId}/pull-requests?delivery=true&connectionId=${repo!.id}&sourceGeneration=${sourceGeneration}`,
             headers: { cookie: engineerCookie },
           });
           expect(response.statusCode, response.body).toBe(200);
@@ -694,6 +754,10 @@ describe.skipIf(!url)(
         expect(await readDelivery()).toMatchObject([
           { number: 7, mergeReceipt: reviewReceipt },
         ]);
+        merged = false;
+        mergeOnHost = true;
+        expect(await merge()).toEqual(reviewReceipt);
+        mergeOnHost = false;
         expect(story).toBe(original);
         await database.db
           .update(workspaces)
@@ -735,6 +799,7 @@ describe.skipIf(!url)(
           storyOutcome: "updated",
           updatedStoryPath: storyPath,
         });
+        expect((await merge(200, true)).storyOutcome).toBe("updated");
         expect(story).toContain("status: active");
         expect(story).toContain("Merged PR #7");
         expect(story).toContain(pullRequestUrl);
@@ -747,7 +812,7 @@ describe.skipIf(!url)(
         });
         expect(story).toBe(recorded);
         story = recorded.replace(`(\`${mergeCommitSha}\`) `, "");
-        expect((await merge()).storyOutcome).toBe("already_recorded");
+        expect((await merge(200, true)).storyOutcome).toBe("already_recorded");
         story = recorded.replace(
           pullRequestUrl,
           "https://forge.test/old/app/pulls/7",
@@ -785,6 +850,65 @@ describe.skipIf(!url)(
           merged: true,
           storyOutcome: "unchanged",
         });
+        await database.db
+          .update(repositoryConnections)
+          .set({ sourceGeneration: 2 })
+          .where(eq(repositoryConnections.id, repo!.id));
+        expect((await merge(409)).error.code).toBe("repository_changed");
+        const legacyReceipt = {
+          merged: true,
+          mergeCommitSha,
+          pullRequestNumber: 7,
+          pullRequestUrl,
+          contextUpdated: false,
+          updatedStoryPath: null,
+          linkedStoryPath: storyPath,
+          storyOutcome: "requires_review",
+        };
+        const recordLegacyReceipt = () =>
+          database.db.insert(auditEvents).values({
+            workspaceId,
+            action: "pull_request.merged_in_tandem",
+            targetType: "repository_connection",
+            targetId: repo!.id,
+            requestId: randomUUID(),
+            outcome: "succeeded",
+            metadata: legacyReceipt,
+          });
+        await recordLegacyReceipt();
+        expect(await readDelivery(2)).toMatchObject([
+          { number: 7, unverifiedMergeReceipt: true },
+        ]);
+        await database.db.insert(repositoryRevisions).values({
+          connectionId: repo!.id,
+          operationId: randomUUID(),
+          revision: head,
+          url: pullRequestUrl.split("/pulls/")[0]!,
+          ref: "main",
+          sourceGeneration: 2,
+          sourceTimestamp: new Date(),
+        });
+        await recordLegacyReceipt();
+        expect(await readDelivery(2)).toMatchObject([
+          { number: 7, mergeReceipt: { linkedStoryPath: storyPath } },
+        ]);
+        for (const suffix of ["", "/7/diff"]) {
+          const stale = await app.inject({
+            url: `/api/workspaces/${workspaceId}/pull-requests${suffix}?connectionId=${repo!.id}&sourceGeneration=1`,
+            headers: { cookie: ownerCookie },
+          });
+          expect(stale.statusCode).toBe(409);
+        }
+        const primary = await app.inject({
+          url: `/api/workspaces/${workspaceId}/pull-requests?delivery=true`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(primary.json().pullRequests[0]).toMatchObject({
+          number: 7,
+          url: pullRequestUrl.replace("team/app", "team/primary"),
+          state: "open",
+        });
+        expect(primary.json().pullRequests[0].mergeReceipt).toBeUndefined();
       } finally {
         forge.close();
         await database.db
@@ -3255,6 +3379,11 @@ describe.skipIf(!url)(
           jobId: randomUUID(),
           completedAt: new Date(),
         });
+        const wrongUrl = await app.inject({
+          headers,
+          url: `${prefix}/pull-requests/7/diff?repositoryKind=context&expectedPullRequestUrl=https://other.example/pulls/7`,
+        });
+        expect(wrongUrl.statusCode, wrongUrl.body).toBe(409);
         advanceBaseDuringDiff = true;
         const movedBase = await app.inject({
           method: "GET",

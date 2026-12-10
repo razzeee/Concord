@@ -293,17 +293,15 @@ const DIFF_FILE_STATUS_MAP: Record<string, string> = {
 };
 const DEFAULT_MAX_PR_DIFF_BYTES = 1_000_000;
 
-async function readBoundedText(
-  res: Response,
-  maxBytes: number,
-): Promise<string> {
-  if (!res.body) return (await res.text()).slice(0, maxBytes);
+async function readBoundedText(res: Response, maxBytes: number) {
+  if (!res.body) return { diff: "", partial: false };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let remaining = maxBytes;
   let out = "";
   try {
-    while (remaining > 0) {
+    let partial = false;
+    while (true) {
       const { done, value } = await reader.read();
       if (done || !value) break;
       if (value.byteLength <= remaining) {
@@ -311,13 +309,13 @@ async function readBoundedText(
         remaining -= value.byteLength;
       } else {
         out += decoder.decode(value.subarray(0, remaining), { stream: false });
-        remaining = 0;
+        partial = true;
         await reader.cancel();
         break;
       }
     }
-    if (remaining > 0) out += decoder.decode();
-    return out;
+    out += decoder.decode();
+    return { diff: out, partial };
   } finally {
     reader.releaseLock();
   }
@@ -745,7 +743,7 @@ export function createForgejoProvider(
           "Could not load pull request diff from Forgejo.",
         );
       }
-      const diff = await readBoundedText(diffRes, maxBytes);
+      const { diff, partial } = await readBoundedText(diffRes, maxBytes);
       let rawFiles: unknown = null;
       if (filesRes.ok) {
         try {
@@ -760,7 +758,12 @@ export function createForgejoProvider(
         additions: file.additions,
         deletions: file.deletions,
       }));
-      return { pullRequestNumber: number, diff, changedFiles };
+      return {
+        pullRequestNumber: number,
+        diff,
+        changedFiles,
+        ...(partial && { partial }),
+      };
     },
     async getCommitStatus(fullName, sha) {
       if (!commitShaSchema.safeParse(sha).success || !sha) return "unknown";
@@ -913,9 +916,18 @@ export function createForgejoProvider(
       return { number: json.number, url: prUrl };
     },
     async mergePullRequest(fullName, number, input) {
+      const spec = await request("GET", "swagger.v1.json")
+        .then(readJson)
+        .catch(() => null);
+      if (!advertisesHeadPrecondition(spec))
+        throw new GitForgeRequestError(
+          501,
+          "Review and merge on Forgejo. Its API does not advertise a head precondition.",
+        );
       const res = await repoFetch(fullName, `pulls/${number}/merge`, {
         method: "POST",
         body: {
+          head_commit_id: commitShaSchema.parse(input.expectedHeadRevision),
           Do: input.strategy,
           delete_branch_after_merge: input.deleteBranch ?? false,
           merge_message_field:
@@ -1207,6 +1219,20 @@ function parseRetryAt(value: string | null): Date | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function advertisesHeadPrecondition(spec: unknown) {
+  const type = [
+    "definitions",
+    "MergePullRequestOption",
+    "properties",
+    "head_commit_id",
+    "type",
+  ].reduce<unknown>(
+    (node, key) => (isRecord(node) ? node[key] : undefined),
+    spec,
+  );
+  return type === "string";
 }
 
 function validRepositoryId(value: unknown): value is Record<string, unknown> {

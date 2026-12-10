@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CodeReviewFinding,
-  RepositoryKind,
+  ConnectedRepositoryKind,
   CommandPolicyDecision,
   CommandResult,
   CommandSourceDescriptor,
@@ -2334,7 +2334,7 @@ export const codeReviews = pgTable(
     pullRequestUrl: text("pull_request_url"),
     mergeAdvice: text("merge_advice").notNull(),
     repositoryPin: jsonb("repository_pin").$type<{
-      kind: RepositoryKind;
+      kind: ConnectedRepositoryKind;
       connectionId: string;
       forgeId: string;
       externalRepositoryId: number | null;

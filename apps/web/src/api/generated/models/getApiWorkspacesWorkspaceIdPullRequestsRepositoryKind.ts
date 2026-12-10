@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdPullRequestsRepositoryKind = typeof GetAp
 export const GetApiWorkspacesWorkspaceIdPullRequestsRepositoryKind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

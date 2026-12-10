@@ -110,6 +110,7 @@ for (const start of [
           ],
           [`${base}/repositories`]: apps.map((repo) => ({
             ...repo,
+            sourceGeneration: 3,
             workspaceId,
             ref: "main",
             revision: "a".repeat(40),
@@ -309,6 +310,7 @@ for (const start of [
     await dialog.getByRole("button", { name: "Start thread" }).click();
     const payload = (await request).postDataJSON();
     expect(payload.repositoryId).toBe(override.id);
+    expect(payload.sourceGeneration).toBe(3);
     if (start !== "new thread")
       expect(payload).toMatchObject({
         storyArtifactId: story.id,

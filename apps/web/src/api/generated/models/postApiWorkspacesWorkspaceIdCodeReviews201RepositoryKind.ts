@@ -11,4 +11,5 @@ export type PostApiWorkspacesWorkspaceIdCodeReviews201RepositoryKind = typeof Po
 export const PostApiWorkspacesWorkspaceIdCodeReviews201RepositoryKind = {
   context: 'context',
   primary_application: 'primary_application',
+  application: 'application',
 } as const;

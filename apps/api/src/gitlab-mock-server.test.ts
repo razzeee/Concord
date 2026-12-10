@@ -144,6 +144,8 @@ describe("GitLab v4 mock HTTP server integration", () => {
         url ===
           "/gitlab/api/v4/projects/acme%2Fplatform%2Fcontext/merge_requests/9/merge"
       ) {
+        if (body?.sha !== headSha)
+          return send(409, { message: "Head changed" });
         return send(200, { id: 5001, iid: 9, state: "merged" });
       }
       return send(404, { message: "Not found" });
@@ -225,7 +227,14 @@ describe("GitLab v4 mock HTTP server integration", () => {
     ]);
     expect(await delivery.commitStatus(headSha)).toBe("success");
 
+    await expect(
+      provider.mergePullRequest("acme/platform/context", 9, {
+        strategy: "merge",
+        expectedHeadRevision: baseSha,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
     await provider.mergePullRequest("acme/platform/context", 9, {
+      expectedHeadRevision: headSha,
       strategy: "squash",
       deleteBranch: true,
     });

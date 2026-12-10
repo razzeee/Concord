@@ -27,6 +27,8 @@ test("reopening Workbench waits for the host PR status before offering Push", as
         status: 404,
         json: { error: { message: "Story not found" } },
       });
+    if (path.endsWith("/pull-requests"))
+      return route.fulfill({ json: { pullRequests: [] } });
     if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
     if (path === "/api/session")
       return route.fulfill({
@@ -100,12 +102,21 @@ test("reopening Workbench waits for the host PR status before offering Push", as
 });
 
 for (const entry of ["delivery?pr=7", "workbench/1"]) {
-  for (const scenario of ["editor", "no edit access", "deleted story"]) {
+  for (const scenario of [
+    "editor",
+    "no edit access",
+    "deleted story",
+    "host merge",
+  ]) {
     test(`${entry} shows the merge receipt for ${scenario}`, async ({
       page,
     }) => {
       const workspaceId = "625d32a1-88c4-4004-ba31-9fc5cfc57149";
-      const editor = scenario !== "no edit access";
+      const connectionId = "22222222-2222-4222-8222-222222222222";
+      let head = "c".repeat(40);
+      const editor = scenario !== "no edit access" && scenario !== "host merge";
+      const hostMerged = scenario === "host merge";
+      let recorded = false;
       let reopened = false;
       const storyLookup = Promise.withResolvers<void>();
       await page.emulateMedia({
@@ -116,6 +127,9 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       const thread = {
         id: "11111111-1111-4111-8111-111111111111",
         number: 1,
+        applicationConnectionId: connectionId,
+        applicationSourceGeneration: 3,
+        storyRevision: "a".repeat(40),
         title: "Implement checkout",
         status: "active",
         branch: "checkout",
@@ -127,6 +141,8 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       };
       const pr = {
         number: 7,
+        storyPath,
+        storyRevision: thread.storyRevision,
         title: "Implement checkout",
         body: "",
         state: "open",
@@ -149,8 +165,16 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         relationships: [],
         errors: [],
       };
+      if (hostMerged) {
+        pr.state = "merged";
+        thread.status = "merged";
+      }
       const mergeReceipt = {
         merged: true,
+        repositoryFullName: "team/app",
+        connectionId,
+        sourceGeneration: 3,
+        pullRequestUrl: thread.pullRequestUrl,
         pullRequestNumber: 7,
         mergeCommitSha: entry.startsWith("delivery") ? "b".repeat(40) : null,
         contextUpdated: false,
@@ -163,7 +187,34 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
       await page.route(
         (url) => url.pathname.startsWith("/api/"),
         async (route) => {
-          const path = new URL(route.request().url()).pathname;
+          const { pathname: path, searchParams } = new URL(
+            route.request().url(),
+          );
+          if (
+            path === `${base}/pull-requests` &&
+            searchParams.get("connectionId") !== connectionId
+          )
+            return route.fulfill({
+              json: {
+                repositoryFullName: "team/primary",
+                pullRequests: [
+                  {
+                    ...pr,
+                    storyPath: null,
+                    storyRevision: null,
+                    url: "https://forge.example/team/primary/pulls/7",
+                    title: "Other change",
+                    state: "open",
+                  },
+                ],
+              },
+            });
+          if (path === `${base}/pull-requests/7/diff`) {
+            expect(searchParams.get("sourceGeneration")).toBe("3");
+            expect(searchParams.get("connectionId")).toBe(connectionId);
+            if (entry === "workbench/1" && !reopened)
+              expect(searchParams.get("threadId")).toBe(thread.id);
+          }
           if (path === `${base}/artifact` && scenario === "editor")
             await storyLookup.promise;
           if (path === `${base}/artifact` && scenario === "deleted story")
@@ -185,6 +236,24 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
             });
           }
           if (path === `${base}/pull-requests/7/merge`) {
+            const payload = route.request().postDataJSON();
+            expect(payload).toMatchObject({
+              connectionId,
+              sourceGeneration: 3,
+              expectedPullRequestUrl: thread.pullRequestUrl,
+            });
+            if (payload.expectedHeadRevision !== head)
+              return route.fulfill({
+                status: 409,
+                json: {
+                  error: {
+                    code: "review_head_changed",
+                    message: "The pull request head changed.",
+                  },
+                },
+              });
+            expect(payload.recordHostMerge ?? false).toBe(hostMerged);
+            recorded = true;
             pr.state = "merged";
             thread.status = "merged";
           }
@@ -222,20 +291,32 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
                 ],
               },
             ],
+            [`${base}/repositories`]: [
+              {
+                id: connectionId,
+                kind: "application",
+                sourceGeneration: 3,
+                provider: { fullName: "team/app" },
+              },
+            ],
             [`${base}/workbench/threads`]: [thread],
             [`${base}/workbench/threads/1`]: detail,
             [`${base}/workbench/threads/${thread.id}`]: detail,
             [`${base}/pull-requests`]: {
+              connectionId,
+              sourceGeneration: 3,
               pullRequests: [
                 {
                   ...pr,
-                  ...(pr.state === "merged" && {
+                  headSha: head,
+                  ...(recorded && {
                     mergeReceipt,
                     mergeSha: "b".repeat(40),
                   }),
                 },
                 {
                   ...pr,
+                  headSha: head,
                   number: 8,
                   title: "Update invoices",
                   state: "open",
@@ -246,7 +327,11 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
               repositoryFullName: "team/app",
               repositoryUrl: "https://forge.example/team/app",
             },
-            [`${base}/pull-requests/7/diff`]: { changedFiles: [], diff: "" },
+            [`${base}/pull-requests/7/diff`]: {
+              headSha: head,
+              changedFiles: [{ path: "src/checkout.ts", status: "M" }],
+              diff: `diff --git a/src/checkout.ts b/src/checkout.ts\n@@ -1 +1 @@\n-total = subtotal\n+total = subtotal + tax`,
+            },
             [`${base}/pull-requests/7/merge`]: mergeReceipt,
             [`${base}/artifacts`]: {
               artifacts: [story],
@@ -279,14 +364,51 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           await route.fulfill({ json: responses[path] ?? [] });
         },
       );
-      await page.goto(`/billing/${entry}`);
+      const deliveryPath = `/billing/delivery?pr=7&connectionId=${connectionId}&sourceGeneration=3`;
+      if (entry.startsWith("delivery") && scenario === "no edit access") {
+        await page.goto(`/billing/artifacts/${storyPath}`);
+        await page.reload();
+        const link = page.getByRole("link", {
+          name: "PR #7 open",
+          exact: true,
+        });
+        await expect(link).toHaveAttribute(
+          "href",
+          new RegExp(`connectionId=${connectionId}`),
+        );
+        await link.click();
+        await expect(page).toHaveURL(/sourceGeneration=3/);
+      } else
+        await page.goto(
+          entry.startsWith("delivery") ? deliveryPath : `/billing/${entry}`,
+        );
+      await page.reload();
       if (scenario === "editor") await page.clock.install();
       const mergeControls = entry.startsWith("delivery")
         ? page.locator("#delivery-pr-7")
         : page;
       await mergeControls
-        .getByRole("button", { name: "Merge PR", exact: true })
+        .getByRole("button", {
+          name: hostMerged ? "Record host merge" : "Merge PR",
+          exact: true,
+        })
         .click();
+      const confirm = page.getByRole("button", {
+        name: hostMerged ? "Record merge receipt" : "Confirm merge",
+      });
+      await expect(confirm).toBeEnabled();
+      if (scenario === "editor") {
+        head = "d".repeat(40);
+        await confirm.click();
+        await expect(
+          page.getByRole("alert").filter({ hasText: "head changed" }),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Inspect new revision" })
+          .click();
+        await expect(page.getByRole("dialog")).toContainText(head);
+      }
+      await confirm.click();
       const receipt = page.locator('[data-slot="toast"]');
       await expect(receipt).toContainText("Merged PR #7");
       const reason =
@@ -294,6 +416,7 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           ? "This workspace requires context review."
           : "The story changed";
       await expect(receipt).toContainText(reason);
+      await expect(receipt).toContainText(storyPath);
       if (mergeReceipt.mergeCommitSha)
         await expect(receipt).toContainText("bbbbbbbb");
       const action = receipt.getByRole("button", {
@@ -324,10 +447,12 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
         await expect(action).toHaveCount(0);
       }
       reopened = true;
-      await page.goto("/billing/delivery?pr=7");
+      await page.goto(deliveryPath);
       await page.reload();
       const row = page.locator("#delivery-pr-7");
       await expect(row).toContainText(reason);
+      await expect(row).toContainText("team/app #7");
+      await expect(row).toContainText(storyPath);
       const followUp = row.getByRole("link", { name: "Open current story" });
       if (scenario === "editor") {
         await followUp.click();

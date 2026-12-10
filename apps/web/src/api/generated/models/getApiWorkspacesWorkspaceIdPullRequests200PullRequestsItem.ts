@@ -21,6 +21,7 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   updatedAt: string;
   mergeSha?: string | null;
   mergeReceipt?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemMergeReceipt;
+  unverifiedMergeReceipt?: boolean;
   commitStatus?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus;
   /** @nullable */
   workbenchThreadId?: string | null;
