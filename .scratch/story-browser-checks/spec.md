@@ -2,6 +2,8 @@
 
 Status: ready-for-agent
 
+The story confirmation, run results, screenshot access, and retry history shipped in [PR #117](https://github.com/razzeee/Concord/pull/117). [Issue #01](issues/01-qualify-a-disposable-preview.md) tracks the remaining qualification on the designated rootless runner.
+
 ## Problem Statement
 
 A reviewer needs to know whether a contributor can submit a draft on mobile. A screenshot of the filled-in form shows that the form rendered, but says nothing about whether submission worked. A report in a Workbench thread is hard for another reviewer to find and may describe different code or an earlier version of the story. The reviewer needs the observed result, its limits, and the revisions it applies to.
@@ -50,4 +52,4 @@ Arbitrary live URLs, real accounts, automatic preview provisioning for every app
 
 ## Further Notes
 
-The [SpecPi Browser QA package](https://github.com/TannerMidd/SpecPi/tree/main/packages/browser-qa) supplies browser interaction and capture tools. Concord still needs a qualified preview and fixture setup and a private screenshot read path. Compatibility with the production runner has not been demonstrated; the real-runner qualification above is a delivery requirement.
+The [SpecPi Browser QA package](https://github.com/TannerMidd/SpecPi/tree/main/packages/browser-qa) supplies browser interaction and capture tools. The disposable preview fixtures and private screenshot read path are in place. [PR #117](https://github.com/razzeee/Concord/pull/117) records a local Bubblewrap run and a fixture-backed API test. The designated runner did not pass host preflight, so the real-runner qualification remains a delivery requirement.
