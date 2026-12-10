@@ -2949,6 +2949,12 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
+      if (!ctx.access.capabilities.includes("delivery"))
+        throw new DeliveryError(
+          403,
+          "capability_disabled",
+          "Delivery is disabled",
+        );
       const { pullRequestNumbers, ...source } = reviewQueueQuerySchema.parse(
         request.query,
       );

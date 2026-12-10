@@ -4425,17 +4425,35 @@ describe.skipIf(!url)(
       query.delete("pullRequestNumber");
       query.append("pullRequestNumbers", "12");
       query.append("pullRequestNumbers", "13");
-      const summary = await app.inject({
-        url: `/api/workspaces/${workspaceId}/code-reviews/summary?${query}`,
-        headers: { cookie: engineerCookie },
-      });
-      expect(summary.statusCode).toBe(200);
-      expect(summary.json()).toHaveLength(3);
-      expect(summary.json()).toContainEqual({
-        pullRequestNumber: 12,
-        pullRequestUrl: target.pullRequestUrl,
-        openFindings: 1,
-      });
+      const getSummary = () =>
+        app.inject({
+          url: `/api/workspaces/${workspaceId}/code-reviews/summary?${query}`,
+          headers: { cookie: engineerCookie },
+        });
+      expect((await getSummary()).statusCode).toBe(403);
+      const [workspace] = await database.db
+        .select()
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId));
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: [...workspace!.capabilities, "delivery"] })
+        .where(eq(workspaces.id, workspaceId));
+      try {
+        const summary = await getSummary();
+        expect(summary.statusCode).toBe(200);
+        expect(summary.json()).toHaveLength(3);
+        expect(summary.json()).toContainEqual({
+          pullRequestNumber: 12,
+          pullRequestUrl: target.pullRequestUrl,
+          openFindings: 1,
+        });
+      } finally {
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: workspace!.capabilities })
+          .where(eq(workspaces.id, workspaceId));
+      }
     });
 
     test("handles workbench retry, model-switch errors, and SSE stream_error events", async () => {
