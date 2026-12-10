@@ -666,6 +666,9 @@ export const repositoryConnections = pgTable(
     sourceGeneration: integer("source_generation").notNull().default(1),
     status: repositoryStatus("status").notNull().default("never_synchronized"),
     currentRevision: text("current_revision"),
+    nextBranchCheckAt: timestamp("next_branch_check_at", { withTimezone: true })
+      .notNull()
+      .default(sql`now() + random() * interval '15 minutes'`),
     sourceTimestamp: timestamp("source_timestamp", { withTimezone: true }),
     synchronizedAt: timestamp("synchronized_at", { withTimezone: true }),
     errorCode: text("error_code"),
@@ -1259,6 +1262,7 @@ export const contextDrafts = pgTable(
     path: text("path").notNull(),
     baseRevision: text("base_revision").notNull(),
     baseGeneration: integer("base_generation").notNull().default(1),
+    baseSourceGeneration: integer("base_source_generation"),
     baseContent: text("base_content"),
     mergeReceiptId: bigint("merge_receipt_id", { mode: "number" }).references(
       () => auditEvents.id,
@@ -1273,6 +1277,12 @@ export const contextDrafts = pgTable(
       .default([]),
     status: draftStatus("status").notNull().default("draft"),
     publicationOperationId: uuid("publication_operation_id").unique(),
+    publicationError: text("publication_error"),
+    publicationFailureCode: text("publication_failure_code"),
+    branchCheckRequestId: uuid("branch_check_request_id"),
+    branchCheckExpiresAt: timestamp("branch_check_expires_at", {
+      withTimezone: true,
+    }),
     publishRequestedAt: timestamp("publish_requested_at", {
       withTimezone: true,
     }),

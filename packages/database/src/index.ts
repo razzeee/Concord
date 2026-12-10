@@ -8,6 +8,24 @@ export function createDatabase(connectionString = process.env.DATABASE_URL) {
   return { db: drizzle(pool, { schema }), pool };
 }
 
+export function draftSourceMatches(
+  draft: Pick<
+    typeof schema.contextDrafts.$inferSelect,
+    "connectionId" | "baseGeneration" | "baseSourceGeneration"
+  >,
+  connection: Pick<
+    typeof schema.repositoryConnections.$inferSelect,
+    "id" | "generation" | "sourceGeneration"
+  >,
+) {
+  return (
+    draft.connectionId === connection.id &&
+    (draft.baseSourceGeneration === null
+      ? draft.baseGeneration === connection.generation
+      : draft.baseSourceGeneration === connection.sourceGeneration)
+  );
+}
+
 export * from "./schema.js";
 export * from "./ai-usage.js";
 export * from "./repository-reindex.js";

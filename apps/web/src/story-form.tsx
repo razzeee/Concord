@@ -1,6 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { useMemo, useRef, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   FileCode2Icon,
@@ -147,7 +148,7 @@ export function StoryForm({
   featureError?: Error | null | undefined;
   pending: boolean;
   preview?: ContextDraftPreview | undefined;
-  onChange?: () => void;
+  onChange?: (fields?: Record<string, unknown>) => void;
   onDraftChange?: (artifact: DraftArtifactInput) => void;
   onSave?: (artifact: DraftArtifactInput) => Promise<unknown>;
   onPublish?: () => void;
@@ -174,6 +175,7 @@ export function StoryForm({
   const [bodyFields, setBodyFields] = useState(() =>
     projectStoryMarkdown(startingArtifact.markdown),
   );
+  const [sectionSource, setSectionSource] = useState(startingArtifact.markdown);
   const [dirty, setDirty] = useState(initialDirty);
   const editVersion = useRef(0);
   useBlocker({
@@ -277,15 +279,33 @@ export function StoryForm({
   );
   const displayedFeature = selectedOption?.id ?? feature;
 
-  const change = (patch: Partial<DraftArtifactInput>) => {
+  const change = (
+    patch: Partial<DraftArtifactInput>,
+    hasSectionError = Boolean(localError),
+  ) => {
     editVersion.current += 1;
-    setArtifact((current) => {
-      const next = { ...current, ...patch };
-      onDraftChange?.(next);
-      return next;
-    });
-    setDirty(true);
-    onChange?.();
+    const next = { ...artifact, ...patch };
+    const baseline: Record<string, unknown> = {
+      ...draft.artifact,
+      targetRepositoryId: draft.artifact.targetRepositoryId ?? null,
+    };
+    const changedFields = Object.entries({
+      ...next,
+      targetRepositoryId: next.targetRepositoryId ?? null,
+    }).filter(
+      ([name, value]) =>
+        replaceEqualDeep(baseline[name], value) !== baseline[name],
+    );
+    const changed = hasSectionError || initialDirty || changedFields.length > 0;
+    setArtifact(next);
+    onDraftChange?.(next);
+    setDirty(changed);
+    const fields = Object.fromEntries(changedFields);
+    if (hasSectionError) {
+      fields.description = bodyFields.description;
+      fields.acceptanceCriteria = bodyFields.acceptanceCriteria;
+    }
+    onChange?.(changed ? fields : undefined);
   };
 
   const errors = (field: string) =>
@@ -302,17 +322,25 @@ export function StoryForm({
   ) => {
     setBodyFields((current) => ({ ...current, [field]: value }));
     try {
-      change({
-        markdown: updateStoryMarkdown(artifact.markdown, {
-          ...bodyFields,
-          [field]: value,
-        }),
-      });
+      change(
+        {
+          markdown: updateStoryMarkdown(sectionSource, {
+            ...bodyFields,
+            [field]: value,
+          }),
+        },
+        false,
+      );
       setLocalError(undefined);
     } catch (error) {
       editVersion.current += 1;
       setDirty(true);
-      onChange?.();
+      onChange?.({
+        ...artifact,
+        description: bodyFields.description,
+        acceptanceCriteria: bodyFields.acceptanceCriteria,
+        [field]: value,
+      });
       setLocalError((error as Error).message);
     }
   };
@@ -557,13 +585,13 @@ export function StoryForm({
                   className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => {
                     if (localError && !repair) {
-                      change({
-                        markdown: updateStoryMarkdown(
-                          artifact.markdown,
-                          bodyFields,
-                          { allowSectionBreaks: true },
-                        ),
-                      });
+                      const markdown = updateStoryMarkdown(
+                        artifact.markdown,
+                        bodyFields,
+                        { allowSectionBreaks: true },
+                      );
+                      change({ markdown }, false);
+                      setSectionSource(markdown);
                       setLocalError(undefined);
                     } else {
                       setBodyFields(projectStoryMarkdown(artifact.markdown));
@@ -598,9 +626,10 @@ export function StoryForm({
                     id="story-markdown"
                     className="min-h-72 font-mono text-sm"
                     value={artifact.markdown}
-                    onChange={(event) =>
-                      change({ markdown: event.target.value })
-                    }
+                    onChange={(event) => {
+                      setSectionSource(event.target.value);
+                      change({ markdown: event.target.value });
+                    }}
                   />
                   <FieldDescription>
                     Fix these headings. Other sections are left as they are.
