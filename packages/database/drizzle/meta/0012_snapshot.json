@@ -7683,6 +7683,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "require_screenshot": {
+          "name": "require_screenshot",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "screenshot": {
           "name": "screenshot",
           "type": "jsonb",

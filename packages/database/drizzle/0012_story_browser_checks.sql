@@ -8,6 +8,7 @@ CREATE TABLE "story_browser_checks" (
 	"confirmed_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"outcome" text NOT NULL,
 	"observation" text NOT NULL,
+	"require_screenshot" boolean DEFAULT false NOT NULL,
 	"screenshot" jsonb
 );
 --> statement-breakpoint
