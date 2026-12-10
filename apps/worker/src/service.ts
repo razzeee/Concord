@@ -3428,6 +3428,11 @@ async function processForgejoReviewWebhookDelivery(
       await finish("ignored", "superseded_event");
       return null;
     }
+    const changedTarget =
+      state === "stale" &&
+      event.action !== "closed" &&
+      reviewedHeadMatches &&
+      !targetMatches;
     const changedHead =
       state === "stale" &&
       event.action === "synchronized" &&
@@ -3457,8 +3462,16 @@ async function processForgejoReviewWebhookDelivery(
               : timestamp
             : null,
         closedAt: state === "closed" ? timestamp : null,
-        errorCode: changedHead ? "head_changed" : null,
-        errorMessage: changedHead ? "The review branch changed." : null,
+        errorCode: changedHead
+          ? "head_changed"
+          : changedTarget
+            ? "target_changed"
+            : null,
+        errorMessage: changedHead
+          ? "The review branch changed."
+          : changedTarget
+            ? "The review target moved. Compare the latest source before updating the review."
+            : null,
         errorDetails: changedHead
           ? {
               head: event.pullRequest.head.revision,

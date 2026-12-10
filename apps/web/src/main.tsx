@@ -5790,7 +5790,7 @@ function LocalChangeEditor({ onResume }: { onResume: () => void }) {
     change?.savedDraft &&
     latest.data &&
     (latest.data.updatedAt !== change.savedDraft.updatedAt ||
-      latest.data.status !== "draft");
+      !["draft", "stale"].includes(latest.data.status));
   const separateSave =
     change?.savedDraft &&
     latest.data &&

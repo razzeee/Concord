@@ -6187,6 +6187,40 @@ export async function createApp(options: AppOptions) {
       },
     );
 
+    app.get(
+      "/api/workspaces/:workspaceId/changes/submissions/:requestId",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, requestId } = request.params as {
+          workspaceId: string;
+          requestId: string;
+        };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const [receipt] = await db
+          .select({ draftId: contextChangeSubmissions.draftId })
+          .from(contextChangeSubmissions)
+          .innerJoin(
+            contextDrafts,
+            eq(contextDrafts.id, contextChangeSubmissions.draftId),
+          )
+          .where(
+            and(
+              eq(contextDrafts.workspaceId, workspaceId),
+              eq(contextChangeSubmissions.requestId, idSchema.parse(requestId)),
+            ),
+          );
+        if (!receipt)
+          throw new HttpError(
+            404,
+            "submission_not_found",
+            "No submission was found.",
+          );
+        const draft = await loadDraft(user.id, workspaceId, receipt.draftId);
+        return { number: draft.number };
+      },
+    );
+
     app.post(
       "/api/workspaces/:workspaceId/changes/submit",
       async (request, reply) => {

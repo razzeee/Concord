@@ -733,13 +733,20 @@ export function mergeContextDraft(
               !includes(draft.relationships, edge),
           ),
         ];
-        if (combined.filter((edge) => edge.type === "part-of").length <= 1) {
-          merged.relationships = combined;
-        } else {
-          const withParentFrom = (edges: typeof combined) =>
-            combined.filter(
-              (edge) => edge.type !== "part-of" || includes(edges, edge),
-            );
+        const parents = (edges: typeof combined) =>
+          edges.filter((edge) => edge.type === "part-of");
+        const originalParents = parents(base.relationships);
+        const proposedParents = parents(draft.relationships);
+        const currentParents = parents(current.relationships);
+        const withParentFrom = (edges: typeof combined) => [
+          ...combined.filter((edge) => edge.type !== "part-of"),
+          ...parents(edges),
+        ];
+        if (
+          !same(proposedParents, originalParents) &&
+          !same(currentParents, originalParents) &&
+          !same(proposedParents, currentParents)
+        ) {
           merged.relationships = withParentFrom(draft.relationships);
           conflicts.push({
             field,
@@ -747,7 +754,7 @@ export function mergeContextDraft(
             draft: merged.relationships,
             current: withParentFrom(current.relationships),
           });
-        }
+        } else merged.relationships = combined;
         continue;
       }
       if (field === "markdown" && !resolvedFields.includes(field)) {

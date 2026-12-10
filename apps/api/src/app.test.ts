@@ -7993,6 +7993,12 @@ integration("walking-skeleton API", () => {
     });
     const replay = await post("changes/submit", first);
     expect(replay.statusCode, replay.body).toBe(202);
+    const lookup = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/changes/submissions/${first.requestId}`,
+      headers: { cookie },
+    });
+    expect(lookup.json()).toEqual({ number: accepted.json().number });
     expect(replay.json()).toMatchObject({
       id: draftId,
       savedBy: "admin@example.com",

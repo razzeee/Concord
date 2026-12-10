@@ -21,6 +21,7 @@ import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
 import { useWorkspace } from "@/lib/page-primitives";
 import {
+  localEdits,
   rememberEdit,
   retainedInputs,
   retainInput,
@@ -127,14 +128,28 @@ export function SubmitContextChange({
     preview.mutate({ workspaceId, data });
     setOpen(true);
   };
-  const status = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
-    workspaceId,
-    savedDraft?.id ?? requestId,
-    { query: { enabled: false, retry: false } },
-  );
+  const status =
+    concord.useGetApiWorkspacesWorkspaceIdChangesSubmissionsRequestId(
+      workspaceId,
+      requestId,
+      { query: { enabled: false, retry: false } },
+    );
   function changeOpen(next: boolean) {
     if (!next && rebased?.original === original) {
-      if (!user || !workspace || !rememberEdit(workspaceId, user, data)) return;
+      if (!user || !workspace) return;
+      const previous = localEdits(workspaceId, user).find(
+        ({ edit }) => edit.requestId === requestId,
+      )?.edit;
+      if (
+        !rememberEdit(workspaceId, user, {
+          ...data,
+          ...omitUndefined({
+            customId: previous?.customId,
+            customPath: previous?.customPath,
+          }),
+        })
+      )
+        return;
       if (onResume) onResume();
       else
         void navigate({
@@ -363,12 +378,8 @@ export function SubmitContextChange({
                 variant="outline"
                 onClick={async () => {
                   const result = await status.refetch();
-                  if (result.data?.publicationOperationId === requestId)
-                    onSubmitted(result.data.number);
-                  else if (
-                    result.error?.status === 404 ||
-                    (!result.error && result.data)
-                  ) {
+                  if (result.isSuccess) onSubmitted(result.data.number);
+                  else if (result.error?.status === 404) {
                     setUncertain(false);
                     setStatusMessage(
                       "No submission was found. You can confirm again.",

@@ -201,13 +201,10 @@ test("recovers the accepted submission when the confirmation response is lost", 
   await page.route(`**${base}/changes/submit`, async (route) => {
     submissions++;
     const { requestId } = route.request().postDataJSON();
-    await page.route(`**${base}/drafts/${requestId}`, (lookup) =>
+    await page.route(`**${base}/changes/submissions/${requestId}`, (lookup) =>
       lookup.fulfill({
         json: {
-          id: requestId,
-          publicationOperationId: requestId,
           number: 17,
-          status: "publishing",
         },
       }),
     );

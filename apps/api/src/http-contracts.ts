@@ -577,6 +577,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.contextDraftSchema,
     c.submitContextChangeSchema,
   ),
+  "GET /changes/submissions/:requestId": read(
+    object({ number: z.number().int().positive() }),
+  ),
   "POST /drafts/:draftId/check-source": response(202, c.contextDraftSchema),
   "POST /drafts/:draftId/publish": response(
     202,

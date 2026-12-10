@@ -846,6 +846,29 @@ describe("validateContextDraft", () => {
 });
 
 describe("mergeContextDraft", () => {
+  test("asks before replacing an editor's unlink with a different story parent", () => {
+    const path = "context/product/stories/outcome.md";
+    const base = artifact(
+      path,
+      "story",
+      "relationships:\n  - type: part-of\n    target: feature-before\n",
+    );
+    const draft = editableArtifact(path, base, ["product"])!;
+    const result = mergeContextDraft(
+      path,
+      base,
+      { ...draft, relationships: [] },
+      base.replace("feature-before", "feature-after"),
+      ["product"],
+    );
+    expect(result.conflicts).toMatchObject([
+      {
+        field: "relationships",
+        draft: [],
+        current: [{ type: "part-of", target: "feature-after" }],
+      },
+    ]);
+  });
   const path = "context/product/features/payments.md";
   const base = artifact(
     path,

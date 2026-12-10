@@ -240,6 +240,7 @@ export * from './getApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood200Re
 export * from './getApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood200SourceStatus';
 export * from './getApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhoodParams';
 export * from './getApiWorkspacesWorkspaceIdArtifactsParams';
+export * from './getApiWorkspacesWorkspaceIdChangesSubmissionsRequestId200';
 export * from './getApiWorkspacesWorkspaceIdCode200';
 export * from './getApiWorkspacesWorkspaceIdCode200Coverage';
 export * from './getApiWorkspacesWorkspaceIdCode200CoverageExclusionCounts';
