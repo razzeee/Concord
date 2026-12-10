@@ -331,7 +331,7 @@ export function ComposerCommandDock({
     options?: { alwaysAllow?: boolean },
   ) => Promise<unknown>;
   onRevokeGrant?: (grantId: string) => Promise<unknown>;
-  onApproveAndAllowThread?: () => Promise<unknown>;
+  onApproveAndAllowThread?: (() => Promise<unknown>) | undefined;
   onAccessRequest?: (
     cmd: CommandReceipt,
     scope: { destination: string } | { secretName: string },

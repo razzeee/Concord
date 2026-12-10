@@ -163,10 +163,14 @@ export async function resolvePiDurableAdapter(
     modelID: effectiveModel,
     bind: async () => ({
       driver,
-      retainedInput: checkpoint && {
-        instruction: checkpoint.request.instruction,
-        inputHash: checkpoint.request.inputHash,
-      },
+      ...(checkpoint
+        ? {
+            retainedInput: {
+              instruction: checkpoint.request.instruction,
+              inputHash: checkpoint.request.inputHash,
+            },
+          }
+        : {}),
       retainForReconciliation: async () => {},
       request: {
         workspaceId: job.workspaceId,

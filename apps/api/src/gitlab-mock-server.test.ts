@@ -19,7 +19,8 @@ describe("GitLab v4 mock HTTP server integration", () => {
   const baseSha = "b".repeat(40);
   const squashSha = "c".repeat(40);
   let nextHookId = 100;
-  const hooks: Array<{ id: number; url: string; token?: string }> = [];
+  const hooks: Array<{ id: number; url: string; token?: string | undefined }> =
+    [];
 
   beforeAll(async () => {
     server = createServer(async (req, res) => {

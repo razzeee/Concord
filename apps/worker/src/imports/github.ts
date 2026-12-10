@@ -10,7 +10,7 @@ import {
 } from "./types.js";
 
 export interface GitHubImportInput {
-  baseUrl?: string;
+  baseUrl?: string | undefined;
   repository: string;
   token: string;
 }

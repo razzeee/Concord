@@ -18,7 +18,7 @@ export function DeliveryRevision({
   delivery,
 }: {
   pr: PullRequest;
-  delivery?: Delivery;
+  delivery?: Delivery | undefined;
 }) {
   if (!delivery) return null;
   return (

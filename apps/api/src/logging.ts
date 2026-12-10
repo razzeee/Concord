@@ -22,7 +22,7 @@ function redactCallback(value: string) {
 
 export function apiLogger(
   logger: FastifyServerOptions["logger"] = true,
-): FastifyServerOptions["logger"] {
+): NonNullable<FastifyServerOptions["logger"]> {
   if (logger === false) return false;
   return {
     ...(typeof logger === "object" ? logger : {}),
@@ -33,7 +33,9 @@ export function apiLogger(
           url: redactCallback(request.url ?? ""),
           host: request.host,
           remoteAddress: request.ip,
-          remotePort: request.socket?.remotePort,
+          ...(request.socket?.remotePort !== undefined
+            ? { remotePort: request.socket.remotePort }
+            : {}),
         };
       },
       // Do not serialize attached request/raw/cause objects, which may contain the bearer URL.

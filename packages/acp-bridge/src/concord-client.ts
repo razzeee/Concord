@@ -38,13 +38,13 @@ export interface WorkbenchViewItem {
   kind:
     "user" | "assistant" | "thinking" | "tool_call" | "tool_result" | "system";
   text: string;
-  author?: WorkbenchActor;
-  images?: Array<{ index: number; mimeType: string }>;
-  attachments?: Array<{ name: string }>;
-  toolName?: string;
-  toolCallId?: string;
-  isError?: boolean;
-  timestamp?: string;
+  author?: WorkbenchActor | undefined;
+  images?: Array<{ index: number; mimeType: string }> | undefined;
+  attachments?: Array<{ name: string }> | undefined;
+  toolName?: string | undefined;
+  toolCallId?: string | undefined;
+  isError?: boolean | undefined;
+  timestamp?: string | undefined;
 }
 
 export interface WorkbenchActiveTool {
@@ -285,7 +285,7 @@ export async function consumeSseStream(
 interface ConcordRequestOptions {
   method?: string;
   body?: unknown;
-  signal?: AbortSignal;
+  signal?: AbortSignal | undefined;
 }
 
 export class ConcordClient {
@@ -319,8 +319,8 @@ export class ConcordClient {
     const response = await fetch(this.workspacePath(suffix), {
       method: init.method ?? "GET",
       headers,
-      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
-      signal: init.signal,
+      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+      signal: init.signal ?? null,
     });
     if (!response.ok) {
       throw await parseApiError(response);

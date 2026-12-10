@@ -242,10 +242,10 @@ function BreakdownCard({
     mono?: boolean;
     primary: number;
     primaryLabel: string;
-    secondaryLabel?: string;
+    secondaryLabel?: string | undefined;
   }>;
-  activeKey?: string;
-  onSelect?: (key: string) => void;
+  activeKey?: string | undefined;
+  onSelect?: ((key: string) => void) | undefined;
 }) {
   const maxValue = Math.max(...items.map((item) => item.primary), 1);
   return (
@@ -350,7 +350,7 @@ export function AiUsagePanel({
   canViewWorkspace,
 }: {
   workspaceId: string;
-  canViewWorkspace?: boolean;
+  canViewWorkspace?: boolean | undefined;
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [personal, setPersonal] = useState(false);

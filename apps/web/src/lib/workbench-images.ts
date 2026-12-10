@@ -4,7 +4,6 @@ import {
   WORKBENCH_MAX_IMAGE_NAME_LENGTH,
   WORKBENCH_MAX_IMAGES_PER_MESSAGE,
   WORKBENCH_MAX_TOTAL_IMAGE_BYTES,
-  type WorkbenchImageInput,
   type WorkbenchImageMimeType,
 } from "@concord/contracts";
 
@@ -206,7 +205,7 @@ export function mergeStagedWorkbenchImages(
 
 export function toWorkbenchImageInputs(
   images: readonly StagedWorkbenchImage[],
-): WorkbenchImageInput[] {
+) {
   return images.map((img) => ({
     mimeType: img.mimeType,
     data: img.data,

@@ -1,3 +1,4 @@
+import { omitUndefined } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -225,7 +226,7 @@ export function CodePage({
   const { data: workspace } = useWorkspace(workspaceId);
   const code = concord.useGetApiWorkspacesWorkspaceIdCode(
     workspaceId,
-    { q: search.q || undefined },
+    omitUndefined({ q: search.q || undefined }),
     {
       query: {
         refetchInterval: (query) =>

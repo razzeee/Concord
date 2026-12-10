@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
+  omitUndefined,
   contextDraftPathSchema,
   documentDirectories,
   artifactStatusSchema,
@@ -185,7 +186,7 @@ export function DocumentsPage({
     useState<ContextDraft | null>(null);
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
-    { ...search, q: search.q || undefined },
+    omitUndefined({ ...search, q: search.q || undefined }),
     {
       query: {
         refetchInterval: (query) =>

@@ -1,3 +1,4 @@
+import { omitUndefined } from "@concord/contracts";
 import {
   ExternalResponseTooLargeError,
   fetchPinnedExternalUrl,
@@ -108,12 +109,12 @@ export function createRateLimitedFetcher(
         response = await fetchPinnedExternalUrl(
           url,
           { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
-          {
+          omitUndefined({
             allowQuery: true,
             allowedPrivateHosts,
             fetchImpl: options.fetchImpl,
             lookup: options.lookup,
-          },
+          }),
         );
       } catch (error) {
         if (error instanceof StoryImportProviderError) throw error;

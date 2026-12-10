@@ -33,7 +33,7 @@ export type ThreadStory = {
   storyArtifactId: string;
   storyPath: string;
   storyRevision: string;
-  targetRepositoryId?: string;
+  targetRepositoryId?: string | undefined;
 };
 
 export function threadStoryPin(
@@ -67,7 +67,7 @@ function NewThreadDialogForm({
   initialTitle: string;
   initialPrompt: string;
   initialModel: SelectedModel | null;
-  story?: ThreadStory;
+  story?: ThreadStory | undefined;
   onCancel: () => void;
   onCreated: (thread: { id: string; number?: number }) => void;
 }) {
@@ -268,7 +268,7 @@ export function NewThreadDialog({
   initialTitle?: string;
   initialPrompt?: string;
   initialModel?: SelectedModel | null;
-  story?: ThreadStory;
+  story?: ThreadStory | undefined;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

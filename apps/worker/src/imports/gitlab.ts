@@ -10,7 +10,7 @@ import {
 } from "./types.js";
 
 export interface GitLabImportInput {
-  baseUrl?: string;
+  baseUrl?: string | undefined;
   project: string;
   token: string;
 }

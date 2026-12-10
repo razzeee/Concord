@@ -293,7 +293,7 @@ function FileTreeItem({
   node: FileTreeNode;
   selectedPath: string | null;
   onSelect: (path: string | null) => void;
-  findingCounts?: Map<string, FileFindingSummary>;
+  findingCounts?: Map<string, FileFindingSummary> | undefined;
 }) {
   if (node.type === "folder") {
     return (

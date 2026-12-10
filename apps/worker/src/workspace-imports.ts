@@ -48,7 +48,7 @@ export interface WorkspaceImportWorkerDeps {
     token: string,
   ) => import("@concord/git").GitForgeCoreProvider;
   repositoryImporter: RepositoryImporter;
-  refsInspector?: RepositoryRefsInspector;
+  refsInspector?: RepositoryRefsInspector | undefined;
   snapshotReader: RepositorySnapshotReader;
   batchPublisher: RepositoryBatchPublisher;
   providerFetchOptions?: Omit<
@@ -833,7 +833,7 @@ async function runStoryImport(
   const existingSnapshot = await deps.snapshotReader({
     url: contextRepo.url,
     revision: contextRepo.currentRevision,
-    credential: contextCred,
+    ...(contextCred !== undefined ? { credential: contextCred } : {}),
   });
 
   const batch = mapExternalIssuesToContextBatch(records, {

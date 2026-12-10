@@ -16,6 +16,7 @@ import {
   workbenchTranscriptImageSchema,
 } from "./workbench-images.js";
 
+export { omitUndefined } from "./omit-undefined.js";
 export * from "./admin.js";
 export * from "./commands.js";
 import {

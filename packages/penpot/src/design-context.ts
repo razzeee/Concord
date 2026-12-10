@@ -124,7 +124,7 @@ export async function loadWorkspaceDesignContext(
   db: Database,
   workspaceId: string,
   options?: {
-    storyArtifactId?: string;
+    storyArtifactId?: string | undefined;
     publishedObjects?: import("@concord/contracts").PenpotReviewObject[];
     fullBriefs?: boolean;
   },

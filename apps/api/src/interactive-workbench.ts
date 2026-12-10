@@ -88,7 +88,7 @@ async function runGit(
 
 export async function createSessionWorktree(input: {
   workspaceId: string;
-  additionalRepositoryId?: string;
+  additionalRepositoryId?: string | undefined;
   threadId: string;
   repoCloneUrl: string;
   baseBranch: string;
@@ -294,10 +294,11 @@ export async function readWorktreeDiff(
   return {
     changedFiles,
     diff: combinedDiff,
-    baseSha,
+    ...(baseSha !== undefined ? { baseSha } : {}),
     headSha,
-    hasUncommittedChanges:
-      statusOut === null ? undefined : Boolean(statusOut.trim() || workingDiff),
+    ...(statusOut === null
+      ? {}
+      : { hasUncommittedChanges: Boolean(statusOut.trim() || workingDiff) }),
   };
 }
 
@@ -1315,7 +1316,7 @@ async function replaceExport(
 /** Mirrors a Concord analysis session (events + findings) into AgentsView's native Pi JSONL format so all Concord sessions appear in AgentsView. */
 export function syncAnalysisSessionToAgentsView(input: {
   workspaceId: string;
-  workspaceSlug?: string;
+  workspaceSlug?: string | undefined;
   sessionId: string;
   instruction: string;
   provider: string;

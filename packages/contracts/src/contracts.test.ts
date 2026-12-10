@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import {
   addWorkspaceMemberSchema,
   adminUserSchema,
@@ -35,6 +35,7 @@ import {
   gitForgeWebhookDeliveryStatusSchema,
   gitForgeWebhookJobSchema,
   linkOidcIdentitySchema,
+  omitUndefined,
   repositoryConnectionSchema,
   repositorySynchronizationJobSchema,
   resolveContextDraftSchema,
@@ -53,6 +54,30 @@ import {
 } from "./index.js";
 
 describe("workspace contract", () => {
+  it("omits undefined request fields but keeps null and falsy values", () => {
+    function request(offset: number | undefined) {
+      return omitUndefined({
+        limit: 0,
+        enabled: false,
+        note: "",
+        target: null,
+        offset,
+      });
+    }
+
+    expectTypeOf(request).returns.toMatchTypeOf<{
+      limit: number;
+      offset?: number;
+    }>();
+    expect(request(undefined)).toStrictEqual({
+      limit: 0,
+      enabled: false,
+      note: "",
+      target: null,
+    });
+    expect(request(0)).toHaveProperty("offset", 0);
+  });
+
   it("uses the same Workbench message key for either UUID casing", () => {
     const requestId = "abcd1234-0000-4000-8000-0123456789ab";
     expect(

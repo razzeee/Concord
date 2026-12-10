@@ -114,15 +114,15 @@ export function ThemePreviewCard({
   onSelectDark,
 }: {
   label: string;
-  lightColors?: ThemeColors;
-  darkColors?: ThemeColors;
+  lightColors?: ThemeColors | undefined;
+  darkColors?: ThemeColors | undefined;
   displayAppearance: ThemeAppearance;
   isLightActive: boolean;
   isDarkActive: boolean;
   disabled?: boolean;
   onSelectBoth: () => void;
-  onSelectLight?: () => void;
-  onSelectDark?: () => void;
+  onSelectLight?: (() => void) | undefined;
+  onSelectDark?: (() => void) | undefined;
 }) {
   const previewColors =
     displayAppearance === "dark"

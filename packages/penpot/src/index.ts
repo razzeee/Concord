@@ -286,7 +286,7 @@ export interface PenpotBoardBrief {
   fills: string[];
   texts: string[];
   elements: PenpotBoardElementBrief[];
-  sourceUrl?: string;
+  sourceUrl?: string | undefined;
   linked: boolean;
 }
 
@@ -343,7 +343,7 @@ export function extractPenpotDesignBrief(input: {
   objects?: PenpotObject[];
   document?: Record<string, unknown> | null;
   preferredObjectIds?: string[];
-  includeNestedBoards?: boolean;
+  includeNestedBoards?: boolean | undefined;
 }): PenpotDesignBrief {
   const preferred = new Set(input.preferredObjectIds ?? []);
   const urlById = new Map<string, string>();
@@ -500,7 +500,7 @@ export function extractPenpotDesignBrief(input: {
 
 export function formatDesignBriefsForPrompt(
   briefs: PenpotDesignBrief[],
-  options: { full?: boolean } = {},
+  options: { full?: boolean | undefined } = {},
 ): string {
   if (briefs.length === 0) return "";
   const sections = briefs.map((brief) => {

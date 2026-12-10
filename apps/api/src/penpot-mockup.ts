@@ -67,8 +67,8 @@ function buildMockupPrompt(input: {
   storyTitle: string;
   storyPath: string;
   storyMarkdown: string;
-  instruction?: string;
-  existingDesignSummary?: string;
+  instruction?: string | undefined;
+  existingDesignSummary?: string | undefined;
 }): string {
   const parts = [
     input.leadPrompt,

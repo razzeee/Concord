@@ -15,7 +15,7 @@ export type PodmanRequest = {
   method: "GET" | "POST" | "DELETE";
   path: string;
   body?: unknown;
-  input?: Buffer;
+  input?: Buffer | undefined;
   maxBytes?: number;
   timeoutMs?: number;
 };

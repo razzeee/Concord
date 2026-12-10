@@ -391,7 +391,9 @@ async function startFakeConcordServer(handlers: {
       const recorded: FakeConcordRequest = {
         method: req.method ?? "GET",
         url: reqUrl,
-        authorization: req.headers.authorization,
+        ...(req.headers.authorization !== undefined
+          ? { authorization: req.headers.authorization }
+          : {}),
         ...(body !== undefined ? { body } : {}),
       };
       requests.push(recorded);

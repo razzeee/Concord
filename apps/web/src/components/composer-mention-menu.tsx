@@ -1,3 +1,4 @@
+import { omitUndefined } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { CodeMentionItem } from "@concord/contracts";
@@ -20,7 +21,7 @@ export function useComposerMentions({
   onCursorChange,
 }: {
   workspaceId: string;
-  threadId?: string;
+  threadId?: string | undefined;
   value: string;
   onChange: (next: string) => void;
   enabled: boolean;
@@ -46,7 +47,11 @@ export function useComposerMentions({
 
   const query = concord.useGetApiWorkspacesWorkspaceIdCodeMentions(
     workspaceId,
-    { q: activeMention?.query || undefined, limit: "12", threadId },
+    omitUndefined({
+      q: activeMention?.query || undefined,
+      limit: "12",
+      threadId,
+    }),
     {
       query: {
         enabled: Boolean(activeMention),

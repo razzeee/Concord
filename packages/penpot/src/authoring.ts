@@ -13,10 +13,10 @@ export interface DesignBoardElement {
   fill: string;
   text?: string;
   fontSize?: number;
-  fontWeight?: string;
-  borderRadius?: number;
-  stroke?: string;
-  strokeWidth?: number;
+  fontWeight?: string | undefined;
+  borderRadius?: number | undefined;
+  stroke?: string | undefined;
+  strokeWidth?: number | undefined;
 }
 
 export interface DesignBoard {
@@ -248,7 +248,10 @@ export async function connectPenpotAuthoring(options: {
     version: "1.0.0",
   });
   const transport = new StreamableHTTPClientTransport(url, {
-    requestInit: { headers: options.headers, redirect: "error" },
+    requestInit: {
+      ...(options.headers ? { headers: options.headers } : {}),
+      redirect: "error",
+    },
     fetch: async (input, init) => {
       const request = new Request(input, init);
       const response = await fetch(request, {
@@ -286,7 +289,8 @@ export async function connectPenpotAuthoring(options: {
     },
   });
   try {
-    await client.connect(transport);
+    const connection: Omit<typeof transport, "sessionId"> = transport;
+    await client.connect(connection);
     if (client.getServerVersion()?.version !== options.expectedMcpVersion)
       throw new PenpotAuthoringError("penpot_mcp_version_mismatch");
     const tools = await client.listTools();
@@ -604,7 +608,7 @@ export async function preparePenpotBoardRpc(
     fileId: string;
     pageId?: string;
     board: DesignBoard;
-    replaceBoardId?: string;
+    replaceBoardId?: string | undefined;
   },
   fetchImplementation: typeof fetch = fetch,
 ): Promise<{ board: AppliedPenpotRpcBoard; write: () => Promise<void> }> {

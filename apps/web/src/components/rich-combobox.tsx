@@ -21,7 +21,7 @@ export type RichComboboxOption = {
   value: string;
   label: string;
   badge?: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   keywords?: string;
 };
 

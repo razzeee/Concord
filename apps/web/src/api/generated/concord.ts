@@ -8478,7 +8478,7 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdSchedulesScheduleId>>, QueryKey, GetApiWorkspacesWorkspaceIdSchedulesScheduleIdParams['offset']> = ({ signal, pageParam }) => getApiWorkspacesWorkspaceIdSchedulesScheduleId(workspaceId,scheduleId,{...params, 'offset': pageParam ?? params?.['offset']}, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdSchedulesScheduleId>>, QueryKey, GetApiWorkspacesWorkspaceIdSchedulesScheduleIdParams['offset']> = ({ signal, pageParam }) => getApiWorkspacesWorkspaceIdSchedulesScheduleId(workspaceId,scheduleId,{...params, ...(pageParam != null ? { 'offset': pageParam } : {})}, { signal, ...requestOptions });
 
 
 

@@ -61,7 +61,7 @@ type Db = ReturnType<typeof createDatabase>["db"];
 
 export interface ScheduleRouteDependencies {
   encryptionKey: string;
-  internalToken?: string;
+  internalToken?: string | undefined;
   resolveInteractiveContext: (
     workspaceId: string,
     userId: string,
@@ -132,8 +132,8 @@ export async function withActiveScheduleRun<T>(
 
 function toTimingConfig(input: {
   triggerKind: "recurring" | "once";
-  cronExpression?: string | null;
-  runAt?: Date | string | null;
+  cronExpression?: string | null | undefined;
+  runAt?: Date | string | null | undefined;
   timezone: string;
 }): ScheduleTimingConfig {
   return input.triggerKind === "recurring"

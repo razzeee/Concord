@@ -235,7 +235,7 @@ export function WorkspaceShell({
 }: {
   workspace: Workspace | undefined;
   active: string;
-  title?: string;
+  title?: string | undefined;
   children: React.ReactNode;
 }) {
   const defaultTitles: Record<string, string> = {

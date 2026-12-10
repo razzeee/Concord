@@ -64,7 +64,8 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type PenpotApiOptions = {
   encryptionKey: string;
   publicApiUrl: string;
-  providerFactory?: (baseUrl: string, token: string) => PenpotProvider;
+  providerFactory?:
+    ((baseUrl: string, token: string) => PenpotProvider) | undefined;
 };
 class PenpotHttpError extends Error {
   constructor(
@@ -1125,7 +1126,8 @@ export async function connectBuiltInPenpotForWorkspace(
     workspaceId: string;
     user: { id: string; email: string; name: string };
     encryptionKey: string;
-    providerFactory?: (baseUrl: string, token: string) => PenpotProvider;
+    providerFactory?:
+      ((baseUrl: string, token: string) => PenpotProvider) | undefined;
     requestId: string;
     overwriteExisting?: boolean;
   },

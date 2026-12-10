@@ -19,6 +19,7 @@ import {
 } from "@concord/database";
 import { removeExpiredWorktrees } from "./interactive-workbench.js";
 import {
+  omitUndefined,
   commandAccessPolicySchema,
   requestCommandDestinationSchema,
   requestCommandSecretSchema,
@@ -236,11 +237,11 @@ declare module "fastify" {
 }
 
 export type AppOptions = {
-  oidc?: OidcOptions;
+  oidc?: OidcOptions | undefined;
   rateLimitEnabled?: boolean;
   databaseUrl: string;
-  runnerVerificationToken?: string;
-  commandArtifacts?: CommandArtifactStore;
+  runnerVerificationToken?: string | undefined;
+  commandArtifacts?: CommandArtifactStore | undefined;
   webOrigin: string;
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
@@ -413,12 +414,16 @@ export async function createApp(options: AppOptions) {
       gitForgeProviderFactory:
         options.gitForgeProviderFactory ?? createGitForgeProvider,
     });
-    const platformExtensions = registerPlatformExtensionRoutes(app, db, {
-      encryptionKey: options.repositoryEncryptionKey,
-      pinnedAnalysisSource,
-      commandArtifacts: options.commandArtifacts,
-      internalToken: options.runnerVerificationToken,
-    });
+    const platformExtensions = registerPlatformExtensionRoutes(
+      app,
+      db,
+      omitUndefined({
+        encryptionKey: options.repositoryEncryptionKey,
+        pinnedAnalysisSource,
+        commandArtifacts: options.commandArtifacts,
+        internalToken: options.runnerVerificationToken,
+      }),
+    );
     async function notifyWorkbenchCommandTerminalBestEffort(
       log: FastifyRequest["log"],
       commandId: string,
@@ -959,7 +964,7 @@ export async function createApp(options: AppOptions) {
         snapshot = await options.repositorySnapshotReader({
           url: connection.url,
           revision: connection.currentRevision,
-          credential,
+          ...(credential !== undefined ? { credential } : {}),
         });
       } catch {
         throw new HttpError(
@@ -4986,7 +4991,7 @@ export async function createApp(options: AppOptions) {
           source.connection.id,
           design?.path,
           capabilities,
-          { ...code, runId: code.applicationIndexRunId },
+          omitUndefined({ ...code, runId: code.applicationIndexRunId }),
           options.webOrigin,
         );
         const missingDesign = source.capabilities.includes("design")
@@ -6961,7 +6966,7 @@ export async function createApp(options: AppOptions) {
               commandId,
               reviewerUserId,
               outcome: action === "approve" ? "approved" : "denied",
-              ...input,
+              ...omitUndefined(input),
               requestId: request.id,
             });
             const [originRow] = await db

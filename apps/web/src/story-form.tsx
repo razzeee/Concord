@@ -62,8 +62,8 @@ function SectionFindingPills({
 }: {
   findings: StoryInlineFinding[];
   ordinalById: Map<string, number>;
-  activeFindingId?: string | null;
-  onSelectFinding?: (id: string) => void;
+  activeFindingId?: string | null | undefined;
+  onSelectFinding?: ((id: string) => void) | undefined;
 }) {
   if (findings.length === 0) return null;
   return (
@@ -138,15 +138,15 @@ export function StoryForm({
     dirty: boolean,
     focusPassage: (section: StorySectionKey, quote: string) => void,
   ) => React.ReactNode;
-  publicationMode?: ContextPublicationMode;
-  provider?: string | null;
+  publicationMode?: ContextPublicationMode | undefined;
+  provider?: string | null | undefined;
   draft: ContextDraft;
   initialArtifact?: DraftArtifactInput;
   initialDirty?: boolean;
-  features?: ArtifactCollection;
-  featureError?: Error | null;
+  features?: ArtifactCollection | undefined;
+  featureError?: Error | null | undefined;
   pending: boolean;
-  preview?: ContextDraftPreview;
+  preview?: ContextDraftPreview | undefined;
   onChange?: () => void;
   onDraftChange?: (artifact: DraftArtifactInput) => void;
   onSave?: (artifact: DraftArtifactInput) => Promise<unknown>;

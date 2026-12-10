@@ -81,6 +81,7 @@ import {
   type Static,
 } from "@earendil-works/pi-schema";
 import {
+  omitUndefined,
   actorSchema,
   commandSchema,
   isTerminalWorkbenchCommandStatus,
@@ -98,7 +99,6 @@ import {
   workbenchNonNegativeIntParamSchema,
   workbenchSubmissionReceiptSchema,
   workbenchTranscriptAttachmentSchema,
-  type Actor,
   type Command,
   type InteractiveActiveTool,
   type InteractiveCompactionFailure,
@@ -107,7 +107,8 @@ import {
   type InteractiveNestedTool,
   type InteractiveNestedToolSummary,
   type InteractiveRunFailure,
-  type InteractiveTranscriptItemKind,
+  type InteractiveTranscriptItem,
+  type Actor,
   type PendingQuestion,
   type QuestionResponse,
   type RunFailureKind,
@@ -800,18 +801,7 @@ function stripAttachedFilePromptLines(text: string): string {
     .trim();
 }
 
-export interface NormalizedTranscriptItem {
-  id: string;
-  kind: InteractiveTranscriptItemKind;
-  text: string;
-  author?: Actor;
-  images?: WorkbenchTranscriptImage[];
-  attachments?: WorkbenchTranscriptAttachment[];
-  toolName?: string;
-  toolCallId?: string;
-  isError?: boolean;
-  timestamp?: string;
-}
+export type NormalizedTranscriptItem = InteractiveTranscriptItem;
 
 export type {
   InteractiveCompactionFailure,
@@ -1142,7 +1132,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
 
 export function normalizeConversationView(
   view: ConversationView,
-  options?: { contextWindow?: number },
+  options?: { contextWindow?: number | undefined },
 ): InteractiveThreadView {
   const viewRecord = asUnknownRecord(view);
   const rawEntries = Array.isArray(viewRecord.entries)
@@ -1572,7 +1562,7 @@ function formatWorkbenchCommandResult(result: WorkbenchCommandResult) {
   }
   return {
     output: [{ type: "text" as const, text: lines.join("\n") }],
-    details: result,
+    details: omitUndefined(result),
     ...(result.status !== "completed" ? { isError: true } : {}),
   };
 }
@@ -1659,7 +1649,10 @@ const questionExtension = defineExtension({
           };
         await api.details(
           {
-            questions,
+            questions: questions.map(({ options, ...question }) => ({
+              ...omitUndefined(question),
+              options: options.map((option) => omitUndefined(option)),
+            })),
             taskId: String(api.taskId),
             createdAt: new Date(api.now()).toISOString(),
           },
@@ -2150,14 +2143,16 @@ export async function openInteractivePiSession(
     );
   }
   registry.install(
-    createConcordSkillsExtension({
-      reviewedCommands: Boolean(requestCommand),
-      systemContext: config.systemContext,
-      loadSystemContext: config.loadSystemContext,
-      loadWorkspaceSkills: config.loadWorkspaceSkills,
-      lookupWorkspaceContext: config.lookupWorkspaceContext,
-      resolveActor: resolveActiveActor,
-    }),
+    createConcordSkillsExtension(
+      omitUndefined({
+        reviewedCommands: Boolean(requestCommand),
+        systemContext: config.systemContext,
+        loadSystemContext: config.loadSystemContext,
+        loadWorkspaceSkills: config.loadWorkspaceSkills,
+        lookupWorkspaceContext: config.lookupWorkspaceContext,
+        resolveActor: resolveActiveActor,
+      }),
+    ),
   );
 
   const activeContextWindow = () =>
@@ -2188,7 +2183,7 @@ export async function openInteractivePiSession(
         models,
         registry,
         env: () => env,
-        onReport: config.onReport,
+        ...(config.onReport !== undefined ? { onReport: config.onReport } : {}),
         settings: () => {
           const cacheRetention =
             config.cacheRetention ??
@@ -2611,7 +2606,10 @@ export async function openInteractivePiSession(
       await configureActiveModel(provider, model);
     },
     getModel() {
-      return { ...activeModel, agentProfileId: registeredProfileId };
+      return {
+        ...activeModel,
+        ...(registeredProfileId ? { agentProfileId: registeredProfileId } : {}),
+      };
     },
     async abort(actorUserId?: string) {
       const attributedTaskIds: TaskId[] = [];

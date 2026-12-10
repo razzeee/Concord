@@ -19,7 +19,7 @@ export type MappedFeature = {
   revision: string | null;
   workspaceId: string;
   connectionId: string;
-  draftContext?: ImpactDraftContext;
+  draftContext?: ImpactDraftContext | undefined;
 };
 
 export function DesignImpact({

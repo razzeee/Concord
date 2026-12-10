@@ -61,7 +61,7 @@ export function DeliveryMergeReceipt({
 }: {
   workspaceId: string;
   receipt: MergeReceipt;
-  mergeSha?: string | null;
+  mergeSha?: string | null | undefined;
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
