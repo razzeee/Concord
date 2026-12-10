@@ -1,6 +1,6 @@
 {
-  "id": "66fdb920-989e-4d4a-bf09-65cec042b9a0",
-  "prevId": "1dce8614-1e01-41b8-8c9b-9e8cf6388238",
+  "id": "547b3901-c025-44eb-80ba-030647b0d4c6",
+  "prevId": "f1ceb737-2789-4700-9edd-5ffbbe60bf2b",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -980,6 +980,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "workbench_command": {
+          "name": "workbench_command",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "stale_at": {
           "name": "stale_at",
@@ -7132,6 +7139,12 @@
           "notNull": true,
           "default": 1
         },
+        "refresh_generation": {
+          "name": "refresh_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
         "source_generation": {
           "name": "source_generation",
           "type": "integer",
@@ -8593,6 +8606,24 @@
           "primaryKey": false,
           "notNull": false
         },
+        "folded_text": {
+          "name": "folded_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "folded_prompt": {
+          "name": "folded_prompt",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "link_id": {
+          "name": "link_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "terms": {
           "name": "terms",
           "type": "text[]",
@@ -8687,6 +8718,12 @@
           "primaryKey": false,
           "notNull": true,
           "default": false
+        },
+        "journal_identity": {
+          "name": "journal_identity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         }
       },
       "indexes": {},
