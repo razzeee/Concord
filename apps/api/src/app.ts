@@ -105,6 +105,7 @@ import {
   fileSearchResultSchema,
   contextDraftPreviewSchema,
   contextDraftSchema,
+  retryDraftBranchCheckJobSchema,
   createAnalysisSessionRequestSchema,
   createContextDraftSchema,
   impactReportDraftSchema,
@@ -164,6 +165,7 @@ import {
   analysisSessions,
   applicationIndexRuns,
   contextDrafts,
+  draftSourceMatches,
   contextIndexRuns,
   contextReviews,
   createDatabase,
@@ -930,6 +932,23 @@ export async function createApp(options: AppOptions) {
       return event && verifiedDraftReceipt(executor, workspaceId, event);
     }
 
+    const clearedPublicationFailure = {
+      publicationError: null,
+      publicationFailureCode: null,
+      branchCheckRequestId: null,
+      branchCheckExpiresAt: null,
+    };
+
+    function draftPublicationError(draft: typeof contextDrafts.$inferSelect) {
+      if (
+        draft.publicationError === "checking_branch" &&
+        (!draft.branchCheckExpiresAt ||
+          draft.branchCheckExpiresAt.getTime() <= Date.now())
+      )
+        return "branch_unavailable";
+      return draft.publicationError;
+    }
+
     async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
       const [review] = await db
         .select()
@@ -954,6 +973,9 @@ export async function createApp(options: AppOptions) {
         artifact: draft.artifact,
         markdown: draft.renderedMarkdown,
         publicationOperationId: draft.publicationOperationId,
+        ...(draft.status === "draft" && draft.publicationError
+          ? { publicationError: draftPublicationError(draft) }
+          : {}),
         conflictRevision: draft.conflictRevision,
         conflicts: draft.conflicts,
         branch: draft.branch,
@@ -1014,6 +1036,32 @@ export async function createApp(options: AppOptions) {
       });
     }
 
+    function requireSettledDraftSource(
+      connection: typeof repositoryConnections.$inferSelect | undefined,
+    ) {
+      if (connection?.pendingUrl)
+        throw new HttpError(
+          409,
+          "repository_change_pending",
+          "Wait for the pending context repository change to finish, then try again.",
+        );
+    }
+
+    async function lockDraftSource(tx: Transaction, connectionId: string) {
+      const [connection] = await tx
+        .select()
+        .from(repositoryConnections)
+        .where(
+          and(
+            eq(repositoryConnections.id, connectionId),
+            isNull(repositoryConnections.deletedAt),
+          ),
+        )
+        .for("share");
+      requireSettledDraftSource(connection);
+      return connection;
+    }
+
     async function contextSource(
       userId: string,
       workspaceId: string,
@@ -1031,6 +1079,7 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .limit(1);
+      requireSettledDraftSource(connection);
       if (!connection?.url || !connection.currentRevision)
         throw new HttpError(
           409,
@@ -1572,13 +1621,13 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
       draftId: string,
       executor: SqlExecutor = db,
-      options: { allowArchived?: boolean } = {},
+      options: { allowArchived?: boolean; lock?: boolean } = {},
     ) {
       await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
       const draftNumber = parsePositiveResourceNumber(draftId);
       if (draftNumber === null && !idSchema.safeParse(draftId).success)
         throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
-      const [draft] = await executor
+      const query = executor
         .select()
         .from(contextDrafts)
         .where(
@@ -1590,6 +1639,7 @@ export async function createApp(options: AppOptions) {
           ),
         )
         .limit(1);
+      const [draft] = await (options.lock ? query.for("update") : query);
       if (!draft)
         throw new HttpError(
           404,
@@ -2152,6 +2202,32 @@ export async function createApp(options: AppOptions) {
       return Number(result!.sequence);
     }
 
+    function needsDraftBranchCheck(
+      draft: typeof contextDrafts.$inferSelect,
+      connection: typeof repositoryConnections.$inferSelect | undefined,
+    ) {
+      return (
+        connection &&
+        draftSourceMatches(draft, connection) &&
+        (draft.publicationError === "checking_branch" ||
+          (draft.publicationError === "branch_unavailable" &&
+            (!connection.synchronizedAt ||
+              connection.synchronizedAt <= draft.updatedAt)))
+      );
+    }
+
+    function requireVerifiedDraftHead(
+      draft: typeof contextDrafts.$inferSelect,
+      connection: typeof repositoryConnections.$inferSelect | undefined,
+    ) {
+      if (needsDraftBranchCheck(draft, connection))
+        throw new HttpError(
+          409,
+          "branch_check_required",
+          "Check the context branch before continuing. Your draft is saved.",
+        );
+    }
+
     async function prepareDraft(
       userId: string,
       workspaceId: string,
@@ -2164,12 +2240,14 @@ export async function createApp(options: AppOptions) {
       );
       if (
         source.revision !== draft.baseRevision ||
-        source.connection.generation !== draft.baseGeneration
+        !draftSourceMatches(draft, source.connection)
       ) {
+        requireVerifiedDraftHead(draft, source.connection);
         await db
           .update(contextDrafts)
           .set({
             status: "stale",
+            ...clearedPublicationFailure,
             conflictRevision: source.revision,
             updatedAt: new Date(),
           })
@@ -5021,8 +5099,9 @@ export async function createApp(options: AppOptions) {
         draft.status === "draft" &&
         (!connection ||
           connection.deletedAt ||
-          connection.currentRevision !== draft.baseRevision ||
-          connection.generation !== draft.baseGeneration);
+          (connection.currentRevision !== draft.baseRevision &&
+            !needsDraftBranchCheck(draft, connection)) ||
+          (!connection.pendingUrl && !draftSourceMatches(draft, connection)));
       return stale
         ? {
             ...draft,
@@ -5154,6 +5233,7 @@ export async function createApp(options: AppOptions) {
               path,
               baseRevision: source.revision,
               baseGeneration: source.connection.generation,
+              baseSourceGeneration: source.connection.sourceGeneration,
               baseContent: null,
               artifact,
               renderedMarkdown,
@@ -5295,7 +5375,7 @@ export async function createApp(options: AppOptions) {
             connection?.currentRevision !== input.baseRevision ||
             connection.status !== "current" ||
             connection.deletedAt ||
-            connection.generation !== source.connection.generation
+            connection.sourceGeneration !== source.connection.sourceGeneration
           )
             throw new HttpError(
               409,
@@ -5311,6 +5391,7 @@ export async function createApp(options: AppOptions) {
               path,
               baseRevision: source.revision,
               baseGeneration: connection.generation,
+              baseSourceGeneration: connection.sourceGeneration,
               artifact,
               baseContent: null,
               renderedMarkdown: renderContextArtifact("", artifact),
@@ -5498,6 +5579,7 @@ export async function createApp(options: AppOptions) {
               path,
               baseRevision: source.revision,
               baseGeneration: source.connection.generation,
+              baseSourceGeneration: source.connection.sourceGeneration,
               artifact,
               renderedMarkdown: renderContextArtifact("", artifact),
             },
@@ -5669,7 +5751,7 @@ export async function createApp(options: AppOptions) {
             context.deletedAt ||
             context.status !== "current" ||
             context.currentRevision !== source.revision ||
-            context.generation !== source.connection.generation
+            context.sourceGeneration !== source.connection.sourceGeneration
           )
             throw new HttpError(
               409,
@@ -5686,6 +5768,7 @@ export async function createApp(options: AppOptions) {
             path: input.path,
             baseRevision: source.revision,
             baseGeneration: source.connection.generation,
+            baseSourceGeneration: source.connection.sourceGeneration,
             baseContent: baseFile?.content ?? null,
             mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
             artifact,
@@ -5712,29 +5795,16 @@ export async function createApp(options: AppOptions) {
           workspaceId: string;
           draftId: string;
         };
-        let draft = await loadDraft(user.id, workspaceId, draftId, db, {
+        const draft = await loadDraft(user.id, workspaceId, draftId, db, {
           allowArchived: true,
         });
-        if (draft.status === "draft") {
-          const [connection] = await db
-            .select()
-            .from(repositoryConnections)
-            .where(eq(repositoryConnections.id, draft.connectionId))
-            .limit(1);
-          if (
-            !connection ||
-            connection.deletedAt ||
-            connection.currentRevision !== draft.baseRevision ||
-            connection.generation !== draft.baseGeneration
-          ) {
-            draft = {
-              ...draft,
-              status: "stale",
-              conflictRevision: connection?.currentRevision ?? null,
-            };
-          }
-        }
-        return publicDraft(draft);
+        if (draft.status !== "draft") return publicDraft(draft);
+        const connections = await db
+          .select()
+          .from(repositoryConnections)
+          .where(eq(repositoryConnections.id, draft.connectionId))
+          .limit(1);
+        return publicDraft(withDraftStaleness(draft, connections));
       },
     );
 
@@ -5994,10 +6064,23 @@ export async function createApp(options: AppOptions) {
               "draft_changed",
               "The draft changed while publication was being prepared; review the latest preview",
             );
+          const connection = await lockDraftSource(tx, current.connectionId);
+          if (
+            connection?.currentRevision !== current.baseRevision ||
+            !draftSourceMatches(current, connection)
+          ) {
+            requireVerifiedDraftHead(current, connection);
+            throw new HttpError(
+              409,
+              "stale_base",
+              "The context repository changed while publication was being prepared.",
+            );
+          }
           const [publishing] = await tx
             .update(contextDrafts)
             .set({
               status: "publishing",
+              ...clearedPublicationFailure,
               publicationOperationId: operationId,
               publishRequestedAt: requestedAt,
               updatedAt: requestedAt,
@@ -6035,6 +6118,72 @@ export async function createApp(options: AppOptions) {
             },
           });
           return publishing!;
+        });
+        return reply.code(202).send(await publicDraft(updated));
+      },
+    );
+
+    app.post(
+      "/api/workspaces/:workspaceId/drafts/:draftId/check-source",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId, draftId } = request.params as {
+          workspaceId: string;
+          draftId: string;
+        };
+        const updated = await db.transaction(async (tx) => {
+          const draft = await loadDraft(user.id, workspaceId, draftId, tx, {
+            lock: true,
+          });
+          const issue = draftPublicationError(draft);
+          if (
+            draft.status !== "draft" ||
+            !draft.publicationOperationId ||
+            (issue !== "checking_branch" && issue !== "branch_unavailable")
+          )
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "Reload the draft before checking its source.",
+            );
+          if (issue === "checking_branch") return draft;
+          const operationId = crypto.randomUUID();
+          const [checking] = await tx
+            .update(contextDrafts)
+            .set({
+              publicationError: "checking_branch",
+              branchCheckRequestId: operationId,
+              branchCheckExpiresAt: new Date(Date.now() + 5 * 60_000),
+            })
+            .where(eq(contextDrafts.id, draft.id))
+            .returning();
+          if (!checking)
+            throw new HttpError(
+              409,
+              "draft_changed",
+              "Reload the draft before checking its source.",
+            );
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "draft-branch-check",
+            payload: retryDraftBranchCheckJobSchema.parse({
+              draftId: checking.id,
+              publicationOperationId: draft.publicationOperationId,
+              requestId: operationId,
+            }),
+          });
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "context_draft.source_check_requested",
+            targetType: "context_draft",
+            targetId: checking.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { operationId },
+          });
+          return checking;
         });
         return reply.code(202).send(await publicDraft(updated));
       },
@@ -6096,6 +6245,7 @@ export async function createApp(options: AppOptions) {
           workspaceId,
           draftAction(draft.path),
         );
+        requireVerifiedDraftHead(draft, source.connection);
         const currentContent =
           source.files.find((file) => file.path === draft.path)?.content ??
           null;
@@ -6143,16 +6293,8 @@ export async function createApp(options: AppOptions) {
             sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`,
           );
           const current = await loadDraft(user.id, workspaceId, draftId, tx);
-          const [connection] = await tx
-            .select()
-            .from(repositoryConnections)
-            .where(
-              and(
-                eq(repositoryConnections.id, current.connectionId),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
-            .limit(1);
+          const connection = await lockDraftSource(tx, current.connectionId);
+          requireVerifiedDraftHead(current, connection);
           if (current.updatedAt.getTime() !== draft.updatedAt.getTime())
             throw new HttpError(
               409,
@@ -6161,7 +6303,8 @@ export async function createApp(options: AppOptions) {
             );
           if (
             connection?.currentRevision !== source.revision ||
-            connection.generation !== source.connection.generation
+            connection.id !== source.connection.id ||
+            connection.sourceGeneration !== source.connection.sourceGeneration
           )
             throw new HttpError(
               409,
@@ -6177,6 +6320,7 @@ export async function createApp(options: AppOptions) {
                   .update(contextDrafts)
                   .set({
                     status: "conflicted",
+                    ...clearedPublicationFailure,
                     artifact: merge.artifact,
                     conflictRevision: source.revision,
                     conflictContent: currentContent,
@@ -6191,9 +6335,11 @@ export async function createApp(options: AppOptions) {
                     status: "draft",
                     baseRevision: source.revision,
                     baseGeneration: source.connection.generation,
+                    baseSourceGeneration: source.connection.sourceGeneration,
                     baseContent: currentContent,
                     artifact: merge.artifact!,
                     renderedMarkdown: merge.markdown!,
+                    ...clearedPublicationFailure,
                     conflictRevision: null,
                     conflictContent: null,
                     conflicts: [],
@@ -6331,21 +6477,13 @@ export async function createApp(options: AppOptions) {
             .from(contextDrafts)
             .where(eq(contextDrafts.id, draft.id))
             .limit(1);
-          const [connection] = await tx
-            .select()
-            .from(repositoryConnections)
-            .where(
-              and(
-                eq(repositoryConnections.id, draft.connectionId),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
-            .limit(1);
+          const connection = await lockDraftSource(tx, draft.connectionId);
           if (
             current?.status !== "conflicted" ||
             current.conflictRevision !== input.targetRevision ||
             connection?.currentRevision !== input.targetRevision ||
-            connection.generation !== source.connection.generation
+            connection.id !== source.connection.id ||
+            connection.sourceGeneration !== source.connection.sourceGeneration
           )
             throw new HttpError(
               409,
@@ -6357,7 +6495,9 @@ export async function createApp(options: AppOptions) {
             .set({
               status: "draft",
               baseRevision: input.targetRevision,
+              ...clearedPublicationFailure,
               baseGeneration: source.connection.generation,
+              baseSourceGeneration: source.connection.sourceGeneration,
               baseContent: draft.conflictContent,
               artifact: input.artifact,
               renderedMarkdown,

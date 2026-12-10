@@ -104,6 +104,8 @@ import { commandBodyDigest } from "@concord/commands/protocol";
 import {
   dispatchOutbox,
   recoverWorkbenchCommandJobs,
+  checkDueContextBranches,
+  retryDraftBranchCheck,
   processAnalysisSession,
   processApplicationIndex,
   processContextDraftPublication,
@@ -6545,6 +6547,44 @@ integration("workspace worker durability", () => {
     };
   }
 
+  test("a webhook keeps its receipt without redispatching an index already queued by a branch check", async () => {
+    const fixture = await createForgejoDelivery();
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        status: "current",
+        currentRevision: "b".repeat(40),
+        nextBranchCheckAt: new Date(0),
+      })
+      .where(eq(repositoryConnections.id, fixture.repository.id));
+    const resolve = async () => ({
+      revision: fixture.after,
+      sourceTimestamp: new Date().toISOString(),
+    });
+    await checkDueContextBranches(database.db, resolve, encryptionKey);
+    const dispatchedAt = new Date();
+    await database.db
+      .update(jobOutbox)
+      .set({ dispatchedAt })
+      .where(eq(jobOutbox.queue, "context-reindex"));
+    await processForgejoWebhookDelivery(
+      database.db,
+      {
+        connectionId: fixture.forgejoConnection.id,
+        deliveryId: fixture.delivery.deliveryId,
+      },
+      "delayed-push",
+      resolve,
+      encryptionKey,
+    );
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([
+      { dispatchedAt },
+    ]);
+    expect(
+      await database.db.select().from(gitForgeWebhookDeliveries),
+    ).toMatchObject([{ status: "processed" }]);
+  });
+
   test("Forgejo push reconciles and records the selected branch head once", async () => {
     const fixture = await createForgejoDelivery();
     const resolver = vi.fn<RepositoryResolver>(async () => ({
@@ -7402,6 +7442,18 @@ integration("workspace worker durability", () => {
         ],
       }));
 
+      await database.db
+        .update(repositoryConnections)
+        .set({ nextBranchCheckAt: new Date(0) })
+        .where(eq(repositoryConnections.id, connection!.id));
+      await checkDueContextBranches(
+        database.db,
+        async () => ({
+          revision: baseRevision,
+          sourceTimestamp: new Date().toISOString(),
+        }),
+        encryptionKey,
+      );
       await processContextDraftPublication(
         database.db,
         data,
@@ -7689,12 +7741,269 @@ integration("workspace worker durability", () => {
     },
   );
 
-  test("draft publication records a stale base without calling Git again", async () => {
-    await database.db
-      .update(workspaces)
-      .set({ capabilities: ["core", "product"] })
-      .where(eq(workspaces.id, workspaceId));
-    const baseRevision = "d".repeat(40);
+  const unchanged = "d".repeat(40);
+  const moved = "e".repeat(40);
+  test.each([
+    ["stale_base", moved, "stale", null, null, null, null],
+    ["stale_base", unchanged, "draft", "stale_base", null, null, null],
+    [
+      "internal_error",
+      unchanged,
+      "draft",
+      "publication_rejected",
+      null,
+      null,
+      null,
+    ],
+    [
+      "invalid_snapshot",
+      unchanged,
+      "draft",
+      "invalid_snapshot",
+      null,
+      null,
+      null,
+    ],
+    [
+      "publication_conflict",
+      unchanged,
+      "draft",
+      "publication_conflict",
+      null,
+      null,
+      null,
+    ],
+    [
+      "repository_unavailable",
+      unchanged,
+      "draft",
+      "repository_unavailable",
+      null,
+      null,
+      null,
+    ],
+    ["stale_base", null, "draft", "branch_unavailable", moved, "stale", null],
+    [
+      "stale_base",
+      null,
+      "draft",
+      "branch_unavailable",
+      unchanged,
+      "draft",
+      "stale_base",
+    ],
+    [
+      "publication_conflict",
+      null,
+      "draft",
+      "branch_unavailable",
+      unchanged,
+      "draft",
+      "publication_conflict",
+    ],
+    [
+      "repository_unavailable",
+      null,
+      "draft",
+      "branch_unavailable",
+      unchanged,
+      "draft",
+      "repository_unavailable",
+    ],
+    [
+      "publication_conflict",
+      null,
+      "draft",
+      "branch_unavailable",
+      null,
+      "draft",
+      "branch_unavailable",
+    ],
+  ] as const)(
+    "publication %s, branch %s: %s (%s); retry %s: %s (%s)",
+    async (
+      failure,
+      head,
+      status,
+      issue,
+      retryHead,
+      retryStatus,
+      retryIssue,
+    ) => {
+      await database.db
+        .update(workspaces)
+        .set({ capabilities: ["core", "product"] })
+        .where(eq(workspaces.id, workspaceId));
+      const baseRevision = unchanged;
+      const [connection] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          url: "https://git.example/context.git",
+          ref: "main",
+          status: "current",
+          currentRevision: baseRevision,
+        })
+        .returning();
+      const operationId = crypto.randomUUID();
+      const path = "context/product/features/payments.md";
+      const content =
+        "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nPublished.\n";
+      const baseContent = content.replace("Published.", "Base.");
+      const [draft] = await database.db
+        .insert(contextDrafts)
+        .values({
+          workspaceId,
+          connectionId: connection!.id,
+          createdByUserId: userId,
+          path,
+          baseRevision,
+          baseContent,
+          artifact: {
+            id: "feature-payments",
+            type: "feature",
+            title: "Payments",
+            status: "active",
+            owners: ["product@example.com"],
+            capabilities: ["product"],
+            relationships: [],
+            markdown: "Published.\n",
+          },
+          renderedMarkdown: content,
+          status: "publishing",
+          publicationOperationId: operationId,
+          publishRequestedAt: new Date(),
+        })
+        .returning();
+      const publisher = vi.fn<RepositoryDraftPublisher>(async () => {
+        throw new RepositoryPublicationError(failure);
+      });
+      const data = {
+        workspaceId,
+        draftId: draft!.id,
+        operationId,
+        requestedByUserId: userId,
+        action: "product.use" as const,
+      };
+
+      const resolver = vi.fn<RepositoryResolver>(async () => {
+        if (!head) throw new Error("offline");
+        return { revision: head, sourceTimestamp: new Date().toISOString() };
+      });
+      await processContextDraftPublication(
+        database.db,
+        data,
+        "stale-job",
+        async () => ({
+          revision: baseRevision,
+          files: [{ path, content: baseContent }],
+        }),
+        publisher,
+        encryptionKey,
+        resolver,
+      );
+      await processContextDraftPublication(
+        database.db,
+        data,
+        "retry-job",
+        async () => ({
+          revision: baseRevision,
+          files: [{ path, content: baseContent }],
+        }),
+        publisher,
+        encryptionKey,
+        resolver,
+      );
+
+      expect(publisher).toHaveBeenCalledOnce();
+      expect(resolver).toHaveBeenCalledOnce();
+      expect(
+        await database.db.select().from(repositoryConnections),
+      ).toMatchObject([
+        {
+          currentRevision: head ?? unchanged,
+          generation: connection!.generation,
+        },
+      ]);
+      expect(await database.db.select().from(contextDrafts)).toMatchObject([
+        {
+          status,
+          publishedRevision: null,
+          conflictRevision: status === "stale" ? head : null,
+          renderedMarkdown: content,
+          publicationError: issue,
+          publicationFailureCode: failure,
+        },
+      ]);
+      expect(
+        await database.db
+          .select()
+          .from(sessionEvents)
+          .where(
+            eq(
+              sessionEvents.operationKey,
+              `context-draft-publish:${operationId}`,
+            ),
+          ),
+      ).toMatchObject([
+        {
+          type:
+            status === "stale"
+              ? "context_draft.stale"
+              : "context_draft.publication_failed",
+        },
+      ]);
+      if (retryStatus) {
+        const job = {
+          draftId: draft!.id,
+          publicationOperationId: operationId,
+          requestId: crypto.randomUUID(),
+        };
+        await database.db
+          .update(contextDrafts)
+          .set({
+            publicationError: "checking_branch",
+            branchCheckRequestId: job.requestId,
+            branchCheckExpiresAt: new Date(Date.now() + 60_000),
+          })
+          .where(eq(contextDrafts.id, job.draftId));
+        if (retryHead)
+          resolver.mockResolvedValue({
+            revision: retryHead,
+            sourceTimestamp: new Date().toISOString(),
+          });
+        for (const obsolete of [
+          { ...job, publicationOperationId: crypto.randomUUID() },
+          { ...job, requestId: crypto.randomUUID() },
+        ]) {
+          await retryDraftBranchCheck(
+            database.db,
+            obsolete,
+            resolver,
+            encryptionKey,
+          );
+        }
+        expect(resolver).toHaveBeenCalledOnce();
+        await retryDraftBranchCheck(database.db, job, resolver, encryptionKey);
+        await retryDraftBranchCheck(database.db, job, resolver, encryptionKey);
+        expect(resolver).toHaveBeenCalledTimes(2);
+        expect(await database.db.select().from(contextDrafts)).toMatchObject([
+          {
+            status: retryStatus,
+            conflictRevision: retryStatus === "stale" ? retryHead : null,
+            publicationError: retryIssue,
+            branchCheckRequestId: null,
+            renderedMarkdown: content,
+          },
+        ]);
+        expect(publisher).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
+  test("a superseded branch check cannot finish the replacement request", async () => {
+    const revision = "d".repeat(40);
     const [connection] = await database.db
       .insert(repositoryConnections)
       .values({
@@ -7703,88 +8012,317 @@ integration("workspace worker durability", () => {
         url: "https://git.example/context.git",
         ref: "main",
         status: "current",
-        currentRevision: baseRevision,
+        currentRevision: revision,
       })
       .returning();
-    const operationId = crypto.randomUUID();
-    const path = "context/product/features/payments.md";
-    const content =
-      "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nPublished.\n";
-    const baseContent = content.replace("Published.", "Base.");
-    const [draft] = await database.db
-      .insert(contextDrafts)
+    const job = {
+      draftId: crypto.randomUUID(),
+      publicationOperationId: crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+    };
+    const replacement = crypto.randomUUID();
+    await database.db.insert(contextDrafts).values({
+      id: job.draftId,
+      workspaceId,
+      connectionId: connection!.id,
+      createdByUserId: userId,
+      path: "context/product/features/payments.md",
+      baseRevision: revision,
+      baseContent: null,
+      artifact: {
+        id: "feature-payments",
+        type: "feature",
+        title: "Payments",
+        status: "active",
+        owners: [],
+        capabilities: ["product"],
+        relationships: [],
+        markdown: "Saved.",
+      },
+      renderedMarkdown: "Saved.",
+      publicationOperationId: job.publicationOperationId,
+      publicationError: "checking_branch",
+      publicationFailureCode: "stale_base",
+      branchCheckRequestId: job.requestId,
+      branchCheckExpiresAt: new Date(Date.now() + 60_000),
+    });
+    const resolver = vi.fn<RepositoryResolver>(async () => {
+      await database.db
+        .update(contextDrafts)
+        .set({ branchCheckRequestId: replacement })
+        .where(eq(contextDrafts.id, job.draftId));
+      return { revision, sourceTimestamp: new Date().toISOString() };
+    });
+    await retryDraftBranchCheck(database.db, job, resolver, encryptionKey);
+    expect(resolver).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([
+      {
+        branchCheckRequestId: replacement,
+        publicationError: "checking_branch",
+      },
+    ]);
+  });
+
+  test("background checks leave an unchanged draft base valid and index a changed branch once", async () => {
+    const base = "d".repeat(40);
+    const next = "e".repeat(40);
+    const [connection] = await database.db
+      .insert(repositoryConnections)
       .values({
         workspaceId,
-        connectionId: connection!.id,
-        createdByUserId: userId,
-        path,
-        baseRevision,
-        baseContent,
-        artifact: {
-          id: "feature-payments",
-          type: "feature",
-          title: "Payments",
-          status: "active",
-          owners: ["product@example.com"],
-          capabilities: ["product"],
-          relationships: [],
-          markdown: "Published.\n",
-        },
-        renderedMarkdown: content,
-        status: "publishing",
-        publicationOperationId: operationId,
-        publishRequestedAt: new Date(),
+        kind: "context",
+        status: "current",
+        url: "https://git.example/context.git",
+        ref: "main",
+        currentRevision: base,
+        nextBranchCheckAt: new Date(0),
       })
       .returning();
-    const publisher = vi.fn<RepositoryDraftPublisher>(async () => {
-      throw new RepositoryPublicationError("stale_base");
-    });
-    const data = {
-      workspaceId,
-      draftId: draft!.id,
-      operationId,
-      requestedByUserId: userId,
-      action: "product.use" as const,
-    };
-
-    await processContextDraftPublication(
-      database.db,
-      data,
-      "stale-job",
-      async () => ({
-        revision: baseRevision,
-        files: [{ path, content: baseContent }],
-      }),
-      publisher,
-      encryptionKey,
-    );
-    await processContextDraftPublication(
-      database.db,
-      data,
-      "retry-job",
-      async () => ({
-        revision: baseRevision,
-        files: [{ path, content: baseContent }],
-      }),
-      publisher,
-      encryptionKey,
-    );
-
-    expect(publisher).toHaveBeenCalledOnce();
-    expect(await database.db.select().from(contextDrafts)).toMatchObject([
-      { status: "stale", publishedRevision: null },
-    ]);
+    let revision = base;
+    const resolver = vi.fn<RepositoryResolver>(async () => ({
+      revision,
+      sourceTimestamp: new Date().toISOString(),
+    }));
+    const check = () =>
+      checkDueContextBranches(database.db, resolver, encryptionKey);
+    const makeDue = () =>
+      database.db
+        .update(repositoryConnections)
+        .set({ nextBranchCheckAt: new Date(0) })
+        .where(eq(repositoryConnections.id, connection!.id));
+    await check();
+    await check();
+    expect(resolver).toHaveBeenCalledTimes(1);
+    await makeDue();
+    await check();
     expect(
+      await database.db.select().from(repositoryConnections),
+    ).toMatchObject([
+      {
+        generation: connection!.generation,
+        updatedAt: connection!.updatedAt,
+        synchronizedAt: expect.any(Date),
+        currentRevision: base,
+      },
+    ]);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(0);
+    revision = next;
+    await makeDue();
+    resolver.mockClear();
+    await Promise.all([check(), check()]);
+    expect(resolver).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([
+      { revision: next },
+    ]);
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([
+      { queue: "context-reindex", payload: { revision: next } },
+    ]);
+    await makeDue();
+    await database.db
+      .update(workspaces)
+      .set({ archivedAt: new Date() })
+      .where(eq(workspaces.id, workspaceId));
+    resolver.mockClear();
+    await check();
+    expect(resolver).not.toHaveBeenCalled();
+  });
+
+  test.each(["same branch", "replacement", "failed replacement"] as const)(
+    "an on-demand check overtaken by synchronization only accepts the head of the same source: %s",
+    async (source) => {
+      const { draft, repository, operationId, baseRevision } =
+        await createReviewPublication();
+      const requestId = crypto.randomUUID();
+      if (source === "failed replacement")
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            generation: repository.generation + 1,
+            pendingUrl: "https://git.example/replacement.git",
+            pendingRef: "next",
+            pendingSourceGeneration: repository.sourceGeneration + 1,
+            status: "stale",
+          })
+          .where(eq(repositoryConnections.id, repository.id));
       await database.db
-        .select()
-        .from(sessionEvents)
-        .where(
-          eq(
-            sessionEvents.operationKey,
-            `context-draft-publish:${operationId}`,
-          ),
-        ),
-    ).toMatchObject([{ type: "context_draft.stale" }]);
+        .update(contextDrafts)
+        .set({
+          status: "draft",
+          publicationError: "checking_branch",
+          publicationFailureCode: "publication_conflict",
+          branchCheckRequestId: requestId,
+          branchCheckExpiresAt: new Date(Date.now() + 60_000),
+        })
+        .where(eq(contextDrafts.id, draft.id));
+      await retryDraftBranchCheck(
+        database.db,
+        { draftId: draft.id, publicationOperationId: operationId, requestId },
+        async () => {
+          const now = new Date();
+          if (source === "failed replacement") {
+            await database.db
+              .update(repositoryConnections)
+              .set({
+                pendingUrl: null,
+                pendingRef: null,
+                pendingSourceGeneration: null,
+                status: "current",
+                errorCode: "repository_unavailable",
+                updatedAt: now,
+              })
+              .where(eq(repositoryConnections.id, repository.id));
+            throw new Error("Committed branch unreachable");
+          }
+          await database.db
+            .update(repositoryConnections)
+            .set({
+              ...(source === "replacement"
+                ? {
+                    url: "https://git.example/replacement.git",
+                    sourceGeneration: repository.sourceGeneration + 1,
+                    currentRevision: "9".repeat(40),
+                  }
+                : {}),
+              synchronizedAt: now,
+              updatedAt: now,
+            })
+            .where(eq(repositoryConnections.id, repository.id));
+          if (source === "same branch")
+            throw new Error("Branch check failed after synchronization");
+          return { revision: baseRevision, sourceTimestamp: now.toISOString() };
+        },
+        encryptionKey,
+      );
+      expect(await database.db.select().from(contextDrafts)).toMatchObject([
+        {
+          status: "draft",
+          conflictRevision: null,
+          publicationError:
+            source !== "same branch"
+              ? "branch_unavailable"
+              : "publication_conflict",
+        },
+      ]);
+    },
+  );
+
+  test("one sweep drains overdue sources beyond the old batch limit while a slow source is resolving", async () => {
+    const sources = await database.db
+      .insert(workspaces)
+      .values(
+        Array.from({ length: 60 }, (_, i) => ({
+          name: `Source ${i}`,
+          slug: `due-${i}`,
+        })),
+      )
+      .returning();
+    const revision = "a".repeat(40);
+    await database.db.insert(repositoryConnections).values(
+      sources.map((source, i) => ({
+        workspaceId: source.id,
+        kind: "context" as const,
+        status: "current" as const,
+        url: `https://git.example/${i}.git`,
+        ref: "main",
+        currentRevision: revision,
+        nextBranchCheckAt: new Date(i),
+      })),
+    );
+    let release!: () => void;
+    const slow = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const resolver = vi.fn<RepositoryResolver>(async ({ url }) => {
+      if (url.endsWith("/0.git")) {
+        await slow;
+        throw new Error("unreachable");
+      }
+      if (url.endsWith("/59.git")) release();
+      return { revision, sourceTimestamp: new Date().toISOString() };
+    });
+    await checkDueContextBranches(database.db, resolver, encryptionKey);
+    expect(resolver).toHaveBeenCalledTimes(sources.length);
+    const rows = await database.db.select().from(repositoryConnections);
+    const failed = rows.find((row) => row.status === "unavailable")!;
+    expect(failed.url).toBe("https://git.example/0.git");
+    expect(
+      rows
+        .filter((row) => row.status === "current")
+        .every((row) => row.nextBranchCheckAt < failed.nextBranchCheckAt),
+    ).toBe(true);
+  });
+
+  test("a check of the committed branch retires adopted skills and stales its review without adopting a pending source", async () => {
+    const { repository, token } = await createReviewPublication();
+    const [legacy] = await database.db
+      .insert(workspaceAgentSkills)
+      .values({
+        workspaceId,
+        createdByUserId: userId,
+        name: "Original skill",
+        instructions: "Preexisting instructions.",
+        useCases: ["analysis"],
+      })
+      .returning();
+    const pending = {
+      pendingUrl: "https://git.example/replacement.git",
+      pendingRef: "replacement",
+      pendingCredentialEncrypted: encryptRepositoryCredential(
+        { token: "replacement-token" },
+        encryptionKey,
+      ),
+      pendingSourceGeneration: repository.sourceGeneration + 1,
+      status: "stale" as const,
+      errorCode: null,
+    };
+    await database.db
+      .update(repositoryConnections)
+      .set({
+        ...pending,
+        nextBranchCheckAt: new Date(0),
+      })
+      .where(eq(repositoryConnections.id, repository.id));
+    const revision = "9".repeat(40);
+    const resolver = vi.fn<RepositoryResolver>(async () => ({
+      revision,
+      sourceTimestamp: new Date().toISOString(),
+    }));
+    await checkDueContextBranches(
+      database.db,
+      resolver,
+      encryptionKey,
+      async () => ({
+        revision,
+        files: [
+          {
+            path: ".concord/skill-adoptions.json",
+            content: JSON.stringify({ [legacy!.id]: null }),
+          },
+        ],
+      }),
+    );
+    expect(resolver.mock.calls[0]?.[0]).toMatchObject({
+      url: repository.url,
+      ref: repository.ref,
+      credential: { token },
+    });
+    expect(
+      await database.db.select().from(repositoryConnections),
+    ).toMatchObject([
+      {
+        ...pending,
+        url: repository.url,
+        ref: repository.ref,
+        sourceGeneration: repository.sourceGeneration,
+        currentRevision: revision,
+      },
+    ]);
+    expect(await database.db.select().from(contextReviews)).toMatchObject([
+      { state: "stale" },
+    ]);
+    expect(await database.db.select().from(workspaceAgentSkills)).toMatchObject(
+      [{ retiredAt: expect.any(Date) }],
+    );
   });
 
   test("story publication derives Product permission rather than trusting a caller action", async () => {
@@ -8121,6 +8659,7 @@ integration("workspace worker durability", () => {
         path,
         baseRevision,
         baseGeneration: repository!.generation,
+        baseSourceGeneration: repository!.sourceGeneration,
         baseContent: content.replace("Reviewed.", "Base."),
         artifact: {
           id: `${type}-reviewed-payments`,
@@ -8237,6 +8776,50 @@ integration("workspace worker durability", () => {
     expect(fixture.publisher).toHaveBeenCalledOnce();
     expect(await database.db.select().from(contextDrafts)).toMatchObject([
       { status: "reviewing" },
+    ]);
+  });
+
+  test("a rejected replacement during publication leaves the verified review target usable", async () => {
+    const fixture = await createReviewPublication(async (repositoryId) => {
+      await database.db
+        .update(repositoryConnections)
+        .set({
+          generation: sql`${repositoryConnections.generation} + 1`,
+          status: "current",
+          errorCode: "repository_unavailable",
+        })
+        .where(eq(repositoryConnections.id, repositoryId));
+    });
+    expect(fixture.publisher).toHaveBeenCalledOnce();
+    const [review] = await database.db.select().from(contextReviews);
+    await processContextReviewOpening(
+      database.db,
+      {
+        ...fixture.data,
+        reviewId: review!.id,
+        generation: review!.generation,
+      },
+      "review-after-rejected-replacement",
+      () => ({
+        testConnection: vi.fn(),
+        listRepositories: vi.fn(),
+        ensureWorkspaceRepository: vi.fn(),
+        ensureRepositoryWebhook: vi.fn(),
+        ensurePullRequest: async () => ({
+          id: 91,
+          number: 12,
+          url: "https://forge.example.test/worker/context/pulls/12",
+          state: "open",
+          head: { ref: review!.headBranch, revision: fixture.headRevision },
+          base: { ref: "main", revision: fixture.baseRevision },
+          merged: false,
+          mergeRevision: null,
+        }),
+      }),
+      encryptionKey,
+    );
+    expect(await database.db.select().from(contextReviews)).toMatchObject([
+      { state: "open", externalPullRequestId: 91 },
     ]);
   });
 

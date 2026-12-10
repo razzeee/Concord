@@ -79,6 +79,7 @@ integration("walking-skeleton API", () => {
     provider: "concord",
   };
   let repositoryFiles: { path: string; content: string }[] = [];
+  let duringDraftPreview: (() => Promise<void>) | undefined;
   let forgejoAccount = { id: 42, username: "acceptance" };
   let forgejoRepositories: ForgejoRepository[] = [];
   let forgejoFailure: Error | undefined;
@@ -105,7 +106,10 @@ integration("walking-skeleton API", () => {
         revision: input.revision,
         files: repositoryFiles,
       }),
-      repositoryDraftPreviewer: async () => ({ diff: "exact preview" }),
+      repositoryDraftPreviewer: async () => {
+        await duringDraftPreview?.();
+        return { diff: "exact preview" };
+      },
       gitForgeProviderFactory: (
         _provider,
         _baseUrl,
@@ -138,6 +142,7 @@ integration("walking-skeleton API", () => {
 
   beforeEach(async () => {
     repositoryFiles = [];
+    duringDraftPreview = undefined;
     forgejoAccount = { id: 42, username: "acceptance" };
     forgejoRepositories = [];
     forgejoFailure = undefined;
@@ -8555,6 +8560,169 @@ integration("walking-skeleton API", () => {
     ).toHaveLength(1);
   });
 
+  test.each(["failed", "verified"])(
+    "a pending replacement preserves a failed draft and fences publication and rebase: %s",
+    async (outcome) => {
+      const cookie = await signIn();
+      const headers = { cookie, origin };
+      const workspace = await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Pending source",
+          slug: "pending-source",
+          capabilities: ["core", "product"],
+        },
+      });
+      const workspaceId = workspace.json().id;
+      await database.db.insert(repositoryConnections).values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/current.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      });
+      const prefix = `/api/workspaces/${workspaceId}`;
+      const started = await app.inject({
+        method: "POST",
+        url: `${prefix}/drafts`,
+        headers,
+        payload: {
+          path: "context/product/stories/checkout.md",
+          artifact: {
+            id: "story-checkout",
+            type: "story",
+            title: "Checkout",
+            status: "proposed",
+            owners: ["product@example.com"],
+            capabilities: ["product"],
+            relationships: [],
+            markdown:
+              "## Description\nCheckout.\n\n## Acceptance criteria\n- Checkout succeeds.\n",
+          },
+        },
+      });
+      expect(started.statusCode, started.body).toBe(201);
+      const draftId = started.json().id;
+      const url = `${prefix}/drafts/${draftId}`;
+      await database.db
+        .update(contextDrafts)
+        .set({
+          publicationOperationId: crypto.randomUUID(),
+          publicationError: "branch_unavailable",
+          publicationFailureCode: "publication_conflict",
+        })
+        .where(eq(contextDrafts.id, draftId));
+      const preview = await app.inject({
+        method: "POST",
+        url: `${url}/preview`,
+        headers,
+      });
+      expect(preview.statusCode, preview.body).toBe(200);
+      const publish = () =>
+        app.inject({
+          method: "POST",
+          url: `${url}/publish`,
+          headers,
+          payload: { contentHash: preview.json().contentHash },
+        });
+      duringDraftPreview = async () => {
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            generation: 2,
+            pendingSourceGeneration: 2,
+            pendingUrl: "https://git.example/replacement.git",
+            pendingRef: "next",
+            status: "stale",
+          })
+          .where(eq(repositoryConnections.workspaceId, workspaceId));
+      };
+      const pending = { error: { code: "repository_change_pending" } };
+      expect((await publish()).json()).toMatchObject(pending);
+      duringDraftPreview = undefined;
+      for (const action of ["preview", "rebase"]) {
+        const response = await app.inject({
+          method: "POST",
+          url: `${url}/${action}`,
+          headers,
+          ...(action === "rebase" ? { payload: {} } : {}),
+        });
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json()).toMatchObject(pending);
+      }
+      expect((await publish()).json()).toMatchObject(pending);
+      const preserved = {
+        id: draftId,
+        status: "draft",
+        publicationError: "branch_unavailable",
+        conflictRevision: null,
+      };
+      expect((await app.inject({ url, headers })).json()).toMatchObject(
+        preserved,
+      );
+      for (const list of ["drafts?status=draft", "stories/drafts"]) {
+        expect(
+          (await app.inject({ url: `${prefix}/${list}`, headers })).json()
+            .drafts,
+        ).toMatchObject([preserved]);
+      }
+      expect(
+        await database.db
+          .select()
+          .from(jobOutbox)
+          .where(eq(jobOutbox.queue, "context-draft-publish")),
+      ).toHaveLength(0);
+      const retry = await app.inject({
+        method: "POST",
+        url: `${url}/check-source`,
+        headers,
+      });
+      expect(retry.statusCode, retry.body).toBe(202);
+      await database.db
+        .update(repositoryConnections)
+        .set({
+          ...(outcome === "verified"
+            ? {
+                url: "https://git.example/replacement.git",
+                ref: "next",
+                sourceGeneration: 2,
+              }
+            : { errorCode: "repository_unavailable" }),
+          pendingUrl: null,
+          pendingRef: null,
+          pendingSourceGeneration: null,
+          status: "current",
+        })
+        .where(eq(repositoryConnections.workspaceId, workspaceId));
+      if (outcome === "failed") {
+        expect((await app.inject({ url, headers })).json().status).toBe(
+          "draft",
+        );
+        const retriedPreview = await app.inject({
+          method: "POST",
+          url: `${url}/preview`,
+          headers,
+        });
+        expect(retriedPreview.statusCode, retriedPreview.body).toBe(200);
+        const queued = await app.inject({
+          method: "POST",
+          url: `${url}/publish`,
+          headers,
+          payload: { contentHash: retriedPreview.json().contentHash },
+        });
+        expect(queued.statusCode, queued.body).toBe(202);
+        return;
+      }
+      expect((await app.inject({ url, headers })).json().status).toBe("stale");
+      expect((await publish()).json()).toMatchObject({
+        error: { code: "stale_base" },
+      });
+    },
+  );
+
   test("a clean rebase adopts the current source without publishing and can be abandoned", async () => {
     const cookie = await signIn();
     const workspaceId = (
@@ -8588,6 +8756,13 @@ integration("walking-skeleton API", () => {
       payload: { path },
     });
     const draftId = started.json<{ id: string }>().id;
+    const checkSource = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts/${draftId}/check-source`,
+        headers: { cookie, origin },
+      });
+    expect((await checkSource()).statusCode).toBe(409);
     await app.inject({
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
@@ -8598,6 +8773,58 @@ integration("walking-skeleton API", () => {
       },
     });
 
+    await database.db
+      .update(contextDrafts)
+      .set({
+        publicationError: "branch_unavailable",
+        publicationOperationId: crypto.randomUUID(),
+      })
+      .where(eq(contextDrafts.id, draftId));
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: "b".repeat(40), synchronizedAt: new Date(0) })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const unavailable = await app.inject({
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie },
+    });
+    expect(unavailable.json()).toMatchObject({
+      status: "draft",
+      publicationError: "branch_unavailable",
+    });
+    const [checking, concurrent] = await Promise.all([
+      checkSource(),
+      checkSource(),
+    ]);
+    expect(checking.statusCode, checking.body).toBe(202);
+    expect(checking.json().publicationError).toBe("checking_branch");
+    expect(concurrent.statusCode).toBe(202);
+    const jobs = () =>
+      database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "draft-branch-check"));
+    const queued = await jobs();
+    expect(queued).toHaveLength(1);
+    expect(queued[0]!.payload).toEqual({
+      draftId,
+      publicationOperationId: checking.json().publicationOperationId,
+      requestId: queued[0]!.id,
+    });
+    await database.db
+      .update(contextDrafts)
+      .set({ branchCheckExpiresAt: new Date(0) })
+      .where(eq(contextDrafts.id, draftId));
+    const expired = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}`,
+      headers: { cookie },
+    });
+    expect(expired.json().publicationError).toBe("branch_unavailable");
+    expect((await checkSource()).json().publicationError).toBe(
+      "checking_branch",
+    );
+    expect(await jobs()).toHaveLength(2);
     const currentRevision = "b".repeat(40);
     repositoryFiles = [
       {
@@ -8609,11 +8836,31 @@ integration("walking-skeleton API", () => {
       .update(repositoryConnections)
       .set({ currentRevision })
       .where(eq(repositoryConnections.workspaceId, workspaceId));
-    const stalePreview = await app.inject({
+    const previewAfterCheck = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`,
+        headers: { cookie, origin },
+      });
+    expect((await previewAfterCheck()).json().error.code).toBe(
+      "branch_check_required",
+    );
+    const unverifiedRebase = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`,
+      url: `/api/workspaces/${workspaceId}/drafts/${draftId}/rebase`,
       headers: { cookie, origin },
+      payload: {},
     });
+    expect(unverifiedRebase.json().error.code).toBe("branch_check_required");
+    await database.db
+      .update(contextDrafts)
+      .set({ publicationError: "branch_unavailable" })
+      .where(eq(contextDrafts.id, draftId));
+    await database.db
+      .update(repositoryConnections)
+      .set({ synchronizedAt: new Date() })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    const stalePreview = await previewAfterCheck();
     expect(stalePreview.statusCode).toBe(409);
     expect(stalePreview.json()).toMatchObject({
       error: { code: "stale_base" },
@@ -8660,6 +8907,8 @@ integration("walking-skeleton API", () => {
     ).toEqual([
       "workspace.created",
       "context_draft.created",
+      "context_draft.source_check_requested",
+      "context_draft.source_check_requested",
       "context_draft.rebased",
       "context_draft.abandoned",
     ]);

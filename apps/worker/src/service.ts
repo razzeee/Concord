@@ -12,6 +12,7 @@ import {
   commandResultSchema,
   commandSchema,
   commandTerminalStatusSchema,
+  runnerResolveResponseSchema,
   idSchema,
   type CommandJob,
 } from "@concord/contracts";
@@ -79,6 +80,9 @@ import {
   analysisSessionJobSchema,
   applicationReindexJobSchema,
   contextDraftPublicationJobSchema,
+  contextBranchCheckJobSchema,
+  publicationFailureCodeSchema,
+  retryDraftBranchCheckJobSchema,
   contextReindexJobSchema,
   contextReviewOpeningJobSchema,
   gitForgeWebhookJobSchema,
@@ -107,6 +111,7 @@ import {
   analysisSessions,
   applicationIndexRuns,
   contextDrafts,
+  draftSourceMatches,
   contextIndexRuns,
   contextReviews,
   createDatabase,
@@ -2151,22 +2156,34 @@ async function saveProvisionedRepository(
   });
 }
 
-function repositoryObservationMatches(
+function repositorySourceMatches(
   current: typeof repositoryConnections.$inferSelect,
   observed: typeof repositoryConnections.$inferSelect,
 ) {
   return (
-    current.generation === observed.generation &&
+    current.id === observed.id &&
     current.sourceGeneration === observed.sourceGeneration &&
-    current.currentRevision === observed.currentRevision &&
-    current.status === observed.status &&
-    current.updatedAt.getTime() === observed.updatedAt.getTime() &&
     current.url === observed.url &&
     current.ref === observed.ref &&
     current.credentialEncrypted === observed.credentialEncrypted &&
     current.gitForgeConnectionId === observed.gitForgeConnectionId &&
     current.externalRepositoryId === observed.externalRepositoryId &&
-    current.defaultBranch === observed.defaultBranch &&
+    current.fullName === observed.fullName &&
+    current.defaultBranch === observed.defaultBranch
+  );
+}
+
+function repositoryObservationMatches(
+  current: typeof repositoryConnections.$inferSelect,
+  observed: typeof repositoryConnections.$inferSelect,
+) {
+  return (
+    repositorySourceMatches(current, observed) &&
+    current.generation === observed.generation &&
+    current.currentRevision === observed.currentRevision &&
+    current.status === observed.status &&
+    current.synchronizedAt?.getTime() === observed.synchronizedAt?.getTime() &&
+    current.updatedAt.getTime() === observed.updatedAt.getTime() &&
     current.pendingUrl === observed.pendingUrl &&
     current.pendingRef === observed.pendingRef &&
     current.pendingCredentialEncrypted ===
@@ -2176,7 +2193,7 @@ function repositoryObservationMatches(
 }
 
 async function synchronizedSkillFiles(
-  db: Database,
+  db: Pick<Database, "select">,
   repository: typeof repositoryConnections.$inferSelect,
   reader: RepositorySnapshotReader | undefined,
   source: Parameters<RepositorySnapshotReader>[0],
@@ -2194,6 +2211,356 @@ async function synchronizedSkillFiles(
   if (snapshot.revision !== source.revision)
     throw new Error("revision_mismatch");
   return snapshot.files;
+}
+
+async function persistBranchRevision(
+  tx: Transaction,
+  repository: typeof repositoryConnections.$inferSelect,
+  head: Awaited<ReturnType<RepositoryResolver>>,
+  operationId: string,
+  synchronizedAt: Date,
+  guidanceFiles: Awaited<ReturnType<typeof synchronizedSkillFiles>>,
+  nextBranchCheckAt?: Date,
+) {
+  const { url, ref } = repository;
+  if (!url || !ref) throw new Error("Repository connection has no source");
+  const sourceTimestamp = new Date(head.sourceTimestamp);
+  await retireAdoptedSkills(tx, repository.workspaceId, guidanceFiles);
+  await tx
+    .insert(repositoryRevisions)
+    .values({
+      connectionId: repository.id,
+      operationId,
+      revision: head.revision,
+      url,
+      ref,
+      sourceGeneration: repository.sourceGeneration,
+      sourceTimestamp,
+      synchronizedAt,
+    })
+    .onConflictDoNothing({ target: repositoryRevisions.operationId });
+  await tx
+    .update(repositoryConnections)
+    .set({
+      ...(repository.pendingUrl
+        ? {}
+        : { status: "current" as const, errorCode: null }),
+      currentRevision: head.revision,
+      sourceTimestamp,
+      synchronizedAt,
+      nextBranchCheckAt,
+      updatedAt: synchronizedAt,
+    })
+    .where(eq(repositoryConnections.id, repository.id));
+  await enqueueRepositoryReindex(
+    tx,
+    repository,
+    head.revision,
+    repository.kind !== "context" ||
+      repository.currentRevision !== head.revision,
+  );
+  await tx
+    .update(contextReviews)
+    .set({ state: "stale", updatedAt: synchronizedAt })
+    .where(
+      and(
+        eq(contextReviews.connectionId, repository.id),
+        eq(contextReviews.targetBranch, ref.replace(/^refs\/heads\//, "")),
+        ne(contextReviews.targetRevision, head.revision),
+        inArray(contextReviews.state, ["open", "approved", "unavailable"]),
+      ),
+    );
+}
+
+const checkableContextBranch = and(
+  eq(repositoryConnections.kind, "context"),
+  isNull(repositoryConnections.deletedAt),
+  ne(repositoryConnections.url, ""),
+  ne(repositoryConnections.ref, ""),
+  or(
+    sql`${repositoryConnections.pendingUrl} is not null`,
+    inArray(repositoryConnections.status, ["current", "unavailable"]),
+    and(
+      eq(repositoryConnections.status, "stale"),
+      sql`${repositoryConnections.errorCode} is not null`,
+    ),
+  ),
+  sql`${repositoryConnections.currentRevision} is not null`,
+  isNull(workspaces.archivedAt),
+);
+
+async function checkContextBranch(
+  db: Database,
+  connectionId: string,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+  dueBefore?: Date,
+) {
+  const source = (executor: Pick<Database, "select">) =>
+    executor
+      .select({ repository: repositoryConnections })
+      .from(repositoryConnections)
+      .innerJoin(
+        workspaces,
+        eq(workspaces.id, repositoryConnections.workspaceId),
+      )
+      .where(
+        and(checkableContextBranch, eq(repositoryConnections.id, connectionId)),
+      );
+  const [selected] = await source(db);
+  if (!selected) return null;
+  const observed = selected.repository;
+  const { url, ref } = observed;
+  if (!url || !ref) return null;
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`select pg_advisory_xact_lock(hashtext(${`context-branch-check:${connectionId}`}))`,
+    );
+    const [locked] = await source(tx);
+    if (!locked) return null;
+    const unchanged = (row: typeof observed) =>
+      repositoryObservationMatches(row, observed) &&
+      row.nextBranchCheckAt.getTime() === observed.nextBranchCheckAt.getTime();
+    const supersedingHead = (
+      row: typeof observed,
+      resolvedRevision?: string,
+    ) =>
+      repositorySourceMatches(row, observed) &&
+      (row.currentRevision === resolvedRevision ||
+        ((row.status === "current" || row.pendingUrl) &&
+          row.synchronizedAt &&
+          row.synchronizedAt.getTime() >
+            (observed.synchronizedAt?.getTime() ?? -Infinity)))
+        ? row.currentRevision
+        : null;
+    if (!unchanged(locked.repository))
+      return supersedingHead(locked.repository);
+    if (dueBefore && locked.repository.nextBranchCheckAt > dueBefore)
+      return null;
+
+    let head: Awaited<ReturnType<RepositoryResolver>> | null = null;
+    let guidanceFiles: Awaited<ReturnType<typeof synchronizedSkillFiles>> = [];
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const credential = observed.credentialEncrypted
+        ? decryptRepositoryCredential(
+            observed.credentialEncrypted,
+            encryptionKey,
+          )
+        : undefined;
+      const deadline = new Promise<never>((_, reject) => {
+        timeout = setTimeout(
+          () => reject(new Error("repository_timeout")),
+          15_000,
+        );
+      });
+      head = runnerResolveResponseSchema.parse(
+        await Promise.race([
+          resolver(omitUndefined({ url, ref, credential })),
+          deadline,
+        ]),
+      );
+      if (head.revision !== observed.currentRevision)
+        guidanceFiles = await Promise.race([
+          synchronizedSkillFiles(
+            tx,
+            observed,
+            reader,
+            omitUndefined({ url, revision: head.revision, credential }),
+          ),
+          deadline,
+        ]);
+    } catch {
+      head = null;
+    } finally {
+      clearTimeout(timeout);
+    }
+
+    const [row] = await source(tx).for("update");
+    if (!row) return null;
+    const current = row.repository;
+    if (!unchanged(current)) return supersedingHead(current, head?.revision);
+    const now = new Date();
+    const nextBranchCheckAt = new Date(
+      now.getTime() + (head ? 15 : 60) * 60_000,
+    );
+    if (!head) {
+      await tx
+        .update(repositoryConnections)
+        .set({
+          nextBranchCheckAt,
+          ...(current.pendingUrl || current.status === "unavailable"
+            ? {}
+            : {
+                status: "unavailable" as const,
+                errorCode: "repository_unavailable",
+                updatedAt: now,
+              }),
+        })
+        .where(eq(repositoryConnections.id, current.id));
+      return null;
+    }
+    if (head.revision === current.currentRevision) {
+      await tx
+        .update(repositoryConnections)
+        .set({
+          synchronizedAt: now,
+          nextBranchCheckAt,
+          ...(!current.pendingUrl && current.status !== "current"
+            ? {
+                status: "current" as const,
+                errorCode: null,
+                updatedAt: now,
+              }
+            : {}),
+        })
+        .where(eq(repositoryConnections.id, current.id));
+    } else {
+      const operationId = crypto.randomUUID();
+      await persistBranchRevision(
+        tx,
+        current,
+        head,
+        operationId,
+        now,
+        guidanceFiles,
+        nextBranchCheckAt,
+      );
+      await tx.insert(sessionEvents).values({
+        workspaceId: current.workspaceId,
+        type: "repository.synchronized",
+        payload: {
+          connectionId: current.id,
+          kind: current.kind,
+          operationId,
+          revision: head.revision,
+        },
+      });
+      await recordAudit(tx, {
+        workspaceId: current.workspaceId,
+        actorId: null,
+        action: "repository.synchronized",
+        targetType: "repository",
+        targetId: current.id,
+        requestId: operationId,
+        outcome: "succeeded",
+        metadata: {
+          revision: head.revision,
+          previousRevision: current.currentRevision,
+        },
+      });
+    }
+    return head.revision;
+  });
+}
+
+export async function checkDueContextBranches(
+  db: Database,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+) {
+  const cutoff = new Date();
+  for (;;) {
+    const rows = await db
+      .select({ id: repositoryConnections.id })
+      .from(repositoryConnections)
+      .innerJoin(
+        workspaces,
+        eq(workspaces.id, repositoryConnections.workspaceId),
+      )
+      .where(
+        and(
+          checkableContextBranch,
+          sql`${repositoryConnections.nextBranchCheckAt} <= ${cutoff.toISOString()}`,
+        ),
+      )
+      .orderBy(
+        asc(repositoryConnections.nextBranchCheckAt),
+        asc(repositoryConnections.id),
+      )
+      .limit(128);
+    if (!rows.length) return;
+    const due = rows.values();
+    await Promise.all(
+      Array.from({ length: Math.min(6, rows.length) }, async () => {
+        for (const { id } of due)
+          await checkContextBranch(
+            db,
+            id,
+            resolver,
+            encryptionKey,
+            reader,
+            cutoff,
+          );
+      }),
+    );
+  }
+}
+
+function draftAfterBranchCheck(
+  head: string | null,
+  baseRevision: string,
+  failureCode: string | null,
+) {
+  if (head && head !== baseRevision) {
+    return {
+      status: "stale" as const,
+      conflictRevision: head,
+      publicationError: null,
+    };
+  }
+  const displayCode = publicationFailureCodeSchema.safeParse(failureCode);
+  return {
+    status: "draft" as const,
+    conflictRevision: null,
+    publicationError: head
+      ? displayCode.success
+        ? displayCode.data
+        : "publication_rejected"
+      : "branch_unavailable",
+  };
+}
+
+export async function retryDraftBranchCheck(
+  db: Database,
+  input: unknown,
+  resolver: RepositoryResolver,
+  encryptionKey: string,
+  reader?: RepositorySnapshotReader,
+) {
+  const job = retryDraftBranchCheckJobSchema.parse(input);
+  const pending = and(
+    eq(contextDrafts.id, job.draftId),
+    eq(contextDrafts.status, "draft"),
+    eq(contextDrafts.publicationOperationId, job.publicationOperationId),
+    eq(contextDrafts.branchCheckRequestId, job.requestId),
+    sql`${contextDrafts.branchCheckExpiresAt} > now()`,
+    eq(contextDrafts.publicationError, "checking_branch"),
+  );
+  const [draft] = await db.select().from(contextDrafts).where(pending);
+  if (!draft) return;
+  const head = await checkContextBranch(
+    db,
+    draft.connectionId,
+    resolver,
+    encryptionKey,
+    reader,
+  );
+  await db
+    .update(contextDrafts)
+    .set({
+      ...draftAfterBranchCheck(
+        head,
+        draft.baseRevision,
+        draft.publicationFailureCode,
+      ),
+      branchCheckRequestId: null,
+      branchCheckExpiresAt: null,
+      updatedAt: new Date(),
+    })
+    .where(pending);
 }
 
 export async function processRepositorySynchronization(
@@ -3664,14 +4031,15 @@ export async function processForgejoWebhookDelivery(
       }
       if (!repositoryObservationMatches(repository!, prepared.repository))
         return deferChangedObservation(tx);
-      await tx
-        .update(repositoryConnections)
-        .set({
-          status: repository!.currentRevision ? "stale" : "unavailable",
-          errorCode,
-          updatedAt: failedAt,
-        })
-        .where(eq(repositoryConnections.id, repository!.id));
+      if (!repository!.pendingUrl)
+        await tx
+          .update(repositoryConnections)
+          .set({
+            status: repository!.currentRevision ? "stale" : "unavailable",
+            errorCode,
+            updatedAt: failedAt,
+          })
+          .where(eq(repositoryConnections.id, repository!.id));
       await tx
         .update(gitForgeConnections)
         .set({ status: "unavailable", errorCode, updatedAt: failedAt })
@@ -3828,50 +4196,14 @@ export async function processForgejoWebhookDelivery(
     }
     if (!repositoryObservationMatches(repository!, prepared.repository))
       return deferChangedObservation(tx);
-    await retireAdoptedSkills(
+    await persistBranchRevision(
       tx,
-      prepared.repository.workspaceId,
+      repository!,
+      resolved,
+      prepared.delivery.id,
+      synchronizedAt,
       guidanceFiles,
     );
-    await tx
-      .insert(repositoryRevisions)
-      .values({
-        connectionId: repository!.id,
-        operationId: prepared.delivery.id,
-        revision: resolved.revision,
-        url: repository!.url!,
-        ref: repository!.ref!,
-        sourceGeneration: repository!.sourceGeneration,
-        sourceTimestamp,
-        synchronizedAt,
-      })
-      .onConflictDoNothing({ target: repositoryRevisions.operationId });
-    await tx
-      .update(repositoryConnections)
-      .set({
-        status: "current",
-        currentRevision: resolved.revision,
-        sourceTimestamp,
-        synchronizedAt,
-        errorCode: null,
-        updatedAt: synchronizedAt,
-      })
-      .where(eq(repositoryConnections.id, repository!.id));
-    await enqueueRepositoryReindex(tx, repository!, resolved.revision);
-    await tx
-      .update(contextReviews)
-      .set({ state: "stale", updatedAt: synchronizedAt })
-      .where(
-        and(
-          eq(contextReviews.connectionId, repository!.id),
-          eq(
-            contextReviews.targetBranch,
-            prepared.event.ref.replace(/^refs\/heads\//, ""),
-          ),
-          ne(contextReviews.targetRevision, resolved.revision),
-          inArray(contextReviews.state, ["open", "approved", "unavailable"]),
-        ),
-      );
     await tx
       .update(gitForgeConnections)
       .set({ status: "current", errorCode: null, updatedAt: synchronizedAt })
@@ -4002,6 +4334,7 @@ export async function processContextDraftPublication(
   reader: RepositorySnapshotReader,
   publisher: RepositoryDraftPublisher,
   encryptionKey: string,
+  resolver?: RepositoryResolver,
 ) {
   const data = contextDraftPublicationJobSchema.parse(input);
   const operationKey = `context-draft-publish:${data.operationId}`;
@@ -4083,7 +4416,8 @@ export async function processContextDraftPublication(
       draft.publicationOperationId === data.operationId &&
       connection?.kind === "context" &&
       !connection.deletedAt &&
-      connection.generation === draft.baseGeneration &&
+      !connection.pendingUrl &&
+      draftSourceMatches(draft, connection) &&
       (connection.currentRevision === draft.baseRevision ||
         workspace?.contextPublicationMode === "direct") &&
       connection.url &&
@@ -4106,15 +4440,24 @@ export async function processContextDraftPublication(
     const reason =
       decision.outcome !== "allow"
         ? decision.reason
-        : connection?.currentRevision !== draft?.baseRevision ||
-            connection?.generation !== draft?.baseGeneration
-          ? "stale_base"
-          : "superseded";
+        : connection?.pendingUrl &&
+            !connection.deletedAt &&
+            connection.currentRevision === draft?.baseRevision
+          ? "repository_change_pending"
+          : connection?.currentRevision !== draft?.baseRevision ||
+              !connection ||
+              !draft ||
+              !draftSourceMatches(draft, connection)
+            ? "stale_base"
+            : "superseded";
     if (draft?.publicationOperationId === data.operationId)
       await tx
         .update(contextDrafts)
         .set({
           status: reason === "stale_base" ? "stale" : "draft",
+          ...(reason === "repository_change_pending" && {
+            publicationError: reason,
+          }),
           conflictRevision:
             reason === "stale_base"
               ? (connection?.currentRevision ?? null)
@@ -4274,12 +4617,11 @@ export async function processContextDraftPublication(
         workspace?.contextPublicationMode === prepared.mode &&
         draft?.status === "publishing" &&
         draft.publicationOperationId === data.operationId &&
-        connection?.generation === prepared.connection.generation &&
+        connection &&
+        draftSourceMatches(draft, connection) &&
+        repositorySourceMatches(connection, prepared.connection) &&
         !connection.deletedAt &&
-        connection.url === prepared.connection.url &&
-        connection.ref === prepared.connection.ref &&
-        connection.credentialEncrypted ===
-          prepared.connection.credentialEncrypted &&
+        !connection.pendingUrl &&
         connection.currentRevision === prepared.connection.currentRevision &&
         (!prepared.forgejoConnection ||
           (forgejoConnection?.generation ===
@@ -4293,7 +4635,13 @@ export async function processContextDraftPublication(
         ).length === 0;
       if (!stillCurrent) {
         const reason =
-          decision.outcome === "allow" ? "superseded" : decision.reason;
+          decision.outcome !== "allow"
+            ? decision.reason
+            : connection?.pendingUrl &&
+                !connection.deletedAt &&
+                connection.currentRevision === prepared.draft.baseRevision
+              ? "repository_change_pending"
+              : "superseded";
         await tx
           .update(contextDrafts)
           .set({
@@ -4301,6 +4649,9 @@ export async function processContextDraftPublication(
               connection?.currentRevision !== prepared.draft.baseRevision
                 ? "stale"
                 : "draft",
+            ...(reason === "repository_change_pending" && {
+              publicationError: reason,
+            }),
             updatedAt: new Date(),
           })
           .where(
@@ -4494,10 +4845,34 @@ export async function processContextDraftPublication(
       });
     });
   } catch (error) {
-    if (!(
-      error instanceof RepositoryPublicationError && error.code === "stale_base"
-    ))
-      throw error;
+    if (!(error instanceof RepositoryPublicationError)) throw error;
+    const parsed = publicationFailureCodeSchema.safeParse(error.code);
+    const failureCode =
+      parsed.success ||
+      [
+        "internal_error",
+        "invalid_request",
+        "unauthorized",
+        "revision_not_found",
+        "snapshot_too_large",
+        "repository_publication_unavailable",
+      ].includes(error.code)
+        ? error.code
+        : "publication_rejected";
+    const head = resolver
+      ? await checkContextBranch(
+          db,
+          prepared.connection.id,
+          resolver,
+          encryptionKey,
+          reader,
+        )
+      : null;
+    const outcome = draftAfterBranchCheck(
+      head,
+      prepared.draft.baseRevision,
+      failureCode,
+    );
     await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`,
@@ -4506,12 +4881,15 @@ export async function processContextDraftPublication(
         .insert(sessionEvents)
         .values({
           workspaceId: data.workspaceId,
-          type: "context_draft.stale",
+          type:
+            outcome.status === "stale"
+              ? "context_draft.stale"
+              : "context_draft.publication_failed",
           operationKey,
           payload: {
             draftId: data.draftId,
             operationId: data.operationId,
-            reason: "stale_base",
+            reason: failureCode,
           },
         })
         .onConflictDoNothing({ target: sessionEvents.operationKey })
@@ -4519,7 +4897,11 @@ export async function processContextDraftPublication(
       if (inserted.length === 0) return;
       await tx
         .update(contextDrafts)
-        .set({ status: "stale", updatedAt: new Date() })
+        .set({
+          ...outcome,
+          publicationFailureCode: failureCode,
+          updatedAt: new Date(),
+        })
         .where(
           and(
             eq(contextDrafts.id, data.draftId),
@@ -4534,7 +4916,7 @@ export async function processContextDraftPublication(
         targetId: data.draftId,
         requestId: jobId,
         outcome: "failed",
-        metadata: { operationId: data.operationId, errorCode: "stale_base" },
+        metadata: { operationId: data.operationId, errorCode: failureCode },
       });
     });
   }
@@ -4625,7 +5007,8 @@ export async function processContextReviewOpening(
       draft.branch === review.headBranch &&
       repository?.kind === "context" &&
       !repository.deletedAt &&
-      repository.generation === draft.baseGeneration &&
+      !repository.pendingUrl &&
+      draftSourceMatches(draft, repository) &&
       repository.currentRevision === review.targetRevision &&
       repository.gitForgeConnectionId === forgejoConnection?.id &&
       repository.fullName &&
@@ -4834,7 +5217,11 @@ export async function processContextReviewOpening(
       review.operationId === data.operationId &&
       draft?.status === "reviewing" &&
       draft.publicationOperationId === data.operationId &&
-      repository?.generation === prepared.repository.generation &&
+      repository &&
+      !repository.deletedAt &&
+      !repository.pendingUrl &&
+      draftSourceMatches(draft, repository) &&
+      repositorySourceMatches(repository, prepared.repository) &&
       forgejoConnection?.generation === prepared.forgejoConnection.generation;
     if (!current) {
       if (review)
@@ -5989,6 +6376,30 @@ export async function startWorker(
       await sweepDueSchedules(db, { now: new Date(), dispatchRun });
     });
     await boss.schedule("schedule-sweep", "* * * * *");
+    if (repositoryOptions) {
+      await work(boss, "context-branch-check", async (jobs) => {
+        for (const job of jobs) {
+          contextBranchCheckJobSchema.parse(job.data);
+          await checkDueContextBranches(
+            db,
+            repositoryOptions.resolver,
+            repositoryOptions.encryptionKey,
+            repositoryOptions.snapshotReader,
+          );
+        }
+      });
+      await work(boss, "draft-branch-check", async (jobs) => {
+        for (const job of jobs)
+          await retryDraftBranchCheck(
+            db,
+            job.data,
+            repositoryOptions.resolver,
+            repositoryOptions.encryptionKey,
+            repositoryOptions.snapshotReader,
+          );
+      });
+      await boss.schedule("context-branch-check", "* * * * *", {});
+    }
     await work(boss, "command-source-reconcile", async (jobs) => {
       if (!repositoryOptions?.commandRunner)
         throw new Error("command_runner_unavailable");
@@ -6119,6 +6530,7 @@ export async function startWorker(
             repositoryOptions.snapshotReader,
             repositoryOptions.draftPublisher,
             repositoryOptions.encryptionKey,
+            repositoryOptions.resolver,
           );
         }
       },

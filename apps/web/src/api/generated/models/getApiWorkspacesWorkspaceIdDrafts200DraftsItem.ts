@@ -7,6 +7,7 @@
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifact } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemArtifact';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItem } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItem';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemMergeReceipt } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemMergeReceipt';
+import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemPublicationError } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemPublicationError';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemReview } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemReview';
 import type { GetApiWorkspacesWorkspaceIdDrafts200DraftsItemStatus } from './getApiWorkspacesWorkspaceIdDrafts200DraftsItemStatus';
 
@@ -31,6 +32,7 @@ export type GetApiWorkspacesWorkspaceIdDrafts200DraftsItem = {
   conflictRevision: string | null;
   conflicts: GetApiWorkspacesWorkspaceIdDrafts200DraftsItemConflictsItem[];
   publicationOperationId: string | null;
+  publicationError?: GetApiWorkspacesWorkspaceIdDrafts200DraftsItemPublicationError;
   /** @nullable */
   branch: string | null;
   publishedRevision: string | null;

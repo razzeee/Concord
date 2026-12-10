@@ -12,6 +12,8 @@ import {
   codeSearchFiltersSchema,
   contextDraftPathSchema,
   contextDraftPublicationJobSchema,
+  contextBranchCheckJobSchema,
+  retryDraftBranchCheckJobSchema,
   contextDraftSchema,
   contextPublicationModeSchema,
   patchWorkbenchThreadSchema,
@@ -442,6 +444,31 @@ describe("workspace contract", () => {
         content: "must remain in the draft record",
       }).success,
     ).toBe(false);
+  });
+
+  it("distinguishes scheduled branch checks from fenced draft retries", () => {
+    const retry = {
+      draftId: crypto.randomUUID(),
+      publicationOperationId: crypto.randomUUID(),
+      requestId: crypto.randomUUID(),
+    };
+    expect(contextBranchCheckJobSchema.parse({})).toEqual({});
+    expect(contextBranchCheckJobSchema.safeParse(retry).success).toBe(false);
+    expect(retryDraftBranchCheckJobSchema.parse(retry)).toEqual(retry);
+    expect(retryDraftBranchCheckJobSchema.safeParse({}).success).toBe(false);
+    for (const invalid of [
+      null,
+      { draftId: retry.draftId },
+      { ...retry, requestId: "invalid" },
+      { queue: "unknown" },
+    ]) {
+      expect(contextBranchCheckJobSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+      expect(retryDraftBranchCheckJobSchema.safeParse(invalid).success).toBe(
+        false,
+      );
+    }
   });
 
   it("accepts only an explicit target revision and artifact for conflict resolution", () => {

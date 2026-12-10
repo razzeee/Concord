@@ -1184,6 +1184,12 @@ export const contextReviewSchema = z
     updatedAt: z.string().datetime(),
   })
   .strict();
+export const publicationFailureCodeSchema = z.enum([
+  "invalid_snapshot",
+  "stale_base",
+  "publication_conflict",
+  "repository_unavailable",
+]);
 export const contextDraftSchema = z
   .object({
     mergeReceipt: draftMergeReceiptSchema.optional(),
@@ -1198,6 +1204,15 @@ export const contextDraftSchema = z
     conflictRevision: runnerCheckoutSchema.shape.revision.nullable(),
     conflicts: z.array(contextDraftConflictSchema),
     publicationOperationId: idSchema.nullable(),
+    publicationError: z
+      .enum([
+        "branch_unavailable",
+        "checking_branch",
+        "publication_rejected",
+        "repository_change_pending",
+        ...publicationFailureCodeSchema.options,
+      ])
+      .optional(),
     branch: z.string().nullable(),
     publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
     publishedMarkdown: z.string().nullable(),
@@ -1228,6 +1243,14 @@ export const resolveContextDraftSchema = z
     restoreDeleted: z.boolean().optional(),
   })
   .strict();
+export const retryDraftBranchCheckJobSchema = z
+  .object({
+    draftId: idSchema,
+    publicationOperationId: idSchema,
+    requestId: idSchema,
+  })
+  .strict();
+export const contextBranchCheckJobSchema = z.object({}).strict();
 export const contextDraftPublicationJobSchema = z
   .object({
     workspaceId: idSchema,

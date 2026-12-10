@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { sql } from "drizzle-orm";
 import type { createDatabase } from "./index.js";
 import { jobOutbox, repositoryConnections } from "./schema.js";
 
@@ -12,6 +13,7 @@ export async function enqueueRepositoryReindex(
     "id" | "workspaceId" | "kind" | "generation"
   >,
   revision: string,
+  redispatch = true,
 ) {
   const queue =
     repository.kind === "context" ? "context-reindex" : "application-reindex";
@@ -33,5 +35,6 @@ export async function enqueueRepositoryReindex(
     .onConflictDoUpdate({
       target: jobOutbox.id,
       set: { queue, payload, dispatchedAt: null },
+      setWhere: sql`${redispatch} or ${jobOutbox.payload} <> ${JSON.stringify(payload)}::jsonb`,
     });
 }

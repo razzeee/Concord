@@ -37,6 +37,8 @@ Choose **Edit draft** to revise a published story under the same ID and path. Th
 
 ## Resolve a stale draft or review
 
+Concord checks the context branch after Git rejects a publication and about every 15 minutes in active workspaces. If the branch moved, update the draft and review the changes before publishing again. If the branch still matches, the draft stays editable and shows why publication failed. If Concord cannot reach Git, select **Retry branch check** to check again without publishing.
+
 | What you see                                                  | What to do                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The source changed after you saved                            | Reload and choose **Update draft to latest version**. Check the new preview. For overlapping edits, compare **Base**, **Your draft**, and **Current source**, then submit your resolution. Restore a deleted story explicitly if you still want it. |

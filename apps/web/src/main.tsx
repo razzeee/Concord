@@ -5779,6 +5779,8 @@ function DraftPage() {
       query: {
         refetchInterval: (query) =>
           query.state.data?.status === "publishing" ||
+          query.state.data?.publicationError === "checking_branch" ||
+          query.state.data?.publicationError === "branch_unavailable" ||
           query.state.data?.status === "reviewing" ||
           query.state.data?.review?.state === "unavailable"
             ? 1_500
@@ -5789,6 +5791,10 @@ function DraftPage() {
   const draftId = draft.data?.id ?? draftNumber;
   const [preview, setPreview] = useState<ContextDraftPreview>();
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
+  const [editedDraft, setEditedDraft] = useState<{
+    base: ContextDraft;
+    fields: Record<string, unknown>;
+  }>();
   const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
     workspaceId,
     draftNumber,
@@ -5828,6 +5834,7 @@ function DraftPage() {
     },
     onSuccess: async (result) => {
       toast({ title: "Draft saved" });
+      setEditedDraft(undefined);
       setPreview(result);
       await Promise.all([
         client.invalidateQueries({ queryKey: draftKey }),
@@ -5839,6 +5846,7 @@ function DraftPage() {
   const publish = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPublish({
     mutation: {
       onSuccess: (result) => {
+        setPreview(undefined);
         client.setQueryData(draftKey, result);
         void invalidateDraftLists();
       },
@@ -5887,13 +5895,32 @@ function DraftPage() {
   const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
     mutation: {
       onSuccess: (result) => {
+        setEditedDraft(undefined);
+        setLiveArtifact(undefined);
         client.setQueryData(draftKey, result);
         setPreview(undefined);
         void invalidateDraftLists();
       },
     },
   });
-  const current = draft.data;
+  const savedDraftChanged =
+    !!draft.data &&
+    editedDraft?.base.id === draft.data.id &&
+    (draft.data.status !== editedDraft.base.status ||
+      draft.data.updatedAt !== editedDraft.base.updatedAt);
+  const current = savedDraftChanged ? editedDraft.base : draft.data;
+  function markDraftEdited(fields?: Record<string, unknown>) {
+    setPreview(undefined);
+    setEditedDraft(current && fields ? { base: current, fields } : undefined);
+    if (!fields) setLiveArtifact(undefined);
+  }
+  const checkSource =
+    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdCheckSource({
+      mutation: {
+        onSuccess: (checking) => client.setQueryData(draftKey, checking),
+        onError: () => client.invalidateQueries({ queryKey: draftKey }),
+      },
+    });
   const [sawUnpublishedStory, setSawUnpublishedStory] = useState(false);
   if (
     !sawUnpublishedStory &&
@@ -5935,6 +5962,8 @@ function DraftPage() {
       onMutate: () => setPreview(undefined),
       onSuccess: (result) => {
         toast({ title: "Draft saved" });
+        setEditedDraft(undefined);
+        setLiveArtifact(undefined);
         client.setQueryData(draftKey, result);
         void invalidateDraftLists();
       },
@@ -5944,6 +5973,7 @@ function DraftPage() {
     draft.error ??
     save.error ??
     publish.error ??
+    checkSource.error ??
     rebase.error ??
     resolve.error ??
     abandon.error ??
@@ -6026,6 +6056,89 @@ function DraftPage() {
         </section>
       </WorkspaceShell>
     );
+  const publicationNotice = savedDraftChanged ? (
+    <Alert className="mb-4">
+      <AlertTitle>
+        {draft.data?.status === "stale"
+          ? "The context branch changed"
+          : "The saved draft changed"}
+      </AlertTitle>
+      <AlertDescription>
+        <p>
+          {draft.data?.status === "stale"
+            ? "Copy your unsaved edits before rebasing the saved draft."
+            : "Copy your unsaved edits before loading the latest saved draft."}
+        </p>
+        <Field className="mb-3">
+          <FieldLabel htmlFor="unsaved-draft-fields">
+            Unsaved draft fields
+          </FieldLabel>
+          <Textarea
+            id="unsaved-draft-fields"
+            className="max-h-48"
+            readOnly
+            value={Object.entries(editedDraft.fields)
+              .map(
+                ([name, value]) =>
+                  `${name}:\n${typeof value === "string" ? value : JSON.stringify(value, null, 2)}`,
+              )
+              .join("\n\n")}
+          />
+        </Field>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setEditedDraft(undefined);
+            setLiveArtifact(undefined);
+          }}
+        >
+          Discard unsaved edits and view saved draft
+        </Button>
+      </AlertDescription>
+    </Alert>
+  ) : current.publicationError === "checking_branch" ? (
+    <p role="status">Checking the context branch…</p>
+  ) : current.publicationError ? (
+    <Alert variant="destructive" className="mb-4">
+      <AlertTitle>Publication failed</AlertTitle>
+      <AlertDescription>
+        {current.publicationError === "branch_unavailable" ? (
+          <>
+            <p>
+              Concord could not verify the context branch. Your draft is saved.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={checkSource.isPending}
+              onClick={() => checkSource.mutate({ workspaceId, draftId })}
+            >
+              Retry branch check
+            </Button>
+          </>
+        ) : (
+          <p>
+            {
+              {
+                stale_base:
+                  "Git rejected the update. The context branch still matches your draft.",
+                publication_conflict:
+                  "Git could not create or verify the draft branch. The context branch still matches your draft.",
+                invalid_snapshot:
+                  "Git could not write the document at its saved path. Check that the path points to a regular file.",
+                repository_unavailable:
+                  "The repository was unavailable during publication. The context branch still matches your draft. Try publishing again.",
+                publication_rejected:
+                  "The context branch still matches your draft.",
+                repository_change_pending:
+                  "A pending context repository change interrupted publication. Preview your draft again after the change finishes.",
+              }[current.publicationError]
+            }
+          </p>
+        )}
+      </AlertDescription>
+    </Alert>
+  ) : null;
   if (current.artifact.type === "story" && current.status === "abandoned")
     return (
       <WorkspaceShell
@@ -6068,6 +6181,7 @@ function DraftPage() {
           <PageHeading description={draftGuidance(current, reviewProvider)}>
             {(liveArtifact?.title ?? current.artifact.title) || "New story"}
           </PageHeading>
+          {publicationNotice}
           {current.mergeReceipt && (
             <DraftMergeReceipt receipt={current.mergeReceipt} />
           )}
@@ -6081,9 +6195,12 @@ function DraftPage() {
             </div>
           ) : null}
           {current.status === "draft" ? (
-            <div className="mt-4 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+            <fieldset
+              disabled={savedDraftChanged}
+              className="mt-4 grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
+            >
               <StoryForm
-                key={`${current.id}:${current.baseRevision}`}
+                key={`${current.id}:${current.baseRevision}:${current.updatedAt}`}
                 workspaceId={workspaceId}
                 draft={current}
                 publicationMode={workspace?.contextPublicationMode}
@@ -6097,7 +6214,7 @@ function DraftPage() {
                   abandon.isPending
                 }
                 preview={preview}
-                onChange={() => setPreview(undefined)}
+                onChange={markDraftEdited}
                 onDraftChange={setLiveArtifact}
                 onSave={async (artifact) => {
                   setLiveArtifact(artifact);
@@ -6145,7 +6262,7 @@ function DraftPage() {
                   </div>
                 )}
               />
-            </div>
+            </fieldset>
           ) : current.status === "published" ? (
             <div className="mt-6 flex flex-col gap-4">
               <Link
@@ -6265,6 +6382,7 @@ function DraftPage() {
           ← Documents
         </Link>
         {error ? <ErrorAlert message={error.message} /> : null}
+        {publicationNotice}
         {current ? (
           <>
             <div className="flex flex-wrap items-end justify-between gap-5">
@@ -6371,26 +6489,28 @@ function DraftPage() {
                 ) : null}
               </>
             ) : (
-              <ArtifactDraftEditor
-                key={current.updatedAt}
-                draft={current}
-                mode={workspace?.contextPublicationMode}
-                provider={reviewProvider}
-                preview={preview}
-                saving={save.isPending}
-                publishing={publish.isPending}
-                abandoning={abandon.isPending}
-                onSave={save.mutate}
-                onPublish={() =>
-                  publish.mutate({
-                    workspaceId,
-                    draftId,
-                    data: { contentHash: preview!.contentHash },
-                  })
-                }
-                onAbandon={() => abandon.mutate({ workspaceId, draftId })}
-                onChange={() => setPreview(undefined)}
-              />
+              <fieldset disabled={savedDraftChanged} className="min-w-0">
+                <ArtifactDraftEditor
+                  key={current.updatedAt}
+                  draft={current}
+                  mode={workspace?.contextPublicationMode}
+                  provider={reviewProvider}
+                  preview={preview}
+                  saving={save.isPending}
+                  publishing={publish.isPending}
+                  abandoning={abandon.isPending}
+                  onSave={save.mutate}
+                  onPublish={() =>
+                    publish.mutate({
+                      workspaceId,
+                      draftId,
+                      data: { contentHash: preview!.contentHash },
+                    })
+                  }
+                  onAbandon={() => abandon.mutate({ workspaceId, draftId })}
+                  onChange={markDraftEdited}
+                />
+              </fieldset>
             )}
             {current.status === "stale" && current.artifact.type === "plan" && (
               <SavedImplementationPlan draft={current} />
@@ -6455,7 +6575,7 @@ function ArtifactDraftEditor({
   onSave: (artifact: DraftArtifactInput) => void;
   onPublish: () => void;
   onAbandon: () => void;
-  onChange: () => void;
+  onChange: (fields?: Record<string, unknown>) => void;
 }) {
   const providerName = gitForgeDisplayName(provider);
   const form = useRef<HTMLFormElement>(null);
@@ -6467,33 +6587,27 @@ function ArtifactDraftEditor({
   const [relationships, setRelationships] = useState<
     DraftArtifactInput["relationships"]
   >(draft.artifact.relationships);
-  const initialOwners = draft.artifact.owners.join(", ");
-  const initialRelationships = formatRelationships(
-    draft.artifact.relationships,
-  );
   function markEdited(
     nextOwners: DraftArtifactInput["owners"] = owners,
     nextRelationships: DraftArtifactInput["relationships"] = relationships,
   ) {
-    const ownersChanged = nextOwners.join(", ") !== initialOwners;
-    const relationshipsChanged =
-      formatRelationships(nextRelationships) !== initialRelationships;
-    const formChanged = form.current
-      ? Array.from(form.current.elements).some((field) => {
-          if (field instanceof HTMLSelectElement)
-            return field.selectedOptions[0]?.defaultSelected !== true;
-          if (field instanceof HTMLInputElement && field.type === "hidden") {
-            return false;
-          }
-          return (
-            (field instanceof HTMLInputElement ||
-              field instanceof HTMLTextAreaElement) &&
-            field.value !== field.defaultValue
-          );
-        })
-      : false;
-    setDirty(ownersChanged || relationshipsChanged || formChanged);
-    onChange();
+    if (!form.current) return;
+    const fields = Object.fromEntries(new FormData(form.current));
+    fields.owners = nextOwners.join(", ");
+    fields.relationships = formatRelationships(nextRelationships);
+    const saved: Record<string, unknown> = {
+      ...draft.artifact,
+      owners: draft.artifact.owners.join(", "),
+      relationships: formatRelationships(draft.artifact.relationships),
+      capabilities: draft.artifact.capabilities.join(", "),
+      markdown: draft.artifact.markdown.replace(/\r\n?/g, "\n"),
+    };
+    const changedFields = Object.entries(fields).filter(
+      ([name, value]) => value !== saved[name],
+    );
+    const changed = changedFields.length > 0;
+    setDirty(changed);
+    onChange(changed ? Object.fromEntries(changedFields) : undefined);
   }
   function addFinding(_area: string, text: string) {
     const body = form.current?.elements.namedItem("markdown");

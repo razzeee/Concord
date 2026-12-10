@@ -10,6 +10,8 @@ export async function createWorkerQueues(boss: QueueClient) {
     retryLimit: workspaceProvisioningRetryLimit,
   });
   await boss.createQueue("repository-synchronize");
+  await boss.createQueue("context-branch-check");
+  await boss.createQueue("draft-branch-check");
   await boss.createQueue("context-draft-publish");
   await boss.createQueue("context-review-open", { retryLimit: 2 });
   await boss.createQueue("context-reindex", {

@@ -109,6 +109,186 @@ test("animates publication confirmed by a refresh but not on reopening", async (
   await expect(check).toHaveCSS("animation-name", "none");
 });
 
+for (const [failure, message] of [
+  [
+    "stale_base",
+    "Git rejected the update. The context branch still matches your draft.",
+  ],
+  [
+    "publication_conflict",
+    "Git could not create or verify the draft branch. The context branch still matches your draft.",
+  ],
+  [
+    "repository_unavailable",
+    "The repository was unavailable during publication. The context branch still matches your draft. Try publishing again.",
+  ],
+  ["moved", "Copy your unsaved edits before rebasing the saved draft."],
+  ["edited", "Copy your unsaved edits before loading the latest saved draft."],
+] as const)
+  test(`branch check preserves unsaved edits: ${failure}`, async ({
+    page,
+  }, testInfo) => {
+    let status = "publishing";
+    let issue = "branch_unavailable";
+    let updatedAt = "2026-01-01T00:00:00.000Z";
+    let savedMarkdown = "Limit refunds to the amount paid.";
+    const draft = () => ({
+      id: draftId,
+      workspaceId,
+      number: draftNumber,
+      status,
+      updatedAt,
+      publicationError: status === "draft" ? issue : undefined,
+      baseRevision: "a".repeat(40),
+      path: "context/product/requirements/refund-limit.md",
+      artifact: {
+        id: "refund-limit",
+        title: "Refund limit",
+        type: "requirement",
+        status: "proposed",
+        markdown: savedMarkdown,
+        owners: [],
+        capabilities: ["product"],
+        relationships: [],
+      },
+    });
+    await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: draft() }),
+    );
+    await page.route(`**${base}/drafts/${draftId}/check-source`, (route) => {
+      issue = "checking_branch";
+      return route.fulfill({ status: 202, json: draft() });
+    });
+    await page.emulateMedia({
+      colorScheme: testInfo.project.name === "desktop" ? "dark" : "light",
+    });
+    await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    await expect(page.getByText("Publication queued")).toBeVisible();
+    status = "draft";
+    const markdown = page.locator('textarea[name="markdown"]');
+    if (failure === "edited") {
+      await markdown.fill("Temporary edit");
+      await markdown.fill(savedMarkdown);
+      savedMarkdown = "First remote update";
+      updatedAt = "2026-01-01T01:00:00.000Z";
+      await expect(markdown).toHaveValue(savedMarkdown);
+      await page.getByLabel("Capabilities").fill("core, delivery");
+    }
+    await markdown.fill("Unsaved edit.");
+    if (failure === "stale_base")
+      await page.getByRole("button", { name: "Retry branch check" }).click();
+    else issue = "checking_branch";
+    await expect(
+      page
+        .getByRole("status")
+        .filter({ hasText: "Checking the context branch" }),
+    ).toBeVisible();
+    if (failure === "edited") {
+      updatedAt = "2026-01-02T00:00:00.000Z";
+      savedMarkdown = "Another contributor's saved edit.";
+    } else issue = failure;
+    if (failure === "moved") status = "stale";
+    await expect(page.getByText(message)).toBeVisible();
+    await expect(markdown).toHaveValue("Unsaved edit.");
+    await expect(
+      page.getByRole("button", { name: "Rebase draft" }),
+    ).toHaveCount(0);
+    if (failure === "moved" || failure === "edited") {
+      const recovery = page.getByLabel("Unsaved draft fields");
+      await expect(recovery).toHaveValue(/Unsaved edit\./);
+      if (failure === "edited") {
+        await expect(recovery).toHaveValue(/capabilities:\ncore, delivery/);
+        await page
+          .getByRole("alert")
+          .filter({ has: recovery })
+          .screenshot({
+            path: testInfo.outputPath("unsaved-draft-fields.png"),
+          });
+        await recovery.press("ControlOrMeta+a");
+        await recovery.press("ControlOrMeta+c");
+      }
+      await page
+        .getByRole("button", {
+          name: "Discard unsaved edits and view saved draft",
+        })
+        .click();
+      if (failure === "edited") {
+        await expect(markdown).toHaveValue(savedMarkdown);
+        await markdown.press("ControlOrMeta+a");
+        await markdown.press("ControlOrMeta+v");
+        await expect(markdown).toHaveValue(/capabilities:\ncore, delivery/);
+      } else
+        await expect(
+          page.getByRole("button", { name: "Rebase draft" }),
+        ).toBeVisible();
+    }
+    if (failure === "stale_base")
+      await page.screenshot({
+        path: testInfo.outputPath("publication-failure.png"),
+      });
+  });
+
+for (const [status, notice] of [
+  ["published", "Changes published"],
+  ["abandoned", "Draft closed without publishing"],
+] as const)
+  test(`story editor refreshes clean fields and preserves dirty fields when remotely ${status}`, async ({
+    page,
+  }) => {
+    const story = {
+      id: draftId,
+      workspaceId,
+      number: draftNumber,
+      status: "draft",
+      publicationError: "checking_branch",
+      updatedAt: "2026-01-01T00:00:00Z",
+      baseRevision: "a".repeat(40),
+      publishedRevision: "b".repeat(40),
+      path: "context/product/stories/refund-receipt.md",
+      artifact: {
+        id: "refund-receipt",
+        type: "story",
+        title: "Refund receipt",
+        status: "proposed",
+        markdown:
+          "## Description\nSend the receipt.\n\n## Acceptance criteria\nShow the amount.",
+        owners: [],
+        capabilities: ["product"],
+        relationships: [],
+      },
+    };
+    await page.route(`**${base}/drafts/${draftNumber}`, (route) =>
+      route.fulfill({ json: story }),
+    );
+    await page.goto(`/product-workspace/drafts/${draftNumber}`);
+    const title = page.getByLabel("Title", { exact: true });
+    await expect(title).toHaveValue("Refund receipt");
+    const description = page.getByLabel("Description", { exact: true });
+    await description.fill("Temporary edit");
+    await page.getByRole("button", { name: "Edit full Markdown" }).click();
+    await page.getByRole("button", { name: "Return to story fields" }).click();
+    await description.fill("Send the receipt.");
+    story.artifact.title = "Updated by another contributor";
+    story.updatedAt = "2026-01-02T00:00:00Z";
+    await expect(title).toHaveValue(story.artifact.title);
+    await title.fill("My unsaved title");
+    await description.fill("## Keep this invalid section");
+    story.status = status;
+    const discard = page.getByRole("button", {
+      name: "Discard unsaved edits and view saved draft",
+    });
+    await expect(discard).toBeVisible();
+    await expect(title).toHaveValue("My unsaved title");
+    const recovery = page.getByLabel("Unsaved draft fields");
+    await expect(recovery).toHaveValue(/title:\nMy unsaved title/);
+    await expect(recovery).toHaveValue(
+      /description:\n## Keep this invalid section/,
+    );
+    await discard.click();
+    await expect(page.getByText(notice, { exact: true })).toBeVisible();
+    await expect(title).toHaveCount(0);
+  });
+
 test("saves a requirement impact draft when the browser lacks crypto.randomUUID", async ({
   page,
 }) => {

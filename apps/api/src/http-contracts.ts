@@ -555,6 +555,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.updateContextDraftSchema,
   ),
   "POST /drafts/:draftId/preview": read(c.contextDraftPreviewSchema),
+  "POST /drafts/:draftId/check-source": response(202, c.contextDraftSchema),
   "POST /drafts/:draftId/publish": response(
     202,
     c.contextDraftSchema,
