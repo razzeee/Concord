@@ -343,6 +343,7 @@ test("review one criterion before each attempt and keep the original evidence af
     reordered = false;
     application.revision = "b".repeat(40);
     await page.goto(reviewUrl);
+    await page.reload();
     await card.getByRole("button", { name: "Confirm browser check" }).click();
     await expect(
       card.getByText(/^This older proposal cannot be matched/),
