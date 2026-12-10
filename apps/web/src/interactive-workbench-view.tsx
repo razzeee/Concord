@@ -693,9 +693,15 @@ function groupTranscriptItems(
 ): GroupedTurn[] {
   const groups: GroupedTurn[] = [];
   const stepByCallId = new Map<string, PairedToolStep>();
+  const answeredCalls = new Set(
+    items.flatMap((item) =>
+      item.kind === "question" && item.toolCallId ? [item.toolCallId] : [],
+    ),
+  );
 
   for (const item of items) {
     if (item.kind === "tool_call") {
+      if (item.toolCallId && answeredCalls.has(item.toolCallId)) continue;
       const step: PairedToolStep = {
         id: item.id,
         toolName: item.toolName ?? "tool",
@@ -768,6 +774,7 @@ function groupTranscriptItems(
 
 export type WorkbenchRouteSearch = {
   thread?: string;
+  message?: string | undefined;
   draft?: string | undefined;
   findingDraft?: string | undefined;
   newThread?: "1" | undefined;
@@ -932,6 +939,62 @@ export function InteractiveWorkbenchPanel({
       detailQuery.error.code === "agent_profile_required"),
   );
   const accessibleDetail = profileUnavailable ? undefined : detailQuery.data;
+  const linkedMessageId = search.message;
+  const [messageLink, setMessageLink] = useState<string>();
+  const linkedMessageQuery =
+    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId(
+      workspaceId,
+      activeId ?? "",
+      linkedMessageId ?? "",
+      {
+        query: {
+          enabled: Boolean(
+            activeId &&
+            linkedMessageId &&
+            accessibleDetail &&
+            !detailQuery.isError,
+          ),
+          retry: false,
+          gcTime: 0,
+        },
+      },
+    );
+  const linkedMessagePage =
+    !linkedMessageQuery.isError && !profileUnavailable
+      ? linkedMessageQuery.data
+      : undefined;
+  const scrollToLinkedMessage = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (!element) return;
+      const frame = requestAnimationFrame(() => {
+        element.scrollIntoView({ block: "center" });
+        element.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    },
+    [],
+  );
+  function linkedMessageProps(entryId: string) {
+    if (entryId !== linkedMessageId) return {};
+    return {
+      ref: scrollToLinkedMessage,
+      role: "region",
+      "aria-label": "Linked message",
+      tabIndex: -1,
+      className: "rounded-lg bg-accent/50 ring-2 ring-ring",
+    };
+  }
+  async function copyMessageLink(entryId: string) {
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set("message", entryId);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      toast.success("Message link copied");
+      setMessageLink(undefined);
+    } catch {
+      setMessageLink(url.href);
+    }
+  }
   const replacementProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(
     workspaceId,
     {
@@ -1044,9 +1107,11 @@ export function InteractiveWorkbenchPanel({
           view: parsed,
           receivedAt: Date.now(),
         });
-        setEarlierTranscript((prev) =>
-          retainLiveTranscriptItems(prev, activeId, parsed.items),
-        );
+        if (!linkedMessageId) {
+          setEarlierTranscript((prev) =>
+            retainLiveTranscriptItems(prev, activeId, parsed.items),
+          );
+        }
         if (!parsed.busy && !parsed.compacting) {
           void client.invalidateQueries({ queryKey: detailKey });
         }
@@ -1142,7 +1207,14 @@ export function InteractiveWorkbenchPanel({
       );
       source.close();
     };
-  }, [workspaceId, activeId, streamNonce, refetchThread, profileUnavailable]);
+  }, [
+    workspaceId,
+    activeId,
+    streamNonce,
+    refetchThread,
+    profileUnavailable,
+    linkedMessageId,
+  ]);
 
   const currentLiveView =
     !profileUnavailable && liveView && liveView.threadId === activeId
@@ -1153,6 +1225,8 @@ export function InteractiveWorkbenchPanel({
       ? currentLiveView.view
       : (accessibleDetail?.view ?? currentLiveView?.view ?? null);
   const thread = accessibleDetail?.thread ?? matchedThread ?? null;
+  const transcriptView = linkedMessageId ? (linkedMessagePage ?? null) : view;
+  const liveTranscriptActivity = linkedMessageId ? null : view;
   const canAccessProfile = Boolean(accessibleDetail);
   const canManageRun =
     canEdit && (canAccessProfile || profileRestriction === "disabled");
@@ -1182,9 +1256,9 @@ export function InteractiveWorkbenchPanel({
       mergeTranscriptWindow(
         profileUnavailable ? null : earlierTranscript,
         activeId,
-        view,
+        transcriptView,
       ),
-    [profileUnavailable, earlierTranscript, activeId, view],
+    [profileUnavailable, earlierTranscript, activeId, transcriptView],
   );
   const groupedTurns = useMemo(
     () => groupTranscriptItems(mergedTranscript.items),
@@ -1193,10 +1267,10 @@ export function InteractiveWorkbenchPanel({
   const currentViewItemsRef = useRef<{
     threadId: string | null;
     items: readonly NormalizedTranscriptItem[];
-  }>({ threadId: activeId, items: view?.items ?? [] });
+  }>({ threadId: activeId, items: transcriptView?.items ?? [] });
   currentViewItemsRef.current = {
     threadId: activeId,
-    items: view?.items ?? [],
+    items: transcriptView?.items ?? [],
   };
 
   const loadEarlierMutation = useMutation({
@@ -2443,6 +2517,17 @@ export function InteractiveWorkbenchPanel({
                 </InputGroupAddon>
               ) : null}
             </InputGroup>
+            <Link
+              to="/$workspaceSlug/workbench/search"
+              params={{ workspaceSlug }}
+              className={cn(
+                buttonVariants({ variant: "ghost", size: "sm" }),
+                "mt-1 w-full justify-start",
+              )}
+            >
+              <SearchIcon data-icon="inline-start" />
+              Search messages
+            </Link>
           </div>
 
           <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5">
@@ -3230,11 +3315,59 @@ export function InteractiveWorkbenchPanel({
                       onRetry={() => void detailQuery.refetch()}
                     />
                   </div>
+                ) : linkedMessageId && linkedMessageQuery.isError ? (
+                  <LoadErrorAlert
+                    centered
+                    title="Could not open linked message"
+                    message={linkedMessageQuery.error.message}
+                    onRetry={() => void linkedMessageQuery.refetch()}
+                  />
+                ) : linkedMessageId && !linkedMessagePage ? (
+                  <TranscriptSkeleton label="Loading linked message" />
                 ) : (
-                  <MessageScrollerProvider autoScroll>
+                  <MessageScrollerProvider autoScroll={!linkedMessageId}>
                     <MessageScroller>
                       <MessageScrollerViewport className="px-4 py-5">
                         <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
+                          {linkedMessageId ? (
+                            <div className="flex flex-wrap justify-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  void copyMessageLink(linkedMessageId)
+                                }
+                              >
+                                Copy message link
+                              </Button>
+                              <Link
+                                to="/$workspaceSlug/workbench/$threadNumber"
+                                params={{
+                                  workspaceSlug,
+                                  threadNumber: String(thread.number),
+                                }}
+                                replace
+                                className={buttonVariants({
+                                  size: "sm",
+                                  variant: "outline",
+                                })}
+                              >
+                                Jump to latest
+                              </Link>
+                              {messageLink ? (
+                                <Input
+                                  aria-label="Message link"
+                                  className="w-full"
+                                  value={messageLink}
+                                  readOnly
+                                  onFocus={(event) =>
+                                    event.currentTarget.select()
+                                  }
+                                />
+                              ) : null}
+                            </div>
+                          ) : null}
                           {mergedTranscript.hasEarlier ? (
                             <div className="flex flex-col items-center gap-2 pb-1">
                               <Button
@@ -3298,6 +3431,7 @@ export function InteractiveWorkbenchPanel({
                                   key={turn.item.id}
                                   messageId={turn.item.id}
                                   scrollAnchor
+                                  {...linkedMessageProps(turn.item.id)}
                                 >
                                   <Message align="end">
                                     <MessageContent className="max-w-[85%] gap-1">
@@ -3697,10 +3831,60 @@ export function InteractiveWorkbenchPanel({
                               );
                             }
 
+                            if (turn.item.kind === "question") {
+                              const author = turn.item.author;
+                              return (
+                                <MessageScrollerItem
+                                  key={turn.item.id}
+                                  messageId={turn.item.id}
+                                  {...linkedMessageProps(turn.item.id)}
+                                >
+                                  <Message>
+                                    <MessageContent className="gap-2">
+                                      <MessageHeader className="gap-1.5">
+                                        {author?.name ?? "Participant"} answered
+                                        {turn.item.timestamp ? (
+                                          <RelativeTime
+                                            iso={turn.item.timestamp}
+                                          />
+                                        ) : null}
+                                      </MessageHeader>
+                                      <Bubble variant="secondary">
+                                        <BubbleContent className="flex flex-col gap-3">
+                                          {turn.item.questionAnswers?.map(
+                                            ({ prompt, answer }, index) => (
+                                              <dl
+                                                key={index}
+                                                className="grid gap-1"
+                                              >
+                                                <dt className="text-xs font-medium text-muted-foreground">
+                                                  Question
+                                                </dt>
+                                                <dd className="whitespace-pre-wrap">
+                                                  {prompt}
+                                                </dd>
+                                                <dt className="text-xs font-medium text-muted-foreground">
+                                                  Answer
+                                                </dt>
+                                                <dd className="whitespace-pre-wrap">
+                                                  {answer}
+                                                </dd>
+                                              </dl>
+                                            ),
+                                          )}
+                                        </BubbleContent>
+                                      </Bubble>
+                                    </MessageContent>
+                                  </Message>
+                                </MessageScrollerItem>
+                              );
+                            }
+
                             return (
                               <MessageScrollerItem
                                 key={turn.item.id}
                                 messageId={turn.item.id}
+                                {...linkedMessageProps(turn.item.id)}
                               >
                                 <div className={assistantProse}>
                                   <AssistantMarkdown>
@@ -3711,33 +3895,35 @@ export function InteractiveWorkbenchPanel({
                             );
                           })}
 
-                          {view?.activeTools.length ||
-                          view?.nestedTools?.length ? (
+                          {liveTranscriptActivity?.activeTools.length ||
+                          liveTranscriptActivity?.nestedTools?.length ? (
                             <MessageScrollerItem messageId="active-tools">
                               <WorkbenchActiveToolsTrace
-                                activeTools={view.activeTools}
-                                nestedTools={view.nestedTools}
+                                activeTools={liveTranscriptActivity.activeTools}
+                                nestedTools={liveTranscriptActivity.nestedTools}
                               />
                             </MessageScrollerItem>
                           ) : null}
 
-                          {view?.retry ? (
+                          {liveTranscriptActivity?.retry ? (
                             <MessageScrollerItem messageId="generation-retry">
-                              <WorkbenchRetryBackoffBanner retry={view.retry} />
+                              <WorkbenchRetryBackoffBanner
+                                retry={liveTranscriptActivity.retry}
+                              />
                             </MessageScrollerItem>
                           ) : null}
 
-                          {view?.streamingText ? (
+                          {liveTranscriptActivity?.streamingText ? (
                             <MessageScrollerItem messageId="streaming-reply">
                               <div className={assistantProse}>
                                 <AssistantMarkdown streaming>
-                                  {view.streamingText}
+                                  {liveTranscriptActivity.streamingText}
                                 </AssistantMarkdown>
                               </div>
                             </MessageScrollerItem>
-                          ) : view?.busy &&
-                            view.activeTools.length === 0 &&
-                            !view.retry ? (
+                          ) : liveTranscriptActivity?.busy &&
+                            liveTranscriptActivity.activeTools.length === 0 &&
+                            !liveTranscriptActivity.retry ? (
                             <MessageScrollerItem messageId="thinking-marker">
                               <Marker className="pl-1">
                                 <MarkerIcon>
@@ -3967,11 +4153,15 @@ export function InteractiveWorkbenchPanel({
               })()}
             </div>
           </div>
-        ) : activeId && detailQuery.isPending ? (
+        ) : detailTargetId && detailQuery.isPending ? (
           <TranscriptSkeleton label="Loading thread" withHeader />
-        ) : activeId && detailQuery.isError ? (
+        ) : detailTargetId && detailQuery.isError ? (
           <LoadErrorAlert
-            title="Failed to load thread"
+            title={
+              linkedMessageId
+                ? "Could not open linked message"
+                : "Failed to load thread"
+            }
             message={detailQuery.error.message}
             onRetry={() => void detailQuery.refetch()}
             centered
