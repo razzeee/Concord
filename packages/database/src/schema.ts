@@ -11,6 +11,7 @@ import type {
   CommandPreparationFailureReason,
   CommandSourcePreparationResult,
   DraftAiReviewResponse,
+  ContextDraft,
   NormalizedCommandRequest,
   ScheduleRunStatus,
   ScheduleRunTriggerSource,
@@ -1277,6 +1278,8 @@ export const contextDrafts = pgTable(
       .default([]),
     status: draftStatus("status").notNull().default("draft"),
     submissionHash: text("submission_hash"),
+    reviewUpdate:
+      jsonb("review_update").$type<NonNullable<ContextDraft["reviewUpdate"]>>(),
     reviewInputOnly: boolean("review_input_only").notNull().default(false),
     lastSavedByUserId: uuid("last_saved_by_user_id").references(
       () => users.id,

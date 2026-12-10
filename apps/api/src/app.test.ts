@@ -8173,6 +8173,120 @@ integration("walking-skeleton API", () => {
     });
   });
 
+  test("saving an update keeps the existing review and requires reconfirmation against that head", async () => {
+    const cookie = await signIn();
+    const headers = { cookie, origin };
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers,
+        payload: {
+          name: "Edit review",
+          slug: "edit-review",
+          capabilities: ["core", "product"],
+        },
+      })
+    ).json().id;
+    const [forge] = await database.db
+      .insert(gitForgeConnections)
+      .values({
+        workspaceId,
+        baseUrl: "https://forge.example.test",
+        apiTokenEncrypted: "token",
+        webhookSecretEncrypted: "secret",
+        accountId: 42,
+        accountUsername: "author",
+        status: "current",
+      })
+      .returning();
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: "https://git.example/context.git",
+        ref: "main",
+        status: "current",
+        currentRevision: pinnedRevision,
+      })
+      .returning();
+    const path = "context/product/features/refund.md";
+    repositoryFiles = [
+      {
+        path,
+        content:
+          "---\nid: feature-refund\ntype: feature\ntitle: Refund\nstatus: proposed\nowners: [author]\ncapabilities: [product]\nrelationships: []\n---\nRefund outcome.\n",
+      },
+    ];
+    const url = `/api/workspaces/${workspaceId}`;
+    const prior = (
+      await app.inject({
+        method: "POST",
+        url: `${url}/drafts`,
+        headers,
+        payload: { path },
+      })
+    ).json();
+    await database.db
+      .update(contextDrafts)
+      .set({ status: "reviewing" })
+      .where(eq(contextDrafts.id, prior.id));
+    const head = "c".repeat(40);
+    await database.db.insert(contextReviews).values({
+      workspaceId,
+      draftId: prior.id,
+      connectionId: connection!.id,
+      gitForgeConnectionId: forge!.id,
+      operationId: crypto.randomUUID(),
+      targetBranch: "main",
+      targetRevision: pinnedRevision,
+      headBranch: `concord/drafts/${prior.id}`,
+      headRevision: head,
+      state: "open",
+      externalPullRequestId: 15,
+      pullRequestNumber: 15,
+      pullRequestUrl: "https://forge.example.test/context/pulls/15",
+    });
+    const change = {
+      requestId: crypto.randomUUID(),
+      path,
+      existing: true,
+      artifact: { ...prior.artifact, title: "Revised refund" },
+      baseRevision: pinnedRevision,
+      reviewUpdate: { draftId: prior.id, head },
+    };
+    const saved = await app.inject({
+      method: "POST",
+      url: `${url}/drafts`,
+      headers,
+      payload: change,
+    });
+    expect(saved.statusCode, saved.body).toBe(201);
+    expect(saved.json().reviewUpdate).toEqual(change.reviewUpdate);
+    const resumed = {
+      ...change,
+      requestId: crypto.randomUUID(),
+      savedDraft: { id: saved.json().id, updatedAt: saved.json().updatedAt },
+    };
+    const check = () =>
+      app.inject({
+        method: "POST",
+        url: `${url}/changes/preview`,
+        headers,
+        payload: resumed,
+      });
+    expect((await check()).json()).toMatchObject({
+      previousArtifact: { title: "Refund" },
+      errors: [],
+    });
+    await database.db
+      .update(contextReviews)
+      .set({ headRevision: "d".repeat(40) })
+      .where(eq(contextReviews.draftId, prior.id));
+    expect((await check()).json().error.code).toBe("review_changed");
+  });
+
   test.each(["closed", "stale"] as const)(
     "restarting a %s story review uses current source and requires explicit deleted-story restoration",
     async (state) => {

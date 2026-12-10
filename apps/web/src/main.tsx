@@ -5706,6 +5706,7 @@ function NewStoryPage() {
             requestId: editId,
             baseRevision: change.baseRevision,
             ...omitUndefined({ mergeReceiptId: change.mergeReceiptId }),
+            ...omitUndefined({ reviewUpdate: change.reviewUpdate }),
             ...(change.existing ? { existing: true as const } : {}),
             artifact: omitUndefined(artifact),
           },
@@ -6211,6 +6212,7 @@ function DraftPage() {
         existing: current.existing ?? true,
         artifact,
         savedDraft: { id: current.id, updatedAt: current.updatedAt },
+        ...omitUndefined({ reviewUpdate: current.reviewUpdate }),
       });
   }
   const checkSource =
@@ -6384,6 +6386,7 @@ function DraftPage() {
         baseRevision={current.baseRevision}
         path={current.path}
         savedDraft={{ id: current.id, updatedAt: current.updatedAt }}
+        {...omitUndefined({ reviewUpdate: current.reviewUpdate })}
         existing={current.existing ?? true}
         artifact={artifact}
         mode={workspace?.contextPublicationMode}
@@ -6398,6 +6401,12 @@ function DraftPage() {
       />
     );
   }
+  const savedAttribution =
+    current.status === "draft" && current.savedBy ? (
+      <p className="my-2 text-sm text-muted-foreground">
+        Last saved by {current.savedBy} at {formatExactTime(current.updatedAt)}.
+      </p>
+    ) : null;
   const publicationNotice = savedDraftChanged ? (
     <Alert className="mb-4">
       <AlertTitle>
@@ -6430,6 +6439,7 @@ function DraftPage() {
         <Button
           variant="outline"
           onClick={() => {
+            if (localUser) forgetEdit(workspaceId, localUser, submissionId);
             setEditedDraft(undefined);
             setLiveArtifact(undefined);
           }}
@@ -6524,6 +6534,7 @@ function DraftPage() {
             {(liveArtifact?.title ?? current.artifact.title) || "New story"}
           </PageHeading>
           {publicationNotice}
+          {savedAttribution}
           {current.mergeReceipt && (
             <DraftMergeReceipt receipt={current.mergeReceipt} />
           )}
@@ -6724,6 +6735,7 @@ function DraftPage() {
         </Link>
         {error ? <ErrorAlert message={error.message} /> : null}
         {publicationNotice}
+        {savedAttribution}
         {current ? (
           <>
             <div className="flex flex-wrap items-end justify-between gap-5">
@@ -7084,7 +7096,7 @@ function PublicationIntent({
             ? providerName
               ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your ${noun} is published.`
               : `After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your ${noun} is published.`
-            : `Save your draft and check the preview. Publishing then adds the ${noun} to your team's repository without a pull request.`}
+            : `Check your changes and confirm to publish the ${noun} to your team's repository.`}
       </AlertDescription>
     </Alert>
   );

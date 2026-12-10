@@ -51,6 +51,7 @@ export function SubmitContextChange({
   const user = session.data?.user.email;
   const [selectedInput, setSelectedInput] = useState<string>();
   const [uncertain, setUncertain] = useState(false);
+  const [statusMessage, setStatusMessage] = useState("");
   const preview = concord.usePostApiWorkspacesWorkspaceIdChangesPreview();
   const rebase = concord.usePostApiWorkspacesWorkspaceIdChangesRebase();
   const [resolutions, setResolutions] = useState<
@@ -92,7 +93,9 @@ export function SubmitContextChange({
     JSON.stringify(preview.variables.data) === JSON.stringify(data)
       ? preview.data
       : undefined;
-  const inputs = user ? retainedInputs(workspaceId, user, requestId) : [];
+  const reviewKey = savedDraft?.id ?? requestId;
+  const inputVersion = JSON.stringify({ ...data, requestId: reviewKey });
+  const inputs = user ? retainedInputs(workspaceId, user, reviewKey) : [];
   const selected =
     inputs.find((item) => item.id === selectedInput) ?? inputs[0];
   const snapshot =
@@ -110,6 +113,7 @@ export function SubmitContextChange({
         : "Publish document";
   const check = () => {
     submit.reset();
+    setStatusMessage("");
     rebase.reset();
     preview.mutate({ workspaceId, data });
     setOpen(true);
@@ -138,9 +142,9 @@ export function SubmitContextChange({
                   {
                     onSuccess: (record) => {
                       if (user)
-                        retainInput(workspaceId, user, requestId, {
+                        retainInput(workspaceId, user, reviewKey, {
                           ...record,
-                          input: JSON.stringify(data),
+                          input: inputVersion,
                         });
                       setSelectedInput(record.id);
                     },
@@ -172,7 +176,7 @@ export function SubmitContextChange({
                     </select>
                   </label>
                 )}
-                {snapshot.input !== JSON.stringify(data) && (
+                {snapshot.input !== inputVersion && (
                   <p>This review covers an earlier version of your edits.</p>
                 )}
                 <DraftAiReviewCard
@@ -192,9 +196,11 @@ export function SubmitContextChange({
           <DialogHeader>
             <DialogTitle>Check changes</DialogTitle>
             <DialogDescription>
-              {existing
-                ? "Compare the proposed change with the published version."
-                : "Check the document before submitting it."}
+              {reviewUpdate
+                ? "Compare the proposed update with the current review."
+                : version.existing
+                  ? "Compare the proposed change with the published version."
+                  : "Check the document before submitting it."}
             </DialogDescription>
           </DialogHeader>
           {preview.isPending && <p role="status">Checking changes...</p>}
@@ -320,6 +326,7 @@ export function SubmitContextChange({
             >
               Continue editing
             </Button>
+            {statusMessage && <p role="status">{statusMessage}</p>}
             {uncertain && (
               <Button
                 type="button"
@@ -328,7 +335,18 @@ export function SubmitContextChange({
                   const result = await status.refetch();
                   if (result.data?.publicationOperationId === requestId)
                     onSubmitted(result.data.number);
-                  else if (result.error?.status === 404) setUncertain(false);
+                  else if (
+                    result.error?.status === 404 ||
+                    (!result.error && result.data)
+                  ) {
+                    setUncertain(false);
+                    setStatusMessage(
+                      "No submission was found. You can confirm again.",
+                    );
+                  } else
+                    setStatusMessage(
+                      "Could not verify the submission. Check again.",
+                    );
                 }}
               >
                 Check submission status
@@ -355,7 +373,8 @@ export function SubmitContextChange({
                   },
                   {
                     onSuccess: (result) => onSubmitted(result.number),
-                    onError: () => setUncertain(true),
+                    onError: (error) =>
+                      setUncertain(!error.status || error.status >= 500),
                   },
                 );
               }}

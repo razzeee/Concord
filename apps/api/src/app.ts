@@ -1053,6 +1053,7 @@ export async function createApp(options: AppOptions) {
         id: draft.id,
         savedBy: author?.email ?? null,
         existing: draft.baseContent !== null,
+        ...(draft.reviewUpdate && { reviewUpdate: draft.reviewUpdate }),
         submitted: Boolean(draft.submissionHash),
         number: draft.number,
         workspaceId: draft.workspaceId,
@@ -5747,7 +5748,6 @@ export async function createApp(options: AppOptions) {
           .orderBy(desc(contextReviews.generation))
           .limit(1);
         if (
-          input.savedDraft ||
           reviewDraft.status !== "reviewing" ||
           !review?.externalPullRequestId ||
           !(
@@ -5778,6 +5778,8 @@ export async function createApp(options: AppOptions) {
         const draft = await loadDraft(userId, workspaceId, input.savedDraft.id);
         if (
           draft.path !== input.path ||
+          draft.reviewUpdate?.draftId !== input.reviewUpdate?.draftId ||
+          draft.reviewUpdate?.head !== input.reviewUpdate?.head ||
           draft.updatedAt.toISOString() !== input.savedDraft.updatedAt ||
           draft.status !== "draft" ||
           !draftSourceMatches(draft, source.connection)
@@ -5841,7 +5843,23 @@ export async function createApp(options: AppOptions) {
           draftAction(input.path),
         );
         let baseContent: string | null = null;
-        if (input.existing) {
+        const draftId = input.savedDraft?.id ?? input.reviewUpdate?.draftId;
+        const savedBase = draftId
+          ? await loadDraft(user.id, workspaceId, draftId)
+          : undefined;
+        if (
+          savedBase &&
+          (savedBase.path !== input.path ||
+            !draftSourceMatches(savedBase, current.connection))
+        )
+          throw new HttpError(
+            409,
+            "source_changed",
+            "The workspace now uses a different context source.",
+          );
+        if (savedBase && savedBase.baseRevision === input.baseRevision) {
+          baseContent = savedBase.baseContent;
+        } else if (input.existing) {
           const indexed = await indexedContext(
             user.id,
             workspaceId,
@@ -6123,6 +6141,7 @@ export async function createApp(options: AppOptions) {
           const publishing = {
             ...change,
             status: "publishing" as const,
+            reviewUpdate: input.reviewUpdate ?? null,
             publicationOperationId: input.requestId,
             submissionHash: signature,
             publishRequestedAt: new Date(),
@@ -6213,6 +6232,28 @@ export async function createApp(options: AppOptions) {
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
       const input = createContextDraftSchema.parse(request.body);
+      if (input.reviewUpdate) {
+        if (
+          !input.artifact ||
+          !input.baseRevision ||
+          !input.requestId ||
+          input.sourceDraftId ||
+          input.mergeReceiptId
+        )
+          throw new HttpError(
+            400,
+            "invalid_review_update",
+            "Choose the proposal and review head to save.",
+          );
+        await prepareUnsavedChange(user.id, workspaceId, {
+          requestId: input.requestId,
+          path: input.path,
+          existing: Boolean(input.existing),
+          artifact: input.artifact,
+          baseRevision: input.baseRevision,
+          reviewUpdate: input.reviewUpdate,
+        });
+      }
       if (input.artifact?.type === "story")
         await authorizeWorkspace(db, user.id, workspaceId, "product.use");
       const source = await contextSource(
@@ -6401,6 +6442,7 @@ export async function createApp(options: AppOptions) {
             baseSourceGeneration: source.connection.sourceGeneration,
             baseContent: baseFile?.content ?? null,
             mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
+            reviewUpdate: input.reviewUpdate ?? null,
             ...(input.requestId && { id: input.requestId }),
             artifact,
             renderedMarkdown,
@@ -6527,6 +6569,12 @@ export async function createApp(options: AppOptions) {
         };
         const input = publishContextDraftSchema.parse(request.body);
         const draft = await loadDraft(user.id, workspaceId, draftId);
+        if (draft.reviewUpdate && draft.status === "draft")
+          throw new HttpError(
+            409,
+            "review_update_required",
+            "Check and confirm the update to the existing review.",
+          );
         if (draft.status === "publishing" || draft.status === "published")
           return reply.code(202).send(await publicDraft(draft));
         if (draft.status === "reviewing") {

@@ -1074,12 +1074,17 @@ export const draftArtifactInputSchema = z
     markdown: z.string().max(512 * 1024),
   })
   .strict();
+const reviewUpdateSchema = z.object({
+  draftId: idSchema,
+  head: runnerCheckoutSchema.shape.revision,
+});
 export const createContextDraftSchema = z
   .object({
     requestId: idSchema.optional(),
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision.optional(),
     sourceDraftId: idSchema.optional(),
+    reviewUpdate: reviewUpdateSchema.optional(),
     mergeReceiptId: z.number().int().positive().optional(),
     restoreDeleted: z.boolean().optional(),
     existing: z.literal(true).optional(),
@@ -1103,9 +1108,7 @@ export const contextChangeSchema = z
     savedDraft: z
       .object({ id: idSchema, updatedAt: z.string().datetime() })
       .optional(),
-    reviewUpdate: z
-      .object({ draftId: idSchema, head: runnerCheckoutSchema.shape.revision })
-      .optional(),
+    reviewUpdate: reviewUpdateSchema.optional(),
   })
   .strict();
 export const submitContextChangeSchema = contextChangeSchema.extend({
@@ -1231,6 +1234,7 @@ export const contextDraftSchema = z
     savedBy: z.string().nullable().optional(),
     existing: z.boolean().optional(),
     updatedReviewNumber: z.number().int().positive().optional(),
+    reviewUpdate: reviewUpdateSchema.optional(),
     submitted: z.boolean().optional(),
     id: idSchema,
     number: z.number().int().positive(),

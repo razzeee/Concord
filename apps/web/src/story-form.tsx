@@ -301,7 +301,16 @@ export function StoryForm({
     );
     const changed = hasSectionError || initialDirty || changedFields.length > 0;
     setArtifact(next);
-    onDraftChange?.(next);
+    onDraftChange?.(
+      hasSectionError
+        ? {
+            ...next,
+            markdown: updateStoryMarkdown(sectionSource, bodyFields, {
+              allowSectionBreaks: true,
+            }),
+          }
+        : next,
+    );
     setDirty(changed);
     const fields = Object.fromEntries(changedFields);
     if (hasSectionError) {
@@ -338,6 +347,14 @@ export function StoryForm({
     } catch (error) {
       editVersion.current += 1;
       setDirty(true);
+      onDraftChange?.({
+        ...artifact,
+        markdown: updateStoryMarkdown(
+          sectionSource,
+          { ...bodyFields, [field]: value },
+          { allowSectionBreaks: true },
+        ),
+      });
       onChange?.({
         ...artifact,
         description: bodyFields.description,

@@ -769,7 +769,7 @@ export function DraftAiReviewCard({
             </Button>
             {dirty ? (
               <p className="text-xs text-muted-foreground">
-                Save your changes before requesting a review.
+                Choose Review inputs for AI to review your unsaved changes.
               </p>
             ) : null}
           </div>
