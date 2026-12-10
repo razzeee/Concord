@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import type {
-  Capability,
-  WorkspaceImportSourceConfig,
-  WorkspaceImportSummary,
+import {
+  omitUndefined,
+  type Capability,
+  type WorkspaceImportSourceConfig,
+  type WorkspaceImportSummary,
 } from "@concord/contracts";
 import {
   createDatabase,
@@ -830,11 +831,13 @@ async function runStoryImport(
         deps.encryptionKey,
       )
     : undefined;
-  const existingSnapshot = await deps.snapshotReader({
-    url: contextRepo.url,
-    revision: contextRepo.currentRevision,
-    ...(contextCred !== undefined ? { credential: contextCred } : {}),
-  });
+  const existingSnapshot = await deps.snapshotReader(
+    omitUndefined({
+      url: contextRepo.url,
+      revision: contextRepo.currentRevision,
+      credential: contextCred,
+    }),
+  );
 
   const batch = mapExternalIssuesToContextBatch(records, {
     existingFiles: existingSnapshot.files,

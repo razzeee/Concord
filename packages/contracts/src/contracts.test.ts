@@ -78,6 +78,17 @@ describe("workspace contract", () => {
     expect(request(0)).toHaveProperty("offset", 0);
   });
 
+  it("only exposes string-keyed fields in the request object", () => {
+    const metadata = Symbol("metadata");
+    const request = { limit: 0, internal: 1, [metadata]: "local" };
+    Object.defineProperty(request, "internal", { enumerable: false });
+    const fields = omitUndefined(request);
+    expectTypeOf<keyof typeof fields>().toEqualTypeOf<"limit" | "internal">();
+    expect(fields.internal).toBe(1);
+    expect(Object.getOwnPropertySymbols(fields)).toEqual([]);
+    expect(JSON.stringify(fields)).toBe('{"limit":0}');
+  });
+
   it("uses the same Workbench message key for either UUID casing", () => {
     const requestId = "abcd1234-0000-4000-8000-0123456789ab";
     expect(
