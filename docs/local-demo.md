@@ -2,7 +2,7 @@
 
 Use this guide on the host that already has the `concord-demo` Compose project, its volumes, and `.env.local`. For a new installation, use [Run with Compose](../README.md#run-with-compose).
 
-Open <http://localhost:4180> to inspect published stories and saved drafts. This demo uses deterministic analysis. It has no live model provider or isolated command runtime. A reviewer can approve a command, but the command stays queued.
+Open <http://localhost:4180> to inspect published stories and saved drafts. This demo uses deterministic analysis. It has no live model provider or isolated command runtime. An approved Workbench command reports that execution is unavailable and releases the waiting thread.
 
 ## Accounts
 

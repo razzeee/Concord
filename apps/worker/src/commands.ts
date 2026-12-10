@@ -119,10 +119,9 @@ export function createCommandRunnerClient(
   return {
     workbenchAvailable: async () => {
       if (!key) return false;
-      return (
-        (await readRunnerCapabilities(url, token, 10000))
-          ?.workbenchExecution === true
-      );
+      const capabilities = await readRunnerCapabilities(url, token, 10000);
+      if (!capabilities) throw new Error("command_runner_unavailable");
+      return capabilities.workbenchExecution === true;
     },
     executeWorkbench: async (body) =>
       commandResultSchema.parse(
@@ -199,6 +198,7 @@ export function createHttpWorkbenchCommandNotifier(
           "Content-Type": "application/json",
         },
         body: "{}",
+        signal: AbortSignal.timeout(30_000),
       },
     );
     if (!response.ok) {
@@ -213,7 +213,7 @@ export function createHttpWorkbenchCommandNotifier(
 export async function processCommandExecution(
   db: Database,
   input: unknown,
-  runner: CommandRunnerClient,
+  runner: CommandRunnerClient | undefined,
   encryptionKey?: string,
   notifyWorkbenchCommand?: WorkbenchCommandNotifier,
 ) {
@@ -221,6 +221,7 @@ export async function processCommandExecution(
   const [execution] = await db
     .select({
       state: commandExecutions.state,
+      queuedAt: commandExecutions.createdAt,
       workbench: sql<boolean>`${commandRequests.workbenchCapture} is not null`,
     })
     .from(commandExecutions)
@@ -238,18 +239,38 @@ export async function processCommandExecution(
         eq(commandExecutions.policyDecisionId, job.policyDecisionId),
       ),
     );
-  if (!execution || !["queued", "running"].includes(execution.state)) return;
+  if (!execution) return;
+  if (!["queued", "running"].includes(execution.state)) {
+    if (execution.workbench) await notifyWorkbenchCommand?.(job.commandId);
+    return;
+  }
   // Readiness gates new starts, not recovery of an already durable operation.
   // The runner can return a cached terminal receipt while its runtime is down.
   if (
     execution.state === "queued" &&
-    !(execution.workbench
-      ? await runner.workbenchAvailable?.()
-      : await runner.available())
+    !execution.workbench &&
+    !(await runner?.available())
   )
     throw new Error("command_runtime_unavailable");
-  const body = await prepareCommandExecution(db, job);
-  if (!body) return;
+  const unavailable =
+    execution.workbench &&
+    execution.state === "queued" &&
+    !(
+      runner?.executeWorkbench &&
+      (await runner.workbenchAvailable?.().catch((error: unknown) => {
+        if (Date.now() - execution.queuedAt.getTime() < 15 * 60_000)
+          throw error;
+        return false;
+      }))
+    );
+  const body = await prepareCommandExecution(db, job, {
+    workbenchUnavailable: unavailable,
+  });
+  if (!body) {
+    if (execution.workbench) await notifyWorkbenchCommand?.(job.commandId);
+    return;
+  }
+  if (!runner) throw new Error("command_runner_unavailable");
   if (body.version === "workbench-execution-v1") {
     if (!runner.executeWorkbench)
       throw new Error("command_runtime_unavailable");
@@ -258,13 +279,7 @@ export async function processCommandExecution(
       job,
       await runner.executeWorkbench(body),
     );
-    if (finished) {
-      await notifyWorkbenchCommandBestEffort(
-        notifyWorkbenchCommand,
-        job.commandId,
-        "finished",
-      );
-    }
+    if (finished) await notifyWorkbenchCommand?.(job.commandId);
     return;
   }
   const target = await readCommandSourceTarget(db, job);

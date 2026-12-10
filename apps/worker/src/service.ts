@@ -5762,11 +5762,36 @@ export async function processCommandContinuation(
   );
 }
 
+export async function recoverWorkbenchCommandJobs(db: Database) {
+  const overdue = db
+    .select({ id: commandExecutions.operationId })
+    .from(commandRequests)
+    .innerJoin(
+      commandExecutions,
+      eq(commandExecutions.commandId, commandRequests.id),
+    )
+    .innerJoin(jobOutbox, eq(jobOutbox.id, commandExecutions.operationId))
+    .where(
+      sql`${commandRequests.status} in ('execution_queued', 'running')
+      and ${commandRequests.workbenchCapture} is not null and ${jobOutbox.queue} = 'command-execute'
+      and ${jobOutbox.dispatchedAt} < now() - interval '15 minutes'`,
+    )
+    .limit(100);
+  await db
+    .update(jobOutbox)
+    .set({ dispatchedAt: null })
+    .where(
+      and(
+        inArray(jobOutbox.id, overdue),
+        sql`${jobOutbox.dispatchedAt} < now() - interval '15 minutes'`,
+      ),
+    );
+}
+
 export async function dispatchOutbox(
   db: Database,
   sender: JobSender,
   commandExecutionAvailable = false,
-  workbenchAvailable = false,
 ) {
   await reconcileStaleCommands(db);
   await expireQueuedBrowserChecks(db);
@@ -5777,12 +5802,12 @@ export async function dispatchOutbox(
       and(
         isNull(jobOutbox.dispatchedAt),
         sql`${jobOutbox.availableAt} <= now()`,
-        commandExecutionAvailable && workbenchAvailable
+        commandExecutionAvailable
           ? undefined
           : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
     select 1 from ${commandExecutions} join ${commandRequests} on ${commandRequests.id} = ${commandExecutions.commandId}
     where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and (${commandExecutions.state} <> 'queued'
-      or case when ${commandRequests.workbenchCapture} is null then ${commandExecutionAvailable}::boolean else ${workbenchAvailable}::boolean end)))`,
+      or ${commandRequests.workbenchCapture} is not null)))`,
       ),
     )
     .orderBy(asc(jobOutbox.createdAt))
@@ -5999,14 +6024,12 @@ export async function startWorker(
           )
         : undefined);
     await work(boss, "command-execute", async (jobs) => {
-      if (!repositoryOptions?.commandRunner)
-        throw new Error("command_runner_unavailable");
       for (const job of jobs)
         await processCommandExecution(
           db,
           job.data,
-          repositoryOptions.commandRunner,
-          repositoryOptions.encryptionKey,
+          repositoryOptions?.commandRunner,
+          repositoryOptions?.encryptionKey,
           workbenchCommandNotifier,
         );
     });
@@ -6222,13 +6245,11 @@ export async function startWorker(
       }
     });
     await sweepCommandSourceReconciliation(db);
+    await recoverWorkbenchCommandJobs(db);
     await dispatchOutbox(
       db,
       boss,
       (await repositoryOptions?.commandRunner?.available()) ?? false,
-      (await repositoryOptions?.commandRunner
-        ?.workbenchAvailable?.()
-        .catch(() => false)) ?? false,
     );
     let nextSourceSweep = Date.now() + 10_000;
     let dispatchError: unknown;
@@ -6242,15 +6263,13 @@ export async function startWorker(
       dispatching = (async () => {
         if (Date.now() >= nextSourceSweep) {
           await sweepCommandSourceReconciliation(db);
+          await recoverWorkbenchCommandJobs(db);
           nextSourceSweep = Date.now() + 10_000;
         }
         await dispatchOutbox(
           db,
           boss,
           (await repositoryOptions?.commandRunner?.available()) ?? false,
-          (await repositoryOptions?.commandRunner
-            ?.workbenchAvailable?.()
-            .catch(() => false)) ?? false,
         );
       })()
         .then(() => {

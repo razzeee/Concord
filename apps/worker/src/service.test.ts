@@ -27,12 +27,14 @@ import {
   indexedContextArtifacts,
   indexedContextLinks,
   indexedContextRelationships,
+  interactiveThreads,
   jobOutbox,
   migrateDatabase,
   repositoryConnections,
   repositoryRevisions,
   sessionEvents,
   users,
+  workspaceAgentProfiles,
   workspaceMemberships,
   workspaceAgentSkills,
   workspaceProvisioning,
@@ -100,6 +102,7 @@ import { commandJobSchema } from "@concord/contracts";
 import { commandBodyDigest } from "@concord/commands/protocol";
 import {
   dispatchOutbox,
+  recoverWorkbenchCommandJobs,
   processAnalysisSession,
   processApplicationIndex,
   processContextDraftPublication,
@@ -3168,6 +3171,167 @@ integration("workspace worker durability", () => {
       }
     },
   );
+
+  test("a queued Workbench command reports an unavailable executor without launching", async () => {
+    const { session, attempt, codeRevision, contextRun } =
+      await createQueuedAnalysis();
+    await database.db
+      .update(analysisSessions)
+      .set({ status: "running" })
+      .where(eq(analysisSessions.id, session.id));
+    await database.db
+      .update(analysisSessionAttempts)
+      .set({ status: "running" })
+      .where(eq(analysisSessionAttempts.id, attempt.id));
+    const [code] = await database.db.select().from(applicationIndexRuns);
+    const threadId = crypto.randomUUID();
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        name: "Command test",
+        scope: "workspace_bot",
+        provider: "fixture",
+        model: "fixture",
+        encryptedCredential: "unused",
+        createdByUserId: userId,
+      })
+      .returning();
+    await database.db.insert(interactiveThreads).values({
+      id: threadId,
+      workspaceId,
+      createdByUserId: userId,
+      agentProfileId: profile!.id,
+      branch: "command-test",
+      title: "Command test",
+      baseRevision: codeRevision,
+      worktreePath: "unused",
+      storagePath: "unused",
+    });
+    const command = await recordCommandRequest(
+      database.db,
+      commandRequestSchema.parse({
+        version: "command-request-v1",
+        workspaceId,
+        analysisSessionId: session.id,
+        attemptId: attempt.id,
+        commandRequestId: crypto.randomUUID(),
+        generation: 1,
+        command: {
+          executable: "node",
+          arguments: ["--version"],
+          workingDirectory: ".",
+        },
+        sources: [
+          {
+            kind: "context",
+            availability: "available",
+            connectionId: contextRun.connectionId,
+            sourceGeneration: 1,
+            snapshotId: contextRun.id,
+            revision: contextRun.revision,
+          },
+          {
+            kind: "code",
+            availability: "available",
+            connectionId: code!.connectionId,
+            sourceGeneration: 1,
+            snapshotId: code!.id,
+            revision: codeRevision,
+          },
+        ],
+        network: "none",
+        secrets: [],
+        limits: commandLimits,
+        resultContractVersion: "command-result-v1",
+      }),
+      `workbench:${threadId}:1`,
+      {
+        threadId,
+        baseBytes: 1,
+        worktreeBytes: 1,
+        baseChecksum: commandBodyDigest("a"),
+        worktreeChecksum: commandBodyDigest("a"),
+        reviewDiff: "",
+        reviewDiffChecksum: commandBodyDigest(""),
+      },
+    );
+    expect(command.status).toBe("waiting_for_approval");
+    await reviewCommand(database.db, {
+      workspaceId,
+      analysisSessionId: session.id,
+      commandId: command.id,
+      expectedDigest: command.digest,
+      reviewerUserId: userId,
+      outcome: "approved",
+      alwaysAllow: true,
+      requestId: crypto.randomUUID(),
+    });
+    const sender = { send: vi.fn().mockResolvedValue("job") };
+    await dispatchOutbox(database.db, sender);
+    expect(sender.send).toHaveBeenCalledWith(
+      "command-execute",
+      expect.objectContaining({ commandId: command.id }),
+      expect.anything(),
+    );
+    const payload = sender.send.mock.calls.find(
+      ([queue]) => queue === "command-execute",
+    )![1];
+    await database.db
+      .update(jobOutbox)
+      .set({ dispatchedAt: new Date(Date.now() - 16 * 60_000) })
+      .where(eq(jobOutbox.id, payload.operationId));
+    sender.send.mockClear();
+    await recoverWorkbenchCommandJobs(database.db);
+    await dispatchOutbox(database.db, sender);
+    expect(sender.send).toHaveBeenCalledWith(
+      "command-execute",
+      payload,
+      expect.anything(),
+    );
+    const runner = {
+      available: vi.fn(),
+      execute: vi.fn(),
+      cancel: vi.fn(),
+      prepare: vi.fn(),
+      failPreparation: vi.fn(),
+      workbenchAvailable: vi.fn(async () => false),
+      executeWorkbench: vi.fn(),
+    };
+    const notify = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error("API restarting"));
+    runner.workbenchAvailable.mockRejectedValueOnce(
+      new Error("probe timed out"),
+    );
+    await expect(
+      processCommandExecution(database.db, payload, runner, undefined, notify),
+    ).rejects.toThrow("probe timed out");
+    expect((await database.db.select().from(commandExecutions))[0]?.state).toBe(
+      "queued",
+    );
+    await expect(
+      processCommandExecution(database.db, payload, runner, undefined, notify),
+    ).rejects.toThrow("API restarting");
+    await processCommandExecution(
+      database.db,
+      payload,
+      runner,
+      undefined,
+      notify,
+    );
+    expect(
+      (await database.db.select().from(commandExecutions))[0],
+    ).toMatchObject({ state: "failed", startedAt: null, result: null });
+    expect((await database.db.select().from(commandRequests))[0]?.status).toBe(
+      "failed",
+    );
+    expect(
+      (await database.db.select().from(analysisSessionAttempts))[0]?.errorCode,
+    ).toBe("command_runtime_unavailable");
+    expect(notify).toHaveBeenCalledWith(command.id);
+    expect(runner.executeWorkbench).not.toHaveBeenCalled();
+  });
 
   test("outbox leaves delayed review expiry pending until its database deadline", async () => {
     const [outbox] = await database.db

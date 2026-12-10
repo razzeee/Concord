@@ -253,6 +253,7 @@ export type AppOptions = {
   rateLimitEnabled?: boolean;
   databaseUrl: string;
   runnerVerificationToken?: string | undefined;
+  workbenchNotificationToken?: string;
   commandArtifacts?: CommandArtifactStore | undefined;
   browserRunnerReady?: () => Promise<boolean>;
   webOrigin: string;
@@ -447,7 +448,8 @@ export async function createApp(options: AppOptions) {
         skillResolver: options.skillResolver,
         commandArtifacts: options.commandArtifacts,
         browserRunnerReady: options.browserRunnerReady,
-        internalToken: options.runnerVerificationToken,
+        internalToken:
+          options.workbenchNotificationToken ?? options.runnerVerificationToken,
       }),
     );
     async function notifyWorkbenchCommandTerminalBestEffort(

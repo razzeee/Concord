@@ -12,7 +12,12 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { recordCommandRequest } from "@concord/commands";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import { prepareCommandExecution } from "@concord/commands/execution";
+import {
+  commandJobSchema,
+  commandLimits,
+  commandRequestSchema,
+} from "@concord/contracts";
 import {
   analysisSessionAttempts,
   analysisSessionSources,
@@ -21,6 +26,7 @@ import {
   auditEvents,
   createDatabase,
   interactiveThreads,
+  jobOutbox,
   migrateDatabase,
   repositoryConnections,
   users,
@@ -29,6 +35,7 @@ import {
   workspaces,
 } from "@concord/database";
 import { createApp } from "./app.js";
+import { loadWorkbenchCommandResult } from "./platform-extensions.js";
 
 const execFileAsync = promisify(execFile);
 const url = process.env.TEST_DATABASE_URL;
@@ -383,6 +390,26 @@ describe.skipIf(!url)(
         workingDirectory: ".",
       });
       expect(second.recorded.status).toBe("execution_queued");
+      const queued = await database.db
+        .select()
+        .from(jobOutbox)
+        .where(eq(jobOutbox.queue, "command-execute"));
+      const job = commandJobSchema.parse(
+        queued.find(({ payload }) => payload.commandId === second.recorded.id)
+          ?.payload,
+      );
+      await prepareCommandExecution(database.db, job, {
+        workbenchUnavailable: true,
+      });
+      expect(
+        await loadWorkbenchCommandResult(database.db, second.recorded.id),
+      ).toEqual({
+        commandId: second.recorded.id,
+        status: "failed",
+        note: "Auto-approved (Always allow: pnpm test)",
+        reason:
+          "Workbench command execution is unavailable. The command did not run.",
+      });
 
       const denied = await submitWorkbenchCommand("denied-curl", {
         executable: "curl",

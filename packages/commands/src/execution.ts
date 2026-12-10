@@ -339,7 +339,11 @@ async function transition(
   });
 }
 
-export async function prepareCommandExecution(db: Database, input: CommandJob) {
+export async function prepareCommandExecution(
+  db: Database,
+  input: CommandJob,
+  options: { workbenchUnavailable?: boolean } = {},
+) {
   const job = commandJobSchema.parse(input);
   return db.transaction(async (tx) => {
     await tx.execute(
@@ -372,7 +376,15 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
     );
     if (row.session.cancellationRequestedAt && row.execution.state === "queued")
       return null;
-    if ((row.execution.state === "queued" && row.session.staleAt) || !body) {
+    const unavailable =
+      row.execution.state === "queued" &&
+      body?.version === "workbench-execution-v1" &&
+      options.workbenchUnavailable;
+    if (
+      (row.execution.state === "queued" && row.session.staleAt) ||
+      !body ||
+      unavailable
+    ) {
       const now = new Date(),
         stale = Boolean(row.session.staleAt);
       await tx
@@ -387,16 +399,29 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
         .update(commandExecutions)
         .set({ state: "failed", stale, completedAt: now })
         .where(eq(commandExecutions.id, row.execution.id));
+      const { action, ...reason } = stale
+        ? {
+            action: "stale",
+            errorCode: "analysis_sources_stale",
+            errorMessage: "Analysis sources changed",
+          }
+        : unavailable
+          ? {
+              action: "runner_unavailable",
+              errorCode: "command_runtime_unavailable",
+              errorMessage:
+                "Workbench command execution is unavailable. The command did not run.",
+            }
+          : {
+              action: "authority_rejected",
+              errorCode: "command_authority_invalid",
+              errorMessage: "Command authority is no longer valid",
+            };
       const failure = {
         status: "failed" as const,
         completedAt: now,
         updatedAt: now,
-        errorCode: stale
-          ? "analysis_sources_stale"
-          : "command_authority_invalid",
-        errorMessage: stale
-          ? "Analysis sources changed"
-          : "Command authority is no longer valid",
+        ...reason,
         errorRetryable: false,
       };
       await tx
@@ -407,7 +432,7 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
         .update(analysisSessionAttempts)
         .set(failure)
         .where(eq(analysisSessionAttempts.id, row.attempt.id));
-      await transition(tx, row, stale ? "stale" : "authority_rejected");
+      await transition(tx, row, action);
       return null;
     }
     const digest = commandBodyDigest(JSON.stringify(body));
