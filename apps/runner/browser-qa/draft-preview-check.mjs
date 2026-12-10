@@ -41,17 +41,14 @@ async function draftNames() {
 try {
   profileRoot = await mkdtemp("/workspace/browser-");
   server = fork(new URL("./start-preview.mjs", import.meta.url), [fixture], {
-    execPath: "/opt/concord/browser-qa/node_modules/deno/deno",
     execArgv: [
-      "run",
-      "--no-config",
-      "--no-prompt",
-      "--no-remote",
-      "--no-npm",
-      "--allow-read=/inputs/code",
-      "--allow-net=127.0.0.1",
+      "--permission",
+      "--allow-fs-read=/inputs/code",
+      ...(process.allowedNodeEnvironmentFlags.has("--allow-net")
+        ? ["--allow-net"]
+        : []),
     ],
-    env: { DENO_DIR: `${profileRoot}/deno`, HOME: profileRoot },
+    env: {},
     stdio: ["ignore", "ignore", "ignore", "ipc"],
   });
   const port = await new Promise((resolve, reject) => {
