@@ -3,19 +3,8 @@ import assert from "node:assert/strict";
 import { fork } from "node:child_process";
 
 const fixture = process.argv[2];
-const input = process.argv[4] ? JSON.parse(process.argv[4]) : null;
-const viewport = input
-  ? { width: input.width, height: input.height }
-  : { width: 390, height: 844 };
-const expectedListState =
-  input && Object.hasOwn(input, "expectedListState")
-    ? input.expectedListState
-    : !input || process.argv[5] === "Submit a named draft and reload."
-      ? {
-          "The submitted draft is listed after reload.": "listed",
-          "The list is empty after reload.": "empty",
-        }[process.argv[6] ?? "The submitted draft is listed after reload."]
-      : null;
+const input = JSON.parse(process.argv[4]);
+const viewport = { width: input.width, height: input.height };
 let browser;
 let page;
 let server;
@@ -118,7 +107,7 @@ try {
     name: "Submit draft",
     exact: true,
   });
-  if (!["listed", "empty"].includes(expectedListState)) {
+  if (!["listed", "empty"].includes(input.expectedListState)) {
     observation =
       "This preview cannot test the confirmed action or expectation.";
   } else if (contributor === "No contributor") {
@@ -136,6 +125,7 @@ try {
     observation =
       "A draft with the confirmed name already exists. Choose another name.";
     assert.ok(!before.includes(displayedName));
+    observation = "The browser could not enter the confirmed draft name.";
     await field.fill(name);
     observation = "The disposable preview did not confirm draft submission.";
     const [submission] = await Promise.all([
@@ -161,24 +151,20 @@ try {
         ? "The submitted draft is missing from the list after reload."
         : "The list is empty after reload.";
     outcome =
-      submission.ok() && listState === expectedListState ? "Passed" : "Failed";
+      submission.ok() && listState === input.expectedListState
+        ? "Passed"
+        : "Failed";
   }
 } catch {
   outcome = "Blocked";
 } finally {
   const capture = process.argv[3];
-  if (capture === "optional-unavailable" || capture === "required-unavailable")
-    await page?.close().catch(() => {});
   const captureBytes = await page?.screenshot().catch(() => null);
   screenshot =
     captureBytes && captureBytes.length <= 7 * 1024 * 1024
       ? captureBytes
       : null;
-  if (
-    outcome !== "Blocked" &&
-    !screenshot &&
-    (capture === "required-unavailable" || capture === "required")
-  ) {
+  if (outcome !== "Blocked" && !screenshot && capture === "required") {
     outcome = "Blocked";
     observation = "The required screenshot could not be captured.";
   }
@@ -193,7 +179,8 @@ console.log(
     listState,
     submissionStatus,
     viewport,
-    ...(input && { id: input.id, revision: input.revision }),
+    id: input.id,
+    revision: input.revision,
     screenshot: screenshot?.toString("base64") ?? null,
     draftName: process.argv[7] || "Disposable contributor draft",
   }),

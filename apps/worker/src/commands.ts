@@ -7,7 +7,6 @@ import {
 import {
   commandCancellationRequestSchema,
   commandCancellationResponseSchema,
-  commandCapabilitiesSchema,
   commandExecutionResponseSchema,
   commandJobSchema,
   type CommandCancellationRequest,
@@ -22,6 +21,7 @@ import {
 } from "@concord/commands/execution";
 import {
   signCommandRequest,
+  readRunnerCapabilities,
   type CommandSigningKey,
 } from "@concord/commands/protocol";
 import { commandBodyDigest } from "@concord/commands/protocol";
@@ -119,14 +119,9 @@ export function createCommandRunnerClient(
   return {
     workbenchAvailable: async () => {
       if (!key) return false;
-      const response = await fetch(new URL("/capabilities", url), {
-        headers: { authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10_000),
-      });
       return (
-        response.ok &&
-        commandCapabilitiesSchema.parse(await response.json())
-          .workbenchExecution === true
+        (await readRunnerCapabilities(url, token, 10000))
+          ?.workbenchExecution === true
       );
     },
     executeWorkbench: async (body) =>
@@ -136,13 +131,8 @@ export function createCommandRunnerClient(
     available: async () => {
       if (!key) return false;
       try {
-        const response = await fetch(new URL("/capabilities", url), {
-          headers: { authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(10_000),
-        });
         return (
-          response.ok &&
-          commandCapabilitiesSchema.parse(await response.json()).execution
+          (await readRunnerCapabilities(url, token, 10000))?.execution === true
         );
       } catch {
         return false;

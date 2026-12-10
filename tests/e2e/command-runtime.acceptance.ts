@@ -289,6 +289,233 @@ test("a second workspace member reviews a real parked command in Workbench", asy
   }
 });
 
+test("a reviewer opens Chromium evidence from a confirmed story check", async ({
+  page,
+  browser,
+  baseURL,
+}, testInfo) => {
+  const {
+    BOOTSTRAP_EMAIL,
+    MEMBER_EMAIL,
+    BOOTSTRAP_PASSWORD,
+    FORGEJO_TEST_URL,
+    FORGEJO_TEST_TOKEN,
+  } = process.env;
+  if (
+    !BOOTSTRAP_EMAIL ||
+    !MEMBER_EMAIL ||
+    BOOTSTRAP_EMAIL === MEMBER_EMAIL ||
+    !BOOTSTRAP_PASSWORD ||
+    !FORGEJO_TEST_URL ||
+    !FORGEJO_TEST_TOKEN ||
+    !baseURL
+  )
+    throw new Error("Run this suite through scripts/acceptance.sh");
+  const reviewer = await browser.newContext({
+    baseURL,
+    viewport: page.viewportSize()!,
+  });
+  try {
+    for (const [client, email] of [
+      [page.request, BOOTSTRAP_EMAIL],
+      [reviewer.request, MEMBER_EMAIL],
+    ] as const)
+      await post(client, baseURL, "/api/auth/login", {
+        email,
+        password: BOOTSTRAP_PASSWORD,
+      });
+    const workspace = await post(page.request, baseURL, "/api/workspaces", {
+      name: "Story browser evidence",
+      slug: `browser-check-${testInfo.project.name}-${crypto.randomUUID()}`,
+      capabilities: ["core", "product", "delivery"],
+    });
+    const root = `/api/workspaces/${workspace.id}`;
+    await post(page.request, baseURL, `${root}/members`, {
+      email: MEMBER_EMAIL,
+      roles: ["viewer"],
+    });
+    const repositories = async () =>
+      (await (await page.request.get(`${root}/repositories`)).json()) as Array<{
+        kind: string;
+        url: string;
+        revision: string;
+        status: string;
+      }>;
+    await expect
+      .poll(
+        async () =>
+          (await repositories()).filter((repo) => repo.status === "current")
+            .length,
+        { timeout: 90000 },
+      )
+      .toBe(2);
+    const storyPath = "context/product/stories/submit-draft.md";
+    const checks = `${root}/stories/submit-draft/browser-checks`;
+    const files = [
+      ["context", [[storyPath, "tests/fixtures/browser-check-story.md"]]],
+      [
+        "primary_application",
+        [
+          "draft-preview.html",
+          "draft-preview.mjs",
+          "concord-draft-preview.json",
+        ].map((file) => [file, `tests/isolation/${file}`] as const),
+      ],
+    ] as const;
+    const pins = new Map<string, string>();
+    for (const [kind, entries] of files) {
+      const repo = (await repositories()).find((repo) => repo.kind === kind)!;
+      const remote = new URL(repo.url).pathname.replace(/\.git$/, "");
+      for (const [path, fixture] of entries) {
+        if (path === "concord-draft-preview.json") {
+          await post(
+            page.request,
+            baseURL,
+            `${root}/repositories/${kind}/synchronize`,
+            {},
+          );
+          await expect
+            .poll(
+              async () => {
+                const response = await page.request.get(checks);
+                if (!response.ok()) return null;
+                const history = await response.json();
+                return history.storyCurrent
+                  ? [
+                      history.storyRevision,
+                      history.application?.revision,
+                      history.previewDefaults,
+                    ]
+                  : null;
+              },
+              { timeout: 120000 },
+            )
+            .toEqual([pins.get("context"), pins.get(kind), null]);
+          const history = await (await page.request.get(checks)).json();
+          const blocked = await post(page.request, baseURL, checks, {
+            storyRevision: history.storyRevision,
+            application: history.application,
+            criterion: history.criteria[0],
+            action: "Submit a named draft and reload.",
+            expected: "The submitted draft is listed after reload.",
+            width: 390,
+            height: 844,
+          });
+          expect(blocked).toMatchObject({
+            outcome: "Blocked",
+            observation:
+              "This application revision has no indexed concord-draft-preview.json.",
+            hasScreenshot: false,
+          });
+          const requirePackage = createRequire(
+            `${process.cwd()}/apps/api/package.json`,
+          );
+          const { createDatabase } = (await import(
+            requirePackage.resolve("@concord/database")
+          )) as typeof import("../../packages/database/src/index.js");
+          const { pool } = createDatabase(process.env.TEST_DATABASE_URL!);
+          try {
+            const commands = await pool.query(
+              "SELECT id FROM command_requests WHERE workspace_id = $1 AND id = $2",
+              [workspace.id, blocked.id],
+            );
+            expect(commands.rows).toHaveLength(0);
+          } finally {
+            await pool.end();
+          }
+        }
+        const response = await page.request.post(
+          new URL(`/api/v1/repos${remote}/contents/${path}`, FORGEJO_TEST_URL)
+            .href,
+          {
+            headers: { authorization: `token ${FORGEJO_TEST_TOKEN}` },
+            data: {
+              message: `Add ${path}`,
+              content: (await readFile(fixture)).toString("base64"),
+            },
+          },
+        );
+        expect(response.ok(), `Create ${path}: HTTP ${response.status()}`).toBe(
+          true,
+        );
+        pins.set(kind, (await response.json()).commit.sha);
+      }
+      await post(
+        page.request,
+        baseURL,
+        `${root}/repositories/${kind}/synchronize`,
+        {},
+      );
+    }
+    await expect
+      .poll(
+        async () => {
+          const response = await page.request.get(checks);
+          if (!response.ok()) return null;
+          const history = await response.json();
+          return history.storyCurrent && history.previewDefaults
+            ? [
+                history.storyRevision,
+                history.application?.revision,
+                history.attempts.length,
+              ]
+            : null;
+        },
+        { timeout: 120000 },
+      )
+      .toEqual([pins.get("context"), pins.get("primary_application"), 1]);
+    const storyUrl = `/${workspace.slug}/artifacts/${storyPath}`;
+    await page.goto(storyUrl);
+    const card = page.getByLabel("Browser checks", { exact: true });
+    await card
+      .getByLabel("Acceptance criterion")
+      .selectOption({ label: "- The submitted draft is listed after reload." });
+    await card.getByRole("button", { name: "Confirm browser check" }).click();
+    await expect(
+      card.getByRole("heading", {
+        name: "Passed The submitted draft is listed after reload.",
+      }),
+    ).toBeVisible({ timeout: 300000 });
+
+    const history = await (await reviewer.request.get(checks)).json();
+    expect(history.attempts).toEqual([
+      expect.objectContaining({
+        outcome: "Passed",
+        hasScreenshot: true,
+        storyRevision: pins.get("context"),
+        application: expect.objectContaining({
+          revision: pins.get("primary_application"),
+        }),
+        width: 390,
+        height: 844,
+      }),
+      expect.objectContaining({ outcome: "Blocked", hasScreenshot: false }),
+    ]);
+    const reviewPage = await reviewer.newPage();
+    await reviewPage.goto(storyUrl);
+    const reviewed = reviewPage.getByLabel("Browser checks", { exact: true });
+    const image = reviewed.getByRole("link", { name: "Open screenshot" });
+    await expect(image).toHaveAttribute(
+      "href",
+      `${checks}/${history.attempts[0].id}/screenshot`,
+    );
+    await expect(
+      reviewed.getByRole("button", { name: "Retry check" }),
+    ).toHaveCount(0);
+    await image.click();
+    await expect(reviewPage.locator("img")).toHaveJSProperty(
+      "naturalWidth",
+      390,
+    );
+    await expect(reviewPage.locator("img")).toHaveJSProperty(
+      "naturalHeight",
+      844,
+    );
+  } finally {
+    await reviewer.close();
+  }
+});
+
 for (const outcome of ["approve", "deny", "cancel"] as const) {
   const cancel = outcome === "cancel";
   test(

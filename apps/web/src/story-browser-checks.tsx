@@ -116,8 +116,8 @@ export function StoryBrowserChecks({
                 (proposal && !application)) && (
                 <div role="alert">
                   <p>
-                    The story or its application changed. Reload the story to
-                    review the current revision.
+                    The story or its application changed. Reload to see which
+                    checks are available.
                   </p>
                   <Button
                     type="button"

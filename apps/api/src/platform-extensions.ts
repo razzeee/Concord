@@ -1,4 +1,4 @@
-import { outsideStoryCheckHistory } from "./analysis-session-visibility.js";
+import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
 import { queueBrowserCheck } from "./browser-check-command.js";
 import {
   auditRepositoryGeneration,
@@ -2437,8 +2437,7 @@ export function registerPlatformExtensionRoutes(
           .where(
             and(
               eq(analysisSessions.id, input.analysisSessionId),
-              outsideStoryCheckHistory,
-              eq(analysisSessions.workspaceId, ctx.workspaceId),
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId),
             ),
           )
           .limit(1);
@@ -9822,8 +9821,7 @@ export function registerPlatformExtensionRoutes(
       .where(
         and(
           eq(analysisSessions.id, sessionId),
-          eq(analysisSessions.workspaceId, ctx.workspaceId),
-          outsideStoryCheckHistory,
+          visibleWorkspaceAnalysisSessions(ctx.workspaceId),
         ),
       )
       .limit(1);
@@ -10037,12 +10035,7 @@ export function registerPlatformExtensionRoutes(
       const sessions = await db
         .select()
         .from(analysisSessions)
-        .where(
-          and(
-            eq(analysisSessions.workspaceId, ctx.workspaceId),
-            outsideStoryCheckHistory,
-          ),
-        )
+        .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId))
         .orderBy(desc(analysisSessions.createdAt))
         .limit(50);
       for (const s of sessions) {
@@ -10441,12 +10434,7 @@ export function registerPlatformExtensionRoutes(
           db
             .select()
             .from(analysisSessions)
-            .where(
-              and(
-                eq(analysisSessions.workspaceId, ctx.workspaceId),
-                outsideStoryCheckHistory,
-              ),
-            ),
+            .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId)),
           db
             .select({ id: analysisSessionFindings.id })
             .from(analysisSessionFindings)
@@ -10600,12 +10588,7 @@ export function registerPlatformExtensionRoutes(
         db
           .select()
           .from(analysisSessions)
-          .where(
-            and(
-              eq(analysisSessions.workspaceId, ctx.workspaceId),
-              outsideStoryCheckHistory,
-            ),
-          )
+          .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId))
           .orderBy(desc(analysisSessions.createdAt))
           .limit(100),
         db
@@ -10682,12 +10665,7 @@ export function registerPlatformExtensionRoutes(
         db
           .select()
           .from(analysisSessions)
-          .where(
-            and(
-              eq(analysisSessions.workspaceId, ctx.workspaceId),
-              outsideStoryCheckHistory,
-            ),
-          )
+          .where(visibleWorkspaceAnalysisSessions(ctx.workspaceId))
           .orderBy(desc(analysisSessions.createdAt))
           .limit(100),
         db

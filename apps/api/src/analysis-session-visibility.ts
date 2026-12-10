@@ -1,4 +1,9 @@
 import { analysisSessions, storyBrowserChecks } from "@concord/database";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
-export const outsideStoryCheckHistory = sql`not exists (select 1 from ${storyBrowserChecks} where ${storyBrowserChecks.id} = ${analysisSessions.id})`;
+export function visibleWorkspaceAnalysisSessions(workspaceId: string) {
+  return and(
+    eq(analysisSessions.workspaceId, workspaceId),
+    sql`not exists (select 1 from ${storyBrowserChecks} where ${storyBrowserChecks.id} = ${analysisSessions.id})`,
+  );
+}
