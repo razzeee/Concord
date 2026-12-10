@@ -759,7 +759,7 @@ export function StoryForm({
                 type="button"
                 variant={ready ? "default" : "outline"}
                 disabled={!ready || pending || !publicationMode}
-                onClick={onPublish}
+                onClick={() => onPublish?.()}
               >
                 {review ? "Request review" : "Publish story"}
               </Button>

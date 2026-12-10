@@ -90,7 +90,7 @@ export function WorkspaceModelPicker({
   value,
   onChange,
   variant = "button",
-  disabled,
+  disabled = false,
   allowedAgentIds,
 }: {
   workspaceId: string;
@@ -186,7 +186,7 @@ export function WorkspaceModelPicker({
                   <DropdownMenuRadioItem
                     key={`${provider.agentId}::${m.id}`}
                     value={`${provider.agentId}::${m.id}`}
-                    closeOnClick
+                    closeOnSelect
                   >
                     <div className="flex w-full min-w-0 items-center justify-between gap-2">
                       <span className="truncate font-mono text-xs">
@@ -423,7 +423,7 @@ export function ChangedFilesTree({
 export function AiPromptSuggestions({
   suggestions,
   onSelect,
-  disabled,
+  disabled = false,
 }: {
   suggestions: string[];
   onSelect: (prompt: string) => void;

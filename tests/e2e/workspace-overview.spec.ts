@@ -151,7 +151,7 @@ test("opens empty Documents and Code collections from workspace navigation and g
   await page
     .getByRole("button", { name: "Search or jump to commands" })
     .click();
-  await page.getByRole("combobox").fill("Documents");
+  await page.getByRole("dialog").getByRole("combobox").fill("Documents");
   await page.getByRole("option", { name: "Documents", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Documents", exact: true }),

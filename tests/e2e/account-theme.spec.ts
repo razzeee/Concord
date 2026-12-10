@@ -145,15 +145,12 @@ test("a failed theme save announces the failure, restores the saved choice, and 
   });
   const dark = page.getByRole("button", { name: "Use dark theme" });
   await dark.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "Could not update account",
-  );
-  await expect(page.getByRole("alert")).toContainText(
-    "Theme storage unavailable",
-  );
-  await expectContrast(
-    page.getByRole("alert").locator('[data-slot="alert-description"]'),
-  );
+  const alert = page
+    .getByRole("dialog", { name: "Account settings" })
+    .getByRole("alert");
+  await expect(alert).toContainText("Could not update account");
+  await expect(alert).toContainText("Theme storage unavailable");
+  await expectContrast(alert.locator('[data-slot="alert-description"]'));
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await expect(
     page.getByRole("button", { name: "Use light theme" }),
@@ -163,7 +160,7 @@ test("a failed theme save announces the failure, restores the saved choice, and 
   await dark.click();
   await expect(dark).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(alert).toHaveCount(0);
   await expect(dark).toBeEnabled();
   await page.reload();
   await openAccountSettings(page);
@@ -327,9 +324,9 @@ test("a pending theme save stays selected during refresh and failure restores th
   await page.evaluate(() =>
     window.dispatchEvent(new Event("visibilitychange")),
   );
-  await expect(page.getByRole("alert")).toContainText(
-    "Could not update account",
-  );
+  await expect(
+    page.getByRole("dialog", { name: "Account settings" }).getByRole("alert"),
+  ).toContainText("Could not update account");
   await expect(
     page.getByRole("button", { name: "Use system theme" }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -426,7 +423,7 @@ test("programmer presets apply immediately, persist across reload, and can be sw
   await page
     .getByRole("button", { name: "Search or jump to commands" })
     .click();
-  await page.getByRole("combobox").fill("Dracula");
+  await page.getByRole("dialog").getByRole("combobox").fill("Dracula");
   await page.getByRole("option", { name: /Theme: Dracula/i }).click();
   await expect(page.locator("html")).toHaveAttribute(
     "data-theme-id",

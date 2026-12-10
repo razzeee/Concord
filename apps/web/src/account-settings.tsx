@@ -172,7 +172,7 @@ export function AccountSettingsDialog({
     mutation: {
       onMutate: () => setLocalError(null),
       onSuccess: async ({ avatarUrl }) => {
-        toast.add({ title: "Avatar updated" });
+        toast({ title: "Avatar updated" });
         setSourceImage(null);
         setZoom(1);
         setCrop({ x: 0, y: 0 });

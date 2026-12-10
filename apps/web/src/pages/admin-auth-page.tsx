@@ -46,7 +46,7 @@ function OidcConfigForm({
   const saveOidc = concord.usePutApiAdminAuthOidc({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "OIDC configuration saved" });
+        toast({ title: "OIDC configuration saved" });
         setClientSecret("");
         await onSaved();
       },
@@ -59,7 +59,7 @@ function OidcConfigForm({
     mutation: {
       onSuccess: async () => {
         setConfirmRemoveOidcOpen(false);
-        toast.add({ title: "OIDC configuration removed" });
+        toast({ title: "OIDC configuration removed" });
         setClientSecret("");
         await onDeleted();
       },
@@ -280,7 +280,7 @@ export function AdminAuthPage() {
       setCopiedCallback(true);
       setTimeout(() => setCopiedCallback(false), 2000);
     } catch {
-      toast.add({ title: "Could not copy to clipboard" });
+      toast({ title: "Could not copy to clipboard" });
     }
   };
 

@@ -81,7 +81,7 @@ import {
 } from "@/components/conflict-resolution";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
-import { TooltipProvider } from "@/components/ui/tooltip";
+
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
@@ -1069,7 +1069,7 @@ function AppLayout() {
         window.location.assign(destination);
       },
       onError: (err) => {
-        toast.add({
+        toast({
           title: "Could not stop impersonating",
           description: err.message,
           type: "error",
@@ -1080,7 +1080,7 @@ function AppLayout() {
   const accountTheme = useAccountTheme(data?.user, {
     onOptimisticApply: setPendingTheme,
     onError: (msg) =>
-      toast.add({ title: "Could not save theme", description: msg }),
+      toast({ title: "Could not save theme", description: msg }),
   });
   const handleEditorPreview = useCallback(
     (preview: ThemePreviewOverride | null) => {
@@ -1393,7 +1393,7 @@ function WorkspacesPage() {
           </p>
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger render={<Button size="sm" />}>
+          <DialogTrigger aria-expanded={open} render={<Button size="sm" />}>
             <PlusIcon data-icon="inline-start" />
             New workspace
           </DialogTrigger>
@@ -1565,7 +1565,7 @@ function WorkspaceForm({
                   id={`capability-${capability}`}
                   checked={capabilities.includes(capability)}
                   onCheckedChange={(checked) =>
-                    toggleCapability(capability, checked)
+                    toggleCapability(capability, checked === true)
                   }
                 />
                 <FieldLabel
@@ -5110,13 +5110,13 @@ function InlineStoryValidationCard({
                   disabled={continueInWorktree.isPending}
                   onClick={() => {
                     pending.forget(attempt.requestId);
-                    const notice = toast.add({
+                    const notice = toast({
                       title: `Dismissed retry for ${attempt.repositoryName}, ${attemptLabel}`,
-                      actionProps: {
-                        children: "Undo",
-                        onClick: () => {
+                      action: {
+                        label: "Undo",
+                        onAction: () => {
                           pending.remember(attempt);
-                          toast.close(notice);
+                          toast.dismiss(notice);
                         },
                       },
                     });
@@ -5522,7 +5522,7 @@ function ArtifactFields({
           <Input
             id="draft-id"
             name="id"
-            defaultValue={artifact?.id}
+            defaultValue={artifact?.id ?? ""}
             pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
             required
           />
@@ -5532,7 +5532,7 @@ function ArtifactFields({
           <Input
             id="draft-title"
             name="title"
-            defaultValue={artifact?.title}
+            defaultValue={artifact?.title ?? ""}
             required
           />
         </Field>
@@ -5584,7 +5584,7 @@ function ArtifactFields({
             <Input
               id="draft-owners"
               name="owners"
-              defaultValue={artifact?.owners.join(", ")}
+              defaultValue={artifact?.owners.join(", ") ?? ""}
               placeholder="product@example.com"
               required
             />
@@ -5711,7 +5711,7 @@ function DraftPage() {
       );
     },
     onSuccess: async (result) => {
-      toast.add({ title: "Draft saved" });
+      toast({ title: "Draft saved" });
       setPreview(result);
       await Promise.all([
         client.invalidateQueries({ queryKey: draftKey }),
@@ -5818,7 +5818,7 @@ function DraftPage() {
     mutation: {
       onMutate: () => setPreview(undefined),
       onSuccess: (result) => {
-        toast.add({ title: "Draft saved" });
+        toast({ title: "Draft saved" });
         client.setQueryData(draftKey, result);
         void invalidateDraftLists();
       },
@@ -6785,7 +6785,7 @@ function useCloneDraftFromSource(
     mutation: {
       onSuccess: async (next) => {
         if (options?.successToast) {
-          toast.add({ title: options.successToast });
+          toast({ title: options.successToast });
         }
         await Promise.all([
           queryClient.invalidateQueries({
@@ -8176,11 +8176,9 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
 createRoot(document.getElementById("root")!, reactErrorOptions).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster>
-          <RouterProvider router={router} />
-        </Toaster>
-      </TooltipProvider>
+      <Toaster>
+        <RouterProvider router={router} />
+      </Toaster>
     </QueryClientProvider>
   </StrictMode>,
 );

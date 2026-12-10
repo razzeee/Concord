@@ -477,7 +477,7 @@ export function ComposerCommandDock({
                           className="h-5 px-1.5 text-[11px] text-muted-foreground hover:text-destructive"
                           onClick={() =>
                             void runRevokeGrant(grant.id).catch((err) =>
-                              toast.add({
+                              toast({
                                 type: "error",
                                 title: "Could not revoke grant",
                                 description:
@@ -720,7 +720,7 @@ export function ComposerCommandDock({
                       disabled={activeIsBusy}
                       onClick={() =>
                         void runDecision(activeApproval, "deny").catch((err) =>
-                          toast.add({
+                          toast({
                             type: "error",
                             title: "Denial failed",
                             description:
@@ -744,7 +744,7 @@ export function ComposerCommandDock({
                           void runDecision(activeApproval, "approve", "", {
                             alwaysAllow: true,
                           }).catch((err) =>
-                            toast.add({
+                            toast({
                               type: "error",
                               title: "Approval failed",
                               description:
@@ -794,7 +794,7 @@ export function ComposerCommandDock({
                       onClick={() =>
                         void runDecision(activeApproval, "approve").catch(
                           (err) =>
-                            toast.add({
+                            toast({
                               type: "error",
                               title: "Approval failed",
                               description:

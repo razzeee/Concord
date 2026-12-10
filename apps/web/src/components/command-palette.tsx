@@ -79,7 +79,7 @@ export function CommandPalette({
   const [open, setOpen] = useState(false);
   const accountTheme = useAccountTheme(user, {
     onError: (msg) =>
-      toast.add({ title: "Could not update theme", description: msg }),
+      toast({ title: "Could not update theme", description: msg }),
   });
   const { workspaceSlug, threadNumber } = useParams({ strict: false });
   const navigate = useNavigate();
@@ -223,7 +223,15 @@ export function CommandPalette({
         <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
       </Button>
       <CommandDialog open={open} onOpenChange={setOpen}>
-        <Command>
+        <Command
+          onKeyDownCapture={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+            }
+          }}
+        >
           <CommandInput placeholder="Search pages, documents, stories, drafts and threads…" />
           <CommandList>
             <CommandEmpty>No matches.</CommandEmpty>

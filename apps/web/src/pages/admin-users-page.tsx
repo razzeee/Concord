@@ -70,7 +70,7 @@ function EditUserDialog({
   const updateUser = concord.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated) => {
-        toast.add({ title: `Updated ${updated.name}` });
+        toast({ title: `Updated ${updated.name}` });
         onClose();
         await onSaved(updated);
       },
@@ -228,7 +228,7 @@ function CreateUserDialog({
   const createUser = concord.usePostApiAdminUsers({
     mutation: {
       onSuccess: async (created) => {
-        toast.add({ title: `Created account for ${created.email}` });
+        toast({ title: `Created account for ${created.email}` });
         setName("");
         setEmail("");
         setPassword("");
@@ -348,7 +348,7 @@ function ResetPasswordDialog({
   const resetPassword = concord.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated) => {
-        toast.add({ title: `Password reset for ${updated.email}` });
+        toast({ title: `Password reset for ${updated.email}` });
         setPassword("");
         onClose();
         await onReset();
@@ -436,7 +436,7 @@ function LinkOidcDialog({
   const linkOidc = concord.usePostApiAdminUsersUserIdOidcIdentities({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "OIDC identity linked" });
+        toast({ title: "OIDC identity linked" });
         setSubject("");
         onClose();
         await onLinked();
@@ -549,7 +549,7 @@ export function AdminUsersPage() {
     mutation: {
       onSuccess: async (updated) => {
         setDeactivateTarget(null);
-        toast.add({
+        toast({
           title: updated.deactivatedAt
             ? `Deactivated ${updated.name}`
             : `Reactivated ${updated.name}`,
@@ -562,7 +562,7 @@ export function AdminUsersPage() {
   const toggleAdmin = concord.usePatchApiAdminUsersUserId({
     mutation: {
       onSuccess: async (updated, input) => {
-        toast.add({
+        toast({
           title: updated.isAdministrator
             ? `${updated.name} is now an administrator`
             : `Removed administrator access from ${updated.name}`,
@@ -580,7 +580,7 @@ export function AdminUsersPage() {
   const unlinkOidc = concord.usePostApiAdminUsersUserIdOidcIdentitiesUnlink({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "OIDC identity unlinked" });
+        toast({ title: "OIDC identity unlinked" });
         await refreshUsers();
       },
     },

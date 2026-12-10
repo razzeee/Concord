@@ -9,7 +9,7 @@ If a rule here conflicts with the task in front of you, state the conflict clear
 - Keep complexity in adapter modules so `packages/policy` and orchestration stay readable and `apps/web` stays focused on presentation and interaction.
 - Narrow and type third-party SDK state directly at the adapter boundary using exported SDK types and runtime checks instead of casting through `unknown` or `Record<string, unknown>`. Loose casts hide field-name mismatches and shape errors, such as array versus record assumptions in `pi-durable`.
 - Derive TypeScript types from Zod schemas and inference instead of duplicating types manually.
-- Keep shadcn and Base UI styling inside `apps/web/src/components/ui` instead of restyling components at call sites.
+- Keep shadcn and UI SDK styling inside `apps/web/src/components/ui` instead of restyling components at call sites.
 - Default to no comments. Write a 1 to 4 line comment only for a constraint, external quirk, or invariant the code cannot show.
 - Use React effects only to synchronize with external systems. Derive state in render and act in event handlers.
 - Use finite or transition-based animations instead of continuous repaint loops that spike GPU usage on high-refresh displays.

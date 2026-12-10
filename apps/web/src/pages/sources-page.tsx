@@ -134,9 +134,9 @@ function CopyButton({ value, label }: { value: string; label: string }) {
     try {
       await navigator.clipboard.writeText(value);
       setCopyFeedbackKey((key) => key + 1);
-      toast.add({ title: `Copied ${label}` });
+      toast({ title: `Copied ${label}` });
     } catch {
-      toast.add({
+      toast({
         title: "Copy failed",
         description: "Select and copy the value manually.",
       });
@@ -238,7 +238,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     mutation: {
       onSuccess: async () => {
         await refresh();
-        toast.add({ title: "Repository connection updated" });
+        toast({ title: "Repository connection updated" });
       },
     },
   });
@@ -247,7 +247,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       mutation: {
         onSuccess: async () => {
           await refresh();
-          toast.add({ title: "Synchronization requested" });
+          toast({ title: "Synchronization requested" });
         },
       },
     });
@@ -258,7 +258,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       onSuccess: async () => {
         setPendingRemoval(null);
         await refresh();
-        toast.add({ title: "Repository removed" });
+        toast({ title: "Repository removed" });
       },
       onError: () => refresh(),
     },
@@ -272,7 +272,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     mutation: {
       onSuccess: async (saved) => {
         const label = gitForgeDisplayName(saved.provider) ?? "Git host";
-        toast.add({ title: `${label} connection saved` });
+        toast({ title: `${label} connection saved` });
         await Promise.all([
           client.invalidateQueries({ queryKey: forgejoKey }),
           client.resetQueries({ queryKey: forgejoRepositoriesKey }),
@@ -301,7 +301,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       mutation: {
         onSuccess: async (connected) => {
           const label = gitForgeDisplayName(connected.provider?.type);
-          toast.add({
+          toast({
             title: label
               ? `${label} repository connected`
               : "Repository connected",
@@ -769,7 +769,7 @@ function RepositoryDescription({
         onSuccess: async () => {
           await refresh();
           setEdit(null);
-          toast.add({ title: "Repository description saved" });
+          toast({ title: "Repository description saved" });
         },
         onError: () => refresh(),
       },
@@ -1228,7 +1228,7 @@ function GitForgeSection({
                                       setBaseUrlOverride(null);
                                       setProviderOverride(null);
                                       setToken("");
-                                      toast.add({
+                                      toast({
                                         title: disconnectCopy.toast,
                                       });
                                     },
@@ -1449,7 +1449,7 @@ function RepositoryForm({
             <Input
               id={`${kind}-url`}
               name="url"
-              defaultValue={connection?.url}
+              defaultValue={connection?.url ?? ""}
               placeholder="https://git.example/team/repository.git"
               className="h-8 font-mono text-xs"
               required
@@ -1508,7 +1508,9 @@ function RepositoryForm({
               <Checkbox
                 id={`${kind}-clear-credential`}
                 checked={clearCredential}
-                onCheckedChange={setClearCredential}
+                onCheckedChange={(checked) =>
+                  setClearCredential(checked === true)
+                }
               />
               <FieldLabel
                 htmlFor={`${kind}-clear-credential`}

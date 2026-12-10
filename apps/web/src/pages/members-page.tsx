@@ -77,7 +77,7 @@ function RoleChoices({
   roles,
   onChange,
   disabled,
-  lastAdmin,
+  lastAdmin = false,
 }: {
   legend: string;
   roles: WorkspaceRole[];
@@ -163,7 +163,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const add = concord.usePostApiWorkspacesWorkspaceIdMembers({
     mutation: {
       onSuccess: async (_result, input) => {
-        toast.add({ title: `Added ${input.data.email}` });
+        toast({ title: `Added ${input.data.email}` });
         await refreshMembers();
       },
     },
@@ -173,7 +173,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     mutation: {
       onError: refreshMembers,
       onSuccess: async (_member, input) => {
-        toast.add({ title: "Member roles updated" });
+        toast({ title: "Member roles updated" });
         const [, refreshed] = await refreshAccess();
         if (
           input.memberId === session.data?.user.id &&
@@ -201,7 +201,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     mutation: {
       onSuccess: async (_result, { memberId }) => {
         setPendingRemoveMember(null);
-        toast.add({ title: "Member removed" });
+        toast({ title: "Member removed" });
         await refreshAccess();
         if (memberId === session.data?.user.id) await navigate({ to: "/" });
       },

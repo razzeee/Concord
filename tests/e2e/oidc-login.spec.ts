@@ -22,7 +22,9 @@ test("the login page offers single sign-on only when enabled and keeps password 
     route.fulfill({ status: 302, headers: { Location: "/login?oidc=failed" } }),
   );
   await sso.click();
-  await expect(page.getByRole("alert")).toContainText("Single sign-on failed");
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "Single sign-on failed",
+  );
   await expect(page.getByLabel("Email", { exact: true })).toBeEditable();
   await expect(page.getByLabel("Password", { exact: true })).toBeEditable();
 });

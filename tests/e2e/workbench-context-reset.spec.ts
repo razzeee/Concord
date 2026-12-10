@@ -156,7 +156,7 @@ test("resets workbench context via thread menu and command palette", async ({
   await page
     .getByRole("button", { name: "Search or jump to commands" })
     .click();
-  await page.getByRole("combobox").fill("Reset context");
+  await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
   await page.getByRole("option", { name: "Reset context" }).click();
   await expect(resetDialog).toBeVisible();
   await resetDialog.getByRole("button", { name: "Reset context" }).click();
@@ -191,7 +191,7 @@ test("resets workbench context via thread menu and command palette", async ({
   }
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+k");
-  await page.getByRole("combobox").fill("Reset context");
+  await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
   await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
     0,
   );
@@ -217,7 +217,7 @@ test("resets workbench context via thread menu and command palette", async ({
   ).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+k");
-  await page.getByRole("combobox").fill("Reset context");
+  await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
   await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
     0,
   );
@@ -314,7 +314,7 @@ test("hides Reset context controls for viewers while still rendering the reset d
   await page
     .getByRole("button", { name: "Search or jump to commands" })
     .click();
-  await page.getByRole("combobox").fill("Reset context");
+  await page.getByRole("dialog").getByRole("combobox").fill("Reset context");
   await expect(page.getByRole("option", { name: "Reset context" })).toHaveCount(
     0,
   );

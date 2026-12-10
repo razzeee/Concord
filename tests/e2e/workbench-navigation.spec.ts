@@ -84,7 +84,10 @@ for (const theme of ["light", "dark"] as const)
     await page
       .getByRole("button", { name: "Search or jump to commands" })
       .click();
-    await page.getByRole("combobox").fill("Review tax rounding");
+    await page
+      .getByRole("dialog")
+      .getByRole("combobox")
+      .fill("Review tax rounding");
     await expect(
       page.getByRole("option", { name: thread.title }),
     ).toBeVisible();
@@ -96,7 +99,9 @@ for (const theme of ["light", "dark"] as const)
       page.locator('[data-slot="code-block-content"]'),
     ).toContainText("const tax");
     await expect(
-      page.locator('[data-slot="code-block-copy-button"]'),
+      page
+        .locator('[data-slot="code-block"]')
+        .getByRole("button", { name: "Copy", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Diff (2)" }).click();
     await expect(page.locator("diffs-container")).toHaveCount(2);

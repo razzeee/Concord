@@ -100,7 +100,7 @@ export function useAccountTheme(
         options?.onOptimisticApply?.(null);
       },
       onSuccess: async ({ themePreference, themeConfig }) => {
-        toast.add({ title: "Appearance updated" });
+        toast({ title: "Appearance updated" });
         await client.cancelQueries({
           queryKey: concord.getGetApiSessionQueryKey(),
         });
