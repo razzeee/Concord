@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 import {
   browserCheckConfirmationSchema,
+  draftPreviewAction,
+  draftPreviewExpectation,
   type BrowserCheck,
 } from "@concord/contracts";
 
@@ -16,6 +18,7 @@ test("review one criterion before each attempt and keep the original evidence af
     text: "- The submitted draft persists after reload.",
   };
   const revision = "a".repeat(40);
+  const deletion = { offset: 70, text: "- Only the owner can delete a draft." };
   const application = {
     connectionId: workspaceId,
     generation: 1,
@@ -47,7 +50,7 @@ test("review one criterion before each attempt and keep the original evidence af
               { offset: 25, text: "- Give the draft a title." },
               { ...criterion, offset: 51 },
             ]
-          : [criterion];
+          : [criterion, deletion];
       if (
         attempts.some(
           (attempt) =>
@@ -123,6 +126,13 @@ test("review one criterion before each attempt and keep the original evidence af
             storyCurrent: !archived,
             criteria,
             application,
+            previewDefaults:
+              application.revision === "b".repeat(40)
+                ? {
+                    action: draftPreviewAction,
+                    expected: draftPreviewExpectation,
+                  }
+                : null,
             attempts: history,
           },
         });
@@ -212,6 +222,37 @@ test("review one criterion before each attempt and keep the original evidence af
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card.getByText("No confirmed checks yet.")).toBeVisible();
   await expect(page).not.toHaveURL(/#browserCheck=/);
+  await select.selectOption(String(criterion.offset));
+  await expect(card.getByLabel("Action", { exact: true })).toHaveValue(
+    draftPreviewAction,
+  );
+  await expect(card.getByLabel("Expected outcome")).toHaveValue(
+    draftPreviewExpectation,
+  );
+  await expect(card.getByText(/^This preview can submit/)).toBeVisible();
+  await card.getByText("Supported action and outcomes").click();
+  await expect(
+    card.getByText("The list is empty after reload.", { exact: true }),
+  ).toBeVisible();
+  await card.getByText("Supported action and outcomes").click();
+  await expect(
+    card.getByRole("button", { name: "Confirm browser check" }),
+  ).toBeEnabled();
+  await card.screenshot({
+    path: testInfo.outputPath("persistence-proposal.png"),
+  });
+  await select.selectOption(String(deletion.offset));
+  await expect(card.getByLabel("Action", { exact: true })).toHaveValue("");
+  await expect(card.getByLabel("Expected outcome")).toHaveValue(
+    "Only the owner can delete a draft.",
+  );
+  await expect(
+    card.getByRole("button", { name: "Confirm browser check" }),
+  ).toBeDisabled();
+  await card.screenshot({ path: testInfo.outputPath("deletion-untested.png") });
+  await card.getByRole("button", { name: "Cancel" }).click();
+  await expect(select).toHaveValue("");
+  expect(attempts).toHaveLength(0);
   application.revision = "f".repeat(40);
   await page.goto(reviewUrl);
   await card.getByRole("button", { name: "Review current revision" }).click();
