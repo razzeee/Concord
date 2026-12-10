@@ -88,6 +88,7 @@ import {
   matchesQuestions,
   pendingQuestionSchema,
   questionParametersSchema,
+  questionOptionValue,
   formatWorkbenchAttachmentSize,
   questionResponseSchema,
   TERMINAL_WORKBENCH_COMMAND_STATUSES,
@@ -97,6 +98,8 @@ import {
   workbenchCommandResultSchema,
   workbenchImageMimeTypeSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchQuestionAnswersSchema,
+  workbenchQuestionSignalSchema,
   workbenchSubmissionReceiptSchema,
   workbenchTranscriptAttachmentSchema,
   type Command,
@@ -907,7 +910,7 @@ function extractContextTokens(usage: unknown): number {
   );
 }
 
-function extractModelText(blocks: unknown): string {
+function extractModelText(blocks: unknown, includeThinking = true): string {
   if (typeof blocks === "string") return blocks;
   if (!Array.isArray(blocks)) return "";
   const parts: string[] = [];
@@ -919,6 +922,7 @@ function extractModelText(blocks: unknown): string {
       if (objBlock.type === "text" && typeof objBlock.text === "string")
         parts.push(objBlock.text);
       else if (
+        includeThinking &&
         objBlock.type === "thinking" &&
         typeof objBlock.thinking === "string"
       )
@@ -974,7 +978,51 @@ function extractEntryImages(
   return collected;
 }
 
-function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
+function answeredQuestion(
+  questions: PendingQuestion["questions"],
+  response: QuestionResponse,
+) {
+  if (response.kind !== "answered" || !matchesQuestions(questions, response))
+    return null;
+  return questions.flatMap((question) => {
+    const submitted = response.answers.find(({ id }) => id === question.id);
+    if (!submitted) return [];
+    const selected = submitted.values.map(
+      (value) =>
+        question.options.find((option) => questionOptionValue(option) === value)
+          ?.label ?? value,
+    );
+    if (submitted.custom) selected.push(submitted.custom);
+    return [{ prompt: question.question, answer: selected.join("\n") }];
+  });
+}
+
+function questionTranscriptItem(
+  id: string,
+  details: Record<string, unknown>,
+  toolCallId: string | undefined,
+  timestamp: string | undefined,
+): NormalizedTranscriptItem | null {
+  const answers = workbenchQuestionAnswersSchema.safeParse(details.answers);
+  if (!answers.success) return null;
+  const author = actorSchema.safeParse(details.author);
+  return {
+    id,
+    kind: "question",
+    text: answers.data.map(({ answer }) => answer).join("\n"),
+    questionAnswers: answers.data,
+    toolName: "question",
+    toolCallId,
+    timestamp:
+      typeof details.respondedAt === "string" ? details.respondedAt : timestamp,
+    ...(author.success ? { author: author.data } : {}),
+  };
+}
+
+function normalizeTranscriptEntries(
+  rawEntries: readonly unknown[],
+  searchOnly = false,
+): {
   items: NormalizedTranscriptItem[];
   latestContextTokens: number | null;
 } {
@@ -984,26 +1032,30 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
     const entry = asUnknownRecord(rawEntry);
     const id = String(entry.id ?? items.length);
     const kind = String(entry.kind ?? "");
-    const timestamp =
-      typeof entry.createdAt === "number"
-        ? new Date(entry.createdAt).toISOString()
-        : typeof entry.createdAt === "string"
-          ? entry.createdAt
-          : undefined;
     const modelMessages = Array.isArray(entry.model)
       ? (entry.model as Array<Record<string, unknown>>)
       : [];
+    const time = entry.createdAt ?? modelMessages[0]?.timestamp;
+    const timestamp =
+      typeof time === "number" && Number.isFinite(time)
+        ? new Date(time).toISOString()
+        : typeof time === "string"
+          ? time
+          : undefined;
 
     if (kind === "pi.user" || kind === "concord.user") {
       const textParts: string[] = [];
       for (const msg of modelMessages) {
         const content = msg.content ?? msg;
-        const t = extractModelText(content);
+        const t = extractModelText(content, !searchOnly);
         if (t) textParts.push(t);
       }
       const entryData = entry.data as Record<string, unknown> | undefined;
       if (textParts.length === 0) {
-        const fallback = extractModelText(entryData?.content ?? "");
+        const fallback = extractModelText(
+          entryData?.content ?? "",
+          !searchOnly,
+        );
         if (fallback) textParts.push(fallback);
       }
       const parsedAuthor = actorSchema.safeParse(entryData?.author);
@@ -1021,9 +1073,9 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
         attachments.length > 0
           ? stripAttachedFilePromptLines(rawText)
           : rawText;
-      const images: WorkbenchTranscriptImage[] = extractEntryImages(entry).map(
-        (img, index) => ({ index, mimeType: img.mimeType }),
-      );
+      const images: WorkbenchTranscriptImage[] = (
+        searchOnly ? [] : extractEntryImages(entry)
+      ).map((img, index) => ({ index, mimeType: img.mimeType }));
       if (text || images.length > 0 || attachments.length > 0) {
         items.push({
           id,
@@ -1036,6 +1088,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
         });
       }
     } else if (kind === "pi.compaction" || kind === "pi.reset") {
+      if (searchOnly) continue;
       latestContextTokens = null;
       if (kind === "pi.compaction") {
         const summary =
@@ -1070,6 +1123,11 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
       const textParts: string[] = [];
       let thinkingIdx = 0;
       for (const msg of modelMessages) {
+        if (
+          searchOnly &&
+          (msg.stopReason === "error" || msg.stopReason === "aborted")
+        )
+          continue;
         if (msg.stopReason !== "error" && msg.stopReason !== "aborted") {
           const msgTokens = extractContextTokens(msg.usage);
           if (msgTokens > 0) latestContextTokens = msgTokens;
@@ -1083,6 +1141,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
             typeof b.thinking === "string" &&
             b.thinking.trim()
           ) {
+            if (searchOnly) continue;
             items.push({
               id: `${id}-thinking-${thinkingIdx++}`,
               kind: "thinking",
@@ -1096,6 +1155,7 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
           ) {
             textParts.push(b.text.trim());
           } else if (b.type === "toolCall" || b.type === "tool_use") {
+            if (searchOnly) continue;
             const toolName = String(b.name ?? "tool");
             const toolCallId = typeof b.id === "string" ? b.id : undefined;
             const args = b.arguments ?? b.input ?? {};
@@ -1131,6 +1191,22 @@ function normalizeTranscriptEntries(rawEntries: readonly unknown[]): {
         (typeof firstMsg?.toolCallId === "string" && firstMsg.toolCallId) ||
         (typeof data.toolCallId === "string" ? data.toolCallId : undefined);
       const isError = Boolean(firstMsg?.isError ?? data.isError);
+      if (toolName === "question" && !isError) {
+        const details = asUnknownRecord(
+          asUnknownRecord(firstMsg?.details).concordQuestion,
+        );
+        const answer = questionTranscriptItem(
+          id,
+          details,
+          toolCallId,
+          timestamp,
+        );
+        if (answer) {
+          items.push(answer);
+          continue;
+        }
+      }
+      if (searchOnly) continue;
       const text =
         modelMessages
           .map((m) => extractModelText(m.content ?? m))
@@ -1370,6 +1446,203 @@ export const INTERACTIVE_SQLITE_FILENAME = "session.sqlite";
 
 function interactiveSqlitePath(storageDir: string): string {
   return join(storageDir, INTERACTIVE_SQLITE_FILENAME);
+}
+
+type LegacyQuestionAttribution = (
+  taskId: string,
+) => Promise<{ author: Actor; respondedAt: string } | undefined>;
+
+async function readJournalTranscript(
+  tx: Pick<Awaited<ReturnType<typeof openNodeSqliteDatabase>>, "get">,
+  rows: { id: number }[],
+  searchOnly: boolean,
+  attributeQuestion: LegacyQuestionAttribution,
+) {
+  const items: NormalizedTranscriptItem[] = [];
+  for (const { id } of rows) {
+    const row = await tx.get<{ record: string }>(
+      "SELECT record FROM entries WHERE conversation_id = ? AND id = ?",
+      ROOT_CONVERSATION_ID,
+      id,
+    );
+    if (!row) continue;
+    const entry = asUnknownRecord(JSON.parse(row.record));
+    if (
+      searchOnly &&
+      entry.kind === "pi.user" &&
+      typeof entry.byTaskId === "number"
+    ) {
+      const submitted = await tx.get<{ id: number }>(
+        `SELECT id FROM submissions WHERE conversation_id = ?
+         AND json_extract(record, '$.entry') = ? AND json_extract(record, '$.type') = 'input' LIMIT 1`,
+        ROOT_CONVERSATION_ID,
+        id,
+      );
+      if (!submitted) continue;
+    }
+    if (entry.kind === "pi.tool-result" && Array.isArray(entry.model)) {
+      const result = asUnknownRecord(entry.model[0]);
+      if (
+        result.toolName === "question" &&
+        !result.isError &&
+        typeof result.toolCallId === "string" &&
+        typeof entry.byTaskId === "number" &&
+        !asUnknownRecord(result.details).concordQuestion
+      ) {
+        const input = await tx.get<{ record: string }>(
+          `SELECT entries.record FROM tasks JOIN entries
+           ON entries.conversation_id = tasks.conversation_id
+           AND entries.id = json_extract(tasks.record, '$.input.assistant')
+           WHERE tasks.id = ? AND tasks.conversation_id = ?`,
+          entry.byTaskId,
+          ROOT_CONVERSATION_ID,
+        );
+        const assistant = asUnknownRecord(input && JSON.parse(input.record));
+        const message = asUnknownRecord(
+          Array.isArray(assistant.model) ? assistant.model[0] : undefined,
+        );
+        const call = (Array.isArray(message.content) ? message.content : [])
+          .map(asUnknownRecord)
+          .find(
+            (block) =>
+              block.type === "toolCall" &&
+              block.id === result.toolCallId &&
+              block.name === "question",
+          );
+        const parameters = questionParametersSchema.safeParse(call?.arguments);
+        const rawResponse = extractModelText(result.content, false);
+        const response = questionResponseSchema.safeParse(
+          parseJson(rawResponse),
+        );
+        const answers =
+          parameters.success && response.success
+            ? answeredQuestion(parameters.data.questions, response.data)
+            : null;
+        if (answers) {
+          const attribution = await attributeQuestion(String(entry.byTaskId));
+          const answer = questionTranscriptItem(
+            String(entry.id),
+            { answers, ...attribution },
+            result.toolCallId,
+            typeof result.timestamp === "number"
+              ? new Date(result.timestamp).toISOString()
+              : undefined,
+          );
+          if (answer) {
+            items.push(answer);
+            continue;
+          }
+        }
+      }
+    }
+    items.push(...normalizeTranscriptEntries([entry], searchOnly).items);
+  }
+  return items;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function readInteractiveSearchBatch(
+  storageDir: string,
+  state: {
+    lastEntryId: number;
+    beforeEntryId: number | null;
+    complete: boolean;
+  },
+  limit: number,
+  attributeQuestion: LegacyQuestionAttribution,
+) {
+  const file = interactiveSqlitePath(storageDir);
+  if (!existsSync(file)) return null;
+  const db = await openNodeSqliteDatabase(file, { mode: "read-only" });
+  try {
+    return await db.transaction(async (tx) => {
+      type Row = { id: number };
+      const { lastEntryId, beforeEntryId, complete } = state;
+      const historical = complete
+        ? []
+        : beforeEntryId === null
+          ? await tx.all<Row>(
+              `SELECT id FROM entries WHERE conversation_id = ? ORDER BY id DESC LIMIT ?`,
+              ROOT_CONVERSATION_ID,
+              limit + 1,
+            )
+          : await tx.all<Row>(
+              `SELECT id FROM entries WHERE conversation_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+              ROOT_CONVERSATION_ID,
+              beforeEntryId,
+              limit + 1,
+            );
+      const recent =
+        complete || beforeEntryId !== null
+          ? await tx.all<Row>(
+              `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT ?`,
+              ROOT_CONVERSATION_ID,
+              lastEntryId,
+              limit,
+            )
+          : [];
+      const remainingBefore =
+        historical.length > limit ? historical[limit - 1]!.id : null;
+      const batch = [...historical.slice(0, limit).reverse(), ...recent];
+      return {
+        lastEntryId: Math.max(lastEntryId, batch.at(-1)?.id ?? 0),
+        beforeEntryId: remainingBefore,
+        complete: remainingBefore === null,
+        items: await readJournalTranscript(tx, batch, true, attributeQuestion),
+      };
+    });
+  } finally {
+    await db.close();
+  }
+}
+
+export async function readInteractiveEntryContext(
+  storageDir: string,
+  entryId: number,
+  attributeQuestion: LegacyQuestionAttribution,
+): Promise<WorkbenchThreadEntriesPage | null> {
+  const file = interactiveSqlitePath(storageDir);
+  if (!existsSync(file)) return null;
+  const db = await openNodeSqliteDatabase(file, { mode: "read-only" });
+  try {
+    return await db.transaction(async (tx) => {
+      const before = await tx.all<{ id: number }>(
+        `SELECT id FROM entries WHERE conversation_id = ? AND id <= ? ORDER BY id DESC LIMIT 26`,
+        ROOT_CONVERSATION_ID,
+        entryId,
+      );
+      if (before[0]?.id !== entryId) return null;
+      const target = (
+        await readJournalTranscript(tx, [before[0]], true, attributeQuestion)
+      ).find((item) => item.id === String(entryId) && item.text);
+      if (!target) return null;
+      const after = await tx.all<{ id: number }>(
+        `SELECT id FROM entries WHERE conversation_id = ? AND id > ? ORDER BY id LIMIT 24`,
+        ROOT_CONVERSATION_ID,
+        entryId,
+      );
+      const older = before.length === 26 ? before.pop() : undefined;
+      return {
+        items: await readJournalTranscript(
+          tx,
+          [...before.reverse(), ...after],
+          false,
+          attributeQuestion,
+        ),
+        beforeEntryId: older ? String(older.id) : null,
+        hasEarlier: Boolean(older),
+      };
+    });
+  } finally {
+    await db.close();
+  }
 }
 
 export async function readInteractiveSubmissionId(
@@ -1639,7 +1912,11 @@ type InteractiveModel = ConfiguredModel & { agentProfileId?: string };
 
 export interface InteractiveSessionHandle {
   readonly closed: Promise<SessionEnd>;
-  respond(taskId: string, response: QuestionResponse): Promise<SignalResult>;
+  respond(
+    taskId: string,
+    response: QuestionResponse,
+    author?: Actor,
+  ): Promise<SignalResult>;
   signalCommandResult(
     taskId: string,
     result: WorkbenchCommandResult,
@@ -1686,7 +1963,7 @@ export interface InteractiveSessionHandle {
 const questionSignal = defineSignal({
   name: "concord.question-response",
   version: 1,
-  schema: questionResponseSchema.toJSONSchema(),
+  schema: workbenchQuestionSignalSchema.toJSONSchema(),
 });
 const questionExtension = defineExtension({
   name: "concord-question",
@@ -1705,10 +1982,31 @@ const questionExtension = defineExtension({
           "response",
           context,
         );
-        if (response?.kind === "value")
+        if (response?.kind === "value") {
+          const recorded = workbenchQuestionSignalSchema.parse(response.value);
+          const answers = answeredQuestion(questions, recorded);
           return {
-            output: [{ type: "text", text: JSON.stringify(response.value) }],
+            output: [
+              {
+                type: "text",
+                text: JSON.stringify(questionResponseSchema.parse(recorded)),
+              },
+            ],
+            ...(recorded.kind === "answered" && answers
+              ? {
+                  details: {
+                    concordQuestion: {
+                      answers,
+                      ...omitUndefined({
+                        author: recorded.author,
+                        respondedAt: recorded.respondedAt,
+                      }),
+                    },
+                  },
+                }
+              : {}),
           };
+        }
         await api.details(
           {
             questions: questions.map(({ options, ...question }) => ({
@@ -2453,7 +2751,7 @@ export async function openInteractivePiSession(
       );
       return submission ? String(submission.id) : null;
     },
-    async respond(taskId, response) {
+    async respond(taskId, response, author) {
       const owned = await resolveOwnedTaskId(taskId);
       if (!owned) return "not_found";
       const pending = (await snapshot()).pendingQuestions.find(
@@ -2483,7 +2781,13 @@ export async function openInteractivePiSession(
         owned.id,
         questionSignal,
         "response",
-        response,
+        response.kind === "answered"
+          ? {
+              ...response,
+              ...omitUndefined({ author }),
+              respondedAt: new Date().toISOString(),
+            }
+          : response,
         BACKGROUND_CONTEXT,
       );
     },

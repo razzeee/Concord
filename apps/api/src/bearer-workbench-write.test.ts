@@ -2486,10 +2486,11 @@ describe.skipIf(!url)(
         });
         expect(answerRes.statusCode).toBe(200);
         expect(answerRes.json()).toEqual({ responded: true });
-        expect(respondSpy).toHaveBeenCalledWith("q-task-1", {
-          kind: "answered",
-          answers: [{ id: "q1", values: ["Option A"] }],
-        });
+        expect(respondSpy).toHaveBeenCalledWith(
+          "q-task-1",
+          { kind: "answered", answers: [{ id: "q1", values: ["Option A"] }] },
+          expect.objectContaining({ id: engineerId }),
+        );
       } finally {
         openSpy.mockRestore();
       }

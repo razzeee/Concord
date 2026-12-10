@@ -11,6 +11,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsIt
 export const GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemKind = {
   user: 'user',
   assistant: 'assistant',
+  question: 'question',
   thinking: 'thinking',
   tool_call: 'tool_call',
   tool_result: 'tool_result',

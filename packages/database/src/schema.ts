@@ -2795,6 +2795,35 @@ export const analysisContinuations = pgTable("analysis_continuations", {
   pendingPrompt: text("pending_prompt"),
 });
 
+export const workbenchSearchState = pgTable("workbench_search_state", {
+  threadId: uuid("thread_id")
+    .primaryKey()
+    .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+  lastEntryId: bigint("last_entry_id", { mode: "number" }).notNull().default(0),
+  beforeEntryId: bigint("before_entry_id", { mode: "number" }),
+  complete: boolean("complete").notNull().default(false),
+});
+
+export const workbenchSearchEntries = pgTable(
+  "workbench_search_entries",
+  {
+    threadId: uuid("thread_id")
+      .notNull()
+      .references(() => workbenchSearchState.threadId, { onDelete: "cascade" }),
+    entryId: bigint("entry_id", { mode: "number" }).notNull(),
+    kind: text("kind").$type<"user" | "assistant" | "question">().notNull(),
+    text: text("text").notNull(),
+    prompt: text("prompt"),
+    terms: text("terms").array().notNull(),
+    speaker: text("speaker").notNull(),
+    timestamp: timestamp("timestamp", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.threadId, table.entryId] }),
+    index("workbench_search_entries_terms_idx").using("gin", table.terms),
+  ],
+);
+
 export const workbenchMessageRequests = pgTable(
   "workbench_message_requests",
   {

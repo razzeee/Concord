@@ -236,6 +236,13 @@ export function CommandPalette({
           <CommandList>
             <CommandEmpty>No matches.</CommandEmpty>
             <CommandGroup heading="Actions">
+              {workspace
+                ? item(
+                    "Search messages",
+                    `${base}/workbench/search`,
+                    "workbench transcript conversation",
+                  )
+                : null}
               {canUseEngineering &&
               activeWorkbenchThread &&
               !activeWorkbenchThread.profileRestriction &&

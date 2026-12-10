@@ -7,6 +7,7 @@ import {
 import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
+import { WorkbenchSearchView } from "@/workbench-search-view";
 import { reactErrorOptions } from "@/lib/reporting";
 import {
   StrictMode,
@@ -863,6 +864,23 @@ const workbenchRoute = createRoute({
   },
   component: WorkbenchPage,
 });
+const workbenchSearchRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/workbench/search",
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { q?: string; offset?: number } => ({
+    q: typeof search.q === "string" ? search.q.trim().slice(0, 240) : "",
+    offset:
+      typeof search.offset === "number" &&
+      Number.isInteger(search.offset) &&
+      search.offset >= 0 &&
+      search.offset <= 2_147_483_647
+        ? search.offset
+        : 0,
+  }),
+  component: WorkbenchSearchPage,
+});
 const schedulesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/schedules",
@@ -888,13 +906,20 @@ const workbenchThreadRoute = createRoute({
   path: "/workbench/$threadNumber",
   validateSearch: (
     search: Record<string, unknown>,
-  ): { draft?: string; findingDraft?: string } => ({
+  ): { draft?: string; findingDraft?: string; message?: string } => ({
     ...(typeof search.draft === "string" && search.draft
       ? { draft: search.draft }
       : {}),
     ...(typeof search.findingDraft === "string" && search.findingDraft
       ? { findingDraft: search.findingDraft }
       : {}),
+    ...(typeof search.message === "string" && /^\d+$/.test(search.message)
+      ? { message: search.message }
+      : typeof search.message === "number" &&
+          Number.isSafeInteger(search.message) &&
+          search.message >= 0
+        ? { message: String(search.message) }
+        : {}),
   }),
   beforeLoad: ({ params: { threadNumber } }) => {
     if (!/^[1-9]\d*$/.test(threadNumber)) throw notFound();
@@ -976,6 +1001,7 @@ const routeTree = rootRoute.addChildren([
       newDraftRoute,
       draftRoute,
       workbenchRoute,
+      workbenchSearchRoute,
       workbenchThreadRoute,
       schedulesRoute,
       agentsRoute,
@@ -3338,7 +3364,7 @@ function WorkbenchPage() {
 function WorkbenchThreadPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { threadNumber } = workbenchThreadRoute.useParams();
-  const { draft, findingDraft } = workbenchThreadRoute.useSearch();
+  const { draft, findingDraft, message } = workbenchThreadRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3352,12 +3378,28 @@ function WorkbenchThreadPage() {
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
-        key={threadNumber}
+        key={`${threadNumber}:${message ?? ""}`}
         workspace={workspace}
         workspaceId={workspaceId}
-        search={{ thread: threadNumber, draft, findingDraft }}
+        search={{ thread: threadNumber, draft, findingDraft, message }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
+      />
+    </WorkspaceShell>
+  );
+}
+
+function WorkbenchSearchPage() {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const { q, offset } = workbenchSearchRoute.useSearch();
+  return (
+    <WorkspaceShell workspace={workspace} active="workbench">
+      <WorkbenchSearchView
+        workspaceId={workspaceId}
+        workspaceSlug={workspaceSlug}
+        q={q ?? ""}
+        offset={offset ?? 0}
       />
     </WorkspaceShell>
   );

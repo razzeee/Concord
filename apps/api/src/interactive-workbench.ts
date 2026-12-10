@@ -557,9 +557,9 @@ function wrapManagedHandle(
       touch();
       return raw.findSubmission(actorId, requestId);
     },
-    respond(taskId, response) {
+    respond(taskId, response, author) {
       touch();
-      return raw.respond(taskId, response);
+      return raw.respond(taskId, response, author);
     },
     signalCommandResult(taskId, result) {
       touch();
@@ -1278,7 +1278,7 @@ async function writeThreadExport(
           display: true,
         }),
       );
-    } else if (item.kind === "tool_result") {
+    } else if (item.kind === "tool_result" || item.kind === "question") {
       lines.push(
         JSON.stringify({
           type: "message",
