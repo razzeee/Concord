@@ -10,8 +10,8 @@
       <label>Draft name <input required maxlength="200" /></label>
       <button>Submit draft</button>
     </form>
-    <h2 hidden>Submitted drafts</h2>
-    <ul></ul>
+    <h2 id="submitted" hidden>Submitted drafts</h2>
+    <ul aria-labelledby="submitted"></ul>
   </main>
   <script type="module">
     const form = document.querySelector("form");

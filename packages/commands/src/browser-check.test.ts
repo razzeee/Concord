@@ -34,6 +34,17 @@ const record = {
 
 test.each([
   [record, false, "Failed"],
+  [{ ...record, listState: "empty", submissionStatus: 422 }, false, "Failed"],
+  [
+    {
+      ...record,
+      listState: "listed",
+      submissionStatus: 422,
+      outcome: "Passed",
+    },
+    false,
+    "Blocked",
+  ],
   [record, true, "Blocked"],
   [{ ...record, outcome: "Passed" }, false, "Blocked"],
   [
@@ -88,6 +99,10 @@ test.each([
     } as const;
     const result = await collectBrowserCheck(check, receipt, required, store);
     expect(result).toMatchObject({ outcome, screenshot: null });
+    if ("submissionStatus" in observed && outcome === "Failed")
+      expect(result.observation).toBe(
+        "The preview returned HTTP 422 for the submission. The list is empty after reload.",
+      );
     if (observed.outcome === "Blocked")
       expect(result.observation).toBe(observed.observation);
     expect(store.put).not.toHaveBeenCalled();

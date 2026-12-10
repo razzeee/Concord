@@ -60,6 +60,8 @@ import {
   omitUndefined,
   agentProfileSchema,
   browserCheckProposalSchema,
+  matchesCheckApplication,
+  matchesCheckCriterion,
   browserPreviewConfigSchema,
   draftPreviewAction,
   draftPreviewExpectation,
@@ -5363,11 +5365,10 @@ export function registerPlatformExtensionRoutes(
         story.status === "archived" ||
         story.sourceStatus !== "current" ||
         story.sourceRevision !== story.revision ||
-        story.revision !== proposal.storyRevision ||
-        !storyCriterionPassages(story.markdown).some(
-          (p) =>
-            p.offset === proposal.criterion.offset &&
-            p.text === proposal.criterion.text,
+        !matchesCheckCriterion(
+          story.revision,
+          storyCriterionPassages(story.markdown),
+          proposal,
         )
       )
         throw new ExtensionHttpError(
@@ -5382,9 +5383,7 @@ export function registerPlatformExtensionRoutes(
       );
       if (
         !application ||
-        application.connectionId !== proposal.application.connectionId ||
-        application.generation !== proposal.application.generation ||
-        application.revision !== proposal.application.revision
+        !matchesCheckApplication(application, proposal.application)
       )
         throw new ExtensionHttpError(
           409,
@@ -11818,16 +11817,12 @@ export function registerPlatformExtensionRoutes(
         const application = checks.application;
         if (
           !checks.storyCurrent ||
-          checks.storyRevision !== proposal.storyRevision ||
-          !checks.criteria.some(
-            (c) =>
-              c.offset === proposal.criterion.offset &&
-              c.text === proposal.criterion.text,
+          !matchesCheckCriterion(
+            checks.storyRevision,
+            checks.criteria,
+            proposal,
           ) ||
-          !application ||
-          application.connectionId !== proposal.application.connectionId ||
-          application.revision !== proposal.application.revision ||
-          application.generation !== proposal.application.generation
+          !matchesCheckApplication(application, proposal.application)
         )
           return fail(
             -32602,

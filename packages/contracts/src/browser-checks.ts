@@ -22,6 +22,33 @@ export const browserCheckProposalSchema = z.strictObject({
 
 export type BrowserCheckProposal = z.infer<typeof browserCheckProposalSchema>;
 
+export function matchesCheckApplication(
+  application: BrowserCheckProposal["application"] | null,
+  pin: BrowserCheckProposal["application"],
+) {
+  return (
+    application !== null &&
+    application.connectionId === pin.connectionId &&
+    application.generation === pin.generation &&
+    application.revision === pin.revision
+  );
+}
+
+export function matchesCheckCriterion(
+  revision: string,
+  criteria: BrowserCheckProposal["criterion"][],
+  proposal: BrowserCheckProposal,
+) {
+  return (
+    revision === proposal.storyRevision &&
+    criteria.some(
+      (item) =>
+        item.offset === proposal.criterion.offset &&
+        item.text === proposal.criterion.text,
+    )
+  );
+}
+
 export const draftPreviewAction = "Submit a named draft and reload.";
 export const draftPreviewExpectation =
   "The submitted draft is listed after reload.";
@@ -40,6 +67,7 @@ export function draftPreviewInstructions(action: string, expected: string) {
   if (!listed && expectation !== "the list is empty after reload") return null;
   return {
     name: command[1] ?? "Disposable contributor draft",
+    listState: listed ? ("listed" as const) : ("empty" as const),
     expected: listed
       ? draftPreviewExpectation
       : "The list is empty after reload.",
@@ -58,6 +86,8 @@ export const draftPreviewRecordSchema = z.strictObject({
     height: browserCheckProposalSchema.shape.height,
   }),
   observation: z.string().trim().min(1).max(1000),
+  listState: z.enum(["listed", "empty", "missing"]).optional(),
+  submissionStatus: z.number().int().min(100).max(599).optional(),
   outcome: z.enum(["Passed", "Failed", "Blocked"]),
   screenshot: z.string().nullable(),
   draftName: z.string().max(200).optional(),

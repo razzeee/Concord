@@ -356,7 +356,14 @@ test.each([
     "The submitted draft is listed after reload.",
   ],
   ["transient", "available", "Failed", "The list is empty after reload."],
+  ["rejected", "available", "Failed", "The list is empty after reload."],
   ["missing", "available", "Blocked", "The contributor fixture is missing."],
+  [
+    "preexisting",
+    "available",
+    "Blocked",
+    "A draft with the confirmed name already exists. Choose another name.",
+  ],
   [
     "persistent",
     "optional-unavailable",
@@ -380,6 +387,9 @@ test.each([
       JSON.stringify({ id, revision, width: 390, height: 844 }),
       "Submit a named draft and reload.",
       "The submitted draft is listed after reload.",
+      fixture === "preexisting"
+        ? "Disposable contributor  draft "
+        : "Disposable contributor draft",
     ]);
     expect(request.command.sources).toContainEqual(
       expect.objectContaining({ kind: "code", revision }),
@@ -395,6 +405,7 @@ test.each([
       result.stdout.artifact!,
     );
     const record = JSON.parse(output.toString("utf8"));
+    if (fixture === "rejected") expect(record.submissionStatus).toBe(422);
     expect(record).toMatchObject({
       id,
       revision,

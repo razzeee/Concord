@@ -41,7 +41,10 @@ import {
 } from "@concord/contracts";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { recordedRequestDigest } from "./workbench-capture.js";
-import { collectBrowserCheck } from "./browser-check.js";
+import {
+  collectBrowserCheck,
+  blockBrowserCheckOnTransition,
+} from "./browser-check.js";
 import { createCommandArtifactStore } from "./artifact-store.js";
 import { storyBrowserChecks } from "@concord/database";
 import { commandBodyDigest } from "./protocol.js";
@@ -298,31 +301,8 @@ async function transition(
   metadata: Record<string, unknown> = {},
 ) {
   const { command, execution } = row;
-  if (
-    isBrowserCheckCommand(command) &&
-    [
-      "source_preparation_failed",
-      "verification_denied",
-      "cancelled_before_sandbox",
-      "source_provenance_invalid",
-      "authority_rejected",
-      "stale",
-    ].includes(action)
-  ) {
-    await tx
-      .update(storyBrowserChecks)
-      .set({
-        outcome: "Blocked",
-        observation: `The sandbox could not run the confirmed check: ${String(metadata.reason ?? action).replaceAll("_", " ")}.`,
-      })
-      .where(
-        and(
-          eq(storyBrowserChecks.id, command.id),
-          eq(storyBrowserChecks.workspaceId, command.workspaceId),
-          eq(storyBrowserChecks.outcome, "Pending"),
-        ),
-      );
-  }
+  if (isBrowserCheckCommand(command))
+    await blockBrowserCheckOnTransition(tx, command, action);
   const [last] = await tx
     .select({
       sequence: sql<number>`coalesce(max(${analysisSessionEvents.sequence}), 0) + 1`,
@@ -1144,10 +1124,6 @@ export async function expireQueuedBrowserChecks(db: Database) {
         .update(analysisSessionAttempts)
         .set(lifecycle)
         .where(eq(analysisSessionAttempts.id, row.attempt.id));
-      await tx
-        .update(storyBrowserChecks)
-        .set({ outcome: "Blocked", observation: lifecycle.errorMessage })
-        .where(eq(storyBrowserChecks.id, candidate.id));
       await transition(tx, row, "runner_unavailable");
     });
 }
@@ -1218,18 +1194,7 @@ export async function reconcileStaleCommands(db: Database) {
         updatedAt: now,
       };
       if (isBrowserCheckCommand(command))
-        await tx
-          .update(storyBrowserChecks)
-          .set({
-            outcome: "Blocked",
-            observation: "The pinned source changed before the check started.",
-          })
-          .where(
-            and(
-              eq(storyBrowserChecks.id, command.id),
-              eq(storyBrowserChecks.outcome, "Pending"),
-            ),
-          );
+        await blockBrowserCheckOnTransition(tx, command, "stale");
       await tx
         .update(analysisSessions)
         .set(failure)
