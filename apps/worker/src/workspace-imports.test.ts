@@ -81,7 +81,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     await database.db.insert(workspaceMemberships).values({
       workspaceId,
       userId: adminId,
-      role: "admin",
+      roles: ["admin"],
     });
 
     await database.db.insert(workspaceProvisioning).values({

@@ -49,13 +49,14 @@ const archivedAllowedActions = new Set<WorkspaceAction>([
 ]);
 
 export function decideWorkspaceAction(
-  role: WorkspaceRole | null,
+  roles: WorkspaceRole[] | null,
   capabilities: Capability[],
   action: WorkspaceAction,
   archived = false,
 ) {
-  if (!role) return { outcome: "deny", reason: "membership_required" } as const;
-  if (!roleAllowsAction(role, action))
+  if (!roles?.length)
+    return { outcome: "deny", reason: "membership_required" } as const;
+  if (!roles.some((role) => roleAllowsAction(role, action)))
     return { outcome: "deny", reason: "role_forbidden" } as const;
   if (archived && !archivedAllowedActions.has(action))
     return { outcome: "deny", reason: "workspace_archived" } as const;
@@ -65,29 +66,29 @@ export function decideWorkspaceAction(
 }
 
 export function getWorkspaceActions(
-  role: WorkspaceRole,
+  roles: WorkspaceRole[],
   capabilities: Capability[],
   archived = false,
 ) {
-  return getRoleActions(role).filter(
+  return [...new Set(roles.flatMap(getRoleActions))].filter(
     (action) =>
-      decideWorkspaceAction(role, capabilities, action, archived).outcome ===
+      decideWorkspaceAction(roles, capabilities, action, archived).outcome ===
       "allow",
   );
 }
 
 export function decideAnalysisRead(
-  role: WorkspaceRole | null,
+  roles: WorkspaceRole[] | null,
   capabilities: Capability[],
 ) {
   const reviewDecision = decideWorkspaceAction(
-    role,
+    roles,
     capabilities,
     "reviews.manage",
     false,
   );
   if (reviewDecision.outcome === "allow") return reviewDecision;
-  return decideWorkspaceAction(role, capabilities, "engineering.use", false);
+  return decideWorkspaceAction(roles, capabilities, "engineering.use", false);
 }
 
 export function getRolesAllowingAction(

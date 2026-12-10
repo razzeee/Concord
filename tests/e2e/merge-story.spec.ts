@@ -39,7 +39,7 @@ test("reopening Workbench waits for the host PR status before offering Push", as
             id: workspaceId,
             slug: "billing",
             name: "Billing",
-            role: "engineer",
+            roles: ["engineer"],
             capabilities: ["core", "delivery"],
             actions: ["workspace.view", "engineering.use", "delivery.use"],
           },
@@ -211,11 +211,9 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
                 id: workspaceId,
                 slug: "billing",
                 name: "Billing",
-                role: reopened
-                  ? editor
-                    ? "product_owner"
-                    : "viewer"
-                  : "engineer",
+                roles: [
+                  reopened ? (editor ? "product_owner" : "viewer") : "engineer",
+                ],
                 capabilities: ["core", "product", "delivery"],
                 actions: [
                   "workspace.view",

@@ -282,15 +282,21 @@ const deterministicFakeExecutionProvenance = {
   provider: "concord",
 };
 
+function sameRoles(left: WorkspaceRole[], right: WorkspaceRole[]) {
+  return (
+    left.length === right.length && left.every((role) => right.includes(role))
+  );
+}
+
 function serializeWorkspace(
   row: typeof workspaces.$inferSelect,
-  role: WorkspaceRole,
+  roles: WorkspaceRole[],
 ) {
   return {
     ...row,
-    role,
+    roles,
     actions: getWorkspaceActions(
-      role,
+      roles,
       row.capabilities as Capability[],
       row.archivedAt !== null,
     ),
@@ -311,7 +317,7 @@ async function authorizeWorkspace(
   const access = await loadWorkspaceAccess(executor, userId, workspaceId);
   if (!access) throw new HttpError(404, "not_found", "Workspace was not found");
   const decision = decideWorkspaceAction(
-    access.role,
+    access.roles,
     access.capabilities,
     action,
     options.allowArchived ? false : access.archived,
@@ -571,7 +577,8 @@ export async function createApp(options: AppOptions) {
       const access = await loadWorkspaceAccess(db, user.id, workspaceId);
       if (
         !access ||
-        decideAnalysisRead(access.role, access.capabilities).outcome !== "allow"
+        decideAnalysisRead(access.roles, access.capabilities).outcome !==
+          "allow"
       )
         throw new HttpError(
           403,
@@ -1472,7 +1479,7 @@ export async function createApp(options: AppOptions) {
       const access = await loadWorkspaceAccess(executor, userId, workspaceId);
       if (!access)
         throw new HttpError(404, "not_found", "Workspace was not found");
-      const decision = decideAnalysisRead(access.role, access.capabilities);
+      const decision = decideAnalysisRead(access.roles, access.capabilities);
       if (decision.outcome !== "allow") {
         throw new HttpError(
           403,
@@ -2524,7 +2531,7 @@ export async function createApp(options: AppOptions) {
           contextPublicationMode: workspaces.contextPublicationMode,
           workbenchPermissionMode: workspaces.workbenchPermissionMode,
           archivedAt: workspaces.archivedAt,
-          role: workspaceMemberships.role,
+          roles: workspaceMemberships.roles,
           createdAt: workspaces.createdAt,
         })
         .from(workspaces)
@@ -2534,7 +2541,7 @@ export async function createApp(options: AppOptions) {
         )
         .where(eq(workspaceMemberships.userId, user.id))
         .orderBy(asc(workspaces.name));
-      return rows.map(({ role, ...row }) => serializeWorkspace(row, role));
+      return rows.map(({ roles, ...row }) => serializeWorkspace(row, roles));
     });
 
     app.post("/api/workspaces", async (request, reply) => {
@@ -2571,7 +2578,7 @@ export async function createApp(options: AppOptions) {
           );
         }
       }
-      return reply.code(201).send(serializeWorkspace(workspace, "admin"));
+      return reply.code(201).send(serializeWorkspace(workspace, ["admin"]));
     });
 
     registerAdminRoutes(app, db, options);
@@ -2961,7 +2968,7 @@ export async function createApp(options: AppOptions) {
             outcome: "succeeded",
           });
         }
-        return serializeWorkspace(updated!, access.role);
+        return serializeWorkspace(updated!, access.roles);
       });
       return reply.send(workspace);
     });
@@ -2979,7 +2986,7 @@ export async function createApp(options: AppOptions) {
           email: users.email,
           name: users.name,
           avatarUrl: users.avatarDataUrl,
-          role: workspaceMemberships.role,
+          roles: workspaceMemberships.roles,
           aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
           isAdministrator: users.isAdministrator,
         })
@@ -2999,7 +3006,7 @@ export async function createApp(options: AppOptions) {
       const input = addWorkspaceMemberSchema.parse(request.body);
       const member = await db.transaction(async (tx) => {
         await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`,
+          sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
         );
         await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
         const [target] = await tx
@@ -3021,11 +3028,11 @@ export async function createApp(options: AppOptions) {
         await addWorkspaceMembership(tx, {
           workspaceId,
           userId: target.id,
-          role: input.role,
+          roles: input.roles,
           actorId: user.id,
           requestId: request.id,
         });
-        return { ...target, role: input.role, aiValidationEnabled: true };
+        return { ...target, roles: input.roles, aiValidationEnabled: true };
       });
       if (options.penpotProviderFactory) {
         try {
@@ -3058,7 +3065,7 @@ export async function createApp(options: AppOptions) {
       workspaceId: string,
     ) {
       const admins = await executor.execute<{ count: string }>(
-        sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'admin'`,
+        sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and 'admin' = any(${workspaceMemberships.roles})`,
       );
       if (Number(admins.rows[0]?.count) <= 1)
         throw new HttpError(
@@ -3082,7 +3089,7 @@ export async function createApp(options: AppOptions) {
         const input = updateWorkspaceMemberSchema.parse(request.body);
         const member = await db.transaction(async (tx) => {
           await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`,
+            sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
           );
           await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
           const [current] = await tx
@@ -3091,7 +3098,7 @@ export async function createApp(options: AppOptions) {
               email: users.email,
               name: users.name,
               avatarUrl: users.avatarDataUrl,
-              role: workspaceMemberships.role,
+              roles: workspaceMemberships.roles,
               aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
             })
             .from(workspaceMemberships)
@@ -3133,13 +3140,22 @@ export async function createApp(options: AppOptions) {
             });
             return { ...current, ...input };
           }
-          if (current.role === input.role) return current;
-          if (current.role === "admin" && input.role !== "admin") {
+          if (!sameRoles(current.roles, input.expectedRoles))
+            throw new HttpError(
+              409,
+              "roles_changed",
+              "The roles for this member changed. Review them and try again.",
+            );
+          if (sameRoles(current.roles, input.roles)) return current;
+          if (
+            current.roles.includes("admin") &&
+            !input.roles.includes("admin")
+          ) {
             await ensureAnotherAdminRemains(tx, workspaceId);
           }
           await tx
             .update(workspaceMemberships)
-            .set({ role: input.role })
+            .set({ roles: input.roles })
             .where(
               and(
                 eq(workspaceMemberships.workspaceId, workspaceId),
@@ -3154,9 +3170,9 @@ export async function createApp(options: AppOptions) {
             targetId: memberId,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { oldRole: current.role, newRole: input.role },
+            metadata: { oldRoles: current.roles, newRoles: input.roles },
           });
-          return { ...current, role: input.role };
+          return { ...current, roles: input.roles };
         });
         return member;
       },
@@ -3175,11 +3191,11 @@ export async function createApp(options: AppOptions) {
           throw new HttpError(400, "invalid_user_id", "User ID is invalid");
         await db.transaction(async (tx) => {
           await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`,
+            sql`select pg_advisory_xact_lock(hashtext(lower(${workspaceId})))`,
           );
           await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
           const [current] = await tx
-            .select({ role: workspaceMemberships.role })
+            .select({ roles: workspaceMemberships.roles })
             .from(workspaceMemberships)
             .where(
               and(
@@ -3194,7 +3210,7 @@ export async function createApp(options: AppOptions) {
               "member_not_found",
               "Workspace member was not found",
             );
-          if (current.role === "admin") {
+          if (current.roles.includes("admin")) {
             await ensureAnotherAdminRemains(tx, workspaceId);
           }
           await tx
@@ -3213,7 +3229,7 @@ export async function createApp(options: AppOptions) {
             targetId: memberId,
             requestId: request.id,
             outcome: "succeeded",
-            metadata: { oldRole: current.role },
+            metadata: { oldRoles: current.roles },
           });
         });
         return reply.code(204).send();
@@ -5104,7 +5120,7 @@ export async function createApp(options: AppOptions) {
       ).map((domain) => ({
         domain,
         decision: decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           `${domain}.use`,
         ),
@@ -7483,13 +7499,13 @@ export async function createApp(options: AppOptions) {
       const writeEvents = async () => {
         return db.transaction(async (tx) => {
           await tx.execute(
-            sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`,
+            sql`select pg_advisory_xact_lock_shared(hashtext(lower(${workspaceId})))`,
           );
           const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
           if (
             !access ||
             decideWorkspaceAction(
-              access.role,
+              access.roles,
               access.capabilities,
               "workspace.view",
             ).outcome !== "allow"

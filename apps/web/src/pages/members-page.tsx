@@ -17,12 +17,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
-import { Field, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
+  Field,
+  FieldLabel,
+  FieldSet,
+  FieldLegend,
+} from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
@@ -62,8 +64,7 @@ const roleOptions: { value: WorkspaceRole; label: string; summary: string }[] =
     {
       value: "viewer",
       label: "Viewer",
-      summary:
-        "Read-only access to workspace documents, code index, and activity.",
+      summary: "Read workspace documents, the code index, and activity.",
     },
   ];
 
@@ -71,12 +72,47 @@ const roleSummaryByValue: Record<WorkspaceRole, string> = Object.fromEntries(
   roleOptions.map((r) => [r.value, r.summary]),
 ) as Record<WorkspaceRole, string>;
 
-function RoleOptions() {
-  return roleOptions.map((role) => (
-    <NativeSelectOption key={role.value} value={role.value}>
-      {role.label}
-    </NativeSelectOption>
-  ));
+function RoleChoices({
+  legend,
+  roles,
+  onChange,
+  disabled,
+  lastAdmin,
+}: {
+  legend: string;
+  roles: WorkspaceRole[];
+  onChange: (roles: WorkspaceRole[]) => void;
+  disabled?: boolean;
+  lastAdmin?: boolean;
+}) {
+  return (
+    <FieldSet disabled={disabled}>
+      <FieldLegend variant="label">{legend}</FieldLegend>
+      {roleOptions.map(({ value, label }) => {
+        const checked = roles.includes(value);
+        return (
+          <FieldLabel key={value}>
+            <Checkbox
+              checked={checked}
+              disabled={
+                disabled ||
+                (checked && roles.length === 1) ||
+                (lastAdmin && value === "admin")
+              }
+              onCheckedChange={(selected) =>
+                onChange(
+                  selected
+                    ? [...roles, value]
+                    : roles.filter((role) => role !== value),
+                )
+              }
+            />
+            {label}
+          </FieldLabel>
+        );
+      })}
+    </FieldSet>
+  );
 }
 
 function initialsFor(name: string, email: string): string {
@@ -91,7 +127,9 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const session = concord.useGetApiSession(sessionOptions);
-  const workspaces = concord.useGetApiWorkspaces();
+  const workspaces = concord.useGetApiWorkspaces({
+    query: { refetchInterval: 15_000 },
+  });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const isArchived = Boolean(workspace?.archivedAt);
   const canManageMembers =
@@ -99,10 +137,11 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const members = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, {
     query: {
       enabled: canManageMembers,
+      refetchInterval: 15_000,
     },
   });
 
-  const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
+  const [inviteRoles, setInviteRoles] = useState<WorkspaceRole[]>(["viewer"]);
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
   const [impersonateTarget, setImpersonateTarget] =
@@ -119,12 +158,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
         concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId),
     });
   const refreshAccess = () =>
-    Promise.all([
-      refreshMembers(),
-      client.invalidateQueries({
-        queryKey: concord.getGetApiWorkspacesQueryKey(),
-      }),
-    ]);
+    Promise.all([refreshMembers(), workspaces.refetch()]);
 
   const add = concord.usePostApiWorkspacesWorkspaceIdMembers({
     mutation: {
@@ -137,12 +171,15 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
   const changeRole = concord.usePatchApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
-      onSuccess: async (member, input) => {
-        toast.add({ title: "Member role updated" });
-        await refreshAccess();
+      onError: refreshMembers,
+      onSuccess: async (_member, input) => {
+        toast.add({ title: "Member roles updated" });
+        const [, refreshed] = await refreshAccess();
         if (
           input.memberId === session.data?.user.id &&
-          member.role !== "admin"
+          !refreshed.data
+            ?.find((item) => item.id === workspaceId)
+            ?.actions.includes("members.manage")
         ) {
           await navigate({
             to: "/$workspaceSlug",
@@ -152,16 +189,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-  function submitChangeRole({
-    userId,
-    role,
-  }: {
-    userId: string;
-    role: WorkspaceRole;
-  }) {
-    changeRole.mutate({ workspaceId, memberId: userId, data: { role } });
-  }
-
   const [pendingRemoveMember, setPendingRemoveMember] = useState<{
     id: string;
     name: string;
@@ -181,13 +208,14 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   });
 
   const memberList = members.data ?? [];
-  const adminCount = memberList.filter((m) => m.role === "admin").length;
+  const adminCount = memberList.filter((m) => m.roles.includes("admin")).length;
   const currentUserId = session.data?.user.id;
 
   const filteredMembers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return memberList.filter((member) => {
-      if (roleFilter !== "all" && member.role !== roleFilter) return false;
+      if (roleFilter !== "all" && !member.roles.includes(roleFilter))
+        return false;
       if (!q) return true;
       return (
         member.name.toLowerCase().includes(q) ||
@@ -312,19 +340,19 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       workspaceId,
                       data: {
                         email: String(data.get("email")),
-                        role: String(data.get("role")) as WorkspaceRole,
+                        roles: inviteRoles,
                       },
                     },
                     {
                       onSuccess: () => {
                         form.reset();
-                        setInviteRole("viewer");
+                        setInviteRoles(["viewer"]);
                       },
                     },
                   );
                 }}
               >
-                <div className="grid grid-cols-1 items-end gap-3.5 md:grid-cols-[minmax(0,1fr)_220px_auto]">
+                <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-[minmax(0,1fr)_220px_auto]">
                   <Field>
                     <FieldLabel
                       htmlFor="member-email"
@@ -340,31 +368,19 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       required
                     />
                   </Field>
-                  <Field>
-                    <FieldLabel
-                      htmlFor="member-role"
-                      className="text-xs text-muted-foreground"
-                    >
-                      Role
-                    </FieldLabel>
-                    <NativeSelect
-                      id="member-role"
-                      name="role"
-                      value={inviteRole}
-                      onChange={(e) =>
-                        setInviteRole(e.target.value as WorkspaceRole)
-                      }
-                      className="w-full"
-                    >
-                      <RoleOptions />
-                    </NativeSelect>
-                  </Field>
+                  <RoleChoices
+                    legend="Roles"
+                    roles={inviteRoles}
+                    onChange={setInviteRoles}
+                  />
                   <Button type="submit" disabled={add.isPending}>
                     {add.isPending ? "Adding..." : "Add member"}
                   </Button>
                 </div>
                 <p className="mt-2.5 text-xs text-muted-foreground">
-                  {roleSummaryByValue[inviteRole]}
+                  {inviteRoles
+                    .map((role) => roleSummaryByValue[role])
+                    .join(" ")}
                 </p>
               </form>
             </section>
@@ -402,8 +418,8 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                       All ({memberList.length})
                     </button>
                     {roleOptions.map((role) => {
-                      const count = memberList.filter(
-                        (m) => m.role === role.value,
+                      const count = memberList.filter((m) =>
+                        m.roles.includes(role.value),
                       ).length;
                       if (count === 0) return null;
                       const active = roleFilter === role.value;
@@ -434,7 +450,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   className={`hidden items-center gap-4 border-b border-border/80 bg-muted/25 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid ${memberGridColumns}`}
                 >
                   <span>Member</span>
-                  <span>Role</span>
+                  <span>Roles</span>
                   <span className="text-right">Action</span>
                 </div>
 
@@ -454,7 +470,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     {filteredMembers.map((member) => {
                       const isSelf = member.id === currentUserId;
                       const isLastAdmin =
-                        member.role === "admin" && adminCount <= 1;
+                        member.roles.includes("admin") && adminCount <= 1;
                       const showImpersonate =
                         canImpersonate && !isSelf && !member.isAdministrator;
                       return (
@@ -492,32 +508,19 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                           </div>
 
                           <div className="min-w-0">
-                            <label
-                              htmlFor={`role-${member.id}`}
-                              className="sr-only"
-                            >
-                              Role for {member.email}
-                            </label>
-                            <NativeSelect
-                              id={`role-${member.id}`}
-                              aria-label={`Role for ${member.email}`}
-                              value={member.role}
-                              disabled={changeRole.isPending || isLastAdmin}
-                              title={
-                                isLastAdmin
-                                  ? "Workspaces must retain at least one admin"
-                                  : undefined
-                              }
-                              onChange={(event) =>
-                                submitChangeRole({
-                                  userId: member.id,
-                                  role: event.target.value as WorkspaceRole,
+                            <RoleChoices
+                              legend={`Roles for ${member.name}`}
+                              roles={member.roles}
+                              disabled={changeRole.isPending}
+                              lastAdmin={isLastAdmin}
+                              onChange={(roles) =>
+                                changeRole.mutate({
+                                  workspaceId,
+                                  memberId: member.id,
+                                  data: { roles, expectedRoles: member.roles },
                                 })
                               }
-                              className="w-full"
-                            >
-                              <RoleOptions />
-                            </NativeSelect>
+                            />
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 md:justify-end">

@@ -34,7 +34,7 @@ test("shows actionable empty state linking to Sources when no primary repo is co
             id: workspaceId,
             name: "Acme",
             slug: "acme",
-            role: "product_owner",
+            roles: ["product_owner"],
             actions: ["workspace.view", "product.use", "schedules.manage"],
             capabilities: ["core", "product"],
           },
@@ -140,7 +140,7 @@ test("create Schedule with live preview, Run now, Needs attention loop in Workbe
             id: workspaceId,
             name: "Acme",
             slug: "acme",
-            role: "product_owner",
+            roles: ["product_owner"],
             actions: ["workspace.view", "product.use", "schedules.manage"],
             capabilities: ["core", "product"],
           },
@@ -605,7 +605,7 @@ async function mockSchedules(page: Page, canManage = false) {
             id: workspaceId,
             name: "Acme",
             slug: "acme",
-            role: canManage ? "product_owner" : "viewer",
+            roles: [canManage ? "product_owner" : "viewer"],
             actions: canManage
               ? ["workspace.view", "schedules.manage"]
               : ["workspace.view"],

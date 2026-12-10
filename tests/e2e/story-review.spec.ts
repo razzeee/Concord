@@ -60,7 +60,7 @@ test("revoking workspace membership denies both AI validation and a stale Produc
     return saved;
   };
   const contributor = process.env.FEATURE_REVIEW_EMAIL!;
-  const member = { email: contributor, role: "product_owner" };
+  const member = { email: contributor, roles: ["product_owner"] };
   const restore = () =>
     owner.request.post(`${api}/members`, { headers, data: member });
   let removed = false;

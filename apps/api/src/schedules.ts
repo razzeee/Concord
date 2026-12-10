@@ -527,7 +527,7 @@ export function registerScheduleRoutes(
     const workspaceId = parsedId.data;
     const access = await loadWorkspaceAccess(db, user.id, workspaceId);
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       action,
       access?.archived ?? false,

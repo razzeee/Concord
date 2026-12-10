@@ -222,7 +222,7 @@ export async function recordCommandRequest(
       .for("share");
     if (
       decideWorkspaceAction(
-        membership?.role ?? null,
+        membership?.roles ?? null,
         workspace!.capabilities as Capability[],
         "engineering.use",
         workspace!.archivedAt !== null,
@@ -555,7 +555,7 @@ export async function reviewCommand(
     );
     const canManageReviews =
       decideWorkspaceAction(
-        membership.role,
+        membership.roles,
         workspace.capabilities as Capability[],
         "reviews.manage",
         workspace.archivedAt !== null,
@@ -564,7 +564,7 @@ export async function reviewCommand(
       !requiresCrossUserReview &&
       session.requestedByUserId === input.reviewerUserId &&
       decideWorkspaceAction(
-        membership.role,
+        membership.roles,
         workspace.capabilities as Capability[],
         "engineering.use",
         workspace.archivedAt !== null,

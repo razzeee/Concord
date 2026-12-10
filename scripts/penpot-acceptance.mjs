@@ -242,7 +242,7 @@ try {
     .returning();
   await db
     .insert(workspaceMemberships)
-    .values({ workspaceId: workspace.id, userId: user.id, role: "admin" });
+    .values({ workspaceId: workspace.id, userId: user.id, roles: ["admin"] });
   const path = `/api/workspaces/${workspace.id}/penpot`;
   async function api(method, url, payload, status = 200) {
     const response = await app.inject({

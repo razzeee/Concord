@@ -777,7 +777,7 @@ export async function inviteUserToPenpotTeam(
     ownerToken: string;
     memberToken: string;
     email: string;
-    role: WorkspaceRole;
+    roles: WorkspaceRole[];
     sources: { fileId: string; sourceUrl: string | null }[];
   },
   fetchImplementation = fetch,
@@ -812,12 +812,11 @@ export async function inviteUserToPenpotTeam(
     if (teams.length !== 1) return false;
     teamIds.add(uuid(record(teams[0]).id));
   }
-  const role =
-    input.role === "admin"
-      ? "admin"
-      : input.role === "viewer"
-        ? "viewer"
-        : "editor";
+  const role = input.roles.includes("admin")
+    ? "admin"
+    : input.roles.every((role) => role === "viewer")
+      ? "viewer"
+      : "editor";
   async function belongs(teamId: string) {
     const teams = await member("get-teams", {});
     if (!Array.isArray(teams)) invalid();

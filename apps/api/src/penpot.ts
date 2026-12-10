@@ -144,8 +144,11 @@ export function registerPenpotRoutes(
       );
     if (
       write &&
-      decideWorkspaceAction(access.role, access.capabilities, "workspace.setup")
-        .outcome !== "allow"
+      decideWorkspaceAction(
+        access.roles,
+        access.capabilities,
+        "workspace.setup",
+      ).outcome !== "allow"
     ) {
       throw new PenpotHttpError(
         403,
@@ -1097,7 +1100,7 @@ export async function ensureUserPenpotCounterpart(
           baseUrl: connection.baseUrl,
           sources,
           email: user.email,
-          role: access.role,
+          roles: access.roles,
           ownerToken: decryptRepositoryCredential(
             connection.apiTokenEncrypted,
             encryptionKey,

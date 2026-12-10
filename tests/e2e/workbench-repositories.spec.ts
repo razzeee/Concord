@@ -98,7 +98,7 @@ for (const start of [
               id: workspaceId,
               slug: "atlas",
               name: "Atlas",
-              role: "admin",
+              roles: ["admin"],
               actions: [
                 "workspace.view",
                 "repositories.manage",

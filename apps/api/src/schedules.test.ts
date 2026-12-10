@@ -225,12 +225,12 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     noRepoWorkspaceId = noRepoWs!.id;
 
     await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: adminUserId, role: "admin" },
-      { workspaceId, userId: poUserId, role: "product_owner" },
-      { workspaceId, userId: designerUserId, role: "designer" },
-      { workspaceId, userId: engineerUserId, role: "engineer" },
-      { workspaceId, userId: viewerUserId, role: "viewer" },
-      { workspaceId: noRepoWorkspaceId, userId: adminUserId, role: "admin" },
+      { workspaceId, userId: adminUserId, roles: ["admin"] },
+      { workspaceId, userId: poUserId, roles: ["product_owner"] },
+      { workspaceId, userId: designerUserId, roles: ["designer"] },
+      { workspaceId, userId: engineerUserId, roles: ["engineer"] },
+      { workspaceId, userId: viewerUserId, roles: ["viewer"] },
+      { workspaceId: noRepoWorkspaceId, userId: adminUserId, roles: ["admin"] },
     ]);
 
     const [forgejo] = await database.db

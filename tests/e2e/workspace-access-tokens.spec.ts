@@ -89,7 +89,7 @@ test("member can create, inspect, copy snippet, and revoke Workspace Access Toke
             name: "Bridge Workspace",
             slug: "bridge-workspace",
             capabilities: ["core"],
-            role: "engineer",
+            roles: ["engineer"],
             actions: ["workspace.view", "engineering.use", "reviews.manage"],
             contextPublicationMode: "direct",
             workbenchPermissionMode: "supervised",
@@ -263,7 +263,7 @@ test("workspace admin with members.manage can view and revoke another member's t
             name: "Admin Workspace",
             slug: "admin-workspace",
             capabilities: ["core"],
-            role: "admin",
+            roles: ["admin"],
             actions: [
               "workspace.view",
               "workspace.setup",

@@ -9,7 +9,7 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
     id: WORKSPACE_ID,
     name: "Acme Product",
     slug: "acme-product",
-    role,
+    roles: [role],
     capabilities: ["core", "product"],
     actions:
       role === "admin"

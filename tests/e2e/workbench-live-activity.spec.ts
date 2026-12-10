@@ -95,7 +95,7 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
           id: workspaceId,
           slug: "billing",
           name: "Billing",
-          role: "engineer",
+          roles: ["engineer"],
           actions: ["engineering.use"],
           capabilities: ["core"],
         },

@@ -58,9 +58,11 @@ const url = process.env.TEST_DATABASE_URL;
       .insert(workspaces)
       .values({ name: "Execute", slug: "execute" })
       .returning();
-    await database.db
-      .insert(workspaceMemberships)
-      .values({ workspaceId: workspace!.id, userId: user!.id, role: "admin" });
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId: workspace!.id,
+      userId: user!.id,
+      roles: ["admin"],
+    });
     const [session] = await database.db
       .insert(analysisSessions)
       .values({

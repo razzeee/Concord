@@ -34,7 +34,7 @@ function createSelectStub(responses: unknown[]) {
           { capabilities: ["core", "product", "design"], archivedAt: null },
         ],
       })
-      .mockResolvedValueOnce({ rows: [{ role: "admin" }] }),
+      .mockResolvedValueOnce({ rows: [{ roles: ["admin"] }] }),
     conditions,
   };
 }
@@ -57,7 +57,7 @@ describe("createWorkspaceContextLookup", () => {
           archivedAt: null,
         })),
       })
-      .mockResolvedValueOnce({ rows: [{ role: "admin" }] });
+      .mockResolvedValueOnce({ rows: [{ roles: ["admin"] }] });
     const loadDesignContext = vi.fn().mockResolvedValue({
       briefs: [],
       gaps: [],
@@ -270,11 +270,11 @@ describe("createWorkspaceContextLookup", () => {
       .mockImplementationOnce(async (query: SQL) => ({
         rows: [
           {
-            role: new PgDialect()
+            roles: new PgDialect()
               .sqlToQuery(query)
               .params.includes(actor.userId)
-              ? "engineer"
-              : "admin",
+              ? ["engineer"]
+              : ["admin"],
           },
         ],
       }));
@@ -335,7 +335,7 @@ describe("createWorkspaceContextLookup", () => {
     const db = createSelectStub([]);
     db.execute.mockReset().mockImplementation(async (query: SQL) => ({
       rows: new PgDialect().sqlToQuery(query).params.includes(actor.userId)
-        ? [{ role: "admin" }]
+        ? [{ roles: ["admin"] }]
         : [{ capabilities: ["core", "design"], archivedAt: null }],
     }));
     const promptBlock = `${"x".repeat(18_000)}Later brief`;

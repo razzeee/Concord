@@ -360,7 +360,7 @@ export function createWorkspaceContextLookup(
         !access ||
         !access.capabilities.includes("design") ||
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "workspace.view",
           access.archived,

@@ -313,7 +313,7 @@ export const workspaceMemberships = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    role: workspaceRole("role").notNull(),
+    roles: workspaceRole("roles").array().notNull(),
     aiValidationEnabled: boolean("ai_validation_enabled")
       .notNull()
       .default(true),
@@ -322,6 +322,10 @@ export const workspaceMemberships = pgTable(
       .defaultNow(),
   },
   (table) => [
+    check(
+      "workspace_membership_roles_required",
+      sql`cardinality(${table.roles}) > 0 and array_position(${table.roles}, NULL) is null`,
+    ),
     uniqueIndex("workspace_membership_unique").on(
       table.workspaceId,
       table.userId,

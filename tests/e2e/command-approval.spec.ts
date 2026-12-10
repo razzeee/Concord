@@ -43,7 +43,7 @@ for (const action of ["approve", "deny"] as const)
       (
         await page.request.post(`/api/workspaces/${workspace.id}/members`, {
           headers: { origin },
-          data: { email: reviewer, role: "engineer" },
+          data: { email: reviewer, roles: ["engineer"] },
         })
       ).ok(),
     ).toBe(true);
@@ -151,7 +151,7 @@ async function waitingCommand(
     (
       await owner.post(`/api/workspaces/${workspace.id}/members`, {
         headers: { origin },
-        data: { email: reviewer, role: "engineer" },
+        data: { email: reviewer, roles: ["engineer"] },
       })
     ).ok(),
   ).toBe(true);
@@ -249,7 +249,7 @@ test("cross-workspace session and review URLs never reveal or approve another wo
     (
       await request.post(`/api/workspaces/${other.id}/members`, {
         headers: { origin: baseURL! },
-        data: { email: fixture.reviewer, role: "engineer" },
+        data: { email: fixture.reviewer, roles: ["engineer"] },
       })
     ).ok(),
   ).toBe(true);

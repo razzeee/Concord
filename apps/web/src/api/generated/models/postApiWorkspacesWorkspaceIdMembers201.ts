@@ -4,7 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { PostApiWorkspacesWorkspaceIdMembers201Role } from './postApiWorkspacesWorkspaceIdMembers201Role';
+import type { PostApiWorkspacesWorkspaceIdMembers201RolesItem } from './postApiWorkspacesWorkspaceIdMembers201RolesItem';
 
 export type PostApiWorkspacesWorkspaceIdMembers201 = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
@@ -15,7 +15,11 @@ export type PostApiWorkspacesWorkspaceIdMembers201 = {
   name: string;
   /** @nullable */
   avatarUrl?: string | null;
-  role: PostApiWorkspacesWorkspaceIdMembers201Role;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  roles: PostApiWorkspacesWorkspaceIdMembers201RolesItem[];
   aiValidationEnabled: boolean;
   isAdministrator?: boolean;
 };

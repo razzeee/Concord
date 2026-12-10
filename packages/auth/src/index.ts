@@ -217,10 +217,10 @@ export async function loadWorkspaceAccess(
   `);
   if (!workspace.rows[0]) return null;
   const membership = await executor.execute<{
-    role: WorkspaceRole;
+    roles: WorkspaceRole[];
     aiValidationEnabled: boolean;
   }>(sql`
-    select ${workspaceMemberships.role} as role, ${workspaceMemberships.aiValidationEnabled} as "aiValidationEnabled" from ${workspaceMemberships}
+    select to_json(${workspaceMemberships.roles}) as roles, ${workspaceMemberships.aiValidationEnabled} as "aiValidationEnabled" from ${workspaceMemberships}
     where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.userId} = ${userId}
     limit 1${lock}
   `);

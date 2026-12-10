@@ -5,10 +5,10 @@
  * OpenAPI spec version: 1.0
  */
 
-export type PostApiWorkspacesWorkspaceIdMembers201Role = typeof PostApiWorkspacesWorkspaceIdMembers201Role[keyof typeof PostApiWorkspacesWorkspaceIdMembers201Role];
+export type GetApiWorkspaces200ItemRolesItem = typeof GetApiWorkspaces200ItemRolesItem[keyof typeof GetApiWorkspaces200ItemRolesItem];
 
 
-export const PostApiWorkspacesWorkspaceIdMembers201Role = {
+export const GetApiWorkspaces200ItemRolesItem = {
   admin: 'admin',
   product_owner: 'product_owner',
   designer: 'designer',

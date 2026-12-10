@@ -415,8 +415,8 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
     workspaceSlug = ws!.slug;
 
     await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: owner!.id, role: "admin" },
-      { workspaceId, userId: teammate!.id, role: "engineer" },
+      { workspaceId, userId: owner!.id, roles: ["admin"] },
+      { workspaceId, userId: teammate!.id, roles: ["engineer"] },
     ]);
 
     const [forge] = await database.db

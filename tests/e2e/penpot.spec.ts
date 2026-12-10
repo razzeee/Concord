@@ -55,7 +55,7 @@ async function fixtures(page: Page, role = "admin", design = true) {
           id,
           slug: id === workspaceId ? "design-workspace" : "other-workspace",
           name: id === workspaceId ? "Design workspace" : "Other workspace",
-          role,
+          roles: [role],
           capabilities: design ? ["core", "design"] : ["core"],
           actions: [
             ...(role === "admin" ? ["workspace.setup"] : []),
