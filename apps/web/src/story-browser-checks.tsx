@@ -1,12 +1,22 @@
 import { useState } from "react";
+import { z } from "zod";
+import { v5 as nameUuid } from "uuid";
 import { useNavigate } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   browserCheckProposalSchema,
+  browserCheckConfirmationSchema,
+  legacyBrowserCheckIdSchema,
+  ambiguousBrowserCheckMessage,
   matchesCheckApplication,
   matchesCheckCriterion,
+  matchesCheckProposal,
   type BrowserCheckProposal,
+  type BrowserCheckConfirmation,
 } from "@concord/contracts";
 import * as api from "@/api/generated/concord";
+import { ApiError } from "@/lib/api-client";
+import { createUuid } from "@/lib/uuid";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,13 +28,30 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 
+const pendingCheckSchema = z.object({
+  submission: browserCheckConfirmationSchema,
+  legacyRefused: z.boolean(),
+});
+
+function readPendingCheck(key: string) {
+  try {
+    return pendingCheckSchema.safeParse(
+      JSON.parse(sessionStorage.getItem(key) ?? "null"),
+    ).data;
+  } catch {
+    return undefined;
+  }
+}
+
 export function StoryBrowserChecks({
+  userId,
   workspaceId,
   storyId,
   revision,
   canRun,
   proposalFragment,
 }: {
+  userId: string;
   workspaceId: string;
   storyId: string;
   revision: string;
@@ -40,11 +67,62 @@ export function StoryBrowserChecks({
   const confirm =
     api.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks();
   const navigate = useNavigate();
-  function closeProposal() {
+  const queryClient = useQueryClient();
+  const pendingKey = JSON.stringify([
+    "concord.browser-check",
+    userId,
+    workspaceId,
+    storyId,
+    proposalFragment,
+  ]);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [linkedProposal] = useState<BrowserCheckConfirmation | null>(() => {
+    const params = new URLSearchParams(proposalFragment);
+    const raw = params.get("browserCheck");
+    if (!raw) return null;
+    try {
+      const linked = browserCheckProposalSchema.parse(JSON.parse(raw));
+      const confirmationId =
+        browserCheckConfirmationSchema.shape.confirmationId.safeParse(
+          params.get("confirmationId"),
+        ).data ?? nameUuid(JSON.stringify(linked), nameUuid.URL);
+      return { ...linked, confirmationId, expectedActorId: userId };
+    } catch {
+      return null;
+    }
+  });
+  const [pending, setPending] = useState(() => readPendingCheck(pendingKey));
+  const submitted = pending?.submission;
+  const [proposal, setProposal] = useState(submitted ?? linkedProposal);
+  function rememberSubmission(
+    submission: BrowserCheckConfirmation,
+    legacyRefused = false,
+  ) {
+    const record = { submission, legacyRefused };
+    try {
+      sessionStorage.setItem(pendingKey, JSON.stringify(record));
+      setPending(record);
+      setStorageFailed(false);
+      return true;
+    } catch {
+      setStorageFailed(true);
+      return false;
+    }
+  }
+  function forgetPendingCheck() {
+    setPending(undefined);
+    try {
+      sessionStorage.removeItem(pendingKey);
+    } catch {
+      return;
+    }
+  }
+  async function closeProposal() {
+    forgetPendingCheck();
     setProposal(null);
     setRetryDefaults(null);
     if (new URLSearchParams(proposalFragment).has("browserCheck"))
-      void navigate({
+      await navigate({
         to: ".",
         search: true,
         hash: "",
@@ -52,15 +130,6 @@ export function StoryBrowserChecks({
         resetScroll: false,
       });
   }
-  const [proposal, setProposal] = useState<BrowserCheckProposal | null>(() => {
-    const raw = new URLSearchParams(proposalFragment).get("browserCheck");
-    if (!raw) return null;
-    try {
-      return browserCheckProposalSchema.safeParse(JSON.parse(raw)).data ?? null;
-    } catch {
-      return null;
-    }
-  });
   const [retryDefaults, setRetryDefaults] =
     useState<BrowserCheckProposal | null>(null);
   const data = history.data;
@@ -77,13 +146,60 @@ export function StoryBrowserChecks({
     proposal &&
     application &&
     !matchesCheckApplication(application, proposal.application);
-  function prepare(offset: number, previous = retryDefaults) {
+  const historyAttempts = data?.attempts ?? [];
+  const confirmed =
+    proposal &&
+    historyAttempts.find(
+      (attempt) =>
+        attempt.confirmedBy === userId &&
+        attempt.confirmationId === proposal.confirmationId,
+    );
+  const attempts = confirmed
+    ? [
+        confirmed,
+        ...historyAttempts.filter((attempt) => attempt.id !== confirmed.id),
+      ]
+    : historyAttempts;
+  const reviewedProposal =
+    submitted ??
+    (linkedProposal &&
+    proposal &&
+    !matchesCheckProposal(proposal, linkedProposal)
+      ? proposal
+      : null);
+  const awaitingReceipt = Boolean(submitted && !confirmed);
+  const ambiguousLegacy =
+    !confirmed &&
+    legacyBrowserCheckIdSchema.safeParse(proposal?.confirmationId).success &&
+    (pending?.legacyRefused ||
+      historyAttempts.some(
+        (attempt) => attempt.confirmedBy === userId && !attempt.confirmationId,
+      ));
+  const replayRejected = [
+    "actor_changed",
+    "legacy_confirmation_unknown",
+    "confirmation_conflict",
+  ].includes(confirm.error?.code ?? "");
+  const canConfirm =
+    !ambiguousLegacy &&
+    !replayRejected &&
+    (awaitingReceipt ||
+      (application && !applicationChanged && !staleCriterion));
+  function prepare(
+    offset: number,
+    previous = retryDefaults,
+    confirmationId = createUuid(),
+  ) {
+    forgetPendingCheck();
     const criterion = criteria.find((item) => item.offset === offset);
     if (!application || !criterion) return setProposal(null);
     setRetryDefaults(null);
     confirm.reset();
+    setStorageFailed(false);
     const wording = criterion.text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "");
     setProposal({
+      confirmationId,
+      expectedActorId: userId,
       storyRevision: revision,
       application,
       criterion,
@@ -149,7 +265,7 @@ export function StoryBrowserChecks({
                 <NativeSelect
                   id="browser-criterion"
                   autoFocus={Boolean(proposal && proposalFragment)}
-                  disabled={confirm.isPending}
+                  disabled={awaitingReceipt || confirm.isPending}
                   value={
                     staleCriterion ? "" : (proposal?.criterion.offset ?? "")
                   }
@@ -158,6 +274,11 @@ export function StoryBrowserChecks({
                       event.target.value === ""
                         ? -1
                         : Number(event.target.value),
+                      retryDefaults,
+                      confirmed || retryDefaults
+                        ? undefined
+                        : (proposal?.confirmationId ??
+                            linkedProposal?.confirmationId),
                     )
                   }
                 >
@@ -175,22 +296,37 @@ export function StoryBrowserChecks({
             {canRun && data && !data.application && (
               <p>No synchronized application revision is available.</p>
             )}
-            {proposal && canRun && data && (
+            {proposal && !confirmed && canRun && data && (
               <form
                 className="flex flex-col gap-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!application || applicationChanged || staleCriterion)
-                    return;
+                  if (!canConfirm) return;
+                  const submission =
+                    browserCheckConfirmationSchema.parse(proposal);
+                  if (!rememberSubmission(submission)) return;
                   confirm.mutate(
-                    { workspaceId, storyArtifactId: storyId, data: proposal },
                     {
-                      onError: () => {
+                      workspaceId,
+                      storyArtifactId: storyId,
+                      data: submission,
+                    },
+                    {
+                      onError: (error) => {
+                        if (error.code === "legacy_confirmation_unknown")
+                          rememberSubmission(submission, true);
+                        if (
+                          error instanceof ApiError &&
+                          error.code === "stale_base"
+                        )
+                          forgetPendingCheck();
                         void history.refetch();
                       },
                       onSuccess: async () => {
-                        await history.refetch();
-                        closeProposal();
+                        await closeProposal();
+                        await queryClient.invalidateQueries({
+                          queryKey: history.queryKey,
+                        });
                       },
                     },
                   );
@@ -203,7 +339,7 @@ export function StoryBrowserChecks({
                   </code>
                 </p>
                 <FieldGroup>
-                  {staleCriterion && (
+                  {staleCriterion && !awaitingReceipt && (
                     <p role="alert">
                       This proposal refers to an earlier story revision. Select
                       the current criterion before confirming.
@@ -227,7 +363,7 @@ export function StoryBrowserChecks({
                       </FieldLabel>
                       <Textarea
                         id={`browser-${key}`}
-                        disabled={confirm.isPending}
+                        disabled={awaitingReceipt || confirm.isPending}
                         required
                         maxLength={1000}
                         value={proposal[key]}
@@ -245,12 +381,12 @@ export function StoryBrowserChecks({
                         </FieldLabel>
                         <Input
                           id={`browser-${key}`}
-                          disabled={confirm.isPending}
+                          disabled={awaitingReceipt || confirm.isPending}
                           required
                           type="number"
                           min={240}
                           max={2560}
-                          value={proposal[key] || ""}
+                          value={String(proposal[key] || "")}
                           onChange={(e) =>
                             setProposal({
                               ...proposal,
@@ -262,8 +398,26 @@ export function StoryBrowserChecks({
                     ))}
                   </div>
                 </FieldGroup>
-                {confirm.isError && <p role="alert">{confirm.error.message}</p>}
-                {applicationChanged && (
+                {storageFailed && (
+                  <p role="alert">
+                    Allow session storage in this tab before confirming the
+                    check.
+                  </p>
+                )}
+                {ambiguousLegacy ? (
+                  <p role="alert">{ambiguousBrowserCheckMessage}</p>
+                ) : (
+                  confirm.isError && <p role="alert">{confirm.error.message}</p>
+                )}
+                {awaitingReceipt &&
+                  !ambiguousLegacy &&
+                  !replayRejected &&
+                  !confirm.isPending && (
+                    <p role="status">
+                      Confirm again to recover the submitted check.
+                    </p>
+                  )}
+                {applicationChanged && !awaitingReceipt && (
                   <div>
                     <p>
                       The application changed after you prepared this check.
@@ -273,7 +427,11 @@ export function StoryBrowserChecks({
                       variant="outline"
                       disabled={confirm.isPending}
                       onClick={() =>
-                        prepare(proposal.criterion.offset, proposal)
+                        prepare(
+                          proposal.criterion.offset,
+                          proposal,
+                          proposal.confirmationId,
+                        )
                       }
                     >
                       Review current revision
@@ -285,9 +443,7 @@ export function StoryBrowserChecks({
                     type="submit"
                     disabled={
                       confirm.isPending ||
-                      !application ||
-                      Boolean(applicationChanged) ||
-                      Boolean(staleCriterion) ||
+                      !canConfirm ||
                       !proposal.action.trim() ||
                       !proposal.expected.trim()
                     }
@@ -306,12 +462,32 @@ export function StoryBrowserChecks({
               </form>
             )}
             {data?.attempts?.length === 0 && <p>No confirmed checks yet.</p>}
-            {data?.attempts?.map((attempt) => (
+            {attempts.map((attempt) => (
               <article
                 key={attempt.id}
                 data-confirmed={confirm.data?.id === attempt.id || undefined}
                 className="flex flex-col gap-2 border-t pt-4 motion-safe:data-confirmed:animate-in motion-safe:data-confirmed:fade-in motion-safe:data-confirmed:duration-200"
               >
+                {attempt.id === confirmed?.id && (
+                  <div>
+                    {reviewedProposal &&
+                    !matchesCheckProposal(attempt, reviewedProposal) ? (
+                      <p role="alert">
+                        This check was already confirmed with different details.
+                        Use Retry check to run another attempt.
+                      </p>
+                    ) : (
+                      <p role="status">You already confirmed this check.</p>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={closeProposal}
+                    >
+                      Dismiss proposal
+                    </Button>
+                  </div>
+                )}
                 <h3 className="flex flex-wrap items-center gap-2 font-semibold">
                   <Badge
                     variant={
@@ -329,10 +505,10 @@ export function StoryBrowserChecks({
                   <p>
                     {attempt.outcome === "Pending" ||
                     attempt.outcome === "Blocked"
-                      ? revision === data.storyRevision
+                      ? revision === data?.storyRevision
                         ? "Confirmed against an earlier story revision"
                         : "Confirmed against a different story revision"
-                      : revision === data.storyRevision
+                      : revision === data?.storyRevision
                         ? "Tested an earlier story revision"
                         : "Tested a different story revision"}
                   </p>

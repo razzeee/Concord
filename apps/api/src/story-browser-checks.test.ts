@@ -28,6 +28,7 @@ import {
   applicationIndexRuns,
   jobOutbox,
   commandExecutions,
+  commandRequests,
   storyBrowserChecks,
   users,
   workspaces,
@@ -85,12 +86,21 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         reviewer = await cookie(viewer);
       const get = (path: string, cookie: string) =>
         app.inject({ url: path, headers: { cookie } });
+      const workspaceCommandCount = () =>
+        db.$count(
+          commandRequests,
+          eq(commandRequests.workspaceId, workspaceId),
+        );
       const post = (payload: object, cookie = contributor) =>
         app.inject({
           url: path,
           method: "POST",
           headers: { cookie, origin: "http://web.test" },
-          payload,
+          payload: {
+            confirmationId: randomUUID(),
+            expectedActorId: cookie === reviewer ? viewer : engineer,
+            ...payload,
+          },
         });
       const revision = "a".repeat(40);
       const [context] = await db
@@ -165,6 +175,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           })
         ).json();
       const proposed = await mcp("propose_story_browser_check", { proposal });
+      expect(proposed.error).toBeUndefined();
       const link = new URL(
         JSON.parse(proposed.result.content[0].text).reviewUrl,
       );
@@ -210,8 +221,25 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           })
         ).statusCode,
       ).toBe(409);
-      const first = await post(proposal);
+      const linked = {
+        ...proposal,
+        confirmationId: new URLSearchParams(link.hash.slice(1)).get(
+          "confirmationId",
+        ),
+      };
+      const [first, repeated] = await Promise.all([post(linked), post(linked)]);
       expect(first.statusCode, first.body).toBe(201);
+      expect(repeated.json()).toEqual(first.json());
+      const edited = await post({ ...linked, width: 800 });
+      expect(edited.statusCode).toBe(409);
+      expect(edited.json().error.code).toBe("confirmation_conflict");
+      expect((await get(path, reviewer)).json().attempts).toEqual([
+        first.json(),
+      ]);
+      expect((await get(path, contributor)).json().attempts).toEqual([
+        { ...first.json(), confirmationId: linked.confirmationId },
+      ]);
+      expect(await workspaceCommandCount()).toBe(0);
       expect(first.json()).toMatchObject({
         ...proposal,
         confirmedBy: engineer,
@@ -264,10 +292,46 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .returning();
       expect((await get(path, reviewer)).json().previewDefaults).toBeNull();
       const invalid = (await post(proposal)).json();
+      await db
+        .update(storyBrowserChecks)
+        .set({ confirmationId: null })
+        .where(eq(storyBrowserChecks.id, invalid.id));
+      const legacy = await post({
+        ...proposal,
+        confirmationId: "8a19c78c-c018-57b6-b079-d507e9ad0953",
+      });
+      expect(legacy.statusCode).toBe(409);
+      expect(legacy.json().error.code).toBe("legacy_confirmation_unknown");
       expect(invalid).toMatchObject({
         outcome: "Blocked",
         observation: "The application's concord-draft-preview.json is invalid.",
       });
+      await db
+        .update(workspaceMemberships)
+        .set({ roles: ["engineer"] })
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, workspaceId),
+            eq(workspaceMemberships.userId, viewer),
+          ),
+        );
+      expect(
+        (await post({ ...linked, expectedActorId: engineer }, reviewer)).json()
+          .error.code,
+      ).toBe("actor_changed");
+      const peer = (await post(linked, reviewer)).json();
+      expect(peer).toMatchObject({ confirmedBy: viewer, outcome: "Blocked" });
+      expect(peer.id).not.toBe(first.json().id);
+      await db
+        .update(workspaceMemberships)
+        .set({ roles: ["viewer"] })
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, workspaceId),
+            eq(workspaceMemberships.userId, viewer),
+          ),
+        );
+      expect((await post(linked, reviewer)).statusCode).toBe(403);
       const manifest = '{"fixture":"persistent","requireScreenshot":true}';
       await db
         .update(indexedApplicationFiles)
@@ -280,7 +344,15 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         "The sandboxed command runner is unavailable.",
       );
       ready = true;
-      const interrupted = (await post(proposal)).json();
+      expect((await post(linked)).json()).toEqual(first.json());
+      const concurrent = { ...proposal, confirmationId: randomUUID() };
+      const [pending, replayed] = await Promise.all([
+        post(concurrent),
+        post(concurrent),
+      ]);
+      const interrupted = pending.json();
+      expect(replayed.json()).toEqual(interrupted);
+      expect(await workspaceCommandCount()).toBe(1);
       expect(interrupted.outcome).toBe("Pending");
       await expireQueuedBrowserChecks(db);
       expect(
@@ -541,7 +613,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .where(eq(repositoryConnections.id, code!.id));
       const history = (await get(path, reviewer)).json();
       expect(history.storyRevision).toBe(next);
-      expect(history.attempts).toHaveLength(6);
+      expect(history.attempts).toHaveLength(7);
+      expect((await post(linked)).json()).toEqual(first.json());
       for (const attempt of history.attempts)
         expect(attempt).toMatchObject({
           storyRevision: revision,
@@ -560,6 +633,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .set({ capabilities: ["core"] })
         .where(eq(workspaces.id, workspaceId));
       expect((await get(path, reviewer)).statusCode).toBe(403);
+      expect((await post(linked)).statusCode).toBe(403);
       expect((await get(imagePath, reviewer)).statusCode).toBe(403);
       await db
         .update(workspaces)
@@ -596,4 +670,5 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       await rm(dir, { recursive: true });
     }
   },
+  30000,
 );

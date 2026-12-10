@@ -92,6 +92,13 @@
       "when": 1796892452938,
       "tag": "0012_story_browser_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796899093638,
+      "tag": "0013_browser_check_confirmation",
+      "breakpoints": true
     }
   ]
 }

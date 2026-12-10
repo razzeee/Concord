@@ -784,7 +784,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /stories/:storyArtifactId/browser-checks": response(
     201,
     c.browserCheckSchema,
-    c.browserCheckProposalSchema,
+    c.browserCheckConfirmationSchema,
   ),
   "GET /stories/:storyArtifactId/browser-checks/:attemptId/screenshot": {
     response: {
