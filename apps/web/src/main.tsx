@@ -90,6 +90,7 @@ import {
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
 import { matchesStoryValidation } from "@/lib/story-validation";
+import { useAnalysisContinuations } from "@/lib/analysis-continuations";
 import {
   useAuthoringWorkspace,
   useWorkbenchReadiness,
@@ -4119,6 +4120,8 @@ function ArtifactPage() {
                         key={latestValidationId}
                         workspaceId={workspaceId}
                         sessionId={latestValidationId}
+                        storyId={artifact.id!}
+                        storyRevision={detail.data.indexedRevision}
                         targetRepositoryId={storyTargetRepositoryId}
                         canEngineer={Boolean(
                           workspace?.actions.includes("engineering.use"),
@@ -4898,12 +4901,16 @@ function StartDraftButton({
 function InlineStoryValidationCard({
   workspaceId,
   sessionId,
+  storyId,
+  storyRevision,
   targetRepositoryId,
   canEngineer,
   priorCount,
 }: {
   workspaceId: string;
   sessionId: string;
+  storyId: string;
+  storyRevision: string | undefined;
   targetRepositoryId?: string | undefined;
   canEngineer: boolean;
   priorCount: number;
@@ -4956,19 +4963,24 @@ function InlineStoryValidationCard({
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
       mutation: validationMutationOptions,
     });
-  const attemptKey = `concord.analysis-continuation:${workspaceId}:${sessionId}:${account.data?.user.id}`;
-  const [pendingId, pendingRepository = ""] = (
-    sessionStorage.getItem(attemptKey) ?? ""
-  ).split(":");
+  const pending = useAnalysisContinuations(
+    workspaceId,
+    account.data?.user.id,
+    storyId,
+    storyRevision,
+  );
   const [selectedRepository, setRepositoryOverride] = useState<string>();
-  const repositoryOverride = selectedRepository ?? pendingRepository;
-  const resumeId = repositoryOverride === pendingRepository && pendingId;
+  const repositoryOverride =
+    selectedRepository ??
+    pending.attempts.findLast((attempt) => attempt.sessionId === sessionId)
+      ?.repositoryId;
   const continueInWorktree =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
       mutation: {
         onMutate: () => setActionError(null),
-        onSuccess: (res) => {
-          sessionStorage.removeItem(attemptKey);
+        onSuccess: (res, variables) => {
+          if (variables.data.requestId)
+            pending.forget(variables.data.requestId);
           void router.navigate({
             to: "/$workspaceSlug/workbench/$threadNumber",
             params: { workspaceSlug, threadNumber: String(res.number) },
@@ -5051,6 +5063,73 @@ function InlineStoryValidationCard({
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-4">
+        {canEngineer &&
+          pending.attempts.map((attempt) => {
+            const attemptLabel = `attempt ${attempt.requestId.slice(0, 8)}`;
+            return (
+              <div
+                className="flex flex-wrap items-center gap-2"
+                key={attempt.requestId}
+              >
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={`Retry continuation in ${attempt.repositoryName}, ${attemptLabel}`}
+                  disabled={continueInWorktree.isPending}
+                  onClick={() =>
+                    continueInWorktree.mutate({
+                      workspaceId,
+                      sessionId: attempt.sessionId,
+                      data: {
+                        requestId: attempt.requestId,
+                        repositoryId: attempt.repositoryId,
+                      },
+                    })
+                  }
+                >
+                  Retry continuation in {attempt.repositoryName}
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  Validation #{attempt.sessionNumber}, {attemptLabel}
+                </span>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`Dismiss retry for ${attempt.repositoryName}, ${attemptLabel}`}
+                  disabled={continueInWorktree.isPending}
+                  onClick={() => {
+                    pending.forget(attempt.requestId);
+                    const notice = toast.add({
+                      title: `Dismissed retry for ${attempt.repositoryName}, ${attemptLabel}`,
+                      actionProps: {
+                        children: "Undo",
+                        onClick: () => {
+                          pending.remember(attempt);
+                          toast.close(notice);
+                        },
+                      },
+                    });
+                  }}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            );
+          })}
+        {canEngineer && pending.readFailed && (
+          <p role="status" className="text-sm text-muted-foreground">
+            This tab couldn't read saved retries. Starting again creates a
+            separate worktree.
+            {pending.attempts.length > 0 && " Retry before reloading."}
+          </p>
+        )}
+        {canEngineer && pending.storageFailed && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {pending.attempts.length
+              ? "This tab couldn't save your retry choices. Retry before reloading."
+              : "This tab couldn't save the dismissal. The retry may reappear after reload."}
+          </p>
+        )}
         {canEngineer && session.status === "completed" ? (
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-sm font-medium">
@@ -5067,20 +5146,25 @@ function InlineStoryValidationCard({
               disabled={
                 continueInWorktree.isPending ||
                 !account.data ||
-                (!resumeId &&
-                  (readiness.checking ||
-                    Boolean(readiness.missing) ||
-                    codeSource?.availability !== "available"))
+                readiness.checking ||
+                Boolean(readiness.missing) ||
+                codeSource?.availability !== "available"
               }
               onClick={() => {
-                const requestId = resumeId || createUuid();
-                const repositoryId =
-                  repositoryOverride || readiness.application?.id;
-                if (!repositoryId) return;
-                sessionStorage.setItem(
-                  attemptKey,
-                  `${requestId}:${repositoryId}`,
-                );
+                const repository = readiness.application;
+                if (!repository) return;
+                const requestId = createUuid();
+                const repositoryId = repository.id;
+                pending.remember({
+                  requestId,
+                  repositoryId,
+                  sessionId,
+                  sessionNumber: session.number,
+                  repositoryName:
+                    repository.activeRepository?.fullName ??
+                    repository.provider?.fullName ??
+                    repository.url,
+                });
                 continueInWorktree.mutate({
                   workspaceId,
                   sessionId,
@@ -5096,7 +5180,9 @@ function InlineStoryValidationCard({
               ) : (
                 <PlayIcon data-icon="inline-start" />
               )}
-              Continue in worktree
+              {pending.attempts.length
+                ? "Start another worktree"
+                : "Continue in worktree"}
             </Button>
             {readiness.missing && (
               <WorkspaceSetupHint

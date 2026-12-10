@@ -1170,10 +1170,14 @@ describe.skipIf(!url)(
         executionProvenance,
       });
       const attempt = randomUUID();
-      const send = (requestId = attempt, cookie = engineerCookie) =>
+      const send = (
+        requestId: string = attempt,
+        cookie = engineerCookie,
+        session: string = sessionId,
+      ) =>
         app.inject({
           method: "POST",
-          url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`,
+          url: `/api/workspaces/${workspaceId}/analysis-sessions/${session}/continue`,
           headers: { cookie, origin: "http://web.test" },
           payload: {
             requestId,
@@ -1204,7 +1208,10 @@ describe.skipIf(!url)(
         });
         expect((await send()).statusCode).toBe(500);
         await workbench.closeInteractiveSession(threadId);
-        for (const response of await Promise.all([send(), send()])) {
+        for (const response of await Promise.all([
+          send(attempt.toUpperCase(), engineerCookie, sessionId.toUpperCase()),
+          send(),
+        ])) {
           expect(response.statusCode, response.body).toBe(201);
           expect(response.json().id).toBe(threadId);
         }

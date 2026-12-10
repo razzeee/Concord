@@ -7,11 +7,14 @@ for (const start of [
   "historical published story",
   "disconnected story",
   "continued analysis",
+  "continued analysis without tab storage",
 ] as const) {
   test(`${start}: choose a repository before starting Workbench`, async ({
     page,
   }) => {
     const workspaceId = "11111111-2222-4333-8444-555555555555";
+    const continuedAnalysis = start.startsWith("continued analysis");
+    const storageBlocked = start === "continued analysis without tab storage";
     const base = `/api/workspaces/${workspaceId}`;
     const currentRevision = "b".repeat(40);
     const historicalRevision = "c".repeat(40);
@@ -31,7 +34,7 @@ for (const start of [
       authoritative: true,
       properties: {
         target_repository_id:
-          start === "disconnected story" || start === "continued analysis"
+          start === "disconnected story" || continuedAnalysis
             ? "44444444-2222-4333-8444-555555555555"
             : start === "historical published story"
               ? "22222222-2222-4333-8444-555555555555"
@@ -54,6 +57,7 @@ for (const start of [
     ];
     const analysis = {
       id: "55555555-2222-4333-8444-555555555555",
+      number: 1,
       status: "completed",
       origin: { kind: "artifact", artifactId: story.id },
       instruction: "Validate notification preferences",
@@ -72,6 +76,12 @@ for (const start of [
         },
       ],
     };
+    const newerAnalysis = {
+      ...analysis,
+      id: "66666666-2222-4333-8444-555555555555",
+      number: 2,
+    };
+    let newerValidation = false;
     await page.route(
       (url) => url.pathname.startsWith("/api/"),
       async (route) => {
@@ -167,10 +177,19 @@ for (const start of [
             outgoingRelationships: [],
           },
           [`${base}/analysis-sessions`]: {
-            sessions: start === "continued analysis" ? [analysis] : [],
+            sessions: continuedAnalysis
+              ? newerValidation
+                ? [newerAnalysis, analysis]
+                : [analysis]
+              : [],
           },
           [`${base}/analysis-sessions/${analysis.id}`]: {
             session: analysis,
+            findings: [],
+            events: [],
+          },
+          [`${base}/analysis-sessions/${newerAnalysis.id}`]: {
+            session: newerAnalysis,
             findings: [],
             events: [],
           },
@@ -201,7 +220,15 @@ for (const start of [
         page.getByRole("article").filter({ hasText: "atlas/api" }),
       ).toContainText(apps[1]!.description);
     }
-    if (start === "continued analysis") {
+    if (continuedAnalysis) {
+      if (storageBlocked)
+        await page.addInitScript(() => {
+          Object.defineProperty(window, "sessionStorage", {
+            get() {
+              throw new DOMException("Storage is blocked", "SecurityError");
+            },
+          });
+        });
       await page.goto(`/atlas/artifacts/${story.path}`);
       const picker = page.getByLabel("Continue analysis in repository");
       const submit = page.getByRole("button", {
@@ -211,7 +238,7 @@ for (const start of [
       await expect(submit).toBeDisabled();
       await picker.selectOption(apps[1]!.id);
       const continuation = `**/analysis-sessions/${analysis.id}/continue`;
-      await page.route(continuation, (route) => route.abort(), { times: 1 });
+      await page.route(continuation, (route) => route.abort(), { times: 2 });
       const nextRequest = () =>
         page.waitForRequest(
           (req) =>
@@ -225,16 +252,74 @@ for (const start of [
         repositoryId: apps[1]!.id,
         requestId: expect.any(String),
       });
-      await expect(submit).toBeEnabled();
-      await page.reload();
-      await expect(picker).toHaveValue(apps[1]!.id);
+      const retryApi = page.getByRole("button", {
+        name: `Retry continuation in atlas/api, attempt ${original.requestId.slice(0, 8)}`,
+      });
+      await expect(retryApi).toBeEnabled();
+      if (storageBlocked)
+        await expect(
+          page.getByText("Retry before reloading.", { exact: false }),
+        ).toBeVisible();
+      await page
+        .getByRole("button", { name: "Dismiss retry for atlas/api" })
+        .click();
+      await expect(retryApi).toHaveCount(0);
+      await page.getByRole("button", { name: "Undo" }).click();
+      await expect(retryApi).toBeEnabled();
+      const secondRepository = storageBlocked ? apps[1]! : apps[0]!;
+      await picker.selectOption(secondRepository.id);
+      const second = nextRequest();
+      await page
+        .getByRole("button", { name: "Start another worktree" })
+        .click();
+      const secondAttempt = (await second).postDataJSON();
+      expect(secondAttempt.repositoryId).toBe(secondRepository.id);
+      expect(secondAttempt.requestId).not.toBe(original.requestId);
+      const retryOther = page.getByRole("button", {
+        name: `Retry continuation in ${secondRepository.name}, attempt ${secondAttempt.requestId.slice(0, 8)}`,
+      });
+      await expect(retryOther).toBeEnabled();
+      if (!storageBlocked) {
+        await page.evaluate(() =>
+          sessionStorage.setItem("block-next-read", "1"),
+        );
+        await page.addInitScript(() => {
+          if (!sessionStorage.getItem("block-next-read")) return;
+          sessionStorage.removeItem("block-next-read");
+          const getItem = Storage.prototype.getItem;
+          Storage.prototype.getItem = function (key) {
+            if (key.includes("concord.analysis-continuations"))
+              throw new DOMException("Read denied", "SecurityError");
+            return getItem.call(this, key);
+          };
+        });
+        await page.reload();
+        await expect(
+          page.getByText("This tab couldn't read saved retries.", {
+            exact: false,
+          }),
+        ).toBeVisible();
+        await expect(retryApi).toHaveCount(0);
+        newerValidation = true;
+        await page.reload();
+        await expect(page.getByText("+1 earlier")).toBeVisible();
+      }
       const retry = nextRequest();
-      await submit.click();
+      await retryApi.click();
       expect((await retry).postDataJSON()).toEqual(original);
       await expect(page).toHaveURL(/\/workbench\/1$/);
-      await page.goto(`/atlas/artifacts/${story.path}`);
+      await page.goBack();
+      await expect(retryApi).toHaveCount(0);
+      const retrySecond = nextRequest();
+      await retryOther.click();
+      expect((await retrySecond).postDataJSON()).toEqual(secondAttempt);
+      await expect(page).toHaveURL(/\/workbench\/1$/);
+      await page.goBack();
+      newerValidation = false;
       await picker.selectOption(apps[1]!.id);
-      const independent = nextRequest();
+      const independent = page.waitForRequest(
+        (req) => req.method() === "POST" && req.url().endsWith("/continue"),
+      );
       await submit.click();
       expect((await independent).postDataJSON().requestId).not.toBe(
         original.requestId,

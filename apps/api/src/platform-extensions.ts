@@ -9298,8 +9298,9 @@ export function registerPlatformExtensionRoutes(
         (request.params as { sessionId: string }).sessionId,
       );
       const body = continueAnalysisRequestSchema.parse(request.body ?? {});
-      const requestId = body.requestId ?? crypto.randomUUID();
-      const attemptKey = `${ctx.workspaceId}:${sessionId}:${ctx.user.id}:${requestId}`;
+      const requestId = body.requestId?.toLowerCase() ?? crypto.randomUUID();
+      const attemptKey =
+        `${ctx.workspaceId}:${sessionId}:${ctx.user.id}:${requestId}`.toLowerCase();
       const { thread, pendingPrompt } =
         (await findAnalysisContinuation(db, attemptKey)) ??
         (await allocateAnalysisContinuation(ctx, sessionId, body, attemptKey));
