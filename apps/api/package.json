@@ -9,7 +9,7 @@
     "dev": "tsx watch src/server.ts",
     "openapi:export": "tsx src/export-openapi.ts",
     "start": "node --enable-source-maps dist/server.js",
-    "test": "vitest run --no-file-parallelism"
+    "test": "vitest run --exclude 'dist/**' --no-file-parallelism"
   },
   "dependencies": {
     "@concord/agents": "workspace:*",
@@ -41,6 +41,6 @@
     "@seriousme/openapi-schema-validator": "^2.12.0",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }
