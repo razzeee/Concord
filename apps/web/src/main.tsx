@@ -929,8 +929,22 @@ const workbenchThreadRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agents",
-  validateSearch: (search: Record<string, unknown>): { tab?: AgentsTab } =>
-    isAgentsTab(search.tab) ? { tab: search.tab } : {},
+  validateSearch: ({
+    tab,
+  }: Record<string, unknown>): { tab?: AgentsTab | "mcp" } =>
+    tab === "mcp" || isAgentsTab(tab) ? { tab } : {},
+  beforeLoad: ({ search: { tab }, params }) => {
+    if (tab === "mcp") {
+      throw redirect({
+        to: "/$workspaceSlug/agents",
+        params,
+        search: { tab: "connections" },
+        hash: "mcp-server",
+        replace: true,
+      });
+    }
+    return { activeTab: tab ?? "providers" };
+  },
   loader: ({ context: { workspaceId } }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
@@ -3362,14 +3376,14 @@ function SchedulesPage() {
 function WorkspaceAgentsPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
-  const { tab } = agentsRoute.useSearch();
+  const { activeTab } = agentsRoute.useRouteContext();
   const navigate = useNavigate();
   return (
     <WorkspaceShell workspace={workspace} active="agents">
       <WorkspaceAgentsView
         workspace={workspace}
         workspaceId={workspaceId}
-        activeTab={tab ?? "providers"}
+        activeTab={activeTab}
         onTabChange={(nextTab) => {
           void navigate({
             to: "/$workspaceSlug/agents",

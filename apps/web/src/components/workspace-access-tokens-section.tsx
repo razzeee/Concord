@@ -207,34 +207,24 @@ export function WorkspaceAccessTokensSection({
 
   return (
     <section
+      id="workbench-clients"
       aria-labelledby="workspace-access-tokens-heading"
-      className="grid grid-cols-1 gap-5 border-t border-border/80 py-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:gap-10"
+      className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2"
     >
-      <div className="min-w-0 space-y-1.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+        <div className="border-b border-border/80 px-5 py-4">
           <h2
             id="workspace-access-tokens-heading"
             className="text-[0.9375rem] font-semibold tracking-tight text-foreground"
           >
-            Workspace access tokens
+            Workbench clients (ACP)
           </h2>
-          {tokens.length > 0 ? (
-            <Badge variant="outline" className="tabular-nums">
-              {activeCount} active
-            </Badge>
-          ) : null}
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Connect T3 Code, Zed, or another ACP client to this workspace&apos;s
+            Workbench with a scoped token.
+          </p>
         </div>
-        <p className="text-xs leading-5 text-muted-foreground">
-          Create scoped bearer tokens to connect external ACP clients like T3
-          Code or Zed to this workspace&apos;s Workbench.
-          {canManageMembers
-            ? " As an admin, you can view and revoke tokens created by any member in this workspace."
-            : ""}
-        </p>
-      </div>
-
-      <div className="min-w-0 space-y-5">
-        <div className="rounded-lg border border-border bg-card p-5 space-y-5">
+        <div className="space-y-5 p-5">
           {!canMutateTokens ? (
             <p className="text-xs text-muted-foreground">
               {isArchived
@@ -442,115 +432,134 @@ export function WorkspaceAccessTokensSection({
             ) : null}
           </div>
         </div>
+      </div>
 
-        <div className="rounded-lg border border-border bg-card overflow-hidden">
-          {tokensQuery.isError ? (
-            <div className="p-4">
-              <RequestErrorAlert error={tokensQuery.error} />
-            </div>
-          ) : tokens.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-muted-foreground">
-              No workspace access tokens created yet.
-            </div>
-          ) : (
-            <ul className="divide-y divide-border/70">
-              {tokens.map((tok) => {
-                const status = tokenStatus(tok);
-                return (
-                  <li
-                    key={tok.id}
-                    className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate font-medium text-foreground">
-                          {tok.name}
-                        </span>
-                        <Badge
-                          variant={
-                            status === "active"
-                              ? "default"
-                              : status === "expired"
-                                ? "secondary"
-                                : "outline"
-                          }
-                        >
-                          {status === "active"
-                            ? "Active"
+      <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+        <div className="border-b border-border/80 px-5 py-4">
+          <h2 className="flex items-center gap-2 text-[0.9375rem] font-semibold tracking-tight text-foreground">
+            Workspace access tokens
+            {tokensQuery.data ? (
+              <span className="text-xs font-normal text-muted-foreground tabular-nums">
+                {activeCount} active
+              </span>
+            ) : null}
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {canManageMembers
+              ? "You can see tokens created by any workspace member."
+              : "You can see only the tokens you created."}
+          </p>
+        </div>
+        {tokensQuery.isError ? (
+          <div className="p-4">
+            <RequestErrorAlert error={tokensQuery.error} />
+          </div>
+        ) : tokensQuery.isPending ? (
+          <p className="p-5 text-xs text-muted-foreground">Loading tokens...</p>
+        ) : tokens.length === 0 ? (
+          <div className="px-4 py-8 text-center text-xs text-muted-foreground">
+            {canManageMembers
+              ? "No workspace access tokens created yet."
+              : "You haven't created a workspace access token yet."}
+          </div>
+        ) : (
+          <ul className="divide-y divide-border/70">
+            {tokens.map((tok) => {
+              const status = tokenStatus(tok);
+              return (
+                <li
+                  key={tok.id}
+                  className="flex flex-col gap-3 px-4 py-3.5 text-xs sm:flex-row sm:items-start sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="truncate font-medium text-foreground">
+                        {tok.name}
+                      </span>
+                      <Badge
+                        variant={
+                          status === "active"
+                            ? "default"
                             : status === "expired"
-                              ? "Expired"
-                              : "Revoked"}
-                        </Badge>
-                      </div>
-
-                      {canManageMembers ? (
-                        <p className="text-xs text-muted-foreground">
-                          {tok.userName} ({tok.userEmail})
-                        </p>
-                      ) : null}
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {tok.scopes.map((scope) => (
-                          <code
-                            key={scope}
-                            className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[0.68rem] text-foreground"
-                          >
-                            {scope}
-                          </code>
-                        ))}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.72rem] text-muted-foreground">
-                        <span className="font-mono">{tok.tokenPrefix}…</span>
-                        <span>
-                          Created <RelativeTime iso={tok.createdAt} />
-                        </span>
-                        <span>
-                          {tok.lastUsedAt ? (
-                            <>
-                              Last used <RelativeTime iso={tok.lastUsedAt} />
-                            </>
-                          ) : (
-                            "Never used"
-                          )}
-                        </span>
-                        <span>
-                          {tok.expiresAt ? (
-                            <>
-                              Expires <RelativeTime iso={tok.expiresAt} />
-                            </>
-                          ) : (
-                            "No expiration"
-                          )}
-                        </span>
-                        {tok.revokedAt ? (
-                          <span>
-                            Revoked <RelativeTime iso={tok.revokedAt} />
-                          </span>
-                        ) : null}
-                      </div>
+                              ? "secondary"
+                              : "outline"
+                        }
+                      >
+                        {status === "active"
+                          ? "Active"
+                          : status === "expired"
+                            ? "Expired"
+                            : "Revoked"}
+                      </Badge>
                     </div>
 
-                    {canMutateTokens && !tok.revokedAt ? (
-                      <div className="shrink-0">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                          disabled={revokeMutation.isPending}
-                          onClick={() => setPendingRevoke(tok)}
-                        >
-                          Revoke
-                        </Button>
-                      </div>
+                    {canManageMembers ? (
+                      <p className="text-xs text-muted-foreground">
+                        {tok.userName} ({tok.userEmail})
+                      </p>
                     ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {tok.scopes.map((scope) => (
+                        <code
+                          key={scope}
+                          className="rounded border border-border/80 bg-muted/40 px-1.5 py-0.5 font-mono text-[0.68rem] text-foreground"
+                        >
+                          {scope}
+                        </code>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.72rem] text-muted-foreground">
+                      <span className="font-mono">{tok.tokenPrefix}…</span>
+                      <span>
+                        Created <RelativeTime iso={tok.createdAt} />
+                      </span>
+                      <span>
+                        {tok.lastUsedAt ? (
+                          <>
+                            Last used <RelativeTime iso={tok.lastUsedAt} />
+                          </>
+                        ) : (
+                          "Never used"
+                        )}
+                      </span>
+                      <span>
+                        {tok.expiresAt ? (
+                          <>
+                            Expires <RelativeTime iso={tok.expiresAt} />
+                          </>
+                        ) : (
+                          "No expiration"
+                        )}
+                      </span>
+                      {tok.revokedAt ? (
+                        <span>
+                          Revoked <RelativeTime iso={tok.revokedAt} />
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {canMutateTokens && !tok.revokedAt ? (
+                    <div className="shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        disabled={revokeMutation.isPending}
+                        onClick={() => setPendingRevoke(tok)}
+                      >
+                        Revoke
+                      </Button>
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
 
       <ConfirmDialog
