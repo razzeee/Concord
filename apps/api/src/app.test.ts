@@ -8,7 +8,7 @@ import {
   vi,
 } from "vitest";
 import { createHmac } from "node:crypto";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
 import {
   DEFAULT_THEME_CONFIG,
@@ -7915,6 +7915,66 @@ integration("walking-skeleton API", () => {
       },
     ];
 
+    const unsaved = {
+      requestId: crypto.randomUUID(),
+      path: "context/product/features/payments.md",
+      baseRevision: pinnedRevision,
+      existing: true,
+      artifact: {
+        id: "feature-payments",
+        type: "feature",
+        title: "Payment methods",
+        status: "proposed",
+        owners: ["product@example.com"],
+        capabilities: ["product"],
+        relationships: [],
+        markdown: "Unsaved change.\n",
+      },
+    };
+    const checked = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/changes/preview`,
+      headers: { cookie, origin },
+      payload: unsaved,
+    });
+    expect(checked.statusCode, checked.body).toBe(200);
+    expect(checked.json().markdown).toContain("custom: retained");
+    const unfinished = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/drafts`,
+      headers: { cookie },
+    });
+    expect(unfinished.json().drafts).toEqual([]);
+    const submission = {
+      ...unsaved,
+      publicationMode: "direct",
+      contentHash: checked.json().contentHash,
+    };
+    const submit = (body: typeof submission) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/changes/submit`,
+        headers: { cookie, origin },
+        payload: body,
+      });
+    const accepted = await submit(submission);
+    expect(accepted.statusCode, accepted.body).toBe(202);
+    expect(accepted.json()).toMatchObject({
+      id: unsaved.requestId,
+      status: "publishing",
+      submitted: true,
+    });
+    expect((await submit(submission)).json().number).toBe(
+      accepted.json().number,
+    );
+    expect(
+      (
+        await submit({
+          ...submission,
+          artifact: { ...unsaved.artifact, title: "Unconfirmed replacement" },
+        })
+      ).statusCode,
+    ).toBe(409);
     const newDraft = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/drafts`,
@@ -8065,7 +8125,12 @@ integration("walking-skeleton API", () => {
     const [outbox] = await database.db
       .select()
       .from(jobOutbox)
-      .where(eq(jobOutbox.queue, "context-draft-publish"));
+      .where(
+        and(
+          eq(jobOutbox.queue, "context-draft-publish"),
+          eq(jobOutbox.id, publication.json().publicationOperationId),
+        ),
+      );
     expect(outbox).toBeDefined();
     expect(outbox!.payload).toMatchObject({
       workspaceId,

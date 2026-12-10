@@ -13,6 +13,15 @@ import type { PostApiWorkspacesWorkspaceIdImpactReportsDrafts201Status } from '.
 
 export type PostApiWorkspacesWorkspaceIdImpactReportsDrafts201 = {
   mergeReceipt?: PostApiWorkspacesWorkspaceIdImpactReportsDrafts201MergeReceipt;
+  /** @nullable */
+  savedBy?: string | null;
+  existing?: boolean;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  updatedReviewNumber?: number;
+  submitted?: boolean;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /**

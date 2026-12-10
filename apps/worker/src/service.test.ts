@@ -8779,6 +8779,76 @@ integration("workspace worker durability", () => {
     ]);
   });
 
+  test("updating an open context review advances its existing head without opening another review", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db
+      .update(contextReviews)
+      .set({
+        externalPullRequestId: 91,
+        pullRequestNumber: 12,
+        pullRequestUrl: "https://forge.example.test/pulls/12",
+      })
+      .returning();
+    const operationId = crypto.randomUUID();
+    const [candidate] = await database.db
+      .insert(contextDrafts)
+      .values({
+        workspaceId,
+        connectionId: fixture.repository.id,
+        createdByUserId: userId,
+        path: fixture.path,
+        baseRevision: fixture.baseRevision,
+        baseGeneration: fixture.repository.generation,
+        baseSourceGeneration: fixture.repository.sourceGeneration,
+        baseContent: fixture.draft.baseContent,
+        artifact: {
+          ...fixture.draft.artifact,
+          markdown: "Updated proposal.\n",
+        },
+        renderedMarkdown: fixture.content.replace(
+          "Reviewed.",
+          "Updated proposal.",
+        ),
+        status: "publishing",
+        publicationOperationId: operationId,
+        publishRequestedAt: new Date(),
+      })
+      .returning();
+    const nextHead = "3".repeat(40);
+    const publisher = vi.fn<RepositoryDraftPublisher>(async (input) => ({
+      path: input.path,
+      content: input.content,
+      branch: review!.headBranch,
+      revision: nextHead,
+    }));
+    await processContextDraftPublication(
+      database.db,
+      {
+        ...fixture.data,
+        draftId: candidate!.id,
+        operationId,
+        reviewUpdate: { draftId: fixture.draft.id, head: fixture.headRevision },
+      },
+      "review-update",
+      async () => ({
+        revision: fixture.baseRevision,
+        files: [{ path: fixture.path, content: fixture.draft.baseContent! }],
+      }),
+      publisher,
+      encryptionKey,
+    );
+    expect(publisher).toHaveBeenCalledWith(
+      expect.objectContaining({
+        advanceSource: true,
+        ref: review!.headBranch,
+        revision: fixture.headRevision,
+      }),
+    );
+    expect(await database.db.select().from(contextReviews)).toMatchObject([
+      { id: review!.id, headRevision: nextHead, externalPullRequestId: 91 },
+    ]);
+  });
+
   test("a rejected replacement during publication leaves the verified review target usable", async () => {
     const fixture = await createReviewPublication(async (repositoryId) => {
       await database.db

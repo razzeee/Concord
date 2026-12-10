@@ -1276,6 +1276,12 @@ export const contextDrafts = pgTable(
       .notNull()
       .default([]),
     status: draftStatus("status").notNull().default("draft"),
+    submissionHash: text("submission_hash"),
+    reviewInputOnly: boolean("review_input_only").notNull().default(false),
+    lastSavedByUserId: uuid("last_saved_by_user_id").references(
+      () => users.id,
+      { onDelete: "set null" },
+    ),
     publicationOperationId: uuid("publication_operation_id").unique(),
     publicationError: text("publication_error"),
     publicationFailureCode: text("publication_failure_code"),

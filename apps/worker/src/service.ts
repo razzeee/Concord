@@ -4412,6 +4412,8 @@ export async function processContextDraftPublication(
     const valid =
       decision.outcome === "allow" &&
       publication &&
+      (!data.publicationMode ||
+        workspace?.contextPublicationMode === data.publicationMode) &&
       draft?.status === "publishing" &&
       draft.publicationOperationId === data.operationId &&
       connection?.kind === "context" &&
@@ -4687,10 +4689,50 @@ export async function processContextDraftPublication(
       }
       // These row locks also fence normal membership, policy, provider and source mutations.
       // Keep them through the authoritative Git write and receipt, not just the permission read.
+      const update = data.reviewUpdate;
+      const [previous] = update
+        ? await tx
+            .select()
+            .from(contextDrafts)
+            .where(
+              and(
+                eq(contextDrafts.id, update.draftId),
+                eq(contextDrafts.workspaceId, data.workspaceId),
+              ),
+            )
+            .for("update")
+        : [];
+      const [reviewToUpdate] = previous
+        ? await tx
+            .select()
+            .from(contextReviews)
+            .where(eq(contextReviews.draftId, previous.id))
+            .orderBy(desc(contextReviews.generation))
+            .limit(1)
+            .for("update")
+        : [];
+      if (
+        update &&
+        (prepared.mode !== "forge_review" ||
+          !previous ||
+          previous.status !== "reviewing" ||
+          previous.connectionId !== connection.id ||
+          previous.path !== draft.path ||
+          previous.artifact.id !== draft.artifact.id ||
+          !reviewToUpdate ||
+          !["open", "approved"].includes(reviewToUpdate.state) ||
+          reviewToUpdate.externalPullRequestId === null ||
+          reviewToUpdate.gitForgeConnectionId !== forgejoConnection?.id ||
+          reviewToUpdate.headRevision !== update.head ||
+          reviewToUpdate.targetRevision !== draft.baseRevision ||
+          !reviewToUpdate.headBranch.startsWith("concord/drafts/") ||
+          reviewToUpdate.headBranch === reviewToUpdate.targetBranch)
+      )
+        throw new RepositoryPublicationError("publication_conflict");
       const result = await publisher({
         url: connection.url!,
-        ref: connection.ref!,
-        revision: prepared.draft.baseRevision,
+        ref: reviewToUpdate?.headBranch ?? connection.ref!,
+        revision: update?.head ?? prepared.draft.baseRevision,
         credential,
         draftId: prepared.draft.id,
         operationId: data.operationId,
@@ -4699,13 +4741,65 @@ export async function processContextDraftPublication(
         authoredAt: prepared.draft.publishRequestedAt!.toISOString(),
         authorName: prepared.author.name,
         authorEmail: prepared.author.email,
-        advanceSource: prepared.mode === "direct",
+        advanceSource: Boolean(update) || prepared.mode === "direct",
       });
       if (
         result.path !== prepared.draft.path ||
         result.content !== prepared.draft.renderedMarkdown
       )
         throw new Error("published_readback_mismatch");
+      if (reviewToUpdate && previous) {
+        await tx
+          .update(contextReviews)
+          .set({
+            headRevision: result.revision,
+            state: "open",
+            approvedBy: null,
+            approvedAt: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextReviews.id, reviewToUpdate.id));
+        await tx
+          .update(contextDrafts)
+          .set({
+            artifact: draft.artifact,
+            renderedMarkdown: draft.renderedMarkdown,
+            lastSavedByUserId: data.requestedByUserId,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextDrafts.id, previous.id));
+        await tx
+          .update(contextDrafts)
+          .set({
+            status: "reviewing",
+            branch: reviewToUpdate.headBranch,
+            updatedAt: new Date(),
+          })
+          .where(eq(contextDrafts.id, draft.id));
+        const metadata = {
+          reviewDraftNumber: previous.number,
+          reviewId: reviewToUpdate.id,
+          previousHead: update!.head,
+          head: result.revision,
+        };
+        await tx.insert(sessionEvents).values({
+          workspaceId: data.workspaceId,
+          type: "context_review.updated",
+          operationKey,
+          payload: metadata,
+        });
+        await recordAudit(tx, {
+          workspaceId: data.workspaceId,
+          actorId: data.requestedByUserId,
+          action: "context_review.updated",
+          targetType: "context_review",
+          targetId: reviewToUpdate.id,
+          requestId: jobId,
+          outcome: "succeeded",
+          metadata,
+        });
+        return;
+      }
       if (prepared.mode === "direct") {
         await tx
           .update(repositoryConnections)

@@ -1,4 +1,6 @@
 import { posix } from "node:path";
+import { editableArtifactFields } from "./editable.js";
+export { editableArtifactFields } from "./editable.js";
 import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { isMap, isSeq, parseDocument } from "yaml";
@@ -630,33 +632,6 @@ export function editableArtifact(
   const parsed = parseContextSnapshot([{ path, content }], capabilities)
     .artifacts[0];
   return editableArtifactFields(parsed);
-}
-
-export function editableArtifactFields(
-  parsed: ContextArtifact | undefined,
-): DraftArtifactInput | null {
-  if (!parsed?.id || !parsed.type || !parsed.title || !parsed.status)
-    return null;
-  return {
-    id: parsed.id,
-    type: parsed.type,
-    ...(parsed.type === "story"
-      ? {
-          targetRepositoryId:
-            idSchema.safeParse(parsed.properties.target_repository_id).data ??
-            null,
-        }
-      : {}),
-    title: parsed.title,
-    status: parsed.status,
-    owners: parsed.owners,
-    capabilities: parsed.capabilities,
-    relationships: parsed.relationships.map(({ type, target }) => ({
-      type,
-      target,
-    })),
-    markdown: parsed.markdown,
-  };
 }
 
 function same(left: unknown, right: unknown) {

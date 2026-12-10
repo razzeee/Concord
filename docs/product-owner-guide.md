@@ -7,7 +7,7 @@ Open **Stories** in a workspace with the Product capability. You need a product 
 1. Choose **New story**. Concord assigns a stable ID and repository path.
 2. Enter a title and description. Write acceptance criteria that someone can check, such as "The receipt remains available after reload." The description and acceptance criteria accept Markdown.
 3. Set the owner and artifact status. Select a parent feature from the draft's context revision, or leave the story **Unlinked**.
-4. Choose **Save & preview** before leaving the form. To resume a saved story or follow a pending review, open the **Drafts** tab in **Stories**.
+4. Choose **Save draft** if you want another workspace editor to resume your work. You can save an unfinished story. Without a save, use **Restore unsaved edits** on the same device to continue. Discarding those edits leaves the shared draft intact.
 
 A story describes a user outcome. A feature groups related stories. A requirement records a constraint that can apply to several features or stories. Artifact status describes the content: for example, a draft can propose the status `approved` before anyone publishes it.
 
@@ -15,7 +15,7 @@ A story describes a user outcome. A feature groups related stories. A requiremen
 
 ```mermaid
 flowchart TD
-    draft[Story edits] --> check["Save & preview"]
+    draft[Story edits] --> check["Check proposed changes"]
     check -->|Direct publication| publish[Publish story]
     check -->|Review required| review[Request review]
     review --> merge[Merge on the Git host]
@@ -23,7 +23,7 @@ flowchart TD
     merge --> revision
 ```
 
-Read the preview. Expand **Technical details: checks, Git diff and Markdown** to inspect the exact changes. If you correct a field error or edit the story again, choose **Save & preview** before publishing.
+Choose the publication action to run checks. Read the proposal and expand **Exact Git diff** to inspect the patch. Confirm to submit it. You can return to editing without submitting.
 
 Choose **Publish story** or **Request review**, according to workspace policy. For review, follow the link to the pull request or merge request on your Git host. Someone with merge permission must merge it. Approval alone leaves the authoritative revision unchanged.
 
@@ -33,7 +33,7 @@ Wait for **Changes published**. The receipt identifies the published revision. A
 
 On the **Published** tab, enter a search term and press Enter. Selecting a status or feature applies the filter immediately. When the feature filter is available, choose **No feature** to find stories without a parent. The URL keeps your filters across reloads.
 
-Choose **Edit draft** to revise a published story under the same ID and path. The form preserves content outside the description and acceptance criteria. Use **Edit full Markdown** to change notes, reference definitions, or ambiguous headings. Keep one `## Description` and one `## Acceptance criteria` heading. Check the diff before publishing.
+Open the published story and choose its edit action to revise it under the same ID and path. The form preserves content outside the description and acceptance criteria. Use **Edit full Markdown** to change notes, reference definitions, or ambiguous headings. Keep one `## Description` and one `## Acceptance criteria` heading. Check the diff before publishing.
 
 ## Resolve a stale draft or review
 
@@ -42,14 +42,14 @@ Concord checks the context branch after Git rejects a publication and about ever
 | What you see                                                  | What to do                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The source changed after you saved                            | Reload and choose **Update draft to latest version**. Check the new preview. For overlapping edits, compare **Base**, **Your draft**, and **Current source**, then submit your resolution. Restore a deleted story explicitly if you still want it. |
-| The review is closed or stale                                 | Choose **Start new draft from current context**. Concord keeps the earlier review and receipt. Abandon a proposal to keep its history without publishing it.                                                                                        |
+| The review is closed or stale                                 | Choose **Revise changes** to start with the earlier wording. Concord keeps the earlier review and receipt.                                                                                                                                          |
 | The review is unavailable                                     | Check the workspace's connection to its Git host. Concord cannot verify the merge.                                                                                                                                                                  |
 | Merge processing exhausted its retries after the branch moved | Moving the branch back does not restart processing. Start a new draft if Concord cannot reconcile the review after another notification from the Git host.                                                                                          |
-| The preview failed                                            | Retry **Save & preview** after a network error. If you lost access, Concord clears the editor and cached preview. Ask a workspace admin to restore your role, then reload.                                                                          |
+| The preview failed                                            | Retry the publication action after a network error. If the submission outcome is uncertain, choose **Check submission status**.                                                                                                                     |
 
-## Review a saved draft with AI
+## Review a proposal with AI
 
-Save your edits and choose **Review with AI**. You need an enabled agent profile with Product access. Workspace admins can change an individual contributor's **AI validation** permission under **Members**. Turning it off prevents new reviews and retries. The contributor can still edit and save drafts.
+For unsaved edits, choose **Review inputs for AI**, then **Review with AI**. A shared draft is optional. You need an enabled agent profile with Product access. Workspace admins can change an individual contributor's **AI validation** permission under **Members**. Turning it off prevents new reviews and retries. The contributor can still edit and save drafts.
 
 Read **Review inputs** to see which saved draft, context commit, and indexed revisions the model used. For a linked story, check the parent feature excerpt. Concord reports a parent it cannot resolve. **Evidence coverage** lists sources the profile cannot read, including application code for a Product-only profile.
 

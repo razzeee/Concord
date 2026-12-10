@@ -19,5 +19,6 @@ export type PostApiWorkspacesWorkspaceIdDraftsBody = {
      */
   mergeReceiptId?: number;
   restoreDeleted?: boolean;
+  existing?: true;
   artifact?: PostApiWorkspacesWorkspaceIdDraftsBodyArtifact;
 };

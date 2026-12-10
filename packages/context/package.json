@@ -7,6 +7,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./editable": {
+      "types": "./dist/editable.d.ts",
+      "default": "./dist/editable.js"
+    },
     "./story": {
       "types": "./dist/story.d.ts",
       "default": "./dist/story.js"
