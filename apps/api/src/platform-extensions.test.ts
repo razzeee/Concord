@@ -928,9 +928,15 @@ describe.skipIf(!url)(
       }
     });
 
-    test("reports CI for the current PR head when Delivery is enabled", async () => {
+    test("reports PR head CI with Delivery enabled and forge outages with Delivery disabled", async () => {
       const head = "b".repeat(40);
+      let available = true;
       const forge = createServer((req, res) => {
+        if (!available) {
+          res.writeHead(503);
+          res.end();
+          return;
+        }
         const path = req.url?.split("?")[0];
         const json = path?.endsWith("/pulls")
           ? [
@@ -1038,6 +1044,16 @@ describe.skipIf(!url)(
           .set({ capabilities: ["core"] })
           .where(eq(workspaces.id, ws!.id));
         expect((await read()).statusCode).toBe(403);
+        available = false;
+        const unavailable = await app.inject({
+          url: `${root}/pull-requests`,
+          headers: { cookie: engineerCookie },
+        });
+        expect(unavailable.statusCode).toBe(200);
+        expect(unavailable.json()).toMatchObject({
+          pullRequests: [],
+          delivery: { unavailable: true },
+        });
       } finally {
         forge.close();
         await database.db.delete(workspaces).where(eq(workspaces.id, ws!.id));

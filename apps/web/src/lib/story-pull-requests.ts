@@ -148,20 +148,26 @@ export function useStoryPullRequests(
     string,
     {
       pullRequests: StoryPr[];
-      unavailable: boolean;
-      provider?: DeliveryPullRequests["provider"];
+      hasUnavailableSource: boolean;
+      hasAvailableSource: boolean;
     }
   >();
   batches.forEach((batch, index) => {
     const query = queries[index]!;
     const data = query.isError ? undefined : query.data;
+    const sourceUnavailable =
+      query.isError ||
+      !!data?.delivery?.unavailable ||
+      (!!batch.connectionId && data?.repositoryFullName === null);
     for (const path of batch.storyPath) {
       const list = byPath.get(path) ?? {
         pullRequests: [],
-        unavailable: false,
-        provider: data?.provider,
+        hasUnavailableSource: false,
+        hasAvailableSource: false,
       };
-      list.unavailable ||= query.isError || !!data?.delivery?.unavailable;
+      list.hasUnavailableSource ||= sourceUnavailable;
+      list.hasAvailableSource ||=
+        !!data?.repositoryFullName && !data.delivery?.unavailable;
       for (const pr of data?.pullRequests ?? []) {
         const matching = threadsByPath
           .get(path)
