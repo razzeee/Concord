@@ -10,6 +10,7 @@ export const browserCheckProposalSchema = z.strictObject({
   storyRevision: commitShaSchema,
   application: z.object({
     connectionId: z.uuid(),
+    fullName: z.string().exactOptional(),
     generation: z.number().int().positive(),
     revision: commitShaSchema,
   }),

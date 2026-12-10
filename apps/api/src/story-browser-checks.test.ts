@@ -117,6 +117,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .values({
           workspaceId,
           kind: "primary_application",
+          fullName: "drafts/web",
           url: "https://example.test/disposable.git",
           status: "current",
           currentRevision: applicationRevision,
@@ -174,7 +175,14 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
             },
           })
         ).json();
-      const proposed = await mcp("propose_story_browser_check", { proposal });
+      expect(proposal.application.fullName).toBe("drafts/web");
+      const untrusted = {
+        ...proposal,
+        application: { ...proposal.application, fullName: "other/web" },
+      };
+      const proposed = await mcp("propose_story_browser_check", {
+        proposal: untrusted,
+      });
       expect(proposed.error).toBeUndefined();
       const link = new URL(
         JSON.parse(proposed.result.content[0].text).reviewUrl,
@@ -222,7 +230,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         ).statusCode,
       ).toBe(409);
       const linked = {
-        ...proposal,
+        ...untrusted,
         confirmationId: new URLSearchParams(link.hash.slice(1)).get(
           "confirmationId",
         ),
@@ -582,6 +590,21 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       ).toEqual(story);
       const next = "c".repeat(40);
       await db
+        .update(repositoryConnections)
+        .set({ fullName: "drafts/replacement", sourceGeneration: 2 })
+        .where(eq(repositoryConnections.id, code!.id));
+      const replacement = (await get(path, reviewer)).json().application;
+      expect(replacement).toEqual({
+        ...nextAttempt.application,
+        generation: 2,
+        fullName: "drafts/replacement",
+      });
+      const replacementAttempt = await post({
+        ...proposal,
+        application: replacement,
+      });
+      expect(replacementAttempt.statusCode).toBe(201);
+      await db
         .update(contextIndexRuns)
         .set({ current: false })
         .where(eq(contextIndexRuns.id, run!.id));
@@ -613,9 +636,10 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .where(eq(repositoryConnections.id, code!.id));
       const history = (await get(path, reviewer)).json();
       expect(history.storyRevision).toBe(next);
-      expect(history.attempts).toHaveLength(7);
+      expect(history.attempts).toHaveLength(8);
+      expect(history.attempts[0]).toMatchObject({ application: replacement });
       expect((await post(linked)).json()).toEqual(first.json());
-      for (const attempt of history.attempts)
+      for (const attempt of history.attempts.slice(1))
         expect(attempt).toMatchObject({
           storyRevision: revision,
           application: {

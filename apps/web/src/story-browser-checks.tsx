@@ -44,6 +44,23 @@ function readPendingCheck(key: string) {
   }
 }
 
+function ApplicationPin({
+  application,
+}: {
+  application: BrowserCheckProposal["application"];
+}) {
+  return (
+    <span className="break-all">
+      Application repository: {application.fullName ?? "Name not recorded"}
+      <br />
+      Connection: <code>{application.connectionId}</code> (generation{" "}
+      {application.generation})
+      <br />
+      Application revision: <code>{application.revision}</code>
+    </span>
+  );
+}
+
 export function StoryBrowserChecks({
   userId,
   workspaceId,
@@ -339,10 +356,13 @@ export function StoryBrowserChecks({
                 }}
               >
                 <p>
-                  Application revision{" "}
-                  <code className="break-all">
-                    {proposal.application.revision}
-                  </code>
+                  <ApplicationPin
+                    application={
+                      application && !applicationChanged
+                        ? application
+                        : proposal.application
+                    }
+                  />
                 </p>
                 <FieldGroup>
                   {staleCriterion && !awaitingReceipt && (
@@ -542,8 +562,7 @@ export function StoryBrowserChecks({
                 <p className="break-all text-sm text-muted-foreground">
                   Story revision: <code>{attempt.storyRevision}</code>
                   <br />
-                  Application revision:{" "}
-                  <code>{attempt.application.revision}</code>
+                  <ApplicationPin application={attempt.application} />
                 </p>
                 <p className="break-all text-sm text-muted-foreground">
                   Confirmed {new Date(attempt.confirmedAt).toLocaleString()} by{" "}
