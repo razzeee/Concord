@@ -64,11 +64,7 @@ const binary = {
   description: "Verified command artifact bytes",
 };
 
-const reviewSource = {
-  repositoryKind: c.connectedRepositoryKindSchema.optional(),
-  connectionId: c.idSchema.optional(),
-  sourceGeneration: z.coerce.number().int().positive().optional(),
-};
+const reviewSource = c.codeReviewSourceQuerySchema.shape;
 export type ReviewSource = Pick<
   z.infer<typeof reviewRunRequestSchema>,
   keyof typeof reviewSource
@@ -747,7 +743,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /agents/:agentId": noContent,
   "GET /code-reviews": read(
     z.array(c.codeReviewSchema),
-    object({ sessionId: optionalString }),
+    c.reviewHistoryQuerySchema,
+  ),
+  "GET /code-reviews/summary": read(
+    z.array(c.reviewQueueSummarySchema),
+    c.reviewQueueQuerySchema,
   ),
   "POST /code-reviews": response(
     201,

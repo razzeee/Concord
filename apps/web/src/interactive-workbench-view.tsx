@@ -1417,31 +1417,31 @@ export function InteractiveWorkbenchPanel({
       },
     },
   );
-  const repositoryKind =
+  const knownRepositoryKind =
     remotePrs.data?.repositoryKind ??
     coding.applications.find((repo) => repo.id === threadSource.connectionId)
-      ?.kind ??
-    "primary_application";
+      ?.kind;
+  const repositoryKind = knownRepositoryKind ?? "primary_application";
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdCodeReviews(
     workspaceId,
-    undefined,
+    omitUndefined({
+      ...threadSource,
+      repositoryKind: connectionId
+        ? knownRepositoryKind
+        : "primary_application",
+      unversionedOnly: connectionId ? undefined : ("true" as const),
+      pullRequestNumber: thread?.pullRequestNumber ?? undefined,
+      pullRequestUrl: thread?.pullRequestUrl ?? undefined,
+    }),
     {
       query: {
-        enabled: Boolean(thread?.pullRequestNumber),
+        enabled: Boolean(thread?.pullRequestNumber && thread.pullRequestUrl),
+        retry: false,
         refetchInterval: 5000,
       },
     },
   );
-  const prReviews = (reviewsQuery.data ?? []).filter(
-    (r) =>
-      r.repositoryKind !== "context" &&
-      ((!r.connectionId && repositoryKind !== "application") ||
-        (r.connectionId === threadSource.connectionId &&
-          r.sourceGeneration === (threadSource.sourceGeneration ?? 1))) &&
-      thread?.pullRequestUrl &&
-      r.pullRequestNumber === thread.pullRequestNumber &&
-      r.pullRequestUrl === thread.pullRequestUrl,
-  );
+  const prReviews = reviewsQuery.data ?? [];
   const remotePr = remotePrs.data?.pullRequests.find(
     (pr) =>
       pr.number === thread?.pullRequestNumber &&
@@ -2836,9 +2836,11 @@ export function InteractiveWorkbenchPanel({
                     size="sm"
                     variant="outline"
                     className="h-7 px-2.5 text-xs"
-                    disabled={reviewPr.isPending}
+                    disabled={reviewsQuery.isPending || reviewPr.isPending}
                     onClick={() => {
-                      if (selectedPrReview) {
+                      if (reviewsQuery.isError) {
+                        setDiffOpen(true);
+                      } else if (selectedPrReview) {
                         setShowInlineFindings(true);
                         const firstOpen =
                           selectedPrReview.findings.find(
@@ -2856,9 +2858,11 @@ export function InteractiveWorkbenchPanel({
                     ) : null}
                     {reviewPr.isPending
                       ? "Reviewing..."
-                      : selectedPrReview
-                        ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
-                        : "Review PR"}
+                      : reviewsQuery.isError
+                        ? "Review history unavailable"
+                        : selectedPrReview
+                          ? `${openReviewFindings} open ${openReviewFindings === 1 ? "finding" : "findings"} at ${selectedPrReview.headRevision.slice(0, 8)}`
+                          : "Review PR"}
                   </Button>
                 ) : null}
                 {sourceAvailable &&
@@ -4143,6 +4147,13 @@ export function InteractiveWorkbenchPanel({
               </div>
             ) : null}
 
+            {reviewsQuery.isError && (
+              <LoadErrorAlert
+                title="Could not load review history"
+                message={reviewsQuery.error.message}
+                onRetry={() => void reviewsQuery.refetch()}
+              />
+            )}
             {prReviews.length > 1 && (
               <NativeSelect
                 aria-label="Review findings"
@@ -4185,7 +4196,7 @@ export function InteractiveWorkbenchPanel({
                 onToggleInline={() => setShowInlineFindings((v) => !v)}
                 onToggleSummary={() => setShowReviewSummary((v) => !v)}
               />
-            ) : thread.pullRequestNumber ? (
+            ) : thread.pullRequestNumber && reviewsQuery.isSuccess ? (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-5 py-2 text-xs text-muted-foreground">
                 <span>
                   No AI code review on PR #{thread.pullRequestNumber} yet.

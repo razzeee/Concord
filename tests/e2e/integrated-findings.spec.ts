@@ -78,6 +78,7 @@ for (const theme of ["light", "dark"] as const) {
     const deliveryPath = `/acme-billing/delivery?repositoryKind=${repositoryKind}&connectionId=${connectionId}&sourceGeneration=${sourceGeneration}`;
     let linked = false;
     let sentMessages = 0;
+    let historyUnavailable = true;
     const thread = {
       id: THREAD_ID,
       applicationConnectionId: connectionId,
@@ -204,6 +205,21 @@ for (const theme of ["light", "dark"] as const) {
         const url = new URL(route.request().url());
         const path = url.pathname;
         const method = route.request().method();
+        if (
+          (path.endsWith("/code-reviews/summary") ||
+            path.endsWith("/code-reviews")) &&
+          historyUnavailable
+        ) {
+          return route.fulfill({
+            status: 503,
+            json: {
+              error: {
+                code: "unavailable",
+                message: "Review history unavailable",
+              },
+            },
+          });
+        }
         if (path.endsWith("/code-reviews/run") && method === "POST") {
           expect(route.request().postDataJSON()).toMatchObject({
             recheckReviewId: REVIEW_ID,
@@ -349,16 +365,28 @@ for (const theme of ["light", "dark"] as const) {
             },
             commands: [],
           },
-          [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]: [
-            ...applicationReviews,
+          [`/api/workspaces/${WORKSPACE_ID}/code-reviews/summary`]: [
             {
-              ...review,
-              id: "73c94429-c4b5-4588-a797-0e07173c645b",
-              repositoryKind: "context",
-              pullRequestUrl: "http://localhost:3000/acme/context/pulls/42",
-              summary: "Review the context proposal",
+              pullRequestUrl: thread.pullRequestUrl,
+              pullRequestNumber: 42,
+              openFindings: applicationReviews
+                .flatMap((r) => r.findings)
+                .filter((f) => f.decision === "open").length,
             },
           ],
+          [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]:
+            url.searchParams.get("repositoryKind") === "context"
+              ? [
+                  {
+                    ...review,
+                    id: "73c94429-c4b5-4588-a797-0e07173c645b",
+                    repositoryKind: "context",
+                    pullRequestUrl:
+                      "http://localhost:3000/acme/context/pulls/42",
+                    summary: "Review the context proposal",
+                  },
+                ]
+              : applicationReviews,
           [`/api/workspaces/${WORKSPACE_ID}/repositories`]: [
             {
               id: connectionId,
@@ -431,6 +459,31 @@ for (const theme of ["light", "dark"] as const) {
 
     // 1. Workbench integrated diff + inline review findings
     await page.goto(`/acme-billing/workbench/42`);
+    await page
+      .getByRole("button", { name: "Review history unavailable" })
+      .click();
+    await expect(
+      page.getByText("No AI code review", { exact: false }),
+    ).toHaveCount(0);
+    historyUnavailable = false;
+    const historyRequest = page.waitForRequest((request) =>
+      new URL(request.url()).pathname.endsWith("/code-reviews"),
+    );
+    await page
+      .getByRole("alert")
+      .getByRole("button", { name: "Retry" })
+      .click();
+    const params = new URL((await historyRequest).url()).searchParams;
+    expect(Object.fromEntries(params)).toMatchObject({
+      connectionId,
+      sourceGeneration: "3",
+      pullRequestUrl: thread.pullRequestUrl,
+      pullRequestNumber: "42",
+    });
+    await expect(
+      page.getByRole("combobox", { name: "Review findings" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
     await page
       .getByRole("button", { name: "2 open findings at bbbbbbbb" })
       .click();
@@ -676,6 +729,59 @@ for (const theme of ["light", "dark"] as const) {
       "Continue the discussion",
     );
     expect(sentMessages).toBe(0);
+    applicationReviews.unshift({
+      ...review,
+      id: "88c0e444-1f42-4d30-a7e3-288b55d1c007",
+      headRevision: CODE_REV,
+      findings: [],
+    });
+    historyUnavailable = true;
+    await page.goto(deliveryPath);
+    const loadError = page
+      .getByRole("alert")
+      .filter({ hasText: "Could not load review history" });
+    await expect(loadError).toBeVisible();
+    historyUnavailable = false;
+    await loadError.getByRole("button", { name: /retry/i }).click();
+    const queueRow = page.getByRole("link", {
+      name: /Clamp partial refund balances/,
+    });
+    await expect(queueRow).toContainText("2 open findings");
+    const detailRequest = page.waitForRequest(
+      (request) =>
+        new URL(request.url()).pathname.endsWith("/code-reviews") &&
+        new URL(request.url()).searchParams.has("pullRequestUrl"),
+    );
+    await queueRow.click();
+    expect(
+      Object.fromEntries(new URL((await detailRequest).url()).searchParams),
+    ).toMatchObject({
+      repositoryKind,
+      connectionId,
+      sourceGeneration: "3",
+      pullRequestNumber: "42",
+      pullRequestUrl: thread.pullRequestUrl,
+    });
+    await page.getByRole("link", { name: "2 in earlier reviews" }).click();
+    const earlier = page.locator(
+      `#earlier-reviews [data-finding-id="${findings[0]!.id}"]`,
+    );
+    await expect(earlier).toHaveAttribute("id", `finding-${findings[0]!.id}`);
+    expect(new URL(page.url()).hash).toBe(`#finding-${findings[0]!.id}`);
+    await earlier.getByRole("button", { name: "Mark fixed" }).click();
+    await expect(
+      page.getByRole("link", { name: "1 in earlier reviews" }),
+    ).toBeVisible();
+    await page.reload();
+    await earlier.getByRole("button", { name: "Reopen" }).click();
+    await expect(
+      page.getByRole("link", { name: "2 in earlier reviews" }),
+    ).toBeVisible();
+    await page.goto(deliveryPath);
+    await expect(queueRow).toContainText("2 open findings");
+    await queueRow.screenshot({
+      path: test.info().outputPath("queue-open-findings.png"),
+    });
   });
 
   test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({
