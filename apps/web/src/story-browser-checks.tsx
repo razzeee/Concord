@@ -91,6 +91,7 @@ export function StoryBrowserChecks({
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={confirm.isPending}
                     onClick={() => window.location.reload()}
                   >
                     Reload story
@@ -186,6 +187,7 @@ export function StoryBrowserChecks({
                       </FieldLabel>
                       <Textarea
                         id={`browser-${key}`}
+                        disabled={confirm.isPending}
                         required
                         maxLength={1000}
                         value={proposal[key]}
@@ -203,6 +205,7 @@ export function StoryBrowserChecks({
                         </FieldLabel>
                         <Input
                           id={`browser-${key}`}
+                          disabled={confirm.isPending}
                           required
                           type="number"
                           min={240}
@@ -228,6 +231,7 @@ export function StoryBrowserChecks({
                     <Button
                       type="button"
                       variant="outline"
+                      disabled={confirm.isPending}
                       onClick={() =>
                         prepare(proposal.criterion.offset, proposal)
                       }

@@ -32,7 +32,7 @@ import {
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import {
-  blockQueuedBrowserChecks,
+  expireQueuedBrowserChecks,
   reconcileStaleCommands,
 } from "@concord/commands/execution";
 import { commandReviewExpiryJobSchema } from "@concord/contracts";
@@ -5644,7 +5644,7 @@ export async function dispatchOutbox(
   workbenchAvailable = false,
 ) {
   await reconcileStaleCommands(db);
-  if (!commandExecutionAvailable) await blockQueuedBrowserChecks(db);
+  await expireQueuedBrowserChecks(db);
   const pending = await db
     .select()
     .from(jobOutbox)

@@ -7,7 +7,7 @@ import { expect, test } from "vitest";
 import { createSession, sessionCookieName } from "@concord/auth";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import {
-  blockQueuedBrowserChecks,
+  expireQueuedBrowserChecks,
   prepareCommandExecution,
   finishCommandExecution,
 } from "@concord/commands/execution";
@@ -27,6 +27,7 @@ import {
   applicationIndexRuns,
   jobOutbox,
   commandExecutions,
+  storyBrowserChecks,
   users,
   workspaces,
   workspaceMemberships,
@@ -217,7 +218,15 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       ready = true;
       const interrupted = (await post(proposal)).json();
       expect(interrupted.outcome).toBe("Pending");
-      await blockQueuedBrowserChecks(db);
+      await expireQueuedBrowserChecks(db);
+      expect(
+        (await get(`${path}/${interrupted.id}`, reviewer)).json().outcome,
+      ).toBe("Pending");
+      await db
+        .update(storyBrowserChecks)
+        .set({ confirmedAt: sql`now() - interval '16 minutes'` })
+        .where(eq(storyBrowserChecks.id, interrupted.id));
+      await expireQueuedBrowserChecks(db);
       expect(
         (await get(`${path}/${interrupted.id}`, reviewer)).json(),
       ).toMatchObject({ outcome: "Blocked", hasScreenshot: false });
