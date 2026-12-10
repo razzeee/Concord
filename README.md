@@ -59,6 +59,8 @@ pnpm dev
 
 Open <http://localhost:5173>. For local Git hosting, also start `docker compose up -d forgejo`.
 
+The web image includes the `concord-acp` downloads under workspace **Settings > Connections**. To include them when running Vite from a checkout, install Bun 1.4.5 and `zip`, then run `sh scripts/build-acp-downloads.sh` before starting Vite.
+
 | Service    | Default port                         | Configuration                                |
 | ---------- | ------------------------------------ | -------------------------------------------- |
 | Web        | 4180 in Compose, 5173 in development | `WEB_PORT` in Compose                        |
