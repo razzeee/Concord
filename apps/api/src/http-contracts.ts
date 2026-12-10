@@ -129,12 +129,14 @@ export const createWorkbenchRequestSchema = object({
   permissionMode: c.workbenchPermissionModeSchema.optional(),
 });
 
-export const continueAnalysisRequestSchema = createWorkbenchRequestSchema.pick({
-  repositoryId: true,
-  prompt: true,
-  agentProfileId: true,
-  permissionMode: true,
-});
+export const continueAnalysisRequestSchema = createWorkbenchRequestSchema
+  .pick({
+    repositoryId: true,
+    prompt: true,
+    agentProfileId: true,
+    permissionMode: true,
+  })
+  .extend({ requestId: c.idSchema.optional() });
 
 export const workbenchThreadListQuerySchema = object({
   cursor: z

@@ -2731,6 +2731,14 @@ export const interactiveThreads = pgTable(
   ],
 );
 
+export const analysisContinuations = pgTable("analysis_continuations", {
+  attemptKey: text("attempt_key").primaryKey(),
+  threadId: uuid("thread_id")
+    .notNull()
+    .references(() => interactiveThreads.id, { onDelete: "cascade" }),
+  pendingPrompt: text("pending_prompt"),
+});
+
 export const workbenchMessageRequests = pgTable(
   "workbench_message_requests",
   {
