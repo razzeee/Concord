@@ -12,6 +12,7 @@ import { expect, test, vi } from "vitest";
 import {
   openInteractivePiSession,
   readInteractiveSubmissionReceipt,
+  readParkedWorkbenchCommands,
   type WorkbenchCommandResult,
 } from "./interactive.js";
 import * as pi from "./pi-durable.js";
@@ -269,6 +270,7 @@ test.each([false, true])(
       );
       if (reopen) {
         await session.close();
+        expect(await readParkedWorkbenchCommands(storageDir)).toHaveLength(3);
         session = await openInteractivePiSession(options);
       }
       terminal = true;

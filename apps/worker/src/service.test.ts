@@ -3304,6 +3304,10 @@ integration("workspace worker durability", () => {
     runner.workbenchAvailable.mockRejectedValueOnce(
       new Error("probe timed out"),
     );
+    await database.db
+      .update(commandExecutions)
+      .set({ createdAt: new Date(Date.now() - 24 * 60 * 60_000) })
+      .where(eq(commandExecutions.operationId, payload.operationId));
     await expect(
       processCommandExecution(database.db, payload, runner, undefined, notify),
     ).rejects.toThrow("probe timed out");

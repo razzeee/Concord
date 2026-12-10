@@ -6,8 +6,9 @@ export function work<T>(
   boss: PgBoss,
   queue: string,
   handler: WorkHandler<T, void>,
+  options?: { includeMetadata: true },
 ) {
-  return boss.work<T>(queue, async (jobs) => {
+  const run: WorkHandler<T, void> = async (jobs) => {
     try {
       await handler(jobs);
     } catch (error) {
@@ -28,5 +29,6 @@ export function work<T>(
       );
       throw error;
     }
-  });
+  };
+  return options ? boss.work<T>(queue, options, run) : boss.work<T>(queue, run);
 }

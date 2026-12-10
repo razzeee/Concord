@@ -262,6 +262,7 @@ import {
   listWorktreeSkills,
   readInteractiveSubmissionId,
   readInteractiveRunBusy,
+  readParkedWorkbenchCommands,
   readInteractiveSubmissionReceipt,
   WorkbenchImageError,
   WorkbenchModelSwitchError,
@@ -13270,7 +13271,10 @@ export function registerPlatformExtensionRoutes(
     };
   });
 
-  async function notifyWorkbenchCommandTerminal(commandId: string): Promise<{
+  async function notifyWorkbenchCommandTerminal(
+    commandId: string,
+    expected?: { threadId: string; taskId: string },
+  ): Promise<{
     delivered: boolean;
     status: string;
   }> {
@@ -13296,7 +13300,12 @@ export function registerPlatformExtensionRoutes(
       command.agentEventIdentity,
       command.workbenchCapture,
     );
-    if (!link) {
+    if (
+      !link ||
+      (expected &&
+        (expected.threadId !== link.threadId ||
+          expected.taskId !== link.taskId))
+    ) {
       return { delivered: false, status: "not_workbench" };
     }
     const terminalResult = await loadWorkbenchCommandResult(db, command.id);
@@ -13400,6 +13409,49 @@ export function registerPlatformExtensionRoutes(
       }
     },
   );
+
+  let stopping = false;
+  app.addHook("onClose", async () => {
+    stopping = true;
+  });
+  app.addHook("onListen", async () => {
+    let cursor: string | undefined;
+    while (!stopping) {
+      const threads = await db
+        .select({
+          id: interactiveThreads.id,
+          storagePath: interactiveThreads.storagePath,
+        })
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.status, "active"),
+            cursor ? gt(interactiveThreads.id, cursor) : undefined,
+          ),
+        )
+        .orderBy(asc(interactiveThreads.id))
+        .limit(100);
+      if (!threads.length) break;
+      for (const thread of threads) {
+        if (stopping) return;
+        try {
+          for (const { commandId, taskId } of await readParkedWorkbenchCommands(
+            thread.storagePath,
+          ))
+            await notifyWorkbenchCommandTerminal(commandId, {
+              threadId: thread.id,
+              taskId,
+            });
+        } catch (err) {
+          app.log.warn(
+            { err, threadId: thread.id },
+            "Could not recover parked Workbench commands",
+          );
+        }
+      }
+      cursor = threads.at(-1)!.id;
+    }
+  });
 
   const withRunCancellationAccess: ScheduleRouteDependencies["withRunCancellationAccess"] =
     (ctx, thread, cancel) =>

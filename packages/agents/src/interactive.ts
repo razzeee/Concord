@@ -1482,6 +1482,28 @@ export async function readInteractiveRunBusy(storageDir: string) {
   );
 }
 
+export async function readParkedWorkbenchCommands(storageDir: string) {
+  const path = interactiveSqlitePath(storageDir);
+  if (!existsSync(path)) return [];
+  const db = await openNodeSqliteDatabase(path, { mode: "read-only" });
+  try {
+    return await db.all<{ taskId: string; commandId: string }>(
+      `SELECT CAST(id AS TEXT) AS taskId,
+              json_extract(record, '$.state.checkpoint.checkpoint.commandId') AS commandId
+       FROM tasks WHERE conversation_id = ? AND kind = ? AND status = 'sleeping' AND abort_requested = 0
+         AND json_extract(record, '$.state.checkpoint.phase') = 'parked'
+         AND json_type(record, '$.state.checkpoint.checkpoint.commandId') = 'text'
+         AND EXISTS (SELECT 1 FROM json_each(record, '$.state.signals')
+                     WHERE json_extract(value, '$.signal') = ? AND json_extract(value, '$.key') = 'result')`,
+      ROOT_CONVERSATION_ID,
+      ToolTask.definition.name,
+      commandResultSignal.name,
+    );
+  } finally {
+    await db.close();
+  }
+}
+
 export async function readInteractivePendingQuestions(
   storageDir: string,
 ): Promise<PendingQuestion[]> {
