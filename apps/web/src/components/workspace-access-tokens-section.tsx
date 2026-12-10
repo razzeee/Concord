@@ -25,6 +25,13 @@ import {
 } from "@/components/ui/native-select";
 import { toast } from "@/components/ui/toast";
 import { RequestErrorAlert } from "@/lib/page-primitives";
+import platforms from "@/acp-platforms.json";
+
+const downloads = import.meta.glob<string>("../downloads/concord-acp-*.zip", {
+  eager: true,
+  import: "default",
+  query: "?url",
+});
 
 const SCOPE_OPTIONS: Array<{
   id: WorkspaceAccessTokenScope;
@@ -102,6 +109,7 @@ function CopyButton({
       type="button"
       size="sm"
       variant="outline"
+      aria-label={!copied && text === "Copy" ? `Copy ${label}` : undefined}
       onClick={() => void handleCopy()}
       className="shrink-0"
     >
@@ -155,7 +163,6 @@ export function WorkspaceAccessTokensSection({
     mutation: {
       onSuccess: async (created) => {
         setNewTokenSecret(created.secret);
-        setShowSnippet(true);
         setLabel("");
         setSelectedScopes(["workbench:read"]);
         setExpiryPreset("none");
@@ -185,14 +192,24 @@ export function WorkspaceAccessTokensSection({
     );
   };
 
+  const { hostname, protocol, origin } = window.location;
+  const loopback =
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  const providerEnvironment = {
+    CONCORD_URL: protocol === "https:" || loopback ? origin : "",
+    CONCORD_WORKSPACE_ID: workspaceId,
+  };
   const acpSnippet = JSON.stringify(
     {
       acpAgents: {
         concord: {
           command: "concord-acp",
           env: {
-            CONCORD_URL: window.location.origin,
-            CONCORD_WORKSPACE_ID: workspaceId,
+            ...providerEnvironment,
+            CONCORD_URL:
+              providerEnvironment.CONCORD_URL || "https://<your-concord-host>",
             CONCORD_TOKEN: newTokenSecret ?? "<YOUR_WORKSPACE_ACCESS_TOKEN>",
           },
         },
@@ -225,6 +242,80 @@ export function WorkspaceAccessTokensSection({
           </p>
         </div>
         <div className="space-y-5 p-5">
+          <div className="grid gap-2 text-xs">
+            <h3 className="font-semibold">Set up T3 Code</h3>
+            {Object.keys(downloads).length > 0 ? (
+              <>
+                <p>
+                  Download and extract concord-acp on the machine that runs your
+                  T3 Code environment.
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-2">
+                  {Object.entries(platforms).map(([target, label]) => {
+                    const filename = `concord-acp-${target}.zip`;
+                    const url = downloads[`../downloads/${filename}`];
+                    return url ? (
+                      <a
+                        key={target}
+                        href={url}
+                        download={filename}
+                        className="underline"
+                      >
+                        {label}
+                      </a>
+                    ) : null;
+                  })}
+                </div>
+                <p>
+                  If macOS blocks the executable on first launch, follow{" "}
+                  <a
+                    className="underline"
+                    href="https://support.apple.com/en-us/102445"
+                  >
+                    Apple&apos;s instructions for opening an unnotarized app
+                  </a>
+                  .
+                </p>
+              </>
+            ) : (
+              <p>
+                This build has no bridge downloads. Ask your Concord
+                administrator for concord-acp.
+              </p>
+            )}
+            <p>
+              In T3 Code provider settings, add a provider, expand Show more,
+              and choose Local ACP command. Enter the full path to the extracted
+              executable.
+            </p>
+            <p>
+              {loopback
+                ? "Use this loopback address if it also reaches Concord from the machine running T3 Code. Otherwise, enter a reachable HTTPS address."
+                : "Use a Concord HTTPS address reachable from the machine running T3 Code."}
+            </p>
+            <p>
+              Add these variables to the provider environment. For{" "}
+              <code>CONCORD_TOKEN</code>, use a workspace access token with{" "}
+              <code>workbench:read</code>. Include <code>workbench:write</code>{" "}
+              to send prompts.
+            </p>
+            <ul className="grid gap-2">
+              {Object.entries(providerEnvironment).map(([name, value]) => (
+                <li
+                  key={name}
+                  className="flex items-center justify-between gap-2 rounded-md border p-2"
+                >
+                  <div className="min-w-0">
+                    <p className="font-mono font-medium">{name}</p>
+                    <p className="break-all text-muted-foreground">
+                      {value || "Enter your Concord HTTPS address."}
+                    </p>
+                  </div>
+                  {value ? <CopyButton value={value} label={name} /> : null}
+                </li>
+              ))}
+            </ul>
+          </div>
           {!canMutateTokens ? (
             <p className="text-xs text-muted-foreground">
               {isArchived
@@ -380,8 +471,8 @@ export function WorkspaceAccessTokensSection({
                     Copy this token now (shown once)
                   </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Store it securely or paste it into your ACP client
-                    configuration below.
+                    Save it securely and use it as <code>CONCORD_TOKEN</code> in
+                    your client.
                   </p>
                 </div>
                 <button
@@ -409,6 +500,7 @@ export function WorkspaceAccessTokensSection({
             <button
               type="button"
               onClick={() => setShowSnippet((prev) => !prev)}
+              aria-expanded={showSnippet}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
               {showSnippet ? (
@@ -416,7 +508,7 @@ export function WorkspaceAccessTokensSection({
               ) : (
                 <ChevronRightIcon className="size-3.5" />
               )}
-              ACP client configuration JSON
+              JSON for clients that use acpAgents
             </button>
             {showSnippet ? (
               <div className="mt-2.5 space-y-2">

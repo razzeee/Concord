@@ -174,6 +174,16 @@ test("member can open Connections from settings to create, inspect, copy, and re
     name: "Workbench clients (ACP)",
   });
   await expect(section).toBeVisible();
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  for (const [name, value] of Object.entries({
+    CONCORD_URL: new URL(page.url()).origin,
+    CONCORD_WORKSPACE_ID: workspaceId,
+  })) {
+    await section.getByRole("button", { name: `Copy ${name}` }).click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(value);
+  }
 
   await expect(section.getByText("Expired Laptop")).toBeVisible();
   await expect(section.getByText("Expired", { exact: true })).toBeVisible();
@@ -187,10 +197,18 @@ test("member can open Connections from settings to create, inspect, copy, and re
 
   await expect(section.getByText(createdSecret, { exact: true })).toBeVisible();
   const snippet = section.locator("pre");
+  await expect(snippet).toBeHidden();
+  await section
+    .getByRole("button", { name: "JSON for clients that use acpAgents" })
+    .click();
   await expect(snippet).toBeVisible();
   await expect(snippet).toContainText("concord-acp");
   await expect(snippet).toContainText(workspaceId);
   await expect(snippet).toContainText(createdSecret);
+  await section.getByRole("button", { name: "Copy JSON", exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(await snippet.textContent());
 
   const newRow = section.locator("li", { hasText: "T3 Code Desktop" });
   await expect(newRow).toBeVisible();
