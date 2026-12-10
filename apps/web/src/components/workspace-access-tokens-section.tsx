@@ -237,84 +237,89 @@ export function WorkspaceAccessTokensSection({
             Workbench clients (ACP)
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Connect T3 Code, Zed, or another ACP client to this workspace&apos;s
-            Workbench with a scoped token.
+            Connect T3 Code, Zed, or another ACP client to this Workbench.
           </p>
         </div>
         <div className="space-y-5 p-5">
-          <div className="grid gap-2 text-xs">
-            <h3 className="font-semibold">Set up T3 Code</h3>
-            {Object.keys(downloads).length > 0 ? (
-              <>
-                <p>
-                  Download and extract concord-acp on the machine that runs your
-                  T3 Code environment.
+          <div className="grid gap-3 text-xs">
+            <h3 className="text-sm font-semibold">Set up T3 Code</h3>
+            <ol className="ms-4 grid list-decimal gap-4 marker:font-semibold marker:text-muted-foreground">
+              <li className="ps-1">
+                <p className="font-medium">
+                  Extract concord-acp on the T3 Code host.
                 </p>
-                <div className="flex flex-wrap gap-x-4 gap-y-2">
-                  {Object.entries(platforms).map(([target, label]) => {
-                    const filename = `concord-acp-${target}.zip`;
-                    const url = downloads[`../downloads/${filename}`];
-                    return url ? (
+                {Object.keys(downloads).length > 0 ? (
+                  <>
+                    <div className="my-2 flex flex-wrap gap-x-4 gap-y-2 text-primary">
+                      {Object.entries(platforms).map(([target, label]) => {
+                        const filename = `concord-acp-${target}.zip`;
+                        const url = downloads[`../downloads/${filename}`];
+                        return url ? (
+                          <a
+                            key={target}
+                            href={url}
+                            download={filename}
+                            className="underline"
+                          >
+                            {label}
+                          </a>
+                        ) : null;
+                      })}
+                    </div>
+                    <p className="text-muted-foreground">
                       <a
-                        key={target}
-                        href={url}
-                        download={filename}
                         className="underline"
+                        href="https://support.apple.com/en-us/102445"
                       >
-                        {label}
+                        macOS won&apos;t open it?
                       </a>
-                    ) : null;
-                  })}
-                </div>
-                <p>
-                  If macOS blocks the executable on first launch, follow{" "}
-                  <a
-                    className="underline"
-                    href="https://support.apple.com/en-us/102445"
-                  >
-                    Apple&apos;s instructions for opening an unnotarized app
-                  </a>
-                  .
-                </p>
-              </>
-            ) : (
-              <p>
-                This build has no bridge downloads. Ask your Concord
-                administrator for concord-acp.
-              </p>
-            )}
-            <p>
-              In T3 Code provider settings, add a provider, expand Show more,
-              and choose Local ACP command. Enter the full path to the extracted
-              executable.
-            </p>
-            <p>
-              {loopback
-                ? "Use this loopback address if it also reaches Concord from the machine running T3 Code. Otherwise, enter a reachable HTTPS address."
-                : "Use a Concord HTTPS address reachable from the machine running T3 Code."}
-            </p>
-            <p>
-              Add these variables to the provider environment. For{" "}
-              <code>CONCORD_TOKEN</code>, use a workspace access token with{" "}
-              <code>workbench:read</code>. Include <code>workbench:write</code>{" "}
-              to send prompts.
-            </p>
-            <ul className="grid gap-2">
-              {Object.entries(providerEnvironment).map(([name, value]) => (
-                <li
-                  key={name}
-                  className="flex items-center justify-between gap-2 rounded-md border p-2"
-                >
-                  <div className="min-w-0">
-                    <p className="font-mono font-medium">{name}</p>
-                    <p className="break-all text-muted-foreground">
-                      {value || "Enter your Concord HTTPS address."}
                     </p>
-                  </div>
-                  {value ? <CopyButton value={value} label={name} /> : null}
-                </li>
-              ))}
-            </ul>
+                  </>
+                ) : (
+                  <p>
+                    Download unavailable. Ask your Concord administrator for the
+                    bridge.
+                  </p>
+                )}
+              </li>
+              <li className="ps-1">
+                <p className="font-medium">
+                  Enter the executable&apos;s full path in T3 Code.
+                </p>
+                <p className="mt-1 text-muted-foreground">
+                  Providers › Add provider › Show more › Local ACP command
+                </p>
+              </li>
+              <li className="ps-1">
+                <p className="font-medium">Set the provider environment.</p>
+                <ul className="my-2 divide-y divide-border rounded-md border">
+                  {Object.entries(providerEnvironment).map(([name, value]) => (
+                    <li
+                      key={name}
+                      className="flex items-center justify-between gap-2 p-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-mono font-medium">{name}</p>
+                        <p className="break-all text-muted-foreground">
+                          {value || "Enter your Concord HTTPS address."}
+                        </p>
+                      </div>
+                      {value ? <CopyButton value={value} label={name} /> : null}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-muted-foreground">
+                  {loopback
+                    ? "On a remote T3 host, use a reachable HTTPS address instead of loopback."
+                    : "The HTTPS address must be reachable from T3 Code."}
+                </p>
+                <p className="mt-2">
+                  <code>CONCORD_TOKEN</code>: use a workspace token with{" "}
+                  <code>workbench:read</code>. Add <code>workbench:write</code>{" "}
+                  to send prompts.
+                </p>
+              </li>
+            </ol>
           </div>
           {!canMutateTokens ? (
             <p className="text-xs text-muted-foreground">
