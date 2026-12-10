@@ -1,4 +1,10 @@
 import { artifactUrl, workspaceUrl } from "./workspace-url";
+import {
+  checkChangedImpactDraft,
+  recoverImpactDraft,
+} from "./recover-impact-draft";
+import type { GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks200 as DesignLinks } from "../../apps/web/src/api/generated/models";
+import type { PenpotSnapshotHistory } from "@concord/contracts";
 import { expect, test } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 import { createRequire } from "node:module";
@@ -207,9 +213,15 @@ test("compare two recorded design snapshots and cite the linked feature", async 
         ),
       ],
     };
+    const initialSnapshot = {
+      ...earlier,
+      id: randomUUID(),
+      source_revision: "initial-confirmation",
+      created_at: new Date(new Date(earlier.created_at).getTime() - 60_000),
+    };
     await database.query(
-      "insert into penpot_snapshots select * from json_populate_record(null::penpot_snapshots, $1)",
-      [JSON.stringify(earlier)],
+      "insert into penpot_snapshots select * from json_populate_recordset(null::penpot_snapshots, $1)",
+      [JSON.stringify([initialSnapshot, earlier])],
     );
     await login(page);
     const url = `/api/workspaces/${workspace}/stories/partial-refunds/design-links`;
@@ -289,13 +301,18 @@ test("an unavailable design source retains snapshot citations and unknown curren
     process.env.IMPACT_PUBLISHER_PASSWORD,
   );
   const root = `/api/workspaces/${workspace}`;
-  const mappings = await (
-    await page.request.get(`${root}/stories/partial-refunds/design-links`)
-  ).json();
-  const pin = mappings.reviewedMappings.find(
-    (item: { objectId: string }) =>
-      item.objectId === process.env.PENPOT_REVIEW_OBJECT,
-  );
+  const acceptedMapping = async () => {
+    const response = await page.request.get(
+      `${root}/stories/partial-refunds/design-links`,
+    );
+    const mappings: DesignLinks = await response.json();
+    const pin = mappings.reviewedMappings.find(
+      (item) => item.objectId === process.env.PENPOT_REVIEW_OBJECT,
+    );
+    if (!pin) throw new Error("Refund board mapping is missing");
+    return pin;
+  };
+  const pin = await acceptedMapping();
   expect(pin.unavailable).toBe(false);
   const { Pool } = createRequire(
     `${process.cwd()}/packages/database/package.json`,
@@ -308,18 +325,22 @@ test("an unavailable design source retains snapshot citations and unknown curren
     );
     expect(offline.rowCount).toBe(1);
     try {
-      const history = await (
+      const history: PenpotSnapshotHistory = await (
         await page.request.get(
           `${root}/penpot/sources/${pin.sourceId}/snapshots`,
         )
       ).json();
       const before = history.snapshots.find(
-        (snapshot: { sourceRevision: string }) =>
-          snapshot.sourceRevision === "previous-confirmation",
+        (snapshot) => snapshot.sourceRevision === "previous-confirmation",
       );
       const after = history.snapshots.find(
-        (snapshot: { id: string }) => snapshot.id === pin.snapshotId,
+        (snapshot) => snapshot.id === pin.snapshotId,
       );
+      const initialSnapshot = history.snapshots.find(
+        (snapshot) => snapshot.sourceRevision === "initial-confirmation",
+      );
+      if (!initialSnapshot || !before || !after)
+        throw new Error("Refund board snapshot history is incomplete");
       await page.goto(
         artifactUrl(
           await workspaceUrl(page, workspace!),
@@ -345,13 +366,42 @@ test("an unavailable design source retains snapshot citations and unknown curren
         `Source ${pin.sourceId} · object ${pin.objectId}`,
       ];
       for (const text of evidence) await expect(report).toContainText(text);
-      await report
-        .getByRole("button", { name: "Save impact report as draft" })
-        .click();
-      await expect(page).toHaveURL(/\/drafts\/[\da-f-]+$/);
+      await page.clock.install();
+      await recoverImpactDraft(page, async () => {
+        await db.query(
+          "update penpot_sources set status = 'current' where id = $1",
+          [pin.sourceId],
+        );
+        const refreshed = page.waitForResponse((response) =>
+          response.url().endsWith(`/sources/${pin.sourceId}/snapshots`),
+        );
+        await page.clock.fastForward(11_000);
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event("visibilitychange")),
+        );
+        expect((await (await refreshed).json()).sourceStatus).toBe("current");
+        await expect(report).toContainText(evidence[0]!);
+      });
+      const originalUrl = page.url();
       await page.reload();
       const saved = await page.getByLabel("Markdown body").inputValue();
       for (const text of evidence) expect(saved).toContain(text);
+      await page.goBack();
+      await row
+        .getByRole("button", { name: "Snapshot history", expanded: false })
+        .click();
+      await row.getByLabel("Before snapshot").selectOption(initialSnapshot.id);
+      await row.getByLabel("After snapshot").selectOption(after.id);
+      await row
+        .getByRole("button", { name: "Compare design snapshots" })
+        .click();
+      await checkChangedImpactDraft(
+        page,
+        originalUrl,
+        saved,
+        `Before: board “Review full refund” · revision ${initialSnapshot.sourceRevision} · snapshot ${initialSnapshot.id}`,
+      );
+      expect((await acceptedMapping()).snapshotId).toBe(pin.snapshotId);
     } finally {
       await db.query(
         "update penpot_sources set status = 'current' where id = $1",

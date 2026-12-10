@@ -1,4 +1,8 @@
 import { artifactUrl, workspaceUrl } from "./workspace-url";
+import {
+  checkChangedImpactDraft,
+  recoverImpactDraft,
+} from "./recover-impact-draft";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 
@@ -147,10 +151,8 @@ test("explain the change in limit scope with both pinned passages and retain it 
     await expect(citation).toContainText(`${path} @ ${revision}`);
     await expect(citation).toContainText(quote);
   }
-  await page
-    .getByRole("button", { name: "Save impact report as draft" })
-    .click();
-  await expect(page).toHaveURL(/\/drafts\/[\da-f-]+$/);
+  await recoverImpactDraft(page);
+  const originalUrl = page.url();
   await page.reload();
   const body = await page.getByLabel("Markdown body").inputValue();
   expect(body).toContain(explanation);
@@ -159,6 +161,18 @@ test("explain the change in limit scope with both pinned passages and retain it 
       `${label} evidence: ${path} @ ${revision}\n\n    ${quote}`,
     );
   }
+  await page.goBack();
+  await page.getByLabel("Before revision").selectOption(after);
+  await page.getByLabel("After revision").selectOption(before);
+  await page
+    .getByRole("button", { name: "Compare requirement revisions" })
+    .click();
+  await checkChangedImpactDraft(
+    page,
+    originalUrl,
+    body,
+    `After evidence: ${path} @ ${before}`,
+  );
 });
 
 test("unavailable application evidence is unknown and code-only access cannot retrieve the comparison", async ({

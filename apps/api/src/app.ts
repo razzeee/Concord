@@ -106,6 +106,8 @@ import {
   contextDraftSchema,
   createAnalysisSessionRequestSchema,
   createContextDraftSchema,
+  impactReportDraftSchema,
+  documentDirectories,
   followUpStoryPath,
   createWorkspaceSchema,
   draftArtifactInputSchema,
@@ -846,6 +848,34 @@ export async function createApp(options: AppOptions) {
           "Draft path must be in a canonical context directory",
         );
       return `${domain}.use` as WorkspaceAction;
+    }
+
+    async function insertContextDraft(
+      tx: Transaction,
+      values: typeof contextDrafts.$inferInsert,
+      requestId: string,
+      metadata: Record<string, unknown> = {},
+    ) {
+      const [created] = await tx
+        .insert(contextDrafts)
+        .values(values)
+        .returning();
+      if (!created) throw new Error("Draft was not created");
+      await recordAudit(tx, {
+        workspaceId: created.workspaceId,
+        actorId: created.createdByUserId,
+        action: "context_draft.created",
+        targetType: "context_draft",
+        targetId: created.id,
+        requestId,
+        outcome: "succeeded",
+        metadata: {
+          path: created.path,
+          baseRevision: created.baseRevision,
+          ...metadata,
+        },
+      });
+      return created;
     }
 
     function draftPreviewHash(draft: typeof contextDrafts.$inferSelect) {
@@ -5230,6 +5260,92 @@ export async function createApp(options: AppOptions) {
       });
     });
 
+    app.post(
+      "/api/workspaces/:workspaceId/impact-reports/drafts",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const { target, ...fields } = impactReportDraftSchema.parse(
+          request.body,
+        );
+        const digest = createHash("sha256")
+          .update(
+            JSON.stringify([
+              workspaceId,
+              user.id,
+              target,
+              fields.title,
+              fields.markdown,
+            ]),
+          )
+          .digest("hex");
+        const maxTargetLength = 255 - `impact--${digest}.md`.length;
+        const pathTarget = target.slice(0, maxTargetLength).replace(/-$/, "");
+        const id = `impact-${pathTarget}-${digest}`;
+        const path = `${documentDirectories["impact-review"].folder}/${id}.md`;
+        const savedReport = async (executor: SqlExecutor) => {
+          const [draft] = await executor
+            .select()
+            .from(contextDrafts)
+            .where(
+              and(
+                eq(contextDrafts.workspaceId, workspaceId),
+                eq(contextDrafts.createdByUserId, user.id),
+                eq(contextDrafts.path, path),
+              ),
+            )
+            .orderBy(asc(contextDrafts.number))
+            .limit(1);
+          return draft;
+        };
+        await authorizeWorkspace(db, user.id, workspaceId, "delivery.use");
+        const saved = await savedReport(db);
+        if (saved) return reply.code(201).send(await publicDraft(saved));
+        const source = await contextSource(
+          user.id,
+          workspaceId,
+          "delivery.use",
+        );
+        const draft = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${path}))`,
+          );
+          await authorizeWorkspace(tx, user.id, workspaceId, "delivery.use");
+          const existing = await savedReport(tx);
+          if (existing) return existing;
+          if (source.files.some((file) => file.path === path))
+            throw new HttpError(
+              409,
+              "artifact_exists",
+              "An artifact already exists at this path",
+            );
+          const artifact: DraftArtifactInput = {
+            ...fields,
+            id,
+            type: "impact-review",
+            status: "proposed",
+            relationships: [{ type: "depends-on", target }],
+          };
+          return insertContextDraft(
+            tx,
+            {
+              workspaceId,
+              connectionId: source.connection.id,
+              createdByUserId: user.id,
+              path,
+              baseRevision: source.revision,
+              baseGeneration: source.connection.generation,
+              artifact,
+              renderedMarkdown: renderContextArtifact("", artifact),
+            },
+            request.id,
+          );
+        });
+        return reply.code(201).send(await publicDraft(draft));
+      },
+    );
+
     app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -5332,7 +5448,7 @@ export async function createApp(options: AppOptions) {
         baseFile?.content ?? previous?.renderedMarkdown ?? "",
         artifact,
       );
-      const [draft] = await db.transaction(async (tx) => {
+      const draft = await db.transaction(async (tx) => {
         await authorizeWorkspace(
           tx,
           user.id,
@@ -5399,9 +5515,9 @@ export async function createApp(options: AppOptions) {
               "Reload the current story before starting a draft.",
             );
         }
-        const rows = await tx
-          .insert(contextDrafts)
-          .values({
+        return insertContextDraft(
+          tx,
+          {
             workspaceId,
             connectionId: source.connection.id,
             createdByUserId: user.id,
@@ -5412,32 +5528,17 @@ export async function createApp(options: AppOptions) {
             mergeReceiptId: input.mergeReceiptId ?? previous?.mergeReceiptId,
             artifact,
             renderedMarkdown,
-          })
-          .returning();
-        const created = rows[0];
-        if (!created) throw new Error("Draft was not created");
-        await recordAudit(tx, {
-          workspaceId,
-          actorId: user.id,
-          action: "context_draft.created",
-          targetType: "context_draft",
-          targetId: created.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            path: input.path,
-            baseRevision: source.revision,
-            ...(previous
-              ? {
-                  sourceDraftId: previous.id,
-                  restored: !baseFile && previous.baseContent !== null,
-                }
-              : {}),
           },
-        });
-        return rows;
+          request.id,
+          previous
+            ? {
+                sourceDraftId: previous.id,
+                restored: !baseFile && previous.baseContent !== null,
+              }
+            : {},
+        );
       });
-      return reply.code(201).send(await publicDraft(draft!));
+      return reply.code(201).send(await publicDraft(draft));
     });
 
     app.get(
