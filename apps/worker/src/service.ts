@@ -4076,11 +4076,6 @@ export async function processContextDraftPublication(
         connection.defaultBranch &&
         forgejoConnection?.status === "current",
       );
-    const advanceSource =
-      workspace?.contextPublicationMode === "direct" &&
-      (draft?.artifact.type === "story" ||
-        (draft?.artifact.type === "feature" &&
-          draft.path.startsWith("context/product/features/")));
     const valid =
       decision.outcome === "allow" &&
       publication &&
@@ -4089,7 +4084,8 @@ export async function processContextDraftPublication(
       connection?.kind === "context" &&
       !connection.deletedAt &&
       connection.generation === draft.baseGeneration &&
-      (connection.currentRevision === draft.baseRevision || advanceSource) &&
+      (connection.currentRevision === draft.baseRevision ||
+        workspace?.contextPublicationMode === "direct") &&
       connection.url &&
       connection.ref &&
       draft.publishRequestedAt &&
@@ -4099,7 +4095,6 @@ export async function processContextDraftPublication(
       return {
         draft,
         connection,
-        advanceSource,
         forgejoConnection:
           workspace!.contextPublicationMode === "forge_review"
             ? forgejoConnection
@@ -4353,7 +4348,7 @@ export async function processContextDraftPublication(
         authoredAt: prepared.draft.publishRequestedAt!.toISOString(),
         authorName: prepared.author.name,
         authorEmail: prepared.author.email,
-        ...(prepared.advanceSource ? { advanceSource: true } : {}),
+        advanceSource: prepared.mode === "direct",
       });
       if (
         result.path !== prepared.draft.path ||
@@ -4361,20 +4356,17 @@ export async function processContextDraftPublication(
       )
         throw new Error("published_readback_mismatch");
       if (prepared.mode === "direct") {
-        if (prepared.advanceSource) {
-          // Preserve provenance; commit timestamps do not establish source ordering.
-          await tx
-            .update(repositoryConnections)
-            .set({
-              currentRevision: result.revision,
-              sourceTimestamp: prepared.draft.publishRequestedAt!,
-              status: "current",
-              synchronizedAt: new Date(),
-              errorCode: null,
-              updatedAt: new Date(),
-            })
-            .where(eq(repositoryConnections.id, prepared.connection.id));
-        }
+        await tx
+          .update(repositoryConnections)
+          .set({
+            currentRevision: result.revision,
+            sourceTimestamp: prepared.draft.publishRequestedAt!,
+            status: "current",
+            synchronizedAt: new Date(),
+            errorCode: null,
+            updatedAt: new Date(),
+          })
+          .where(eq(repositoryConnections.id, prepared.connection.id));
         await enqueueRepositoryReindex(tx, connection!, result.revision);
         await tx
           .insert(repositoryRevisions)
