@@ -8308,6 +8308,9 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
             initialKind={search.repositoryKind}
             workspaceId={workspaceId}
             canEdit={Boolean(workspace?.actions.includes("delivery.use"))}
+            productEnabled={Boolean(
+              workspace?.capabilities.includes("product"),
+            )}
             canUseEngineering={Boolean(
               workspace?.actions.includes("engineering.use"),
             )}

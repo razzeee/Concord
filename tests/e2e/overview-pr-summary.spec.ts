@@ -1,120 +1,226 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-for (const scenario of [
-  "outage",
-  "request error",
-  "not connected",
-  "empty",
-  "recent",
-] as const) {
-  test(`Overview primary application pull request summary: ${scenario}`, async ({
+const secondary = "e702ed96-1052-47bf-9132-242e005587ec";
+async function openOverview(
+  page: Page,
+  scenario: "outage" | "request error" | "not connected" | "empty" | "recent",
+  { product = false, engineer = true } = {},
+) {
+  const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
+  const base = `/api/workspaces/${id}`;
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    async (route) => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      const fullName =
+        searchParams.get("connectionId") === secondary
+          ? "team/mobile"
+          : searchParams.get("repositoryKind") === "context"
+            ? "team/docs"
+            : "team/web";
+      if (pathname === `${base}/pull-requests` && scenario === "request error")
+        return route.fulfill({ status: 503, json: {} });
+      const responses: Record<string, unknown> = {
+        "/api/session": {
+          user: { name: "Engineer", email: "eng@example.com" },
+        },
+        "/api/workspaces": [
+          {
+            id,
+            name: "Storefront",
+            slug: "storefront",
+            roles: [engineer ? "engineer" : "viewer"],
+            capabilities: product
+              ? ["core", "product", "delivery"]
+              : ["core", "delivery"],
+            actions: engineer
+              ? ["workspace.view", "engineering.use", "delivery.use"]
+              : ["workspace.view"],
+          },
+        ],
+        [`${base}/repositories`]: [
+          {
+            id: "5a95368d-d0c5-446c-9d6a-d88d0f9fefb4",
+            kind: "context",
+            status: "current",
+          },
+          {
+            id: "9ab530eb-c54a-420a-af18-879c14249707",
+            kind: "primary_application",
+            status: "current",
+            provider: { fullName: "team/web" },
+          },
+          {
+            id: secondary,
+            kind: "application",
+            sourceGeneration: 2,
+            provider: { fullName: "team/mobile" },
+          },
+        ],
+        [`${base}/agents`]: [{ enabled: true }],
+        [`${base}/artifacts`]: { artifacts: [] },
+        [`${base}/penpot/sources`]: { sources: [] },
+        [`${base}/pull-requests`]: {
+          ...(scenario === "not connected"
+            ? {
+                provider: null,
+                repositoryFullName: null,
+                repositoryUrl: null,
+              }
+            : {
+                provider: "forgejo",
+                repositoryFullName: fullName,
+                repositoryUrl: `https://forge.example/${fullName}`,
+              }),
+          delivery: { unavailable: scenario === "outage" },
+          pullRequests:
+            scenario === "recent" && !searchParams.has("delivery")
+              ? ["open", "closed", "merged"].map((state, index) => ({
+                  number: index + 1,
+                  title: `Change ${index + 1}`,
+                  state,
+                  headRef: "topic",
+                  url: `https://forge.example/team/web/pulls/${index + 1}`,
+                }))
+              : fullName === "team/mobile" &&
+                  searchParams.get("include") === "41"
+                ? [
+                    {
+                      number: 41,
+                      title: "Older mobile change",
+                      state: "closed",
+                      headRef: "mobile",
+                      baseRef: "main",
+                      url: "https://forge.example/team/mobile/pulls/41",
+                    },
+                  ]
+                : [],
+        },
+        [`${base}/pull-requests/41/diff`]: { changedFiles: [], diff: "" },
+      };
+      return route.fulfill({ json: responses[pathname] ?? [] });
+    },
+  );
+  await page.goto("/storefront");
+  const card = page.getByRole("link", { name: /Recent open pull requests/ });
+  await expect(card).toContainText(
+    "latest 30 pull requests in the primary application",
+  );
+  await expect(card).toContainText("team/web");
+  await expect(card).toHaveAttribute("href", "/storefront/delivery");
+  const count = card.locator('[data-slot="card-title"]');
+  return { card, count };
+}
+
+for (const scenario of ["outage", "request error"] as const) {
+  test(`Overview reports unavailable pull requests: ${scenario}`, async ({
     page,
   }) => {
-    const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
-    const secondary = "e702ed96-1052-47bf-9132-242e005587ec";
-    const base = `/api/workspaces/${id}`;
-    await page.route(
-      (url) => url.pathname.startsWith("/api/"),
-      async (route) => {
-        const { pathname, searchParams } = new URL(route.request().url());
-        const fullName =
-          searchParams.get("connectionId") === secondary
-            ? "team/mobile"
-            : "team/web";
-        if (
-          pathname === `${base}/pull-requests` &&
-          scenario === "request error"
-        )
-          return route.fulfill({ status: 503, json: {} });
-        const responses: Record<string, unknown> = {
-          "/api/session": {
-            user: { name: "Engineer", email: "eng@example.com" },
-          },
-          "/api/workspaces": [
-            {
-              id,
-              name: "Storefront",
-              slug: "storefront",
-              roles: ["engineer"],
-              capabilities: ["core", "delivery"],
-              actions: ["workspace.view", "delivery.use"],
-            },
-          ],
-          [`${base}/repositories`]: [
-            { kind: "context", status: "current" },
-            {
-              kind: "primary_application",
-              status: "current",
-              provider: { fullName: "team/web" },
-            },
-            {
-              id: secondary,
-              kind: "application",
-              sourceGeneration: 2,
-              provider: { fullName: "team/mobile" },
-            },
-          ],
-          [`${base}/agents`]: [{ enabled: true }],
-          [`${base}/artifacts`]: { artifacts: [] },
-          [`${base}/penpot/sources`]: { sources: [] },
-          [`${base}/pull-requests`]: {
-            ...(scenario === "not connected"
-              ? {
-                  provider: null,
-                  repositoryFullName: null,
-                  repositoryUrl: null,
-                }
-              : {
-                  provider: "forgejo",
-                  repositoryFullName: fullName,
-                  repositoryUrl: `https://forge.example/${fullName}`,
-                }),
-            delivery: { unavailable: scenario === "outage" },
-            pullRequests:
-              scenario === "recent" && !searchParams.has("delivery")
-                ? ["open", "closed", "merged"].map((state, index) => ({
-                    number: index + 1,
-                    title: `Change ${index + 1}`,
-                    state,
-                    headRef: "topic",
-                    url: `https://forge.example/team/web/pulls/${index + 1}`,
-                  }))
-                : [],
-          },
-        };
-        return route.fulfill({ json: responses[pathname] ?? [] });
-      },
-    );
-    await page.goto("/storefront");
-    const card = page.getByRole("link", { name: /Recent open pull requests/ });
-    await expect(card).toContainText(
-      "latest 30 pull requests in the primary application",
-    );
-    await expect(card).toContainText("team/web");
-    await expect(card).toHaveAttribute("href", "/storefront/delivery");
-    const count = card.locator('[data-slot="card-title"]');
-    if (scenario === "outage" || scenario === "request error") {
-      await expect(count).toHaveText("Unavailable");
-      await expect(
-        page.getByText(/Could not check pull requests/),
-      ).toBeVisible();
-      await expect(page.getByText(/all caught up/)).toHaveCount(0);
-    } else if (scenario === "not connected") {
-      await expect(count).toHaveText("Not connected");
-      await expect(
-        page.getByText(/the primary application repository is not connected/),
-      ).toBeVisible();
-    } else if (scenario === "empty") {
-      await expect(count).toHaveText("0");
-      await expect(page.getByText(/all caught up/)).toBeVisible();
-    } else {
-      await expect(count).toHaveText("1");
+    const { card, count } = await openOverview(page, scenario);
+    await expect(count).toHaveText("Unavailable");
+    await expect(page.getByText(/Could not check pull requests/)).toBeVisible();
+    await expect(page.getByText(/all caught up/)).toHaveCount(0);
+    if (scenario === "outage") {
       await card.click();
-      await page.getByRole("button", { name: "team/mobile" }).click();
-      await expect(page).toHaveURL(new RegExp(`connectionId=${secondary}`));
       await expect(
-        page.getByRole("link", { name: "Open in Forgejo" }),
-      ).toHaveAttribute("href", "https://forge.example/team/mobile/pulls");
+        page.getByText("Could not load pull requests from Forgejo"),
+      ).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+        "Recent pull requests",
+      );
+      await expect(
+        page.getByText("No recent pull requests", { exact: true }),
+      ).toHaveCount(0);
     }
   });
 }
+test("Overview reports a disconnected primary application", async ({
+  page,
+}) => {
+  const { count } = await openOverview(page, "not connected");
+  await expect(count).toHaveText("Not connected");
+  await expect(
+    page.getByText(/the primary application repository is not connected/),
+  ).toBeVisible();
+});
+test("Overview leads to the secondary repository's forge list and pinned review", async ({
+  page,
+}) => {
+  const { card, count } = await openOverview(page, "recent");
+  await expect(count).toHaveText("1");
+  await card.click();
+  await page
+    .getByRole("combobox", { name: "Repository under review" })
+    .selectOption(secondary);
+  await expect(page).toHaveURL(new RegExp(`connectionId=${secondary}`));
+  await page.getByRole("button", { name: "Repository actions" }).click();
+  await expect(
+    page.getByRole("menuitem", {
+      name: "Open all pull requests in Forgejo",
+    }),
+  ).toHaveAttribute("href", "https://forge.example/team/mobile/pulls");
+  await page.keyboard.press("Escape");
+  const pinned = new URL(page.url());
+  pinned.searchParams.set("pr", "41");
+  pinned.searchParams.set(
+    "prUrl",
+    "https://forge.example/team/mobile/pulls/41",
+  );
+  await page.goto(pinned.href);
+  await expect(
+    page.getByRole("heading", { name: "#41 Older mobile change" }),
+  ).toBeVisible();
+  await page
+    .getByRole("link", { name: "Back to recent pull requests" })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "Repository under review" }),
+  ).toHaveValue(secondary);
+  await expect(
+    page.getByText("No recent pull requests", { exact: true }),
+  ).toBeVisible();
+});
+for (const access of [
+  { name: "engineer without Product", product: false, engineer: true },
+  { name: "viewer with Product", product: true, engineer: false },
+]) {
+  test(`Empty application queue: ${access.name}`, async ({ page }) => {
+    const { card, count } = await openOverview(page, "empty", access);
+    await expect(count).toHaveText("0");
+    await expect(page.getByText(/all caught up/)).toBeVisible();
+    await card.click();
+    const heading = page.getByRole("heading", { level: 1 });
+    await expect(heading).toHaveAccessibleName("Recent pull requests 0");
+    await expect(
+      page.getByText("This list shows up to 30 recent pull requests."),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Pull requests for this application appear here for review.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Go to stories" })).toHaveCount(
+      0,
+    );
+  });
+}
+test("An engineer with Product can open stories from an empty application queue and review documents in Context", async ({
+  page,
+}) => {
+  const { card } = await openOverview(page, "empty", { product: true });
+  await card.click();
+  await expect(
+    page.getByRole("link", { name: "Go to stories" }),
+  ).toHaveAttribute("href", "/storefront/product");
+  await page
+    .getByRole("combobox", { name: "Repository under review" })
+    .selectOption("context");
+  await expect(
+    page.getByText(
+      "Pull requests for document changes appear here for review.",
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to stories" })).toHaveCount(
+    0,
+  );
+});

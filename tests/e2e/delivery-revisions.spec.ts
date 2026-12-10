@@ -102,7 +102,7 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
     page.getByRole("menuitem", { name: "Open workbench" }),
   ).toHaveAttribute("href", "/delivery-test/workbench");
   await expect(
-    page.getByRole("menuitem", { name: "Open in Forgejo" }),
+    page.getByRole("menuitem", { name: "Open all pull requests in Forgejo" }),
   ).toHaveAttribute("href", /team\/app\/pulls/);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Review PR", exact: true }).click();
@@ -114,7 +114,9 @@ test("Delivery opens a pull request from the queue and shows CI for its current 
       name: "Retry with original revisions",
     }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "All pull requests" }).click();
+  await page
+    .getByRole("link", { name: "Back to recent pull requests" })
+    .click();
   await expect(row).toBeVisible();
   await expect(reviewFailure).toHaveCount(0);
   await page.getByRole("link", { name: /Export invoices/ }).click();

@@ -522,7 +522,9 @@ for (const entry of ["delivery?pr=7", "workbench/1"]) {
           ).toBeVisible();
         if (entry.startsWith("delivery")) {
           await page.goto(deliveryPath);
-          await page.getByRole("link", { name: "All pull requests" }).click();
+          await page
+            .getByRole("link", { name: "Back to recent pull requests" })
+            .click();
           await page.getByRole("link", { name: /Update invoices/ }).click();
           await expect(
             page
