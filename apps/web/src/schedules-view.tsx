@@ -437,8 +437,8 @@ export function SchedulesView({
 }: {
   workspaceId: string;
   canManage: boolean;
-  initialScheduleId?: string;
-  runId?: string;
+  initialScheduleId?: string | undefined;
+  runId?: string | undefined;
   openNewOnMount?: boolean;
 }) {
   const navigate = useNavigate();
@@ -494,7 +494,10 @@ export function SchedulesView({
   const detailQuery = useGetApiWorkspacesWorkspaceIdSchedulesScheduleIdInfinite(
     workspaceId,
     desktopFallbackId ?? "",
-    { limit: 20, runId: selectedRunId },
+    {
+      limit: 20,
+      ...(selectedRunId !== undefined ? { runId: selectedRunId } : {}),
+    },
     {
       query: {
         enabled: Boolean(desktopFallbackId),

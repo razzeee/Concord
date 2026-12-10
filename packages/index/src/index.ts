@@ -83,7 +83,7 @@ export interface ContextNeighborhood {
 
 export interface ContextNeighborhoodOptions {
   depth: number;
-  relationshipTypes?: readonly ArtifactRelationshipType[];
+  relationshipTypes?: readonly ArtifactRelationshipType[] | undefined;
 }
 
 function artifactKey(path: string): string {

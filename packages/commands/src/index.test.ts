@@ -1173,12 +1173,8 @@ integration("durable command approval", () => {
         request(),
         "agent-event-1",
       );
-      const {
-        requestedDestination,
-        expectedDestination,
-        requestedSecretName,
-        expectedSecretName,
-      } = access;
+      const { requestedDestination, requestedSecretName, ...expectedAccess } =
+        access;
       await database.db
         .update(commandRequests)
         .set({ requestedDestination, requestedSecretName })
@@ -1192,8 +1188,7 @@ integration("durable command approval", () => {
           outcome: "approved",
           requestId: "self-review",
           expectedDigest: command.digest,
-          expectedDestination,
-          expectedSecretName,
+          ...expectedAccess,
         }),
       ).rejects.toMatchObject({ code: "command_self_review" });
       expect(await database.db.select().from(commandReviews)).toEqual([]);

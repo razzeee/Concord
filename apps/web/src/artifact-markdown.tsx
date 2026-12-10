@@ -116,7 +116,7 @@ export function ArtifactMarkdown({
                 to="/$workspaceSlug/artifacts/$"
                 params={{ workspaceSlug, _splat: link.targetPath }}
                 search={artifactNavigationSearch(revision, navigation)}
-                hash={fragment(link.target)}
+                hash={fragment(link.target) ?? ""}
               >
                 {children}
               </Link>
@@ -136,7 +136,7 @@ export function ArtifactMarkdown({
             to="/$workspaceSlug/artifacts/$"
             params={{ workspaceSlug, _splat: link.targetPath }}
             search={artifactNavigationSearch(revision, navigation)}
-            hash={fragment(link.target)}
+            hash={fragment(link.target) ?? ""}
           >
             {children}
           </Link>

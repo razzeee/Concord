@@ -11,7 +11,7 @@ export interface JiraImportInput {
   deployment: JiraDeployment;
   baseUrl: string;
   projectKey: string;
-  email?: string;
+  email?: string | undefined;
   token: string;
 }
 

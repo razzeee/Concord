@@ -1,3 +1,4 @@
+import { omitUndefined } from "@concord/contracts";
 import type { PgBoss, WorkHandler } from "pg-boss";
 import { reportException } from "@concord/reporting/node";
 
@@ -21,7 +22,10 @@ export function work<T>(
         typeof data.operationId === "string"
           ? data.operationId
           : undefined;
-      reportException(error, { queue, jobId: job?.id, operationId });
+      reportException(
+        error,
+        omitUndefined({ queue, jobId: job?.id, operationId }),
+      );
       throw error;
     }
   });

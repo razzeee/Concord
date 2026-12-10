@@ -333,7 +333,7 @@ export function createWorkspaceContextLookup(
     ) => Promise<{ id: string; revision: string } | null | undefined>;
     defaultStoryArtifactId?: string | null;
     defaultStoryPath?: string | null;
-    loadStoryContextRun?: typeof options.latestContextRun;
+    loadStoryContextRun?: typeof options.latestContextRun | undefined;
     loadDesignContext?: typeof loadWorkspaceDesignContext;
   },
 ): WorkspaceContextLookup {

@@ -23,8 +23,8 @@ export function matchesStoryPullRequest(
   pr: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem,
   story: { id?: string | null; path: string },
   options: {
-    revision?: string;
-    historical?: boolean;
+    revision?: string | undefined;
+    historical?: boolean | undefined;
     threadIds?: readonly string[];
   } = {},
 ) {

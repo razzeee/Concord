@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { assert, describe, expect, test, vi } from "vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import type { SQL } from "drizzle-orm";
 import {
@@ -316,25 +316,19 @@ describe("createWorkspaceContextLookup", () => {
     });
     const first = await lookup({ action: "get", idOrPath: artifact.path });
     expect(first.text).toContain("offset=17999");
-    const next = await lookup({
+    const revision = /revision="([a-f0-9]+)"/.exec(first.text)?.[1];
+    assert.isDefined(revision);
+    const continuation = {
       action: "get",
       idOrPath: artifact.path,
       offset: 17999,
-      revision: /revision="([a-f0-9]+)"/.exec(first.text)?.[1],
-    });
+      revision,
+    } as const;
+    const next = await lookup(continuation);
     expect(next.text).toContain(
       "🏷remainder\n\nRelationships:\n- depends_on: STORY-2",
     );
-    expect(
-      (
-        await lookup({
-          action: "get",
-          idOrPath: artifact.path,
-          offset: 17999,
-          revision: /revision="([a-f0-9]+)"/.exec(first.text)?.[1],
-        })
-      ).isError,
-    ).toBe(true);
+    expect((await lookup(continuation)).isError).toBe(true);
   });
 
   test("paginates Penpot briefs and rejects a continuation after the briefs change", async () => {
@@ -356,7 +350,7 @@ describe("createWorkspaceContextLookup", () => {
     const first = await lookup({ action: "design" }, actor);
     const revision = /revision="([a-f0-9]+)"/.exec(first.text)?.[1];
     expect(first.text).toContain("offset=18000");
-    expect(revision).toBeDefined();
+    assert.isDefined(revision);
     const continuation = {
       action: "design",
       offset: 18_000,
@@ -390,11 +384,13 @@ describe("createWorkspaceContextLookup", () => {
     const first = await lookup({ action: "list", type: "story" });
     expect(first.text).toContain("offset=50");
     expect(first.text).not.toContain("story-50.md");
+    const revision = /revision="([a-f0-9]+)"/.exec(first.text)?.[1];
+    assert.isDefined(revision);
     const continuation = {
       action: "list",
       type: "story",
       offset: 50,
-      revision: /revision="([a-f0-9]+)"/.exec(first.text)?.[1],
+      revision,
     } as const;
     const next = await lookup(continuation);
     expect(next.text).toContain("story-50.md");

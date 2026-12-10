@@ -97,7 +97,7 @@ export interface WorkbenchRuntime {
 }
 export type CommandRunnerOptions = {
   signingKeys: Record<string, string>;
-  runtime?: CommandRuntime;
+  runtime?: CommandRuntime | undefined;
   workbench?: WorkbenchRuntime;
   claimWorkbench?: (
     decisionId: string,
@@ -119,7 +119,7 @@ export type CommandRunnerOptions = {
     CommandSources,
     "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock"
   >;
-  trustedHttpOrigins?: string[];
+  trustedHttpOrigins?: string[] | undefined;
   preparationDeadline?: () => CommandSourceDeadline;
 };
 

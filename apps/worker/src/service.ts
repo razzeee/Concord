@@ -4,6 +4,7 @@ import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
 import {
+  omitUndefined,
   commandJobSchema,
   commandLimits,
   commandRequestSchema,
@@ -2228,16 +2229,18 @@ export async function processRepositorySynchronization(
         : null;
   try {
     if (!candidate) throw new Error("Repository connection has no source");
-    resolved = await resolver({
-      url: candidate.url,
-      ref: candidate.ref,
-      credential: candidate.credentialEncrypted
-        ? decryptRepositoryCredential(
-            candidate.credentialEncrypted,
-            encryptionKey,
-          )
-        : undefined,
-    });
+    resolved = await resolver(
+      omitUndefined({
+        url: candidate.url,
+        ref: candidate.ref,
+        credential: candidate.credentialEncrypted
+          ? decryptRepositoryCredential(
+              candidate.credentialEncrypted,
+              encryptionKey,
+            )
+          : undefined,
+      }),
+    );
   } catch {
     resolved = null;
   }
@@ -4039,7 +4042,7 @@ export async function processContextDraftPublication(
   const snapshot = await reader({
     url: prepared.connection.url!,
     revision: prepared.draft.baseRevision,
-    credential,
+    ...(credential !== undefined ? { credential } : {}),
   });
   if (snapshot.revision !== prepared.draft.baseRevision)
     throw new Error("revision_mismatch");
@@ -4940,7 +4943,7 @@ export async function processContextIndex(
     const snapshot = await reader({
       url: prepared.revision.url,
       revision: data.revision,
-      credential,
+      ...(credential !== undefined ? { credential } : {}),
     });
     if (snapshot.revision !== data.revision)
       throw new Error("revision_mismatch");
@@ -5359,7 +5362,7 @@ export async function processApplicationIndex(
       url: prepared.revision.url,
       revision: data.revision,
       isolationKey: data.connectionId,
-      credential,
+      ...(credential !== undefined ? { credential } : {}),
     });
     if (snapshot.revision !== data.revision)
       throw new Error("revision_mismatch");

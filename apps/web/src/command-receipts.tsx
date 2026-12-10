@@ -39,9 +39,11 @@ export function CommandReceiptCard({
     action: "approve" | "deny",
     note: string,
   ) => Promise<unknown>;
-  onAccessRequest?: (
-    scope: { destination: string } | { secretName: string },
-  ) => Promise<void>;
+  onAccessRequest?:
+    | ((
+        scope: { destination: string } | { secretName: string },
+      ) => Promise<void>)
+    | undefined;
 }) {
   const [requestSecret, setRequestSecret] = useState(false);
   const scopeTitle = receipt.requestedSecretName

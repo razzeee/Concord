@@ -47,6 +47,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import {
+  omitUndefined,
   agentProfileSchema,
   aiUsageQuerySchema,
   agentSkillSchema,
@@ -341,7 +342,7 @@ export type PlatformExtensionOptions = {
     tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
     applicationId?: string,
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
-  commandArtifacts?: CommandArtifactStore;
+  commandArtifacts?: CommandArtifactStore | undefined;
   internalToken?: string;
 };
 
@@ -909,13 +910,13 @@ export function registerPlatformExtensionRoutes(
             ctx.stableId,
             ctx.access.capabilities,
             selection,
-            {
+            omitUndefined({
               runId: pin.applicationIndexRunId,
               revision: pin.revision,
               connectionId: pin.connectionId,
               sourceGeneration: pin.sourceGeneration,
               unavailableReason: pin.unavailableReason,
-            },
+            }),
           );
         },
         { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -2842,7 +2843,9 @@ export function registerPlatformExtensionRoutes(
             if (rawFiles) {
               prChangedFiles = rawFiles.slice(0, 15).map((f) => ({
                 path: f.path,
-                previousPath: f.previousPath,
+                ...(f.previousPath !== undefined
+                  ? { previousPath: f.previousPath }
+                  : {}),
                 status: f.status,
                 additions: f.additions,
                 deletions: f.deletions,
@@ -4112,7 +4115,7 @@ export function registerPlatformExtensionRoutes(
           files: suppliedCode.map(({ path, content }) => ({ path, content })),
           ...(parentFeature ? { parentFeature } : {}),
           coverageNotes,
-          storyCode,
+          ...(storyCode !== undefined ? { storyCode } : {}),
           contextExcerpts: contextArtifacts.flatMap((item) =>
             item.excerpt ? [{ path: item.path, content: item.excerpt }] : [],
           ),
@@ -4433,7 +4436,7 @@ export function registerPlatformExtensionRoutes(
     workspaceId: string,
     repositoryId: string,
     urls: string[],
-    selection?: { paths: string[]; exactRevision?: string },
+    selection?: { paths: string[]; exactRevision?: string | undefined },
     stories = new Map<string, ImplementationStory>(),
   ) {
     const receipts = new Map<string, MergeReceipt>();
@@ -5386,7 +5389,7 @@ export function registerPlatformExtensionRoutes(
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId: request.id,
           storyArtifactId,
-          ...body,
+          ...omitUndefined(body),
           capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
         });
@@ -5757,7 +5760,9 @@ export function registerPlatformExtensionRoutes(
                         path: linkedStoryPath,
                         branch: ctxBranch,
                         sha: fileInfo.sha,
-                        lastCommitId: fileInfo.lastCommitId,
+                        ...(fileInfo.lastCommitId !== undefined
+                          ? { lastCommitId: fileInfo.lastCommitId }
+                          : {}),
                         content: updated,
                         message: `Mark story active after merging PR #${prNumber}`,
                       })
@@ -6363,7 +6368,7 @@ export function registerPlatformExtensionRoutes(
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
       openForAbort: purpose === "abort",
-      apiKey: purpose === "abort" ? undefined : agentProfileApiKey(profile),
+      ...(purpose === "abort" ? {} : { apiKey: agentProfileApiKey(profile) }),
       loadSystemContext: () =>
         loadThreadSystemContext(db, {
           workspaceId,
@@ -7015,7 +7020,7 @@ export function registerPlatformExtensionRoutes(
   async function startWorkbenchThread(
     ctx: WorkspaceActorContext,
     body: z.infer<typeof createWorkbenchRequestSchema> & {
-      clientRequestId?: string;
+      clientRequestId?: string | undefined;
       parentThreadId?: string;
       inheritedAgentProfileId?: string;
       inheritedModelOverride?: string | null;
@@ -8056,8 +8061,12 @@ export function registerPlatformExtensionRoutes(
       );
       return readThreadSession(ctx, thread, (handle) =>
         handle.entries({
-          before: parsedQuery.data.before,
-          limit: parsedQuery.data.limit,
+          ...(parsedQuery.data.before !== undefined
+            ? { before: parsedQuery.data.before }
+            : {}),
+          ...(parsedQuery.data.limit !== undefined
+            ? { limit: parsedQuery.data.limit }
+            : {}),
         }),
       );
     },
@@ -10655,7 +10664,10 @@ export function registerPlatformExtensionRoutes(
     runId: string,
     revision: string,
     capabilities: Capability[],
-    keys: { storyPath?: string; storyArtifactId?: string },
+    keys: {
+      storyPath?: string | undefined;
+      storyArtifactId?: string | undefined;
+    },
   ) {
     const [story] = await db
       .select({
@@ -11380,7 +11392,7 @@ export function registerPlatformExtensionRoutes(
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId,
           storyArtifactId,
-          ...storyMockupRequestSchema.parse(args),
+          ...omitUndefined(storyMockupRequestSchema.parse(args)),
           capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
         });

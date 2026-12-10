@@ -60,7 +60,7 @@ export interface ResolvedConfiguredModelMetadata {
   cost: Model<Api>["cost"];
   contextWindow: number;
   maxTokens: number;
-  matchedApi?: Api;
+  matchedApi?: Api | undefined;
   compat?: Model<Api>["compat"];
 }
 

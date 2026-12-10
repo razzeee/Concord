@@ -180,7 +180,7 @@ export function WorkbenchRepositorySelect({
 }: {
   id?: string;
   readiness: ReturnType<typeof useWorkbenchReadiness>;
-  storyTarget?: string;
+  storyTarget?: string | undefined;
   onChange: (repositoryId: string) => void;
 }) {
   return (
@@ -266,8 +266,7 @@ export function WorkspaceSetupHint({
         <Link
           to="/$workspaceSlug/agents"
           params={{ workspaceSlug }}
-          target={target}
-          rel={target ? "noreferrer" : undefined}
+          {...(target ? { target, rel: "noreferrer" } : {})}
           className="text-primary underline"
         >
           Open Agents &amp; skills
@@ -285,8 +284,7 @@ export function WorkspaceSetupHint({
                 : "primary_application"
           }
           className="text-primary underline"
-          target={target}
-          rel={target ? "noreferrer" : undefined}
+          {...(target ? { target, rel: "noreferrer" } : {})}
         >
           Open Sources
           {preserveTask ? " (new tab)" : null}

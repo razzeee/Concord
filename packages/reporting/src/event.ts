@@ -60,15 +60,17 @@ export function exceptionTransport(
       const event = filter(item[1]);
       if (!event?.event_id) return Promise.resolve({});
       event.sdk = {
-        name: header.sdk?.name,
-        version: header.sdk?.version,
+        ...(header.sdk?.name !== undefined ? { name: header.sdk.name } : {}),
+        ...(header.sdk?.version !== undefined
+          ? { version: header.sdk.version }
+          : {}),
         settings: { infer_ip: "never" },
       };
       return transport.send([
         {
           event_id: event.event_id,
           sent_at: new Date().toISOString(),
-          sdk: header.sdk,
+          ...(header.sdk !== undefined ? { sdk: header.sdk } : {}),
         },
         [[{ type: "event" }, event]],
       ]);
@@ -89,8 +91,8 @@ export function exceptionFilter(
       if (filename)
         frames.push({
           filename,
-          lineno: frame.lineno,
-          colno: frame.colno,
+          ...(frame.lineno !== undefined ? { lineno: frame.lineno } : {}),
+          ...(frame.colno !== undefined ? { colno: frame.colno } : {}),
           in_app: true,
         });
     }
@@ -108,19 +110,22 @@ export function exceptionFilter(
       tags.queue = queue;
     return {
       type: undefined,
-      event_id: event.event_id,
-      timestamp: event.timestamp,
-      platform: event.platform,
-      release: event.release,
-      environment: event.environment,
-      level: event.level,
+      ...(event.event_id !== undefined ? { event_id: event.event_id } : {}),
+      ...(event.timestamp !== undefined ? { timestamp: event.timestamp } : {}),
+      ...(event.platform !== undefined ? { platform: event.platform } : {}),
+      ...(event.release !== undefined ? { release: event.release } : {}),
+      ...(event.environment !== undefined
+        ? { environment: event.environment }
+        : {}),
+      ...(event.level !== undefined ? { level: event.level } : {}),
       tags,
       exception: {
         values: [
           {
-            type: errorTypes.has(exception.type ?? "")
-              ? exception.type
-              : "Error",
+            type:
+              exception.type && errorTypes.has(exception.type)
+                ? exception.type
+                : "Error",
             value: `Concord ${service} exception`,
             stacktrace: { frames },
           },

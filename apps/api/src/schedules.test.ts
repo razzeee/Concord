@@ -69,7 +69,7 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
   const handle: InteractiveSessionHandle & {
     emit: (patch: Partial<InteractiveThreadView>) => void;
     aborted: boolean;
-    abortedBy?: string;
+    abortedBy?: string | undefined;
     submitted: string[];
   } = {
     closed,

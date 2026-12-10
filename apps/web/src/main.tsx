@@ -40,6 +40,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import {
+  omitUndefined,
   DEFAULT_THEME_CONFIG,
   applicationRepositoryPathSchema,
   artifactSearchFiltersSchema,
@@ -592,7 +593,7 @@ const artifactsRoute = createRoute({
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(
         workspaceId,
-        deps,
+        omitUndefined(deps),
       ),
     );
   },
@@ -617,7 +618,10 @@ const codeRoute = createRoute({
   loader: ({ context: { workspaceId }, deps }) => {
     if (!workspaceId) return;
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, deps),
+      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(
+        workspaceId,
+        omitUndefined(deps),
+      ),
     );
   },
   component: CodePage,
@@ -808,7 +812,10 @@ function prefetchModuleData(
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
-        { delivery: "true", include: deps.pr },
+        {
+          delivery: "true",
+          ...(deps.pr !== undefined ? { include: deps.pr } : {}),
+        },
       ),
     );
   }
@@ -1620,7 +1627,7 @@ function PendingApprovalLink({
   workspaceId: string;
   workspaceSlug: string;
   threadId: string;
-  threadNumber?: number;
+  threadNumber?: number | undefined;
   headline: string;
 }) {
   const detail = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
@@ -3203,7 +3210,7 @@ function useWorkbenchThreadSelect(workspaceSlug: string) {
   const navigate = useNavigate();
   return useCallback(
     (
-      next: { id: string; number?: number } | null,
+      next: { id: string; number?: number | undefined } | null,
       opts?: { replace?: boolean },
     ) => {
       if (next) {
@@ -3214,7 +3221,7 @@ function useWorkbenchThreadSelect(workspaceSlug: string) {
             workspaceSlug,
             threadNumber: String(next.number),
           },
-          replace: opts?.replace,
+          ...(opts?.replace !== undefined ? { replace: opts.replace } : {}),
         });
         return;
       }
@@ -3222,7 +3229,7 @@ function useWorkbenchThreadSelect(workspaceSlug: string) {
         to: "/$workspaceSlug/workbench",
         params: { workspaceSlug },
         search: {},
-        replace: opts?.replace,
+        ...(opts?.replace !== undefined ? { replace: opts.replace } : {}),
       });
     },
     [navigate, workspaceSlug],
@@ -3592,7 +3599,7 @@ function ArtifactPage() {
   const { data: workspace } = useWorkspace(workspaceId);
   const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
-    { path, revision },
+    { path, ...(revision !== undefined ? { revision } : {}) },
     {
       query: {
         enabled: Boolean(path),
@@ -3649,7 +3656,10 @@ function ArtifactPage() {
   const storyThreadsQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
       workspaceId,
-      { storyArtifactId: artifact?.id ?? undefined, storyPath: artifact?.path },
+      omitUndefined({
+        storyArtifactId: artifact?.id ?? undefined,
+        storyPath: artifact?.path,
+      }),
       {
         query: {
           enabled: isStoryOrFeature,
@@ -3661,12 +3671,12 @@ function ArtifactPage() {
   const showDelivery = workspace?.capabilities.includes("delivery");
   const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
-    {
+    omitUndefined({
       ...(showDelivery && { delivery: "true" }),
       storyPath: artifact ? [artifact.path] : undefined,
       storyRevision: detail.data?.indexedRevision,
       historical: detail.data?.historical ? "true" : undefined,
-    },
+    }),
     {
       query: {
         enabled: isStoryOrFeature,
@@ -4810,11 +4820,11 @@ function StartImplementationPlan({
               onClick={() =>
                 start.mutate({
                   workspaceId,
-                  data: {
+                  data: omitUndefined({
                     requirementPath: path,
                     baseRevision: revision,
                     designPath: designPath || undefined,
-                  },
+                  }),
                 })
               }
             >
@@ -4873,7 +4883,10 @@ function StartDraftButton({
         variant={variant}
         disabled={start.isPending}
         onClick={() =>
-          start.mutate({ workspaceId, data: { path, baseRevision } })
+          start.mutate({
+            workspaceId,
+            data: omitUndefined({ path, baseRevision }),
+          })
         }
       >
         <PencilIcon data-icon="inline-start" className="size-3.5" />
@@ -4895,7 +4908,7 @@ function InlineStoryValidationCard({
 }: {
   workspaceId: string;
   sessionId: string;
-  targetRepositoryId?: string;
+  targetRepositoryId?: string | undefined;
   canEngineer: boolean;
   priorCount: number;
 }) {
@@ -5581,7 +5594,7 @@ function DraftPage() {
       await concord.patchApiWorkspacesWorkspaceIdDraftsDraftId(
         workspaceId,
         draftId,
-        artifact,
+        omitUndefined(artifact),
       );
       return concord.postApiWorkspacesWorkspaceIdDraftsDraftIdPreview(
         workspaceId,
@@ -5633,7 +5646,7 @@ function DraftPage() {
       draftId,
       data: {
         targetRevision: draft.data!.conflictRevision!,
-        artifact,
+        artifact: omitUndefined(artifact),
         restoreDeleted: restoringDeletedStory(draft.data!),
       },
     };
@@ -5874,7 +5887,7 @@ function DraftPage() {
                   await saveStory.mutateAsync({
                     workspaceId,
                     draftId,
-                    data: artifact,
+                    data: omitUndefined(artifact),
                   });
                   await previewStory.mutateAsync({ workspaceId, draftId });
                 }}
@@ -6217,8 +6230,8 @@ function ArtifactDraftEditor({
 }: {
   draft: ContextDraft;
   mode: Workspace["contextPublicationMode"] | undefined;
-  provider?: string | null;
-  preview?: ContextDraftPreview;
+  provider?: string | null | undefined;
+  preview?: ContextDraftPreview | undefined;
   saving: boolean;
   publishing: boolean;
   abandoning: boolean;
@@ -6391,7 +6404,7 @@ function PublicationIntent({
   artifactType,
 }: {
   mode: Workspace["contextPublicationMode"] | undefined;
-  provider?: string | null;
+  provider?: string | null | undefined;
   artifactType?: ContextDraft["artifact"]["type"];
 }) {
   const providerName = gitForgeDisplayName(provider);
@@ -6431,9 +6444,9 @@ function StoryPreview({
 }: {
   workspaceId: string;
   draft: ContextDraft;
-  liveArtifact?: DraftArtifactInput;
-  preview?: ContextDraftPreview;
-  addFinding?: (area: string, text: string) => void;
+  liveArtifact?: DraftArtifactInput | undefined;
+  preview?: ContextDraftPreview | undefined;
+  addFinding?: ((area: string, text: string) => void) | undefined;
   dirty?: boolean;
   activeFindingId?: string | null;
   onSelectFinding?: (id: string | null) => void;
@@ -6574,7 +6587,7 @@ function ReviewDraft({
   provider,
 }: {
   draft: ContextDraft;
-  provider?: string | null;
+  provider?: string | null | undefined;
 }) {
   const review = draft.review!;
   const copy = getReviewStateCopy(provider)[review.state];
@@ -6921,7 +6934,7 @@ function ConflictDraft({
   onAbandon,
 }: {
   draft: ContextDraft;
-  features?: ArtifactCollection;
+  features?: ArtifactCollection | undefined;
   featureError?: Error | null;
   pending: boolean;
   refreshRequired?: boolean;
@@ -7243,7 +7256,10 @@ function ProductStories({
     queries: storyList.map((story) =>
       concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
         workspaceId,
-        { storyArtifactId: story.id ?? undefined, storyPath: story.path },
+        omitUndefined({
+          storyArtifactId: story.id ?? undefined,
+          storyPath: story.path,
+        }),
         { query: { retry: false } },
       ),
     ),
@@ -7253,7 +7269,12 @@ function ProductStories({
     queries: pathBatches.map((paths) =>
       concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
         workspaceId,
-        { storyPath: paths, storyRevision: stories.data?.indexedRevision },
+        {
+          storyPath: paths,
+          ...(stories.data?.indexedRevision !== undefined
+            ? { storyRevision: stories.data?.indexedRevision }
+            : {}),
+        },
         { query: { retry: false } },
       ),
     ),
@@ -7347,7 +7368,10 @@ function ProductStories({
     filters.q || filters.status || filters.feature || filters.owner,
   );
 
-  const updateFilter = (patch: Partial<ReturnType<typeof productSearch>>) => {
+  type Filters = ReturnType<typeof productSearch>;
+  const updateFilter = (patch: {
+    [K in keyof Filters]?: Filters[K] | undefined;
+  }) => {
     const merged = { ...filters, ...patch };
     const cleaned = Object.fromEntries(
       Object.entries(merged).filter(([, v]) => Boolean(v)),

@@ -39,7 +39,7 @@ export interface StoryInlineFinding {
   draftQuote?: string;
   draftContentHash: string;
   contextRevision: string | null;
-  requirement?: { quote: string; path: string };
+  requirement?: { quote: string; path: string } | undefined;
   designObject?: {
     name: string;
     sourceId: string;
@@ -49,11 +49,13 @@ export interface StoryInlineFinding {
   };
   targetSection: StorySectionKey;
   match: QuoteMatch | null;
-  addAction?: {
-    area: string;
-    label: string;
-    text: string;
-  };
+  addAction?:
+    | {
+        area: string;
+        label: string;
+        text: string;
+      }
+    | undefined;
 }
 
 /**

@@ -97,10 +97,12 @@ function InlineDiffFindingCard({
   isActive: boolean;
   canDecide?: boolean;
   deciding?: boolean;
-  onSelect?: (findingId: string) => void;
-  onDecide?: (findingId: string, decision: ReviewFindingDecision) => void;
-  onAskAgent?: (finding: DiffReviewFinding) => void;
-  renderFindingActions?: (finding: DiffReviewFinding) => ReactNode;
+  onSelect?: ((findingId: string) => void) | undefined;
+  onDecide?:
+    ((findingId: string, decision: ReviewFindingDecision) => void) | undefined;
+  onAskAgent?: ((finding: DiffReviewFinding) => void) | undefined;
+  renderFindingActions?:
+    ((finding: DiffReviewFinding) => ReactNode) | undefined;
 }) {
   const { finding, outsideHunk } = item;
   const isResolved = finding.decision !== "open";
@@ -238,7 +240,9 @@ function InlineDiffFindingCard({
         </p>
         <FindingEvidence
           verificationReason={finding.verificationReason}
-          verifiersConfirmed={finding.verifiersConfirmed}
+          {...(finding.verifiersConfirmed !== undefined
+            ? { verifiersConfirmed: finding.verifiersConfirmed }
+            : {})}
           citation={outsideHunk ? finding.citation : null}
           rechecks={finding.rechecks}
         />
@@ -354,8 +358,9 @@ export default function UnifiedDiffViewer({
     decision: ReviewFindingDecision,
   ) => void;
   onSelectFinding?: (findingId: string) => void;
-  onAskAgent?: (finding: DiffReviewFinding) => void;
-  renderFindingActions?: (finding: DiffReviewFinding) => ReactNode;
+  onAskAgent?: ((finding: DiffReviewFinding) => void) | undefined;
+  renderFindingActions?:
+    ((finding: DiffReviewFinding) => ReactNode) | undefined;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const files = useMemo(() => {
@@ -554,9 +559,9 @@ export default function UnifiedDiffViewer({
           <FileDiff<AnnotationGroup>
             key={file.name}
             fileDiff={file}
-            lineAnnotations={
-              fileAnnotations?.length ? fileAnnotations : undefined
-            }
+            {...(fileAnnotations?.length
+              ? { lineAnnotations: fileAnnotations }
+              : {})}
             selectedLines={selectedLines}
             options={{
               diffStyle: split ? "split" : "unified",
@@ -565,9 +570,9 @@ export default function UnifiedDiffViewer({
               themeType: dark ? "dark" : "light",
               overflow: wrap ? "wrap" : "scroll",
             }}
-            renderHeaderMetadata={
-              anchoredList.length > 0
-                ? (_fileDiff: FileDiffMetadata) => (
+            {...(anchoredList.length > 0
+              ? {
+                  renderHeaderMetadata: (_fileDiff: FileDiffMetadata) => (
                     <div className="flex items-center gap-1.5 font-sans">
                       {openCount > 0 && highestOpen ? (
                         <span
@@ -592,12 +597,12 @@ export default function UnifiedDiffViewer({
                         </span>
                       ) : null}
                     </div>
-                  )
-                : undefined
-            }
-            renderAnnotation={
-              fileAnnotations?.length
-                ? (annotation) => {
+                  ),
+                }
+              : {})}
+            {...(fileAnnotations?.length
+              ? {
+                  renderAnnotation: (annotation) => {
                     const items = annotation.metadata?.items;
                     if (!items?.length) return null;
                     return (
@@ -617,9 +622,9 @@ export default function UnifiedDiffViewer({
                         ))}
                       </div>
                     );
-                  }
-                : undefined
-            }
+                  },
+                }
+              : {})}
           />
         );
       })}

@@ -94,7 +94,7 @@ interface HardenedGitOptions {
   allowProtocols: string;
   scopedAuth?: {
     url: string;
-    credential?: RepositoryCredential;
+    credential?: RepositoryCredential | undefined;
     defaultUsername?: string;
   };
   extraConfig?: Array<[string, string]>;

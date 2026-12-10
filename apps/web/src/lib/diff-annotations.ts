@@ -12,7 +12,7 @@ export interface DiffReviewFinding {
   severity: ReviewFindingSeverity;
   verifiersConfirmed?: number;
   verificationReason?: ReviewFinding["verificationReason"];
-  citationVerified?: boolean | null;
+  citationVerified?: boolean | null | undefined;
   citation?: ReviewFinding["citation"];
   rechecks?: ReviewFinding["rechecks"];
   title: string;

@@ -41,7 +41,7 @@ export type RunnerAppOptions = {
   checkoutRoot: string;
   allowLocalRepositories?: boolean;
   logger?: boolean;
-  commands?: CommandRunnerOptions;
+  commands?: CommandRunnerOptions | undefined;
 };
 
 class RepositoryError extends Error {
@@ -366,7 +366,7 @@ async function git(
   args: string[],
   options: {
     cwd?: string;
-    credential?: RepositoryCredential;
+    credential?: RepositoryCredential | undefined;
     maxBuffer?: number;
   } = {},
 ) {

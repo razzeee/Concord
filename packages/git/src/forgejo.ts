@@ -359,9 +359,9 @@ export function createForgejoProvider(
         : { "Content-Type": "application/json" }),
     };
     return getFetch()(`${repoBasePath(fullName)}/${suffix}`, {
-      method: init?.method,
+      method: init?.method ?? "GET",
       headers,
-      body: init?.body === undefined ? undefined : JSON.stringify(init.body),
+      ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       redirect: "error",
       signal: AbortSignal.timeout(init?.timeoutMs ?? 10_000),
     });
@@ -383,7 +383,7 @@ export function createForgejoProvider(
           authorization: `token ${token}`,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         signal: AbortSignal.timeout(10_000),
       });
     } catch {

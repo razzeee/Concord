@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
+  omitUndefined,
   questionOptionValue,
   type PendingQuestion,
   type QuestionResponse,
@@ -35,12 +36,14 @@ export function QuestionComposer({
   attached: boolean;
   refresh: () => void;
   stop: () => void;
-  queue?: {
-    index: number;
-    total: number;
-    onPrev: () => void;
-    onNext: () => void;
-  };
+  queue?:
+    | {
+        index: number;
+        total: number;
+        onPrev: () => void;
+        onNext: () => void;
+      }
+    | undefined;
   modelPicker: ReactNode;
   queuedInputs: number;
   children: ReactNode;
@@ -62,7 +65,18 @@ export function QuestionComposer({
   const answer = answers[step]!;
   function respond(data: QuestionResponse) {
     if (!locked)
-      mutation.mutate({ workspaceId, threadId, taskId: pending.taskId, data });
+      mutation.mutate({
+        workspaceId,
+        threadId,
+        taskId: pending.taskId,
+        data:
+          data.kind === "answered"
+            ? {
+                ...data,
+                answers: data.answers.map((answer) => omitUndefined(answer)),
+              }
+            : data,
+      });
   }
   function showStep(next: number) {
     setStep(next);

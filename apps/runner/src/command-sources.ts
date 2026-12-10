@@ -41,7 +41,7 @@ export type PreparedCommandSources = {
   sources: { kind: "context" | "code"; revision: string; path: string }[];
 };
 type Options = {
-  trustedHttpOrigins?: string[];
+  trustedHttpOrigins?: string[] | undefined;
   certificateAuthorityFile?: string;
   // This capability is only injected by local Git tests, never by a request.
   localRepository?: (source: Source) => string;
@@ -152,8 +152,10 @@ export async function createCommandSources(
     args: string[],
     settings: {
       cwd?: string;
-      credential?: CommandSourcePreparation["credentials"][number]["credential"];
-      url?: string;
+      credential?:
+        | CommandSourcePreparation["credentials"][number]["credential"]
+        | undefined;
+      url?: string | undefined;
       local?: boolean;
       signal?: AbortSignal;
       locks?: FileHandle[];

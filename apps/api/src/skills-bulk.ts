@@ -252,8 +252,8 @@ export async function bulkImportWorkspaceSkills(
     userId: string;
     requestId: string;
     reference: string;
-    subpath?: string;
-    skillPaths?: string[];
+    subpath?: string | undefined;
+    skillPaths?: string[] | undefined;
     useCases: AgentSkillUseCase[];
     enabled?: boolean;
   },

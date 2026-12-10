@@ -1,3 +1,4 @@
+import { omitUndefined } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -1205,7 +1206,7 @@ function EditAgentForm({
           updateAgent.mutate({
             workspaceId,
             agentId: agent.id,
-            data,
+            data: omitUndefined(data),
           });
         }}
       >

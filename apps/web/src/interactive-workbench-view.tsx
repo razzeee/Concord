@@ -1,7 +1,10 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { workbenchThreadPresenceEventSchema } from "@concord/contracts";
+import {
+  omitUndefined,
+  workbenchThreadPresenceEventSchema,
+} from "@concord/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -253,7 +256,7 @@ type NormalizedTranscriptItem = InteractiveThreadView["items"][number];
 type PairedToolStep = {
   id: string;
   toolName: string;
-  toolCallId?: string;
+  toolCallId?: string | undefined;
   argsText?: string;
   resultText?: string;
   isError: boolean;
@@ -283,7 +286,7 @@ function UserAvatar({
 }: {
   user: { id: string; name: string; email?: string };
   currentUserId: string;
-  currentAvatarUrl?: string | null;
+  currentAvatarUrl?: string | null | undefined;
 }) {
   return (
     <Avatar size="sm" className="size-4">
@@ -304,7 +307,7 @@ function CoViewerPresenceStack({
 }: {
   viewers: readonly WorkbenchThreadViewer[];
   currentUserId: string;
-  currentAvatarUrl?: string | null;
+  currentAvatarUrl?: string | null | undefined;
 }) {
   if (!currentUserId) return null;
   const coViewers = viewers.filter((v) => v.id !== currentUserId);
@@ -764,10 +767,10 @@ function groupTranscriptItems(
 
 export type WorkbenchRouteSearch = {
   thread?: string;
-  draft?: string;
-  findingDraft?: string;
-  newThread?: "1";
-  title?: string;
+  draft?: string | undefined;
+  findingDraft?: string | undefined;
+  newThread?: "1" | undefined;
+  title?: string | undefined;
 };
 
 export function InteractiveWorkbenchPanel({
@@ -781,7 +784,7 @@ export function InteractiveWorkbenchPanel({
   workspaceId: string;
   search: WorkbenchRouteSearch;
   onSelect: (
-    selection: { id: string; number?: number } | null,
+    selection: { id: string; number?: number | undefined } | null,
     opts?: { replace?: boolean },
   ) => void;
   onClearDraft: () => void;
@@ -977,7 +980,7 @@ export function InteractiveWorkbenchPanel({
       workspaceId,
       sessionId: cmd.request.analysisSessionId,
       commandId: cmd.id,
-      data: {
+      data: omitUndefined({
         note,
         expectedDigest: cmd.digest,
         expectedDestination: cmd.requestedDestination,
@@ -985,7 +988,7 @@ export function InteractiveWorkbenchPanel({
         ...(action === "approve" && options?.alwaysAllow
           ? { alwaysAllow: true }
           : {}),
-      },
+      }),
     });
   }
 
@@ -1415,10 +1418,10 @@ export function InteractiveWorkbenchPanel({
   );
   const remotePrs = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
-    {
+    omitUndefined({
       repositoryKind: "primary_application",
       include: thread?.pullRequestNumber ?? undefined,
-    },
+    }),
     {
       query: {
         enabled: Boolean(
@@ -1526,7 +1529,7 @@ export function InteractiveWorkbenchPanel({
   function sendReview(recheck?: FindingRecheckTarget) {
     reviewPr.mutate({
       workspaceId,
-      data: {
+      data: omitUndefined({
         mode: "human",
         pullRequestNumber: thread!.pullRequestNumber!,
         repositoryKind: "primary_application",
@@ -1538,7 +1541,7 @@ export function InteractiveWorkbenchPanel({
               model: selectedModel.model,
             }
           : {}),
-      },
+      }),
     });
   }
 
@@ -1640,11 +1643,13 @@ export function InteractiveWorkbenchPanel({
     const snapshot = storiesQuery.data;
     if (!snapshot) return;
     const title = story.title ?? story.path;
-    setNewThreadSeed({
-      title: `Implement: ${title}`,
-      prompt: `Implement the product story "${title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
-      story: threadStoryPin(story, snapshot.indexedRevision),
-    });
+    setNewThreadSeed(
+      omitUndefined({
+        title: `Implement: ${title}`,
+        prompt: `Implement the product story "${title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+        story: threadStoryPin(story, snapshot.indexedRevision),
+      }),
+    );
     setNewThreadDialogOpen(true);
   }
 
@@ -2055,11 +2060,11 @@ export function InteractiveWorkbenchPanel({
     mergePr.mutate({
       workspaceId,
       number: String(prNumber),
-      data: {
+      data: omitUndefined({
         strategy: "merge",
         deleteBranch: true,
         expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
-      },
+      }),
     });
   }
 
@@ -2702,10 +2707,10 @@ export function InteractiveWorkbenchPanel({
                     <Link
                       to="/$workspaceSlug/artifacts/$"
                       params={{ workspaceSlug, _splat: thread.storyPath }}
-                      search={{
+                      search={omitUndefined({
                         product: true,
                         rev: thread.storyRevision ?? undefined,
-                      }}
+                      })}
                       className="font-medium text-primary hover:underline"
                     >
                       {thread.storyRevision
@@ -2796,10 +2801,10 @@ export function InteractiveWorkbenchPanel({
                   <Link
                     to="/$workspaceSlug/delivery"
                     params={{ workspaceSlug }}
-                    search={{
+                    search={omitUndefined({
                       pr: thread.pullRequestNumber,
                       prUrl: thread.pullRequestUrl ?? undefined,
-                    }}
+                    })}
                     className={buttonVariants({
                       variant: "outline",
                       size: "sm",
@@ -4130,10 +4135,10 @@ export function InteractiveWorkbenchPanel({
                         onClick={() =>
                           reviewPr.mutate({
                             workspaceId,
-                            data: {
+                            data: omitUndefined({
                               ...reviewPr.variables.data,
                               retryRequestId: reviewPr.error.requestId,
-                            },
+                            }),
                           })
                         }
                       >

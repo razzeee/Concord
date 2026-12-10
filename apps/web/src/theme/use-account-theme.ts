@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  omitUndefined,
   DEFAULT_THEME_CONFIG,
   MAX_CUSTOM_THEMES,
   MAX_THEME_NAME_LENGTH,
@@ -55,6 +56,21 @@ function buildThemeApplyPayload(
   return nextPreference
     ? { themePreference: nextPreference, themeConfig: updatedConfig }
     : { themeConfig: updatedConfig };
+}
+
+function themeRequest({ themePreference, themeConfig }: UpdateThemePreference) {
+  return omitUndefined({
+    themePreference,
+    themeConfig: themeConfig && {
+      ...themeConfig,
+      customThemes: themeConfig.customThemes.map(({ variants, ...theme }) =>
+        omitUndefined({
+          ...theme,
+          variants: variants && omitUndefined(variants),
+        }),
+      ),
+    },
+  });
 }
 
 export function useAccountTheme(
@@ -137,18 +153,18 @@ export function useAccountTheme(
       supportsDark,
       half,
     );
-    mutation.mutate({ data });
+    mutation.mutate({ data: themeRequest(data) });
   };
 
   const resetToDefault = () => {
     mutation.mutate({
-      data: {
+      data: themeRequest({
         themeConfig: {
           ...currentConfig,
           lightThemeId: "default",
           darkThemeId: "default",
         },
-      },
+      }),
     });
   };
 
@@ -190,7 +206,7 @@ export function useAccountTheme(
       : { themeConfig: baseConfig };
 
     try {
-      await mutation.mutateAsync({ data });
+      await mutation.mutateAsync({ data: themeRequest(data) });
       return true;
     } catch {
       return false;
@@ -210,7 +226,7 @@ export function useAccountTheme(
           : currentConfig.darkThemeId,
       customThemes,
     };
-    mutation.mutate({ data: { themeConfig: nextConfig } });
+    mutation.mutate({ data: themeRequest({ themeConfig: nextConfig }) });
   };
 
   const duplicateCustomTheme = (id: string) => {

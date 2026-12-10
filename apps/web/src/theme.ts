@@ -33,7 +33,7 @@ export type ThemeApplyInput =
   | ThemePreference
   | {
       themePreference: ThemePreference;
-      themeConfig?: ThemeConfig;
+      themeConfig?: ThemeConfig | undefined;
     };
 
 type ThemeRoot = {

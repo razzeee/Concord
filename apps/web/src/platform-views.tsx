@@ -40,6 +40,7 @@ import {
   type ImpactDraftContext,
 } from "./save-impact-draft.js";
 import {
+  omitUndefined,
   penpotReviewTarget,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
@@ -494,7 +495,7 @@ export function AgentWorkbenchView({
   onSelect: (
     selection: {
       id: string;
-      number?: number;
+      number?: number | undefined;
     } | null,
     opts?: { replace?: boolean },
   ) => void;
@@ -531,7 +532,7 @@ export function DraftAiReviewCard({
   workspaceId: string;
   draftId: string;
   draftUpdatedAt: string;
-  addFinding?: (area: string, text: string) => void;
+  addFinding?: ((area: string, text: string) => void) | undefined;
   addDesignLink?: (path: string) => void;
   dirty: boolean;
   inlineIntegrated?: boolean;
@@ -741,11 +742,11 @@ export function DraftAiReviewCard({
                 reviewMutation.mutate({
                   workspaceId,
                   draftId,
-                  data: {
+                  data: omitUndefined({
                     ...selection,
                     preflightDigest:
                       kind === "feature" ? preflight.data?.digest : undefined,
-                  },
+                  }),
                 })
               }
             >
@@ -1347,8 +1348,8 @@ export function ImplementStoryCard({
   path: string;
   title: string;
   revision: string;
-  activeThreadNumber?: number;
-  targetRepositoryId?: string;
+  activeThreadNumber?: number | undefined;
+  targetRepositoryId?: string | undefined;
   relatedPrs: WorkspacePullRequest[];
 }) {
   const navigate = useNavigate();
@@ -1395,7 +1396,7 @@ export function ImplementStoryCard({
     const basePrompt = renderPromptTemplate(workbenchTemplate, { title, path });
     startInteractiveMutation.mutate({
       workspaceId,
-      data: {
+      data: omitUndefined({
         title: `Implement: ${title}`,
         storyArtifactId: artifactId,
         repositoryId: readiness.application?.id,
@@ -1413,7 +1414,7 @@ export function ImplementStoryCard({
               model: selectedModel.model,
             }
           : {}),
-      },
+      }),
     });
   }
   return (
@@ -1584,7 +1585,7 @@ function MappingHistory({
   objectId: string;
   pinned: string | null;
   current: string | null;
-  feature?: MappedFeature;
+  feature?: MappedFeature | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const history =
@@ -1690,8 +1691,8 @@ export function StoryDesignLinksCard({
   artifactPath?: string;
   artifactRevision: string;
   connectionId: string;
-  featurePath?: string;
-  draftContext?: ImpactDraftContext;
+  featurePath?: string | undefined;
+  draftContext?: ImpactDraftContext | undefined;
   hasDesignCapability?: boolean;
   canManageSources?: boolean;
   canEdit: boolean;
@@ -1757,12 +1758,12 @@ export function StoryDesignLinksCard({
     generateMockupMutation.mutate({
       workspaceId,
       storyArtifactId,
-      data: {
+      data: omitUndefined({
         sourceId: destination.sourceId,
         artifactRevision: mockupRevision,
         instruction: mockupPrompt.trim() || undefined,
         replaceBoardId: replaceBoardId || undefined,
-      },
+      }),
     });
   }
 
@@ -2437,7 +2438,10 @@ function DeliveryPrDiffPanel({
     concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(
       workspaceId,
       String(prNumber),
-      { repositoryKind, expectedHeadRevision: headRevision ?? undefined },
+      omitUndefined({
+        repositoryKind,
+        expectedHeadRevision: headRevision ?? undefined,
+      }),
     );
 
   const allFindings = useMemo<DiffReviewFinding[]>(() => {
@@ -2655,8 +2659,8 @@ export function DeliveryHubView({
   workspaceId: string;
   canEdit: boolean;
   canUseEngineering?: boolean;
-  initialPrNumber?: number;
-  initialPrUrl?: string;
+  initialPrNumber?: number | undefined;
+  initialPrUrl?: string | undefined;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -2692,7 +2696,7 @@ export function DeliveryHubView({
     workspaceId,
     {
       delivery: "true",
-      include: initialPrNumber,
+      ...(initialPrNumber !== undefined ? { include: initialPrNumber } : {}),
       ...(contextRepository ? { repositoryKind } : {}),
     },
     {
@@ -3159,7 +3163,10 @@ export function DeliveryHubView({
                 <Link
                   to="/$workspaceSlug/artifacts/$"
                   params={{ workspaceSlug, _splat: pr.storyPath }}
-                  search={{ product: true, rev: pr.storyRevision ?? undefined }}
+                  search={omitUndefined({
+                    product: true,
+                    rev: pr.storyRevision ?? undefined,
+                  })}
                   className="text-xs font-medium text-primary hover:underline"
                 >
                   {pr.storyRevision
@@ -3391,10 +3398,10 @@ export function DeliveryHubView({
                       setReviewingPr(data?.pullRequestNumber ?? null);
                       reviewPrMutation.mutate({
                         workspaceId,
-                        data: {
+                        data: omitUndefined({
                           ...data,
                           retryRequestId: reviewPrMutation.error.requestId,
-                        },
+                        }),
                       });
                     }}
                   >

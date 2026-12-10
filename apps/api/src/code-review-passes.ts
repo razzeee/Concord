@@ -58,10 +58,10 @@ export function reviewTranscript(
     reviewId: string;
     requestedTarget: {
       repositoryKind: RepositoryKind;
-      pullRequestNumber?: number;
-      expectedHeadRevision?: string;
-      expectedPullRequestUrl?: string;
-      recheckFindingId?: string;
+      pullRequestNumber?: number | undefined;
+      expectedHeadRevision?: string | undefined;
+      expectedPullRequestUrl?: string | undefined;
+      recheckFindingId?: string | undefined;
     };
     provider: string;
     model: string;

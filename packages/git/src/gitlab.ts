@@ -127,7 +127,7 @@ function parseWebhookMergeRequest(payload: Record<string, unknown>): {
   action: string;
   pullRequest: GitForgePullRequest;
   sourceTimestamp: string;
-  reviewer?: string;
+  reviewer?: string | undefined;
 } {
   const project = isRecord(payload.project) ? payload.project : null;
   const attrs = isRecord(payload.object_attributes)
@@ -508,7 +508,7 @@ export function createGitLabProvider(
         accept: "application/json",
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });

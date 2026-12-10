@@ -74,7 +74,7 @@ export function registerOidcRoutes(
   app: FastifyInstance,
   db: Database,
   options: {
-    oidc?: OidcOptions;
+    oidc?: OidcOptions | undefined;
     webOrigin: string;
     cookieSecure: boolean;
     repositoryEncryptionKey: string;

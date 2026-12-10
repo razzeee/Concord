@@ -236,13 +236,14 @@ function InlineStoryFindingCard({
 }: {
   workspaceId: string;
   finding: StoryInlineFinding;
-  ordinal?: number;
+  ordinal?: number | undefined;
   isActive: boolean;
   disabled: boolean;
   applied: boolean;
   onSelect: (id: string) => void;
   onApply?: (finding: StoryInlineFinding) => void;
-  onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
+  onFocusInEditor?:
+    ((section: StorySectionKey, quote: string) => void) | undefined;
 }) {
   const workspaceSlug = useWorkspaceSlug(workspaceId);
   const style = CATEGORY_STYLE[finding.category];
@@ -429,10 +430,11 @@ export function AnnotatedStoryPreview({
   report?: StoryAiReport | null;
   isStale?: boolean;
   sourcesChanged?: boolean;
-  addFinding?: (area: string, text: string) => void;
-  activeFindingId?: string | null;
-  onSelectFinding?: (id: string | null) => void;
-  onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
+  addFinding?: ((area: string, text: string) => void) | undefined;
+  activeFindingId?: string | null | undefined;
+  onSelectFinding?: ((id: string | null) => void) | undefined;
+  onFocusInEditor?:
+    ((section: StorySectionKey, quote: string) => void) | undefined;
   markdownClassName?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);

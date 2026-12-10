@@ -23,8 +23,8 @@ export interface StagedWorkbenchFile {
   sizeBytes: number;
   status: "uploading" | "ready" | "error";
   progress: number;
-  uploadedId?: string;
-  error?: string;
+  uploadedId?: string | undefined;
+  error?: string | undefined;
 }
 
 const MAX_FILE_MB = Math.round(WORKBENCH_MAX_FILE_BYTES / (1024 * 1024));

@@ -699,8 +699,8 @@ const builtinMap = new Map<string, BuiltinThemePreset>(
 );
 
 export function getCustomThemePolarities(custom: CustomTheme): {
-  light?: ThemeColors;
-  dark?: ThemeColors;
+  light?: ThemeColors | undefined;
+  dark?: ThemeColors | undefined;
 } {
   return {
     light:

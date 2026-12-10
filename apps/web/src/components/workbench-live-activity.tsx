@@ -93,7 +93,7 @@ export function WorkbenchActiveToolsTrace({
   nestedTools,
 }: {
   activeTools: readonly InteractiveActiveTool[];
-  nestedTools?: readonly InteractiveNestedTool[];
+  nestedTools?: readonly InteractiveNestedTool[] | undefined;
 }) {
   const { byParentId, orphanNestedTools } = groupNestedToolsByParent(
     activeTools,

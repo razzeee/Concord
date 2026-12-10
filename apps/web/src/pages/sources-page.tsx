@@ -1,4 +1,4 @@
-import { gitForgeConnectionSchema } from "@concord/contracts";
+import { omitUndefined, gitForgeConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Link } from "@tanstack/react-router";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
@@ -1419,16 +1419,16 @@ function RepositoryForm({
           {
             workspaceId,
             kind,
-            data: {
+            data: omitUndefined({
               url: String(data.get("url")),
               ref: String(data.get("ref")),
               credential: token
                 ? { token, ...(username ? { username } : {}) }
                 : undefined,
               clearCredential,
-            },
+            }),
           },
-          { onSuccess: onSaved },
+          onSaved ? { onSuccess: onSaved } : undefined,
         );
       }}
     >

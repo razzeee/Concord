@@ -52,7 +52,7 @@ interface PendingOutgoingRequest {
 export interface JsonRpcTransportOptions {
   input: Readable;
   output: Writable;
-  stderr?: Writable;
+  stderr?: Writable | undefined;
   onRequest: (
     method: string,
     params: unknown,
@@ -75,11 +75,11 @@ function isValidId(value: unknown): value is string | number {
 
 export class JsonRpcTransport {
   private readonly output: Writable;
-  private readonly stderr?: Writable;
+  private readonly stderr: Writable | undefined;
   private readonly rl: Interface;
   private readonly onRequest: JsonRpcTransportOptions["onRequest"];
   private readonly onNotification?: JsonRpcTransportOptions["onNotification"];
-  private readonly onClose?: () => void;
+  private readonly onClose: (() => void) | undefined;
   private readonly pendingOutgoing = new Map<
     string | number,
     PendingOutgoingRequest

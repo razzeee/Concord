@@ -38,8 +38,12 @@ function makeCommand(
     id: overrides.id ?? "cmd-1",
     status: overrides.status ?? "waiting_for_approval",
     requestedByUserId: overrides.requestedByUserId ?? "user-1",
-    requestedDestination: overrides.requestedDestination,
-    requestedSecretName: overrides.requestedSecretName,
+    ...(overrides.requestedDestination !== undefined
+      ? { requestedDestination: overrides.requestedDestination }
+      : {}),
+    ...(overrides.requestedSecretName !== undefined
+      ? { requestedSecretName: overrides.requestedSecretName }
+      : {}),
     request: {
       command: {
         executable: overrides.executable ?? "node",

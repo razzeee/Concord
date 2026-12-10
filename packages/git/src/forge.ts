@@ -116,8 +116,8 @@ export interface GitForgeWriteFileInput {
   branch: string;
   content: string;
   message: string;
-  sha?: string;
-  lastCommitId?: string;
+  sha?: string | undefined;
+  lastCommitId?: string | undefined;
 }
 
 export interface GitForgeDeleteFileInput {
@@ -269,7 +269,7 @@ export interface GitForgePullRequestEvent {
 
 export interface GitForgePullRequestReviewEvent {
   repositoryId: number;
-  reviewer?: string;
+  reviewer?: string | undefined;
   action: "approved" | "rejected";
   pullRequest: GitForgePullRequest;
   sourceTimestamp: string;
@@ -296,7 +296,7 @@ export type GitForgeWebhookEventKind =
 export interface GitForgeWebhookHeaders {
   deliveryId: string;
   event: string;
-  signature?: string;
+  signature?: string | undefined;
 }
 
 export interface GitForgeWebhookAdapter {
