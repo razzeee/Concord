@@ -11115,7 +11115,16 @@ export function registerPlatformExtensionRoutes(
           db
             .select({ id: analysisSessionFindings.id })
             .from(analysisSessionFindings)
-            .where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)),
+            .innerJoin(
+              analysisSessions,
+              eq(
+                analysisSessions.id,
+                analysisSessionFindings.analysisSessionId,
+              ),
+            )
+            .where(
+              visibleWorkspaceAnalysisSessions(ctx.workspaceId, ctx.user.id),
+            ),
           db
             .select({
               outcome: commandReviews.outcome,
