@@ -79,9 +79,9 @@ Read the matching document before changing code in that area:
 
 ## Agent skills
 
-Use [Unslop](.agents/skills/unslop/SKILL.md) when writing documentation or UI copy.
+Use [Unslop](.agents/skills/unslop/SKILL.md) every time you write or edit documentation or UI copy.
 
-Run [no-comments](.agents/skills/no-comments/SKILL.md) to review comments and lint suppressions in a diff.
+Run [no-comments](.agents/skills/no-comments/SKILL.md) on every diff before handoff, even if you expect no comments or lint suppressions.
 
 ### Issue tracker
 
