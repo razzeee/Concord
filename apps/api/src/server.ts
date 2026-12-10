@@ -56,9 +56,9 @@ const app = await createApp({
   databaseUrl,
   oidc: readOidcOptions(process.env),
   runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN,
-  workbenchNotificationToken:
-    process.env.RUNNER_VERIFICATION_TOKEN ||
-    workbenchNotificationToken(repositoryEncryptionKey),
+  workbenchNotificationToken: workbenchNotificationToken(
+    repositoryEncryptionKey,
+  ),
   commandArtifacts,
   browserRunnerReady: async () => {
     const capabilities = await readRunnerCapabilities(

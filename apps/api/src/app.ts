@@ -448,8 +448,7 @@ export async function createApp(options: AppOptions) {
         skillResolver: options.skillResolver,
         commandArtifacts: options.commandArtifacts,
         browserRunnerReady: options.browserRunnerReady,
-        internalToken:
-          options.workbenchNotificationToken ?? options.runnerVerificationToken,
+        internalToken: options.workbenchNotificationToken,
       }),
     );
     async function notifyWorkbenchCommandTerminalBestEffort(

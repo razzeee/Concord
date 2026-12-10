@@ -13293,13 +13293,15 @@ export function registerPlatformExtensionRoutes(
       .from(commandRequests)
       .where(eq(commandRequests.id, commandId))
       .limit(1);
-    if (!command) {
+    if (!command && !expected) {
       return { delivered: false, status: "command_not_found" };
     }
-    const link = parseWorkbenchCommandLink(
-      command.agentEventIdentity,
-      command.workbenchCapture,
-    );
+    const link = command
+      ? parseWorkbenchCommandLink(
+          command.agentEventIdentity,
+          command.workbenchCapture,
+        )
+      : expected;
     if (
       !link ||
       (expected &&
@@ -13308,7 +13310,9 @@ export function registerPlatformExtensionRoutes(
     ) {
       return { delivered: false, status: "not_workbench" };
     }
-    const terminalResult = await loadWorkbenchCommandResult(db, command.id);
+    const terminalResult = command
+      ? await loadWorkbenchCommandResult(db, command.id)
+      : null;
     if (!terminalResult && !expected) {
       return { delivered: false, status: "not_terminal" };
     }
@@ -13318,7 +13322,9 @@ export function registerPlatformExtensionRoutes(
       .where(
         and(
           eq(interactiveThreads.id, link.threadId),
-          eq(interactiveThreads.workspaceId, command.workspaceId),
+          command
+            ? eq(interactiveThreads.workspaceId, command.workspaceId)
+            : eq(interactiveThreads.status, "active"),
         ),
       )
       .limit(1);
@@ -13332,7 +13338,7 @@ export function registerPlatformExtensionRoutes(
         getOrOpenInteractiveSession(thread.id, () =>
           resolveInteractiveContext(
             thread.workspaceId,
-            command.requestedByUserId,
+            command?.requestedByUserId ?? thread.createdByUserId,
             thread,
           ),
         ),
