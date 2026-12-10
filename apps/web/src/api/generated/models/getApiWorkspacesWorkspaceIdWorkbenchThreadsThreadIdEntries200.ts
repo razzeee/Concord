@@ -11,4 +11,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200 = {
   /** @nullable */
   beforeEntryId: string | null;
   hasEarlier: boolean;
+  linkId?: string;
 };

@@ -2824,7 +2824,12 @@ export const workbenchThreadEntriesPageSchema = z.object({
   items: z.array(interactiveTranscriptItemSchema),
   beforeEntryId: z.string().nullable(),
   hasEarlier: z.boolean(),
+  linkId: z.string().optional(),
 });
+export const workbenchMessageLinkSchema = z
+  .string()
+  .regex(/^\d+(?:\.[a-f0-9]{64})?$/)
+  .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
 export const workbenchSearchQuerySchema = z.object({
   q: z.string().trim().min(1).max(240),
   offset: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
@@ -2834,6 +2839,7 @@ export const workbenchSearchPageSchema = z.object({
   items: z.array(
     z.object({
       entryId: z.string(),
+      linkId: workbenchMessageLinkSchema,
       kind: z.enum(["user", "assistant", "question"]),
       passage: z.string(),
       prompt: z.string().optional(),

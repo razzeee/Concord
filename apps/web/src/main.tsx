@@ -62,7 +62,7 @@ import {
   type UpdateThemePreference,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
-  workbenchNonNegativeIntParamSchema,
+  workbenchMessageLinkSchema,
   workbenchSearchQuerySchema,
   type IndexedContextArtifact,
 } from "@concord/contracts";
@@ -905,7 +905,7 @@ const workbenchThreadRoute = createRoute({
   validateSearch: (
     search: Record<string, unknown>,
   ): { draft?: string; findingDraft?: string; message?: string } => {
-    const message = workbenchNonNegativeIntParamSchema.safeParse(
+    const message = workbenchMessageLinkSchema.safeParse(
       typeof search.message === "number"
         ? String(search.message)
         : search.message,
@@ -917,7 +917,9 @@ const workbenchThreadRoute = createRoute({
       ...(typeof search.findingDraft === "string" && search.findingDraft
         ? { findingDraft: search.findingDraft }
         : {}),
-      ...(message.success ? { message: String(message.data) } : {}),
+      ...(message.success
+        ? { message: message.data.replace(/^\d+/, (id) => String(Number(id))) }
+        : {}),
     };
   },
   beforeLoad: ({ params: { threadNumber } }) => {

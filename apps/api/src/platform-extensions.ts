@@ -118,6 +118,7 @@ import {
   postWorkbenchMessageSchema,
   workbenchMessageRequestIdSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchMessageLinkSchema,
   workbenchSearchQuerySchema,
   workbenchThreadEntriesQuerySchema,
   workbenchPermissionModeSchema,
@@ -9554,15 +9555,21 @@ export function registerPlatformExtensionRoutes(
         entryId: string;
       };
       const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
-      const target = workbenchNonNegativeIntParamSchema.parse(entryId);
+      const linkId = workbenchMessageLinkSchema.parse(entryId);
+      const target = Number(linkId.split(".")[0]);
       const current = await requireReadableJournalThread(ctx, thread);
       const page = await readInteractiveEntryContext(
         current.storagePath,
         target,
         legacyWorkbenchQuestionAttribution(db, current.id),
+        current.startedBySchedule,
       );
       const confirmed = await requireReadableJournalThread(ctx, current);
-      if (!page || confirmed.storagePath !== current.storagePath)
+      if (
+        !page ||
+        confirmed.storagePath !== current.storagePath ||
+        (linkId.includes(".") && linkId !== page.linkId)
+      )
         throw new ExtensionHttpError(
           404,
           "message_not_found",

@@ -48,6 +48,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 9).toString("base64"),
       logger: false,
+      rateLimitEnabled: false,
     });
   }
 
@@ -264,25 +265,27 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect(readable.json()).toMatchObject({
         total: 2,
         items: expect.arrayContaining([
-          {
+          expect.objectContaining({
             thread: expect.objectContaining({
               id: shared.id,
               title: shared.title,
             }),
             entryId: "2",
+            linkId: expect.stringMatching(/^2\.[a-f0-9]{64}$/),
             kind: "user",
             passage: "Check the gearbox wiring",
             speaker: "Mira",
             timestamp: "2026-10-10T09:00:00.000Z",
-          },
-          {
+          }),
+          expect.objectContaining({
             thread: expect.objectContaining({ id: shared.id }),
             entryId: "4",
+            linkId: expect.stringMatching(/^4\.[a-f0-9]{64}$/),
             kind: "assistant",
             passage: "The gearbox uses `request_command`.",
             speaker: "Assistant",
             timestamp: "2026-10-10T09:00:00.000Z",
-          },
+          }),
         ]),
       });
       expect((await search(ownerCookie, "classified")).json().items).toEqual(
@@ -426,7 +429,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
 
   test(
     "finds live and archived messages during backfill and counts coverage only for readable journals",
-    { timeout: 45_000 },
+    { timeout: 60_000 },
     async () => {
       const restricted = await createThread(
         personalAgentId,
@@ -608,6 +611,42 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         total: 3,
       });
       const journalPath = join(historical.storagePath, "session.sqlite");
+      const submissions = new DatabaseSync(journalPath);
+      try {
+        submissions.exec("DELETE FROM submissions WHERE id = 2");
+        await expect
+          .poll(
+            async () => (await search(readerCookie, "bronze sprocket")).json(),
+            {
+              timeout: 20_000,
+            },
+          )
+          .toMatchObject({ complete: true, total: 0 });
+        submissions.exec(
+          'INSERT INTO submissions VALUES (2, 1, \'{"entry":350,"type":"input"}\')',
+        );
+      } finally {
+        submissions.close();
+      }
+      await expect
+        .poll(
+          async () => (await search(readerCookie, "bronze sprocket")).json(),
+          {
+            timeout: 20_000,
+          },
+        )
+        .toMatchObject({ complete: true, total: 1 });
+      const { linkId } = (await search(readerCookie, "bronze sprocket")).json()
+        .items[0];
+      const originalLink = `/api/workspaces/${workspaceId}/workbench/threads/${historical.id}/entries/${linkId}`;
+      expect(
+        (
+          await app.inject({
+            url: originalLink,
+            headers: { cookie: readerCookie },
+          })
+        ).statusCode,
+      ).toBe(200);
       const replacementPath = `${journalPath}.replacement`;
       await copyFile(journalPath, replacementPath);
       const replacement = new DatabaseSync(replacementPath);
@@ -626,6 +665,14 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       expect((await search(readerCookie, "bronze sprocket")).json().total).toBe(
         0,
       );
+      expect(
+        (
+          await app.inject({
+            url: originalLink,
+            headers: { cookie: readerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
       await expect
         .poll(
           async () =>

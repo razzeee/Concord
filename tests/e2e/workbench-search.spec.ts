@@ -72,8 +72,10 @@ test("searches Workbench messages from the rail and command palette", async ({
   let copperArrived = false;
   const followUp = "We can ship the importer fix.";
   let followUpSent = false;
+  const linkId = (entryId: string) => `${entryId}.${"a".repeat(64)}`;
   const resultFor = (entryId: string, snippet: string) => ({
     entryId,
+    linkId: linkId(entryId),
     kind: "user",
     passage: snippet,
     speaker: "Sam",
@@ -83,7 +85,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   async function handleApi(route: Route) {
     const url = new URL(route.request().url());
-    const path = url.pathname;
+    const path = url.pathname.replace(/(\/entries\/\d+)\.[a-f0-9]{64}$/, "$1");
     if (!path.startsWith("/api/")) return route.continue();
     if (
       path === `${root}/threads/${historical.number}` &&
@@ -343,7 +345,7 @@ test("searches Workbench messages from the rail and command palette", async ({
   expect(new URL(copied).pathname).toBe(
     `/platform/workbench/${historical.number}`,
   );
-  expect(new URL(copied).search).toBe("?message=7");
+  expect(new URL(copied).searchParams.get("message")).toBe(linkId("7"));
   await page.goBack();
   await expect(input).toHaveValue("legacy importer");
   await expect(olderResult).toBeInViewport();
