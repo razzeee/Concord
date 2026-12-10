@@ -1,3 +1,5 @@
+import { workbenchClientTransport } from "@concord/contracts";
+
 export interface BridgeConfig {
   url: string;
   workspaceId: string;
@@ -29,18 +31,7 @@ function normalizeBaseUrl(raw: string): string | null {
   const trimmed = raw.trim().replace(/\/+$/, "");
   if (!trimmed) return null;
   try {
-    const parsed = new URL(trimmed);
-    const local =
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "[::1]" ||
-      /^127\.\d+\.\d+\.\d+$/.test(parsed.hostname);
-    if (
-      parsed.protocol !== "https:" &&
-      !(local && parsed.protocol === "http:")
-    ) {
-      return null;
-    }
-    return trimmed;
+    return workbenchClientTransport(new URL(trimmed)) ? trimmed : null;
   } catch {
     return null;
   }

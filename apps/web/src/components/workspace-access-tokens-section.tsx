@@ -7,9 +7,10 @@ import {
   CopyIcon,
   XIcon,
 } from "lucide-react";
-import type {
-  WorkspaceAccessToken,
-  WorkspaceAccessTokenScope,
+import {
+  workbenchClientTransport,
+  type WorkspaceAccessToken,
+  type WorkspaceAccessTokenScope,
 } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -192,13 +193,9 @@ export function WorkspaceAccessTokensSection({
     );
   };
 
-  const { hostname, protocol, origin } = window.location;
-  const loopback =
-    hostname === "localhost" ||
-    hostname === "[::1]" ||
-    /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  const transport = workbenchClientTransport(window.location);
   const providerEnvironment = {
-    CONCORD_URL: protocol === "https:" || loopback ? origin : "",
+    CONCORD_URL: transport ? window.location.origin : "",
     CONCORD_WORKSPACE_ID: workspaceId,
   };
   const acpSnippet = JSON.stringify(
@@ -277,8 +274,8 @@ export function WorkspaceAccessTokensSection({
                   </>
                 ) : (
                   <p>
-                    Download unavailable. Ask your Concord administrator for the
-                    bridge.
+                    Download unavailable. Ask your Concord administrator for
+                    concord-acp.
                   </p>
                 )}
               </li>
@@ -309,7 +306,7 @@ export function WorkspaceAccessTokensSection({
                   ))}
                 </ul>
                 <p className="text-muted-foreground">
-                  {loopback
+                  {transport === "loopback"
                     ? "On a remote T3 host, use a reachable HTTPS address instead of loopback."
                     : "The HTTPS address must be reachable from T3 Code."}
                 </p>
@@ -517,6 +514,10 @@ export function WorkspaceAccessTokensSection({
             </button>
             {showSnippet ? (
               <div className="mt-2.5 space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  If concord-acp is not on PATH, set <code>command</code> to the
+                  executable&apos;s full path.
+                </p>
                 <pre className="overflow-x-auto rounded-md border border-border/80 bg-muted/35 p-3 font-mono text-[0.7rem] leading-5 text-foreground">
                   {acpSnippet}
                 </pre>

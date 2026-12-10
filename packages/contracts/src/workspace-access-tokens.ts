@@ -2,6 +2,20 @@ import { z } from "zod";
 
 const idSchema = z.string().uuid();
 
+export function workbenchClientTransport({
+  protocol,
+  hostname,
+}: Pick<URL, "protocol" | "hostname">) {
+  if (protocol !== "https:" && protocol !== "http:") return null;
+  if (
+    hostname === "localhost" ||
+    hostname === "[::1]" ||
+    /^127\.\d+\.\d+\.\d+$/.test(hostname)
+  )
+    return "loopback";
+  return protocol === "https:" ? "https" : null;
+}
+
 export const workspaceAccessTokenScopeSchema = z.enum([
   "workbench:read",
   "workbench:write",
