@@ -5318,6 +5318,14 @@ export function registerPlatformExtensionRoutes(
       const { forge, fullName } = repository;
       const provider = parseGitForgeType(forge.provider);
       const repositoryUrl = `${forge.baseUrl.replace(/\/+$/, "")}/${fullName}`;
+      const source = {
+        connectionId: repository.id,
+        repositoryKind: repository.pin.kind,
+        sourceGeneration: repository.pin.sourceGeneration,
+        repositoryFullName: fullName,
+        repositoryUrl,
+        provider,
+      };
       try {
         const client = forgeDelivery(
           forge.provider,
@@ -5498,12 +5506,7 @@ export function registerPlatformExtensionRoutes(
         }
         return {
           delivery,
-          connectionId: repository.id,
-          repositoryKind: repository.pin.kind,
-          sourceGeneration: repository.pin.sourceGeneration,
-          repositoryFullName: fullName,
-          repositoryUrl,
-          provider,
+          ...source,
           pullRequests: await Promise.all(
             raw.map(async (pr) => {
               const thread = threadByPrUrl.get(pr.url);
@@ -5558,9 +5561,7 @@ export function registerPlatformExtensionRoutes(
         };
       } catch {
         return {
-          repositoryFullName: fullName,
-          repositoryUrl,
-          provider,
+          ...source,
           pullRequests: [],
           delivery: { unavailable: true },
         };

@@ -782,6 +782,33 @@ for (const theme of ["light", "dark"] as const) {
     await queueRow.screenshot({
       path: test.info().outputPath("queue-open-findings.png"),
     });
+    const pinnedDetail = await queueRow.getAttribute("href");
+    await page.route("**/pull-requests?**", (route) =>
+      route.fulfill({
+        json: {
+          pullRequests: [],
+          repositoryFullName: "acme/billing",
+          delivery: { unavailable: true },
+        },
+      }),
+    );
+    await page.goto(pinnedDetail!);
+    const savedHistory = page.getByRole("region", {
+      name: "Saved review history",
+    });
+    await expect(savedHistory.getByText(findings[0]!.title)).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Re-run review" }),
+    ).toHaveCount(0);
+    await page.goto(`/acme-billing/delivery?connectionId=${connectionId}`);
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "Could not load pull requests" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Other code reviews", { exact: false }),
+    ).toHaveCount(0);
   });
 
   test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({

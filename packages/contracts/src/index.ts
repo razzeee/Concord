@@ -1973,16 +1973,16 @@ export const codeReviewSourceQuerySchema = z.object({
 const reviewHistorySourceQuerySchema = codeReviewSourceQuerySchema.extend({
   unversionedOnly: z.literal("true").optional(),
 });
+const reviewPrNumber = z.coerce.number().int().positive().max(2147483647);
 export const reviewHistoryQuerySchema = reviewHistorySourceQuerySchema.extend({
   sessionId: idSchema.optional(),
-  pullRequestNumber: z.coerce.number().int().positive().optional(),
+  pullRequestNumber: reviewPrNumber.optional(),
   pullRequestUrl: z.string().min(1).optional(),
 });
-const reviewQueuePrNumber = z.coerce.number().int().positive().max(2147483647);
 export const reviewQueueQuerySchema = reviewHistorySourceQuerySchema.extend({
   pullRequestNumbers: z.union([
-    reviewQueuePrNumber,
-    z.array(reviewQueuePrNumber).min(1).max(30),
+    reviewPrNumber,
+    z.array(reviewPrNumber).min(1).max(30),
   ]),
 });
 export const reviewQueueSummarySchema = z.object({
