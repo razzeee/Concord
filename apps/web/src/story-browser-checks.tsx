@@ -8,6 +8,7 @@ import {
   browserCheckConfirmationSchema,
   legacyBrowserCheckIdSchema,
   ambiguousBrowserCheckMessage,
+  draftPreviewInstructions,
   matchesCheckApplication,
   matchesCheckCriterion,
   matchesCheckProposal,
@@ -197,21 +198,26 @@ export function StoryBrowserChecks({
     confirm.reset();
     setStorageFailed(false);
     const wording = criterion.text.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "");
+    const previousCheck =
+      previous?.criterion.text === criterion.text ? previous : null;
+    const defaults = data?.previewDefaults;
+    const matchingInstructions =
+      defaults && draftPreviewInstructions(defaults.action, wording);
+    const action = defaults
+      ? matchingInstructions && defaults.action
+      : `Open the preview and test this criterion: ${wording}`.slice(0, 1000);
     setProposal({
       confirmationId,
       expectedActorId: userId,
       storyRevision: revision,
       application,
       criterion,
-      width: previous?.width ?? 390,
-      height: previous?.height ?? 844,
-      action:
-        previous?.action ??
-        data?.previewDefaults?.action ??
-        `Open the preview and test this criterion: ${wording}`.slice(0, 1000),
+      width: previousCheck?.width ?? 390,
+      height: previousCheck?.height ?? 844,
+      action: previousCheck?.action ?? action ?? "",
       expected:
-        previous?.expected ??
-        data?.previewDefaults?.expected ??
+        previousCheck?.expected ??
+        matchingInstructions?.expected ??
         wording.slice(0, 1000),
     });
   }
@@ -346,15 +352,28 @@ export function StoryBrowserChecks({
                     </p>
                   )}
                   {data?.previewDefaults && (
-                    <p>
-                      To choose a name, enter{" "}
-                      <code>
-                        Submit a draft named "Release notes" and reload.
-                      </code>{" "}
-                      Set the expected outcome to{" "}
-                      <code>The submitted draft is listed after reload.</code>{" "}
-                      or <code>The list is empty after reload.</code>
-                    </p>
+                    <div className="space-y-2">
+                      <p>
+                        This preview can submit a named draft, reload the page,
+                        and check whether the draft is listed or the list is
+                        empty. If that does not test this criterion, cancel to
+                        leave it untested.
+                      </p>
+                      <details>
+                        <summary>Supported action and outcomes</summary>
+                        <p>
+                          To choose a name, enter{" "}
+                          <code>
+                            Submit a draft named "Release notes" and reload.
+                          </code>{" "}
+                          Set the expected outcome to{" "}
+                          <code>
+                            The submitted draft is listed after reload.
+                          </code>{" "}
+                          or <code>The list is empty after reload.</code>
+                        </p>
+                      </details>
+                    </div>
                   )}
                   {(["action", "expected"] as const).map((key) => (
                     <Field key={key}>
