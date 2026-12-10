@@ -22,12 +22,35 @@ export const browserCheckProposalSchema = z.strictObject({
 
 export type BrowserCheckProposal = z.infer<typeof browserCheckProposalSchema>;
 
+export const draftPreviewAction = "Submit a named draft and reload.";
+export const draftPreviewExpectation =
+  "The submitted draft is listed after reload.";
+export const browserPreviewConfigSchema =
+  browserCheckProposalSchema.shape.application
+    .extend({
+      fixture: z.enum(["persistent", "transient", "missing"]),
+      requireScreenshot: z.boolean().default(false),
+    })
+    .strict();
+export type BrowserPreviewConfig = z.infer<typeof browserPreviewConfigSchema>;
+export const draftPreviewRecordSchema = z.strictObject({
+  id: z.uuid(),
+  revision: commitShaSchema,
+  viewport: z.strictObject({
+    width: browserCheckProposalSchema.shape.width,
+    height: browserCheckProposalSchema.shape.height,
+  }),
+  observation: z.string().trim().min(1).max(1000),
+  outcome: z.enum(["Passed", "Failed", "Blocked"]),
+  screenshot: z.string().nullable(),
+});
+
 export const browserCheckSchema = browserCheckProposalSchema.extend({
   id: z.uuid(),
   confirmedBy: z.uuid(),
   confirmedAt: z.string().datetime(),
   observation: z.string(),
-  outcome: z.enum(["Passed", "Failed", "Blocked"]),
+  outcome: z.enum(["Pending", "Passed", "Failed", "Blocked"]),
   hasScreenshot: z.boolean(),
 });
 
@@ -35,6 +58,10 @@ export const storyChecksSchema = z.object({
   storyRevision: commitShaSchema,
   criteria: z.array(criterionPassageSchema),
   application: browserCheckProposalSchema.shape.application.nullable(),
+  previewDefaults: z
+    .object({ action: z.string(), expected: z.string() })
+    .nullable()
+    .optional(),
   attempts: z.array(browserCheckSchema),
 });
 

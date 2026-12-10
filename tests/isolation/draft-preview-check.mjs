@@ -5,7 +5,10 @@ import { startDraftPreview } from "./draft-preview.mjs";
 
 const fixture = process.argv[2];
 const server = await startDraftPreview(fixture);
-const viewport = { width: 390, height: 844 };
+const input = process.argv[4] ? JSON.parse(process.argv[4]) : null;
+const viewport = input
+  ? { width: input.width, height: input.height }
+  : { width: 390, height: 844 };
 let browser;
 try {
   const { playwright } = await loadBrowserRuntime();
@@ -24,7 +27,17 @@ try {
   await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
   let outcome = "Blocked";
   let observation = "The contributor fixture is missing.";
-  if (await page.getByLabel("Draft name").isVisible()) {
+  if (
+    input &&
+    (process.argv[5] !== "Submit a named draft and reload." ||
+      ![
+        "The submitted draft is listed after reload.",
+        "The list is empty after reload.",
+      ].includes(process.argv[6]))
+  ) {
+    observation =
+      "This preview cannot test the confirmed action or expectation.";
+  } else if (await page.getByLabel("Draft name").isVisible()) {
     const name = "Disposable contributor draft";
     await page.getByLabel("Draft name").fill(name);
     await page.getByRole("button", { name: "Submit draft" }).click();
@@ -35,16 +48,27 @@ try {
       .getByRole("listitem")
       .filter({ hasText: name })
       .isVisible();
-    outcome = persisted ? "Passed" : "Failed";
     observation = persisted
       ? "The submitted draft is listed after reload."
       : "The list is empty after reload.";
+    outcome =
+      observation ===
+      (process.argv[6] ?? "The submitted draft is listed after reload.")
+        ? "Passed"
+        : "Failed";
   }
   const capture = process.argv[3];
   if (capture === "optional-unavailable" || capture === "required-unavailable")
     await page.close();
-  const screenshot = await page.screenshot().catch(() => null);
-  if (!screenshot && capture === "required-unavailable") {
+  const captureBytes = await page.screenshot().catch(() => null);
+  const screenshot =
+    captureBytes && captureBytes.length <= 7 * 1024 * 1024
+      ? captureBytes
+      : null;
+  if (
+    !screenshot &&
+    (capture === "required-unavailable" || capture === "required")
+  ) {
     outcome = "Blocked";
     observation = "The required screenshot could not be captured.";
   }
@@ -53,6 +77,7 @@ try {
       outcome,
       observation,
       viewport,
+      ...(input && { id: input.id, revision: input.revision }),
       screenshot: screenshot?.toString("base64") ?? null,
     }),
   );

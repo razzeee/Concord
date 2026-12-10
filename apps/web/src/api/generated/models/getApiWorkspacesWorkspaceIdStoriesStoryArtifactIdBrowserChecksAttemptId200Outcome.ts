@@ -9,6 +9,7 @@ export type GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemp
 
 
 export const GetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecksAttemptId200Outcome = {
+  Pending: 'Pending',
   Passed: 'Passed',
   Failed: 'Failed',
   Blocked: 'Blocked',

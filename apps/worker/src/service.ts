@@ -31,7 +31,10 @@ import {
 } from "@concord/penpot/design-context";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
-import { reconcileStaleCommands } from "@concord/commands/execution";
+import {
+  blockQueuedBrowserChecks,
+  reconcileStaleCommands,
+} from "@concord/commands/execution";
 import { commandReviewExpiryJobSchema } from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
@@ -5641,6 +5644,7 @@ export async function dispatchOutbox(
   workbenchAvailable = false,
 ) {
   await reconcileStaleCommands(db);
+  if (!commandExecutionAvailable) await blockQueuedBrowserChecks(db);
   const pending = await db
     .select()
     .from(jobOutbox)

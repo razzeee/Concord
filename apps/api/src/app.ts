@@ -1,3 +1,4 @@
+import { outsideStoryCheckHistory } from "./analysis-session-visibility.js";
 import { piDurableAdapterName } from "@concord/agents";
 import { verifiedDraftReceipt } from "./draft-merge-receipt.js";
 import { reportException } from "@concord/reporting/node";
@@ -245,6 +246,9 @@ export type AppOptions = {
   databaseUrl: string;
   runnerVerificationToken?: string | undefined;
   commandArtifacts?: CommandArtifactStore | undefined;
+  browserPreview?:
+    import("@concord/contracts").BrowserPreviewConfig | undefined;
+  browserRunnerReady?: () => Promise<boolean>;
   webOrigin: string;
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
@@ -430,6 +434,8 @@ export async function createApp(options: AppOptions) {
         encryptionKey: options.repositoryEncryptionKey,
         pinnedAnalysisSource,
         commandArtifacts: options.commandArtifacts,
+        browserPreview: options.browserPreview,
+        browserRunnerReady: options.browserRunnerReady,
         internalToken: options.runnerVerificationToken,
       }),
     );
@@ -1572,7 +1578,11 @@ export async function createApp(options: AppOptions) {
         .select()
         .from(analysisSessions)
         .where(
-          and(eq(analysisSessions.workspaceId, workspaceId), sessionMatcher),
+          and(
+            eq(analysisSessions.workspaceId, workspaceId),
+            sessionMatcher,
+            outsideStoryCheckHistory,
+          ),
         )
         .limit(1);
       const query = lock ? baseQuery.for("update") : baseQuery;
@@ -6864,7 +6874,12 @@ export async function createApp(options: AppOptions) {
         const rows = await db
           .select()
           .from(analysisSessions)
-          .where(eq(analysisSessions.workspaceId, workspaceId))
+          .where(
+            and(
+              eq(analysisSessions.workspaceId, workspaceId),
+              outsideStoryCheckHistory,
+            ),
+          )
           .orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
         return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
       },

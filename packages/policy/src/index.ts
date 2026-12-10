@@ -78,11 +78,11 @@ export function getWorkspaceActions(
 }
 
 export function decideBrowserCheckRead(
-  role: WorkspaceRole | null,
+  roles: WorkspaceRole[] | null,
   capabilities: Capability[],
 ) {
   const membership = decideWorkspaceAction(
-    role,
+    roles,
     capabilities,
     "workspace.view",
   );

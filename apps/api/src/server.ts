@@ -3,7 +3,11 @@ import { createApp } from "./app.js";
 import { resolveWorktreeRoot } from "./interactive-workbench.js";
 import { startWorkbenchAttachmentSweeper } from "./workbench-attachments.js";
 import { prepareAgentsViewArchive } from "./agentsview-archive.js";
-import { idSchema } from "@concord/contracts";
+import {
+  idSchema,
+  browserPreviewConfigSchema,
+  commandCapabilitiesSchema,
+} from "@concord/contracts";
 import { readOidcOptions } from "./oidc.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
@@ -51,6 +55,27 @@ const app = await createApp({
   oidc: readOidcOptions(process.env),
   runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN,
   commandArtifacts,
+  browserPreview: process.env.CONCORD_DRAFT_PREVIEW
+    ? browserPreviewConfigSchema.parse(
+        JSON.parse(process.env.CONCORD_DRAFT_PREVIEW),
+      )
+    : undefined,
+  browserRunnerReady: async () => {
+    const response = await fetch(
+      new URL(
+        "/capabilities",
+        process.env.RUNNER_URL ?? "http://127.0.0.1:4102",
+      ),
+      {
+        headers: { authorization: `Bearer ${runnerToken}` },
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    return (
+      response.ok &&
+      commandCapabilitiesSchema.parse(await response.json()).execution
+    );
+  },
   webOrigin,
   publicApiUrl,
   provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL),

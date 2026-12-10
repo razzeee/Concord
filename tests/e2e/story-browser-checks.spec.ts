@@ -47,8 +47,10 @@ test("review one criterion before each attempt and keep the original evidence af
             id: crypto.randomUUID(),
             confirmedBy: workspaceId,
             confirmedAt: new Date().toISOString(),
-            outcome: "Blocked",
-            observation: "This application has no configured preview.",
+            outcome: reordered ? "Pending" : "Blocked",
+            observation: reordered
+              ? "The confirmed check is waiting for its runner result."
+              : "This application has no configured preview.",
             hasScreenshot: false,
           });
           return route.fulfill({ status: 201, json: attempts[0] });
@@ -91,7 +93,7 @@ test("review one criterion before each attempt and keep the original evidence af
             id: workspaceId,
             slug: "drafts",
             name: "Drafts",
-            role: "engineer",
+            roles: ["engineer"],
             capabilities: ["core", "product"],
             actions: ["workspace.view", "engineering.use"],
           },
@@ -170,7 +172,19 @@ test("review one criterion before each attempt and keep the original evidence af
   );
   await card.getByRole("button", { name: "Retry check" }).click();
   await card.getByRole("button", { name: "Confirm browser check" }).click();
-  await expect(card.getByText("Screenshot unavailable")).toHaveCount(2);
+  const pending = card.getByRole("article").filter({
+    hasText: "The confirmed check is waiting for its runner result.",
+  });
+  await expect(pending).toBeVisible();
+  await expect(pending.getByText("Screenshot unavailable")).toHaveCount(0);
+  await pending.screenshot({ path: testInfo.outputPath("pending-check.png") });
+  Object.assign(attempts[0]!, {
+    outcome: "Blocked",
+    observation: "The contributor fixture is missing.",
+  });
+  await expect(card.getByText("Screenshot unavailable")).toHaveCount(2, {
+    timeout: 20000,
+  });
   expect(attempts[0]).toMatchObject({
     storyRevision: "d".repeat(40),
     criterion: { ...criterion, offset: 51 },

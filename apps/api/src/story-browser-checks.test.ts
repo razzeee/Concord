@@ -2,17 +2,31 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { createSession, sessionCookieName } from "@concord/auth";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
+import {
+  blockQueuedBrowserChecks,
+  prepareCommandExecution,
+  finishCommandExecution,
+} from "@concord/commands/execution";
+import { commandBodyDigest } from "@concord/commands/protocol";
+import {
+  commandJobSchema,
+  commandResultSchema,
+  draftPreviewAction,
+  draftPreviewExpectation,
+} from "@concord/contracts";
 import {
   createDatabase,
   migrateDatabase,
   repositoryConnections,
   contextIndexRuns,
   indexedContextArtifacts,
-  storyBrowserChecks,
+  applicationIndexRuns,
+  jobOutbox,
+  commandExecutions,
   users,
   workspaces,
   workspaceMemberships,
@@ -27,6 +41,14 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
     const { db, pool } = createDatabase(url);
     const dir = await mkdtemp(join(tmpdir(), "story-checks-"));
     const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: dir })!;
+    const config = {
+      connectionId: randomUUID(),
+      generation: 1,
+      revision: "b".repeat(40),
+      fixture: "persistent" as const,
+      requireScreenshot: false,
+    };
+    let ready = false;
     const app = await createApp({
       databaseUrl: url,
       webOrigin: "http://web.test",
@@ -34,6 +56,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       logger: false,
       repositoryEncryptionKey: Buffer.alloc(32, 1).toString("base64"),
       commandArtifacts: store,
+      browserPreview: config,
+      browserRunnerReady: async () => ready,
     });
     const workspaceId = randomUUID(),
       otherId = randomUUID(),
@@ -56,9 +80,9 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           passwordHash: "unused",
         });
       await db.insert(workspaceMemberships).values([
-        { workspaceId, userId: engineer, role: "engineer" },
-        { workspaceId, userId: viewer, role: "viewer" },
-        { workspaceId: otherId, userId: viewer, role: "viewer" },
+        { workspaceId, userId: engineer, roles: ["engineer"] },
+        { workspaceId, userId: viewer, roles: ["viewer"] },
+        { workspaceId: otherId, userId: viewer, roles: ["viewer"] },
       ]);
       const cookie = async (id: string) =>
         `${sessionCookieName}=${(await createSession(db, id)).token}`;
@@ -88,6 +112,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .values({
           workspaceId,
           kind: "primary_application",
+          id: config.connectionId,
+          url: "https://example.test/disposable.git",
           status: "current",
           currentRevision: "b".repeat(40),
         })
@@ -125,8 +151,8 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         application: before.application,
         storyRevision: revision,
         criterion: before.criteria[1],
-        action: "Submit and reload",
-        expected: "Draft persists",
+        action: draftPreviewAction,
+        expected: draftPreviewExpectation,
         width: 390,
         height: 844,
       };
@@ -155,32 +181,130 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         outcome: "Blocked",
         hasScreenshot: false,
       });
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzezAAAAQElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACANwOk2AABTsCd1wAAAABJRU5ErkJggg==",
+        "base64",
+      );
+      await db.insert(applicationIndexRuns).values({
+        workspaceId,
+        connectionId: code!.id,
+        revision: config.revision,
+        sourceUrl: code!.url!,
+        sourceRef: "main",
+        jobId: randomUUID(),
+        status: "completed",
+        current: true,
+        coverage: {
+          totalFileCount: 0,
+          indexedFileCount: 0,
+          excludedFileCount: 0,
+          exclusionCounts: {
+            binary: 0,
+            generated: 0,
+            oversized: 0,
+            ignored: 0,
+            policyDenied: 0,
+            symlink: 0,
+          },
+        },
+      });
       const second = await post({ ...proposal, width: 420 });
       expect(second.statusCode).toBe(201);
       expect(second.json().id).not.toBe(first.json().id);
-      const png = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZHsAAAAASUVORK5CYII=",
-        "base64",
+      expect(second.json().observation).toBe(
+        "The sandboxed command runner is unavailable.",
       );
-      const checksum = createHash("sha256").update(png).digest("hex");
-      const [captured] = await db
-        .insert(storyBrowserChecks)
-        .values({
-          workspaceId,
-          storyId: "submit",
-          capabilities: ["product"],
-          proposal,
-          confirmedBy: engineer,
+      ready = true;
+      const interrupted = (await post(proposal)).json();
+      expect(interrupted.outcome).toBe("Pending");
+      await blockQueuedBrowserChecks(db);
+      expect(
+        (await get(`${path}/${interrupted.id}`, reviewer)).json(),
+      ).toMatchObject({ outcome: "Blocked", hasScreenshot: false });
+      const submitted = await post(proposal);
+      expect(submitted.statusCode, submitted.body).toBe(201);
+      const captured = submitted.json();
+      expect(captured.outcome).toBe("Pending");
+      const [queued] = await db
+        .select()
+        .from(jobOutbox)
+        .where(
+          and(
+            eq(jobOutbox.queue, "command-execute"),
+            sql`${jobOutbox.payload}->>'commandId' = ${captured.id}`,
+          ),
+        );
+      const job = commandJobSchema.parse(queued?.payload);
+      const body = await prepareCommandExecution(db, job);
+      if (body?.version !== "command-execution-v1")
+        throw Error("Pinned command was not dispatched");
+      expect(body.command.sources).toContainEqual(
+        expect.objectContaining({
+          kind: "code",
+          revision: config.revision,
+          connectionId: code!.id,
+        }),
+      );
+      const output = Buffer.from(
+        JSON.stringify({
+          id: captured.id,
+          revision: config.revision,
+          viewport: { width: 390, height: 844 },
           outcome: "Passed",
-          observation: "Draft persisted after reload.",
-          screenshot: { checksum, bytes: png.length },
-        })
-        .returning();
-      await store.put(
-        `workspaces/${workspaceId}/browser-checks/${captured!.id}/screenshot.png`,
-        png,
-        checksum,
+          observation: draftPreviewExpectation,
+          screenshot: png.toString("base64"),
+        }),
       );
+      const artifact = (name: string, bytes: Buffer) => ({
+        bucket: store.bucket,
+        key: `${body.objectPrefix}/${name}`,
+        bytes: bytes.length,
+        mediaType: "application/octet-stream",
+        checksum: createHash("sha256").update(bytes).digest("hex"),
+      });
+      const stdout = artifact("stdout", output);
+      await store.put(stdout.key, output, stdout.checksum);
+      const now = new Date().toISOString();
+      const result = commandResultSchema.parse({
+        version: "command-result-v1",
+        executionOperationId: job.operationId,
+        commandDigest: body.commandDigest,
+        verificationDigest: commandBodyDigest(
+          `command-verification-v1\n${job.policyDecisionId}\n${job.operationId}\n${commandBodyDigest(JSON.stringify(body))}`,
+        ),
+        state: "completed",
+        reason: "process_exited",
+        exitCode: 0,
+        signal: null,
+        limits: body.command.limits,
+        runtime: {
+          kind: "rootless-podman",
+          imageDigest: `sha256:${"a".repeat(64)}`,
+        },
+        stdout: { head: "", tail: "", omittedBytes: 0, artifact: stdout },
+        stderr: {
+          head: "",
+          tail: "",
+          omittedBytes: 0,
+          artifact: artifact("stderr", Buffer.alloc(0)),
+        },
+        diff: artifact("diff", Buffer.alloc(0)),
+        changedFiles: { complete: true, files: [] },
+        cleanup: "completed",
+        sourceCleanup: "completed",
+        startedAt: now,
+        completedAt: now,
+      });
+      expect(await finishCommandExecution(db, job, result, store)).toBe(true);
+      expect(await finishCommandExecution(db, job, result, store)).toBe(false);
+      expect(
+        (
+          await get(
+            `/api/workspaces/${workspaceId}/analysis-sessions/${captured.id}`,
+            contributor,
+          )
+        ).statusCode,
+      ).toBe(404);
       const imagePath = `${path}/${captured!.id}/screenshot`;
       const resultPath = `${path}/${captured!.id}`;
       expect((await get(resultPath, reviewer)).json()).toMatchObject({
@@ -262,7 +386,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .where(eq(repositoryConnections.id, code!.id));
       const history = (await get(path, reviewer)).json();
       expect(history.storyRevision).toBe(next);
-      expect(history.attempts).toHaveLength(3);
+      expect(history.attempts).toHaveLength(4);
       for (const attempt of history.attempts)
         expect(attempt).toMatchObject({
           storyRevision: revision,
@@ -294,6 +418,15 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       expect((await get(imagePath, reviewer)).statusCode).toBe(404);
     } finally {
       await app.close();
+      await db
+        .delete(commandExecutions)
+        .where(eq(commandExecutions.workspaceId, workspaceId));
+      await db.execute(
+        sql`delete from command_reviews where command_id in (select id from command_requests where workspace_id = ${workspaceId})`,
+      );
+      await db
+        .delete(jobOutbox)
+        .where(sql`${jobOutbox.payload}->>'workspaceId' = ${workspaceId}`);
       for (const id of [workspaceId, otherId])
         await db.delete(workspaces).where(eq(workspaces.id, id));
       for (const id of [engineer, viewer])

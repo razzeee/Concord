@@ -15318,6 +15318,29 @@
                         }
                       ]
                     },
+                    "previewDefaults": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "type": "string"
+                            },
+                            "expected": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "action",
+                            "expected"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "attempts": {
                       "type": "array",
                       "items": {
@@ -15412,6 +15435,7 @@
                           "outcome": {
                             "type": "string",
                             "enum": [
+                              "Pending",
                               "Passed",
                               "Failed",
                               "Blocked"
@@ -15742,6 +15766,7 @@
                     "outcome": {
                       "type": "string",
                       "enum": [
+                        "Pending",
                         "Passed",
                         "Failed",
                         "Blocked"
@@ -15984,6 +16009,7 @@
                     "outcome": {
                       "type": "string",
                       "enum": [
+                        "Pending",
                         "Passed",
                         "Failed",
                         "Blocked"
