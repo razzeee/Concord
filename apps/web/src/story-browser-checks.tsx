@@ -1,5 +1,9 @@
 import { useState } from "react";
-import type { BrowserCheckProposal } from "@concord/contracts";
+import { useNavigate } from "@tanstack/react-router";
+import {
+  browserCheckProposalSchema,
+  type BrowserCheckProposal,
+} from "@concord/contracts";
 import * as api from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -17,11 +21,13 @@ export function StoryBrowserChecks({
   storyId,
   revision,
   canRun,
+  proposalFragment,
 }: {
   workspaceId: string;
   storyId: string;
   revision: string;
   canRun: boolean;
+  proposalFragment: string;
 }) {
   const history =
     api.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks(
@@ -31,7 +37,28 @@ export function StoryBrowserChecks({
     );
   const confirm =
     api.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdBrowserChecks();
-  const [proposal, setProposal] = useState<BrowserCheckProposal | null>(null);
+  const navigate = useNavigate();
+  function closeProposal() {
+    setProposal(null);
+    setRetryDefaults(null);
+    if (new URLSearchParams(proposalFragment).has("browserCheck"))
+      void navigate({
+        to: ".",
+        search: true,
+        hash: "",
+        replace: true,
+        resetScroll: false,
+      });
+  }
+  const [proposal, setProposal] = useState<BrowserCheckProposal | null>(() => {
+    const raw = new URLSearchParams(proposalFragment).get("browserCheck");
+    if (!raw) return null;
+    try {
+      return browserCheckProposalSchema.safeParse(JSON.parse(raw)).data ?? null;
+    } catch {
+      return null;
+    }
+  });
   const [retryDefaults, setRetryDefaults] =
     useState<BrowserCheckProposal | null>(null);
   const data = history.data;
@@ -40,6 +67,15 @@ export function StoryBrowserChecks({
       ? data.application
       : null;
   const criteria = data?.criteria ?? [];
+  const staleCriterion =
+    proposal &&
+    data &&
+    (proposal.storyRevision !== data.storyRevision ||
+      !criteria.some(
+        (c) =>
+          c.offset === proposal.criterion.offset &&
+          c.text === proposal.criterion.text,
+      ));
   const applicationChanged =
     proposal &&
     application &&
@@ -117,8 +153,11 @@ export function StoryBrowserChecks({
                 )}
                 <NativeSelect
                   id="browser-criterion"
+                  autoFocus={Boolean(proposal && proposalFragment)}
                   disabled={confirm.isPending}
-                  value={proposal?.criterion.offset ?? ""}
+                  value={
+                    staleCriterion ? "" : (proposal?.criterion.offset ?? "")
+                  }
                   onChange={(event) =>
                     prepare(
                       event.target.value === ""
@@ -141,22 +180,22 @@ export function StoryBrowserChecks({
             {canRun && data && !data.application && (
               <p>No synchronized application revision is available.</p>
             )}
-            {proposal && (
+            {proposal && canRun && data && (
               <form
                 className="flex flex-col gap-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!application || applicationChanged) return;
+                  if (!application || applicationChanged || staleCriterion)
+                    return;
                   confirm.mutate(
                     { workspaceId, storyArtifactId: storyId, data: proposal },
                     {
                       onError: () => {
                         void history.refetch();
                       },
-                      onSuccess: () => {
-                        setProposal(null);
-                        setRetryDefaults(null);
-                        void history.refetch();
+                      onSuccess: async () => {
+                        await history.refetch();
+                        closeProposal();
                       },
                     },
                   );
@@ -169,6 +208,12 @@ export function StoryBrowserChecks({
                   </code>
                 </p>
                 <FieldGroup>
+                  {staleCriterion && (
+                    <p role="alert">
+                      This proposal refers to an earlier story revision. Select
+                      the current criterion before confirming.
+                    </p>
+                  )}
                   {data?.previewDefaults && (
                     <p>
                       To choose a name, enter{" "}
@@ -247,6 +292,7 @@ export function StoryBrowserChecks({
                       confirm.isPending ||
                       !application ||
                       Boolean(applicationChanged) ||
+                      Boolean(staleCriterion) ||
                       !proposal.action.trim() ||
                       !proposal.expected.trim()
                     }
@@ -257,10 +303,7 @@ export function StoryBrowserChecks({
                     type="button"
                     variant="outline"
                     disabled={confirm.isPending}
-                    onClick={() => {
-                      setProposal(null);
-                      setRetryDefaults(null);
-                    }}
+                    onClick={closeProposal}
                   >
                     Cancel
                   </Button>

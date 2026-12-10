@@ -3596,6 +3596,7 @@ function ContextEvidencePage() {
 
 function ArtifactPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const hash = useRouterState({ select: (state) => state.location.hash });
   const { _splat } = artifactRoute.useParams();
   const path = _splat ?? "";
   const { rev: revision, product, mergeReceiptId } = artifactRoute.useSearch();
@@ -4111,7 +4112,8 @@ function ArtifactPage() {
                   artifact.id &&
                   workspace?.capabilities.includes("product") && (
                     <StoryBrowserChecks
-                      key={`${workspaceId}:${artifact.id}:${detail.data.indexedRevision}`}
+                      key={`${workspaceId}:${artifact.id}:${detail.data.indexedRevision}:${hash}`}
+                      proposalFragment={hash}
                       workspaceId={workspaceId}
                       storyId={artifact.id}
                       revision={detail.data.indexedRevision}

@@ -143,15 +143,30 @@ test("review one criterion before each attempt and keep the original evidence af
   await page.emulateMedia({
     colorScheme: testInfo.project.name === "narrow" ? "dark" : "light",
   });
-  await page.goto(`/drafts/artifacts/${path}`, {
-    waitUntil: "domcontentloaded",
-  });
+  const linkedProposal = {
+    application,
+    storyRevision: revision,
+    criterion,
+    action: 'Submit a draft named "Release notes" and reload.',
+    expected: "The submitted draft is listed after reload.",
+    width: 412,
+    height: 844,
+  };
+  const reviewUrl = `/drafts/artifacts/${path}#${new URLSearchParams({ browserCheck: JSON.stringify(linkedProposal) })}`;
+  await page.goto(reviewUrl, { waitUntil: "domcontentloaded" });
   const card = page.getByLabel("Browser checks", { exact: true });
   const select = card.getByLabel("Acceptance criterion");
-  await select.selectOption(String(criterion.offset));
+  await expect(select).toHaveValue(String(criterion.offset));
+  await expect(card.getByLabel("Action", { exact: true })).toHaveValue(
+    linkedProposal.action,
+  );
+  await expect(card.getByLabel("Viewport width")).toHaveValue("412");
+  expect(attempts).toHaveLength(0);
+  await card.screenshot({ path: testInfo.outputPath("linked-proposal.png") });
   await card.getByRole("button", { name: "Cancel" }).click();
   await expect(card.getByText("No confirmed checks yet.")).toBeVisible();
-  await select.selectOption(String(criterion.offset));
+  await expect(page).not.toHaveURL(/#browserCheck=/);
+  await page.goto(reviewUrl);
   await card
     .getByLabel("Expected outcome")
     .fill("My named draft remains in the list.");

@@ -357,6 +357,7 @@ function legacyImplementationStory(
 
 export type PlatformExtensionOptions = {
   encryptionKey: string;
+  webOrigin: string;
   pinnedAnalysisSource: (
     workspaceId: string,
     kind: "code" | "context",
@@ -5116,6 +5117,7 @@ export function registerPlatformExtensionRoutes(
     const [story] = await tx
       .select({
         markdown: indexedContextArtifacts.markdown,
+        path: indexedContextArtifacts.path,
         properties: indexedContextArtifacts.properties,
         revision: contextIndexRuns.revision,
         status: indexedContextArtifacts.status,
@@ -5231,6 +5233,17 @@ export function registerPlatformExtensionRoutes(
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const { storyArtifactId } = request.params as { storyArtifactId: string };
+    const { path: _path, ...checks } = await readStoryChecks(
+      ctx,
+      storyArtifactId,
+    );
+    return checks;
+  });
+
+  async function readStoryChecks(
+    ctx: WorkspaceActorContext,
+    storyArtifactId: string,
+  ) {
     return db.transaction(async (tx) => {
       const story = await requireVisibleStory(
         tx,
@@ -5258,6 +5271,7 @@ export function registerPlatformExtensionRoutes(
         story.properties.target_repository_id,
       );
       return {
+        path: story.path,
         storyRevision: story.revision,
         storyCurrent:
           story.status !== "archived" &&
@@ -5271,7 +5285,7 @@ export function registerPlatformExtensionRoutes(
         attempts: rows.map(publicCheck),
       };
     });
-  });
+  }
 
   app.post(checksPath, async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
@@ -10989,7 +11003,25 @@ export function registerPlatformExtensionRoutes(
   const mcpStorySelection = z.toJSONSchema(
     workbenchStorySelectionSchema,
   ).properties;
+  const storyChecksArgs = z.strictObject({ storyId: z.string().min(1) });
+  const proposeStoryCheckArgs = storyChecksArgs.extend({
+    proposal: browserCheckProposalSchema,
+  });
   const mcpTools: readonly InteractiveMcpTool[] = [
+    {
+      name: "get_story_browser_checks",
+      description:
+        "Read the current story criteria, application revision, preview defaults, and confirmed attempts. Share the protected screenshot link when an attempt has one.",
+      replay: "safe",
+      inputSchema: z.toJSONSchema(storyChecksArgs),
+    },
+    {
+      name: "propose_story_browser_check",
+      description:
+        "Prepare an editable check for one story criterion. Use the exact criterion and revisions from get_story_browser_checks. Give the contributor the returned reviewUrl to confirm on the story. This tool runs no browser command.",
+      replay: "safe",
+      inputSchema: z.toJSONSchema(proposeStoryCheckArgs),
+    },
     {
       name: "workspace_overview",
       description:
@@ -11711,6 +11743,66 @@ export function registerPlatformExtensionRoutes(
     });
 
     try {
+      if (toolName === "get_story_browser_checks") {
+        const { storyId } = storyChecksArgs.parse(args);
+        const {
+          path: _path,
+          attempts,
+          ...checks
+        } = await readStoryChecks(ctx, storyId);
+        return respond({
+          ...checks,
+          attempts: attempts.map((attempt) => ({
+            ...attempt,
+            screenshotUrl: attempt.hasScreenshot
+              ? new URL(
+                  `/api/workspaces/${ctx.workspaceId}/stories/${encodeURIComponent(storyId)}/browser-checks/${attempt.id}/screenshot`,
+                  options.webOrigin,
+                ).href
+              : null,
+          })),
+        });
+      }
+      if (toolName === "propose_story_browser_check") {
+        const { storyId, proposal } = proposeStoryCheckArgs.parse(args);
+        const permission = decideWorkspaceAction(
+          ctx.access.roles,
+          ctx.access.capabilities,
+          "engineering.use",
+          ctx.access.archived,
+        );
+        if (permission.outcome !== "allow")
+          return fail(-32001, "Your workspace role cannot run a browser check");
+        const checks = await readStoryChecks(ctx, storyId);
+        const application = checks.application;
+        if (
+          !checks.storyCurrent ||
+          checks.storyRevision !== proposal.storyRevision ||
+          !checks.criteria.some(
+            (c) =>
+              c.offset === proposal.criterion.offset &&
+              c.text === proposal.criterion.text,
+          ) ||
+          !application ||
+          application.connectionId !== proposal.application.connectionId ||
+          application.revision !== proposal.application.revision ||
+          application.generation !== proposal.application.generation
+        )
+          return fail(
+            -32602,
+            "Read the current story criteria and application revision before proposing a check.",
+          );
+        const slug = await loadWorkspaceSlug(ctx.workspaceId);
+        const fragment = new URLSearchParams({
+          browserCheck: JSON.stringify(proposal),
+        });
+        const reviewUrl = new URL(
+          `/${encodeURIComponent(slug)}/artifacts/${checks.path.split("/").map(encodeURIComponent).join("/")}`,
+          options.webOrigin,
+        );
+        reviewUrl.hash = fragment.toString();
+        return respond({ reviewUrl: reviewUrl.href, proposal });
+      }
       if (toolName === "workspace_overview") {
         const [repos, designSources] = await Promise.all([
           db

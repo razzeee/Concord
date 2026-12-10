@@ -1796,7 +1796,7 @@ export function createConcordMcpExtension(
       section(
         "concord-mcp",
         () =>
-          "Concord workspace MCP tools are deferred—discover and load them with `tool_search`, or call them directly in `codemode` under the `concord` namespace. Use them to inspect workspace context, artifacts, reviews, designs, agent profiles, and sessions, or to spawn (`start_workbench_thread`), wait for (`wait_for_workbench_thread`), inspect (`get_workbench_thread`), message (`send_workbench_message`), or abort (`abort_workbench_thread`) additional Workbench threads. When mentioning a Workbench thread in your reply, include its returned `url`.",
+          "Discover Concord workspace MCP tools with `tool_search` or call them in `codemode` under `concord`. For a screenshot of a story criterion, use `get_story_browser_checks`, then `propose_story_browser_check`. Share the reviewUrl for human confirmation. Read the story checks again for the observation and protected screenshot link. Use the other tools to inspect workspace context, artifacts, reviews, designs, agent profiles, and sessions, or to spawn (`start_workbench_thread`), wait for (`wait_for_workbench_thread`), inspect (`get_workbench_thread`), message (`send_workbench_message`), or abort (`abort_workbench_thread`) additional Workbench threads. When mentioning a Workbench thread in your reply, include its returned `url`.",
       ),
     ],
     tools: mcp.tools.map((tool) =>
