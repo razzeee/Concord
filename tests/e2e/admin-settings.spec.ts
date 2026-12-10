@@ -10,18 +10,22 @@ async function mockSession(page: Page, isAdministrator: boolean) {
     isAdministrator,
     themePreference: "system",
   };
-  await page.route("**/api/**", (route) => {
-    switch (new URL(route.request().url()).pathname) {
-      case "/api/session":
-        return route.fulfill({ json: { user, impersonation: null } });
-      case "/api/account/theme":
-        return route.fulfill({ json: { themePreference: "system" } });
-      case "/api/workspaces":
-        return route.fulfill({ json: [] });
-      default:
-        return route.fulfill({ status: 404, json: {} });
-    }
-  });
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      switch (new URL(route.request().url()).pathname) {
+        case "/api/session":
+          return route.fulfill({ json: { user, impersonation: null } });
+        case "/api/account/theme":
+          return route.fulfill({ json: { themePreference: "system" } });
+        case "/api/workspaces":
+          return route.fulfill({ json: [] });
+        default:
+          return route.fulfill({ status: 404, json: {} });
+      }
+    },
+  );
+  return user;
 }
 
 test("administrators find the build in System settings", async ({ page }) => {
@@ -102,4 +106,23 @@ test("non-administrators cannot open System settings", async ({ page }) => {
       page.getByRole("link", { name: "System settings" }),
     ).toHaveCount(0);
   }
+});
+
+test("System settings closes when the session loses administrator access", async ({
+  page,
+}) => {
+  const user = await mockSession(page, true);
+  await page.goto("/admin/settings");
+  await expect(page.getByRole("region", { name: "Web build" })).toBeVisible();
+
+  user.isAdministrator = false;
+  await page.clock.install();
+  await page.clock.fastForward(11_000);
+  const refreshed = page.waitForResponse("**/api/session");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("visibilitychange")),
+  );
+  expect((await refreshed).ok()).toBe(true);
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("region", { name: "Web build" })).toHaveCount(0);
 });
