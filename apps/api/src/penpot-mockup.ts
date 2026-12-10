@@ -40,6 +40,11 @@ export interface StoryMockupInput extends StoryMockupRequest {
   storyArtifactId: string;
   capabilities: Capability[];
   encryptionKey: string;
+  loadDesignGuidance: (
+    workspaceId: string,
+    revision: string,
+    connectionId: string,
+  ) => Promise<string>;
 }
 
 export interface StoryMockupResult {
@@ -64,6 +69,7 @@ export interface StoryMockupResult {
 
 function buildMockupPrompt(input: {
   leadPrompt: string;
+  guidance: string;
   storyTitle: string;
   storyPath: string;
   storyMarkdown: string;
@@ -72,6 +78,7 @@ function buildMockupPrompt(input: {
 }): string {
   const parts = [
     input.leadPrompt,
+    ...(input.guidance ? [input.guidance] : []),
     "Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:",
     JSON.stringify({
       name: "Short descriptive board name (e.g. 'Rubix Cube - Main Game View')",
@@ -466,6 +473,7 @@ export function pinnedArtifact(
       path: indexedContextArtifacts.path,
       markdown: indexedContextArtifacts.markdown,
       stableId: indexedContextArtifacts.stableId,
+      connectionId: contextIndexRuns.connectionId,
     })
     .from(indexedContextArtifacts)
     .innerJoin(
@@ -688,12 +696,18 @@ export async function createOrIterateStoryPenpotMockup(
             input.encryptionKey,
           ).token
         : null;
-      const [designCtx, mockupLeadPrompt] = await Promise.all([
+      const [designCtx, mockupLeadPrompt, guidance] = await Promise.all([
         loadWorkspaceDesignContext(db, input.workspaceId),
         getWorkspacePrompt(db, input.workspaceId, "penpot_mockup"),
+        input.loadDesignGuidance(
+          input.workspaceId,
+          input.artifactRevision,
+          artifact.connectionId,
+        ),
       ]);
       const prompt = buildMockupPrompt({
         leadPrompt: mockupLeadPrompt,
+        guidance,
         storyTitle,
         storyPath,
         storyMarkdown,

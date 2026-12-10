@@ -1410,6 +1410,31 @@ function SkillsTab({
     "review",
   ]);
   const [skillSyncMsg, setSkillSyncMsg] = useState<string | null>(null);
+  type BulkResult = Awaited<
+    ReturnType<
+      | typeof concord.postApiWorkspacesWorkspaceIdSkillsImportBulk
+      | typeof concord.postApiWorkspacesWorkspaceIdSkillsSyncLock
+    >
+  >;
+  const [skillReview, setSkillReview] = useState<{
+    url: string;
+    bulk?: BulkResult;
+  } | null>(null);
+  function submittedForReview(
+    result: unknown,
+    bulk?: BulkResult,
+  ): result is { reviewUrl: string } {
+    if (
+      !result ||
+      typeof result !== "object" ||
+      !("reviewUrl" in result) ||
+      typeof result.reviewUrl !== "string"
+    )
+      return false;
+    setSkillReview({ url: result.reviewUrl, ...(bulk && { bulk }) });
+    toast({ title: "Skill changes submitted for review" });
+    return true;
+  }
   const [searchQuery, setSearchQuery] = useState("");
   const [useCaseFilter, setUseCaseFilter] = useState<AgentSkillUseCase | "all">(
     "all",
@@ -1438,9 +1463,10 @@ function SkillsTab({
 
   const createSkill = concord.usePostApiWorkspacesWorkspaceIdSkills({
     mutation: {
-      onSuccess: async () => {
-        toast({ title: "Skill saved" });
+      onSuccess: async (result) => {
         setAddOpen(false);
+        if (submittedForReview(result)) return;
+        toast({ title: "Skill saved" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
     },
@@ -1448,9 +1474,10 @@ function SkillsTab({
 
   const importSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsImport({
     mutation: {
-      onSuccess: async () => {
-        toast({ title: "Skill imported" });
+      onSuccess: async (result) => {
         setAddOpen(false);
+        if (submittedForReview(result)) return;
+        toast({ title: "Skill imported" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
     },
@@ -1471,6 +1498,10 @@ function SkillsTab({
     concord.usePostApiWorkspacesWorkspaceIdSkillsImportBulk({
       mutation: {
         onSuccess: async (res) => {
+          if (submittedForReview(res, res)) {
+            setDiscoveredRepo(null);
+            return;
+          }
           setBulkResultMsg(
             `Imported from ${res.source}: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
           );
@@ -1486,6 +1517,7 @@ function SkillsTab({
       mutation: {
         onError: errorToast("Could not update skill"),
         onSuccess: async (res) => {
+          if (submittedForReview(res)) return;
           const msg = res.updated
             ? `Updated "${res.skill.name}" to latest upstream hash.`
             : `"${res.skill.name}" is already up to date.`;
@@ -1499,6 +1531,7 @@ function SkillsTab({
   const syncSkillsLock = concord.usePostApiWorkspacesWorkspaceIdSkillsSyncLock({
     mutation: {
       onSuccess: async (res) => {
+        if (submittedForReview(res, res)) return;
         const msg = `Synced skills-lock.json: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`;
         setSkillSyncMsg(msg);
         toast({ title: "Lockfile synced" });
@@ -1514,25 +1547,28 @@ function SkillsTab({
   const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onError: errorToast("Could not update skill"),
-      onSuccess: async () => {
+      onSuccess: async (result) => {
+        if (submittedForReview(result)) return;
         await client.invalidateQueries({ queryKey: skillsKey });
       },
     },
   });
-  function submitToggleSkill({
-    id,
-    enabled,
-  }: {
-    id: string;
-    enabled: boolean;
-  }) {
-    toggleSkill.mutate({ workspaceId, skillId: id, data: { enabled } });
+  function submitToggleSkill(skill: AgentSkill) {
+    toggleSkill.mutate({
+      workspaceId,
+      skillId: skill.id,
+      data: {
+        enabled: !skill.enabled,
+        ...(skill.contentHash && { expectedContentHash: skill.contentHash }),
+      },
+    });
   }
 
   const updateSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
-      onSuccess: async () => {
+      onSuccess: async (result) => {
         setEditingSkill(null);
+        if (submittedForReview(result)) return;
         toast({ title: "Skill updated" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
@@ -1542,8 +1578,9 @@ function SkillsTab({
   const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({
     mutation: {
       onError: errorToast("Could not delete skill"),
-      onSuccess: async () => {
+      onSuccess: async (result) => {
         setPendingDeleteSkill(null);
+        if (submittedForReview(result)) return;
         toast({ title: "Skill deleted" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
@@ -1599,7 +1636,8 @@ function SkillsTab({
             Workspace skills
           </h2>
           <p className="text-xs text-muted-foreground">
-            Reusable Markdown instructions injected into agent runs by use case.
+            Save shared skills in the context repository. Runs also read skills
+            from the repository they use.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1656,6 +1694,42 @@ function SkillsTab({
         </p>
       ) : null}
 
+      {skillReview ? (
+        <Alert>
+          <AlertTitle>Skill changes await review</AlertTitle>
+          <AlertDescription>
+            {skillReview.bulk ? (
+              <>
+                <p>
+                  Proposed changes: {skillReview.bulk.created} added,{" "}
+                  {skillReview.bulk.updated} updated,{" "}
+                  {skillReview.bulk.unchanged} unchanged,{" "}
+                  {skillReview.bulk.failed.length} failed.
+                </p>
+                {skillReview.bulk.failed.length > 0 ? (
+                  <ul>
+                    {skillReview.bulk.failed.map((failure) => {
+                      const entry =
+                        "skillPath" in failure
+                          ? failure.skillPath
+                          : failure.name;
+                      return (
+                        <li key={entry}>
+                          {entry}: {failure.reason}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+              </>
+            ) : null}
+            <a className="underline" href={skillReview.url}>
+              Open the pull request
+            </a>
+            . Runs use the changes after merge.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {skillSyncMsg ? (
         <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-muted/35 px-3.5 py-2 text-xs text-foreground">
           <span className="font-mono">{skillSyncMsg}</span>
@@ -2322,12 +2396,7 @@ function SkillsTab({
                           size="sm"
                           variant="outline"
                           disabled={toggleSkill.isPending}
-                          onClick={() =>
-                            submitToggleSkill({
-                              id: skill.id,
-                              enabled: !skill.enabled,
-                            })
-                          }
+                          onClick={() => submitToggleSkill(skill)}
                         >
                           {skill.enabled ? "Disable" : "Enable"}
                         </Button>
@@ -2372,7 +2441,12 @@ function SkillsTab({
           updateSkill.mutate({
             workspaceId,
             skillId: editingSkill.id,
-            data,
+            data: {
+              ...data,
+              ...(editingSkill.contentHash && {
+                expectedContentHash: editingSkill.contentHash,
+              }),
+            },
           });
         }}
       />
@@ -2399,6 +2473,9 @@ function SkillsTab({
             deleteSkill.mutate({
               workspaceId,
               skillId: pendingDeleteSkill.id,
+              ...(pendingDeleteSkill.contentHash && {
+                params: { expectedContentHash: pendingDeleteSkill.contentHash },
+              }),
             });
           }
         }}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { repositoryCredentialSchema } from "./repository-credential.js";
+import { isRepoSkillPath } from "./repository-guidance.js";
 
 const uuidSchema = z.string().uuid();
 const revisionSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
@@ -341,10 +342,17 @@ export const runnerPublishBatchRequestSchema = z
     message: z.string().trim().min(1).max(500),
     authorName: z.string().trim().min(1).max(200),
     authorEmail: z.string().trim().min(1).max(320),
-    files: z.array(runnerPublishBatchFileSchema).min(1).max(10_000),
+    files: z.array(runnerPublishBatchFileSchema).max(10_000),
+    removeSkills: z
+      .array(z.string().max(1000).refine(isRepoSkillPath))
+      .max(150)
+      .optional(),
     credential: repositoryCredentialSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (input) => input.files.length > 0 || Boolean(input.removeSkills?.length),
+  );
 
 export const runnerPublishBatchResponseSchema = z
   .object({

@@ -2,7 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   discoverUpstreamSkills,
   parseSkillRepoReference,
+  parseSkillFrontmatter,
 } from "./skills-bulk.js";
+
+it("imports skill metadata after leading whitespace and hashes the original file", () => {
+  const raw =
+    "\n---\nname: Publish\ndescription: Check releases\n---\nShip it.";
+  expect(parseSkillFrontmatter(raw, "fallback")).toMatchObject({
+    name: "Publish",
+    description: "Check releases",
+    instructions: "Ship it.",
+  });
+  expect(parseSkillFrontmatter(raw, "fallback").computedHash).not.toBe(
+    parseSkillFrontmatter(raw.trim(), "fallback").computedHash,
+  );
+});
 
 describe("parseSkillRepoReference", () => {
   it("parses owner/repo, github URLs, tree subpaths, and skills.sh URLs", () => {

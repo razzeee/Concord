@@ -174,6 +174,49 @@ describe("repository runner", () => {
     expect(missing.body).not.toContain("do-not-leak");
   });
 
+  test("reads only repository guidance at the pinned revision", async () => {
+    const fixture = await fixtureRepository();
+    const dir = join(fixture.directory, ".agents/skills/ship");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "SKILL.md"), "Ship instructions");
+    await mkdir(join(fixture.directory, ".concord"));
+    await writeFile(
+      join(fixture.directory, ".concord/skill-adoptions.json"),
+      "{}",
+    );
+    await writeFile(join(fixture.directory, "design.md"), "Design conventions");
+    await writeFile(join(fixture.directory, "skills-lock.json"), "{}");
+    await symlink("artifact.md", join(fixture.directory, "AGENTS.md"));
+    await exec("git", ["add", "."], { cwd: fixture.directory });
+    await exec("git", ["commit", "-m", "guidance"], { cwd: fixture.directory });
+    const { stdout } = await exec("git", ["rev-parse", "HEAD"], {
+      cwd: fixture.directory,
+    });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: await mkdtemp(join(tmpdir(), "concord-runner-")),
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        url: fixture.directory,
+        revision: stdout.trim(),
+        guidanceRepositoryId: "ba9e9a43-0188-481e-8570-0d4f76175ae6",
+      },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json().files).toEqual([
+      { path: ".agents/skills/ship/SKILL.md", content: "Ship instructions" },
+      { path: ".concord/skill-adoptions.json", content: "{}" },
+      { path: "design.md", content: "Design conventions" },
+      { path: "skills-lock.json", content: "{}" },
+    ]);
+  });
+
   test("reads an application snapshot from the exact revision and reports aggregate exclusions", async () => {
     const fixture = await fixtureRepository();
     const submodule = await fixtureRepository();

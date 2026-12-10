@@ -102,6 +102,7 @@ import {
   syncSkillsLockSchema,
   updateAgentProfileSchema,
   updateAgentSkillSchema,
+  deleteAgentSkillQuerySchema,
   updateWorkspacePromptSchema,
   WORKBENCH_MAX_FILE_BYTES,
   WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
@@ -159,6 +160,9 @@ import {
   penpotSources,
   repositoryConnections,
   repositoryRevisions,
+  enqueueRepositoryReindex,
+  retireAdoptedSkills,
+  visibleWorkspaceSkills,
   storyDesignLinks,
   storyBrowserChecks,
   users,
@@ -184,6 +188,7 @@ import {
 } from "./penpot-mockup.js";
 import {
   bulkImportWorkspaceSkills,
+  fetchBulkSkills,
   discoverUpstreamSkills,
   parseSkillFrontmatter,
 } from "./skills-bulk.js";
@@ -200,6 +205,7 @@ import {
   saveWorkspacePrompt,
 } from "./workspace-prompts.js";
 import { readAiUsage } from "./ai-usage.js";
+import { ContextSkills, ContextSkillConflict } from "./context-skills.js";
 import {
   authenticateWorkspaceAccessToken,
   isWorkspaceAccessTokenBearer,
@@ -251,7 +257,8 @@ import { z, ZodError } from "zod";
 import {
   createWorktreeExecutionEnv,
   isConversationBusyError,
-  isRepoSkillPath,
+  repositoryGuidance,
+  formatRunGuidance,
   listWorktreeSkills,
   readInteractiveSubmissionId,
   readInteractiveRunBusy,
@@ -274,6 +281,10 @@ import {
   gitHttpUsername,
   GitForgeRequestError,
   type GitForgePullRequestDetail,
+  type RepositorySnapshotReader,
+  type RepositoryBatchPublisher,
+  type RepositoryResolver,
+  RepositoryPublicationError,
   ExternalResponseTooLargeError,
   ImportSecurityError,
   parseGitForgeType,
@@ -363,6 +374,9 @@ function legacyImplementationStory(
 }
 
 export type PlatformExtensionOptions = {
+  skillPublisher?: RepositoryBatchPublisher;
+  skillResolver?: RepositoryResolver;
+  repositorySnapshotReader?: RepositorySnapshotReader;
   encryptionKey: string;
   webOrigin: string;
   pinnedAnalysisSource: (
@@ -611,8 +625,17 @@ function publicWorkspaceAccessToken(
   });
 }
 
+function requireCurrentSkillHash(expected?: string, current?: string) {
+  if (!expected || expected !== current)
+    throw new ExtensionHttpError(
+      409,
+      "skill_content_conflict",
+      "Reload the skill and retry with its current content hash.",
+    );
+}
+
 function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
-  return agentSkillSchema.parse({
+  const skill = agentSkillSchema.parse({
     id: row.id,
     workspaceId: row.workspaceId,
     name: row.name,
@@ -628,11 +651,18 @@ function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
+  return {
+    ...skill,
+    contentHash: createHash("sha256")
+      .update(JSON.stringify(skill))
+      .digest("hex"),
+  };
 }
 
 async function fetchUpstreamSkill(
   reference: string,
   explicitSkillPath?: string,
+  revision = "HEAD",
 ) {
   const ref = reference.trim();
   // Direct raw URL (non-skills.sh)
@@ -710,7 +740,7 @@ async function fetchUpstreamSkill(
 
   let oversizedResponse: ExternalResponseTooLargeError | undefined;
   for (const pathCandidate of candidates) {
-    const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${pathCandidate}`;
+    const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(revision)}/${pathCandidate}`;
     try {
       const raw = await fetchGitHubSkillText(rawUrl);
       return {
@@ -737,23 +767,6 @@ async function fetchUpstreamSkill(
     "skill_not_found",
     `Could not find SKILL.md in ${owner}/${repo}${skillSlug ? ` for "${skillSlug}"` : ""}. Specify an explicit skillPath if nested.`,
   );
-}
-
-function formatSkillsBlock(
-  skills: Array<{
-    name: string;
-    description?: string | null;
-    instructions: string;
-  }>,
-): string {
-  if (skills.length === 0) return "";
-  return [
-    "Active workspace skills to follow for this task:",
-    ...skills.map(
-      (s) =>
-        `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`,
-    ),
-  ].join("\n\n");
 }
 
 const DEFAULT_IDLE_WORKBENCH_THREAD_TITLE = "New thread";
@@ -1029,61 +1042,405 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  async function readGuidanceFiles(
+    workspaceId: string,
+    revision?: string | null,
+    connectionId?: string,
+  ) {
+    const [repo] = await db
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          connectionId
+            ? eq(repositoryConnections.id, connectionId)
+            : eq(repositoryConnections.kind, "context"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!repo?.url) return [];
+    return (await guidanceSnapshot(repo, repo.url, revision)).files;
+  }
+
+  async function guidanceSnapshot(
+    repo: typeof repositoryConnections.$inferSelect,
+    url: string,
+    pin?: string | null,
+  ) {
+    const ref = repo.ref || repo.defaultBranch || "main";
+    const auth = repo.credentialEncrypted
+      ? {
+          credential: decryptRepositoryCredential(
+            repo.credentialEncrypted,
+            options.encryptionKey,
+          ),
+        }
+      : {};
+    const revision =
+      pin ??
+      (options.skillResolver
+        ? (await options.skillResolver({ url, ref, ...auth })).revision
+        : repo.currentRevision);
+    if (!revision) return { ref, revision, auth, files: [] };
+    if (!options.repositorySnapshotReader)
+      throw new ExtensionHttpError(
+        503,
+        "repository_reader_unavailable",
+        "Repository guidance could not be read",
+      );
+    const snapshot = await options.repositorySnapshotReader({
+      url,
+      revision,
+      guidanceRepositoryId: repo.id,
+      ...auth,
+    });
+    if (snapshot.revision !== revision)
+      throw new ExtensionHttpError(
+        502,
+        "revision_mismatch",
+        "The repository returned a different revision",
+      );
+    if (repo.kind === "context" && (!pin || pin === repo.currentRevision))
+      await retireAdoptedSkills(db, repo.workspaceId, snapshot.files);
+    return { ref, revision, auth, files: snapshot.files };
+  }
+
   async function loadActiveSkills(
     workspaceId: string,
     useCase: AgentSkillUseCase,
-    pinnedApplication?: { id: string } | null,
+    appRun: { id: string } | null | undefined,
+    contextPin:
+      | Pick<
+          typeof analysisSessionSources.$inferInsert,
+          "revision" | "connectionId"
+        >
+      | null
+      | undefined,
+    usedRepo?: { id: string; revision: string },
   ) {
-    const [rows, appRun] = await Promise.all([
+    const [rows, contextFiles, usedFiles] = await Promise.all([
       db
         .select()
         .from(workspaceAgentSkills)
         .where(
           and(
-            eq(workspaceAgentSkills.workspaceId, workspaceId),
+            visibleWorkspaceSkills(
+              db,
+              workspaceId,
+              contextPin?.revision,
+              contextPin?.connectionId,
+            ),
             eq(workspaceAgentSkills.enabled, true),
           ),
         )
         .orderBy(asc(workspaceAgentSkills.name)),
-      pinnedApplication === undefined
-        ? latestApplicationRun(workspaceId)
-        : pinnedApplication,
+      contextPin?.revision && contextPin.connectionId
+        ? readGuidanceFiles(
+            workspaceId,
+            contextPin.revision,
+            contextPin.connectionId,
+          )
+        : [],
+      usedRepo
+        ? readGuidanceFiles(workspaceId, usedRepo.revision, usedRepo.id)
+        : appRun
+          ? db
+              .select({
+                path: indexedApplicationFiles.path,
+                content: indexedApplicationFiles.content,
+              })
+              .from(indexedApplicationFiles)
+              .where(eq(indexedApplicationFiles.runId, appRun.id))
+          : [],
     ]);
     const activeDb = rows.filter((row) => row.useCases.includes(useCase));
-    const repoSkills: Array<{
-      name: string;
-      description: string;
-      instructions: string;
-    }> = [];
-    if (appRun) {
-      const files = await db
-        .select({
-          path: indexedApplicationFiles.path,
-          content: indexedApplicationFiles.content,
-        })
-        .from(indexedApplicationFiles)
-        .where(eq(indexedApplicationFiles.runId, appRun.id));
-      for (const f of files) {
-        const isRepoInstruction =
-          f.path === "AGENTS.md" ||
-          f.path === "CLAUDE.md" ||
-          isRepoSkillPath(f.path);
-        if (!isRepoInstruction || !f.content.trim()) continue;
-        const nameMatch = /^name:\s*(.+)$/m.exec(f.content);
-        const name = nameMatch
-          ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "")
-          : f.path;
-        repoSkills.push({
-          name: `${name} (repo: ${f.path})`,
-          description: `Loaded from repository ${f.path}`,
-          instructions: f.content.trim().slice(0, 6_000),
-        });
-      }
-    }
-    return [...activeDb, ...repoSkills];
+    const context = repositoryGuidance(contextFiles, "context", useCase);
+    const used = repositoryGuidance(usedFiles, "application", useCase);
+    return formatRunGuidance(activeDb, [context, used]);
+  }
+
+  function loadDesignGuidance(
+    workspaceId: string,
+    revision: string,
+    connectionId: string,
+  ) {
+    return loadActiveSkills(workspaceId, "design", null, {
+      revision,
+      connectionId,
+    });
   }
 
   // ==================== 1B. WORKSPACE AGENT SKILLS ====================
+
+  async function storedSkills(workspaceId: string) {
+    const rows = await db
+      .select()
+      .from(workspaceAgentSkills)
+      .where(visibleWorkspaceSkills(db, workspaceId))
+      .orderBy(asc(workspaceAgentSkills.name));
+    return rows.map(publicAgentSkill);
+  }
+
+  async function lockStoredSkill(
+    tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+    workspaceId: string,
+    skillId: string,
+    expectedContentHash?: string,
+  ) {
+    const [row] = await tx
+      .select()
+      .from(workspaceAgentSkills)
+      .where(
+        and(
+          eq(workspaceAgentSkills.id, skillId),
+          visibleWorkspaceSkills(tx, workspaceId),
+        ),
+      )
+      .for("update");
+    if (!row)
+      throw new ExtensionHttpError(
+        404,
+        "not_found",
+        "Agent skill was not found",
+      );
+    if (expectedContentHash !== undefined)
+      requireCurrentSkillHash(
+        expectedContentHash,
+        publicAgentSkill(row).contentHash,
+      );
+    return row;
+  }
+
+  async function listedSkills(ctx: WorkspaceActorContext) {
+    return (
+      (await contextSkillCatalog(ctx, "read"))?.catalog.list() ??
+      storedSkills(ctx.workspaceId)
+    );
+  }
+
+  async function contextSkillCatalog(
+    ctx: WorkspaceActorContext,
+    access: "read" | "write" = "write",
+  ) {
+    const [row] = await db
+      .select({
+        repo: repositoryConnections,
+        mode: workspaces.contextPublicationMode,
+      })
+      .from(repositoryConnections)
+      .innerJoin(
+        workspaces,
+        eq(workspaces.id, repositoryConnections.workspaceId),
+      )
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, ctx.workspaceId),
+          eq(repositoryConnections.kind, "context"),
+          isNull(repositoryConnections.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!row?.repo.url) {
+      if (row?.repo.pendingUrl && access === "write")
+        throw new ExtensionHttpError(
+          409,
+          "context_repository_not_ready",
+          "Wait for the context repository to finish synchronizing.",
+        );
+      return null;
+    }
+    const { repo, mode } = row;
+    const url = row.repo.url;
+    const { ref, revision, auth, files } = await guidanceSnapshot(repo, url);
+    const catalog = new ContextSkills(
+      ctx.workspaceId,
+      repo.id,
+      files,
+      repo.updatedAt.toISOString(),
+      await storedSkills(ctx.workspaceId),
+    );
+    async function publish(
+      reply: FastifyReply,
+      message: string,
+      result?: Record<string, unknown>,
+    ) {
+      if (!catalog.writes.size && !catalog.removals.length) return false;
+      if (!catalog.fitsSnapshotLimits())
+        throw new ExtensionHttpError(
+          413,
+          "guidance_snapshot_too_large",
+          "These skill changes exceed the repository guidance size limits.",
+        );
+      const publishBatch = options.skillPublisher;
+      if (!revision || !publishBatch)
+        throw new ExtensionHttpError(
+          409,
+          "context_repository_not_ready",
+          "Synchronize the context repository before saving skills.",
+        );
+      const review =
+        mode === "forge_review"
+          ? await deliveryRepository(ctx.workspaceId, {
+              repositoryKind: "context",
+              connectionId: repo.id,
+              sourceGeneration: repo.sourceGeneration,
+            })
+          : null;
+      if (mode === "forge_review" && !review)
+        throw new ExtensionHttpError(
+          409,
+          "forge_review_unavailable",
+          "Connect a Git forge to submit skills for review.",
+        );
+      const operationId = crypto.randomUUID();
+      const branch = `concord/skills-${operationId}`;
+      const reviewUrl = await db.transaction(async (tx) => {
+        const [current] = await tx
+          .select({ id: repositoryConnections.id })
+          .from(repositoryConnections)
+          .innerJoin(
+            workspaces,
+            eq(workspaces.id, repositoryConnections.workspaceId),
+          )
+          .where(
+            and(
+              eq(repositoryConnections.id, repo.id),
+              eq(repositoryConnections.sourceGeneration, repo.sourceGeneration),
+              eq(repositoryConnections.generation, repo.generation),
+              isNull(repositoryConnections.pendingUrl),
+              isNull(repositoryConnections.deletedAt),
+              isNull(workspaces.archivedAt),
+              eq(workspaces.contextPublicationMode, mode),
+            ),
+          )
+          .for("update");
+        if (!current)
+          throw new ExtensionHttpError(
+            409,
+            "skill_repository_changed",
+            "Workspace publication settings changed. Reload the skills and retry.",
+          );
+        let published;
+        try {
+          published = await publishBatch({
+            url,
+            ref,
+            baseRevision: revision,
+            operationId,
+            branch,
+            advanceSource: !review,
+            message,
+            authorName: ctx.user.name,
+            authorEmail: ctx.user.email,
+            ...auth,
+            files: [...catalog.writes].map(([path, content]) => ({
+              path,
+              content,
+            })),
+            removeSkills: catalog.removals,
+          });
+        } catch (error) {
+          if (
+            error instanceof RepositoryPublicationError &&
+            error.code === "stale_base"
+          )
+            throw new ExtensionHttpError(
+              409,
+              "skill_repository_changed",
+              "The context repository changed. Reload the skills and retry.",
+            );
+          throw error;
+        }
+        const pr = review
+          ? await runForgeOp(
+              "skill_review_unavailable",
+              () =>
+                `Skill changes are on branch ${branch}. The pull request could not be confirmed.`,
+              () =>
+                forgeProviderFor(
+                  review.forge,
+                  options.encryptionKey,
+                ).ensurePullRequest({
+                  fullName: review.fullName,
+                  operationId,
+                  title: message,
+                  body: "Apply these workspace skill changes after review.",
+                  base: ref.replace(/^refs\/heads\//, ""),
+                  head: branch,
+                }),
+            )
+          : null;
+        if (!pr) {
+          await retireAdoptedSkills(
+            tx,
+            ctx.workspaceId,
+            [...catalog.writes].map(([path, content]) => ({ path, content })),
+          );
+          const now = new Date();
+          const generation = repo.generation + 1;
+          await tx
+            .update(repositoryConnections)
+            .set({
+              currentRevision: published.revision,
+              generation,
+              sourceTimestamp: now,
+              synchronizedAt: now,
+              status: "current",
+              errorCode: null,
+              updatedAt: now,
+            })
+            .where(eq(repositoryConnections.id, repo.id));
+          await tx.insert(repositoryRevisions).values({
+            connectionId: repo.id,
+            operationId,
+            revision: published.revision,
+            url,
+            ref,
+            sourceGeneration: repo.sourceGeneration,
+            sourceTimestamp: now,
+            synchronizedAt: now,
+          });
+          await enqueueRepositoryReindex(
+            tx,
+            { ...repo, generation },
+            published.revision,
+          );
+        }
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: pr ? "agent_skill.review_requested" : "agent_skill.published",
+          targetType: "repository_connection",
+          targetId: repo.id,
+          requestId: reply.request.id,
+          outcome: "succeeded",
+          metadata: {
+            revision: published.revision,
+            operationId,
+            paths: [...catalog.writes.keys(), ...catalog.removals],
+            pullRequest: pr?.number ?? null,
+          },
+        });
+        return pr?.url;
+      });
+      if (!reviewUrl) return false;
+      reply.code(202).send({ ...result, reviewUrl });
+      return true;
+    }
+    function skillById(id: string) {
+      const entry = catalog.entries.get(id);
+      if (!entry)
+        throw new ExtensionHttpError(
+          404,
+          "not_found",
+          "Agent skill was not found",
+        );
+      return entry.skill;
+    }
+    return { catalog, publish, files, skillById };
+  }
 
   app.get("/api/workspaces/:workspaceId/skills", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
@@ -1092,15 +1449,10 @@ export function registerPlatformExtensionRoutes(
     const useCase = rawUseCase
       ? agentSkillUseCaseSchema.parse(rawUseCase)
       : undefined;
-    const rows = await db
-      .select()
-      .from(workspaceAgentSkills)
-      .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
-      .orderBy(asc(workspaceAgentSkills.name));
-    const filtered = useCase
-      ? rows.filter((r) => r.useCases.includes(useCase))
-      : rows;
-    return filtered.map(publicAgentSkill);
+    const skills = await listedSkills(ctx);
+    return skills.filter(
+      (skill) => !useCase || skill.useCases.includes(useCase),
+    );
   });
 
   function canManageWorkspaceBots(access: WorkspaceAccess) {
@@ -1144,6 +1496,12 @@ export function registerPlatformExtensionRoutes(
         "Your workspace role cannot manage agent skills",
       );
     const input = createAgentSkillSchema.parse(request.body);
+    const context = await contextSkillCatalog(ctx);
+    if (context) {
+      const skill = context.catalog.save(input);
+      if (await context.publish(reply, `Add skill ${skill.name}`)) return reply;
+      return reply.code(201).send(skill);
+    }
     const uniqueUseCases = [...new Set(input.useCases)];
     const created = await db.transaction(async (tx) => {
       const [row] = await tx
@@ -1192,24 +1550,29 @@ export function registerPlatformExtensionRoutes(
       const skillId = idSchema.parse(
         (request.params as { skillId: string }).skillId,
       );
-      const input = updateAgentSkillSchema.parse(request.body);
-      const [existing] = await db
-        .select()
-        .from(workspaceAgentSkills)
-        .where(
-          and(
-            eq(workspaceAgentSkills.id, skillId),
-            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!existing)
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Agent skill was not found",
+      const { expectedContentHash, ...input } = updateAgentSkillSchema.parse(
+        request.body,
+      );
+      const context = await contextSkillCatalog(ctx);
+      if (context) {
+        const tracked = context.skillById(skillId);
+        requireCurrentSkillHash(expectedContentHash, tracked.contentHash);
+        const skill = context.catalog.save(
+          agentSkillSchema.parse({ ...tracked, ...input }),
+          undefined,
+          tracked,
         );
+        if (await context.publish(reply, `Update skill ${skill.name}`))
+          return reply;
+        return skill;
+      }
       const updated = await db.transaction(async (tx) => {
+        const existing = await lockStoredSkill(
+          tx,
+          ctx.workspaceId,
+          skillId,
+          expectedContentHash,
+        );
         const [row] = await tx
           .update(workspaceAgentSkills)
           .set({
@@ -1259,23 +1622,25 @@ export function registerPlatformExtensionRoutes(
       const skillId = idSchema.parse(
         (request.params as { skillId: string }).skillId,
       );
-      const [existing] = await db
-        .select()
-        .from(workspaceAgentSkills)
-        .where(
-          and(
-            eq(workspaceAgentSkills.id, skillId),
-            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!existing)
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Agent skill was not found",
-        );
+      const { expectedContentHash } = deleteAgentSkillQuerySchema.parse(
+        request.query,
+      );
+      const context = await contextSkillCatalog(ctx);
+      if (context) {
+        const tracked = context.skillById(skillId);
+        requireCurrentSkillHash(expectedContentHash, tracked.contentHash);
+        context.catalog.remove(skillId);
+        if (await context.publish(reply, `Delete skill ${tracked.name}`))
+          return reply;
+        return reply.code(204).send();
+      }
       await db.transaction(async (tx) => {
+        const existing = await lockStoredSkill(
+          tx,
+          ctx.workspaceId,
+          skillId,
+          expectedContentHash,
+        );
         await tx
           .delete(workspaceAgentSkills)
           .where(eq(workspaceAgentSkills.id, existing.id));
@@ -1312,6 +1677,17 @@ export function registerPlatformExtensionRoutes(
       );
       const uniqueUseCases = [...new Set(input.useCases)];
       const now = new Date();
+      const context = await contextSkillCatalog(ctx);
+      if (context) {
+        const { skill } = context.catalog.import(
+          fetched,
+          uniqueUseCases,
+          input.enabled,
+        );
+        if (await context.publish(reply, `Import skill ${skill.name}`))
+          return reply;
+        return reply.code(201).send(skill);
+      }
       const created = await db.transaction(async (tx) => {
         const [row] = await tx
           .insert(workspaceAgentSkills)
@@ -1378,14 +1754,7 @@ export function registerPlatformExtensionRoutes(
           reference,
           typeof body.subpath === "string" ? body.subpath : undefined,
         );
-        const existingRows = await db
-          .select({
-            source: workspaceAgentSkills.source,
-            skillPath: workspaceAgentSkills.skillPath,
-            name: workspaceAgentSkills.name,
-          })
-          .from(workspaceAgentSkills)
-          .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
+        const existingRows = await listedSkills(ctx);
         const skills = discovered.skills.map((item) => ({
           ...item,
           alreadyImported: existingRows.some(
@@ -1474,7 +1843,7 @@ export function registerPlatformExtensionRoutes(
         );
       }
       try {
-        const result = await bulkImportWorkspaceSkills(db, {
+        const bulkInput = {
           workspaceId: ctx.workspaceId,
           userId: ctx.user.id,
           requestId: request.id,
@@ -1485,9 +1854,59 @@ export function registerPlatformExtensionRoutes(
             : undefined,
           useCases: [...parsedUseCases],
           enabled: typeof body.enabled === "boolean" ? body.enabled : true,
-        });
-        return reply.code(201).send(result);
+        };
+        const context = await contextSkillCatalog(ctx);
+        if (context) {
+          const { parsed, ref, fetchOutcomes } =
+            await fetchBulkSkills(bulkInput);
+          const result = {
+            source: parsed.source,
+            ref,
+            total: fetchOutcomes.length,
+            created: 0,
+            updated: 0,
+            unchanged: 0,
+            failed: [] as { skillPath: string; reason: string }[],
+          };
+          for (const outcome of fetchOutcomes) {
+            if (!outcome.ok) {
+              result.failed.push({
+                skillPath: outcome.skillPath,
+                reason: outcome.reason,
+              });
+              continue;
+            }
+            const { fetched } = outcome;
+            try {
+              const { outcome: change } = context.catalog.import(
+                fetched,
+                bulkInput.useCases,
+                bulkInput.enabled,
+              );
+              result[change]++;
+            } catch (error) {
+              if (!(error instanceof ContextSkillConflict)) throw error;
+              result.failed.push({
+                skillPath: outcome.skillPath,
+                reason: error.message,
+              });
+            }
+          }
+          if (
+            await context.publish(
+              reply,
+              `Import skills from ${parsed.source}`,
+              result,
+            )
+          )
+            return reply;
+          return reply.code(201).send(result);
+        }
+        return reply
+          .code(201)
+          .send(await bulkImportWorkspaceSkills(db, bulkInput));
       } catch (error) {
+        if (error instanceof ExtensionHttpError) throw error;
         const code =
           error instanceof Error ? error.message : "skill_bulk_import_failed";
         if (code === "invalid_skill_reference") {
@@ -1535,13 +1954,38 @@ export function registerPlatformExtensionRoutes(
       const skillId = idSchema.parse(
         (request.params as { skillId: string }).skillId,
       );
+      const contextCatalog = await contextSkillCatalog(ctx);
+      if (contextCatalog) {
+        const stored = contextCatalog.skillById(skillId);
+        if (!stored.source || stored.sourceType === "manual")
+          throw new ExtensionHttpError(
+            400,
+            "skill_not_upstream",
+            "This skill has no upstream source to refresh.",
+          );
+        const fetched = await fetchUpstreamSkill(
+          stored.source,
+          stored.skillPath ?? undefined,
+        );
+        const updated = fetched.computedHash !== stored.computedHash;
+        const skill = updated
+          ? contextCatalog.catalog.save(
+              { ...stored, ...fetched },
+              fetched,
+              stored,
+            )
+          : stored;
+        if (await contextCatalog.publish(reply, `Refresh skill ${stored.name}`))
+          return reply;
+        return { updated, skill };
+      }
       const [existing] = await db
         .select()
         .from(workspaceAgentSkills)
         .where(
           and(
             eq(workspaceAgentSkills.id, skillId),
-            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
+            visibleWorkspaceSkills(db, ctx.workspaceId),
           ),
         )
         .limit(1);
@@ -1593,26 +2037,32 @@ export function registerPlatformExtensionRoutes(
         );
 
       const input = syncSkillsLockSchema.parse(request.body ?? {});
+      const context = await contextSkillCatalog(ctx);
       let lockfile = input.lockfile;
       if (!lockfile) {
         const appRun = await latestApplicationRun(ctx.workspaceId);
-        const [lockRow] = appRun
-          ? await db
-              .select({ content: indexedApplicationFiles.content })
-              .from(indexedApplicationFiles)
-              .where(
-                and(
-                  eq(indexedApplicationFiles.runId, appRun.id),
-                  eq(indexedApplicationFiles.path, "skills-lock.json"),
-                ),
-              )
-              .limit(1)
-          : [];
+        const contextLock = context?.files.find(
+          (file) => file.path === "skills-lock.json",
+        );
+        const [lockRow] = contextLock
+          ? [contextLock]
+          : appRun
+            ? await db
+                .select({ content: indexedApplicationFiles.content })
+                .from(indexedApplicationFiles)
+                .where(
+                  and(
+                    eq(indexedApplicationFiles.runId, appRun.id),
+                    eq(indexedApplicationFiles.path, "skills-lock.json"),
+                  ),
+                )
+                .limit(1)
+            : [];
         if (!lockRow) {
           throw new ExtensionHttpError(
             404,
             "skills_lock_not_found",
-            "No skills-lock.json found in the indexed application repository. Paste a lockfile or commit skills-lock.json first.",
+            "Commit skills-lock.json to the root of the context repository, or paste a lockfile.",
           );
         }
         lockfile = syncSkillsLockSchema.shape.lockfile
@@ -1623,7 +2073,7 @@ export function registerPlatformExtensionRoutes(
       const existingRows = await db
         .select()
         .from(workspaceAgentSkills)
-        .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
+        .where(visibleWorkspaceSkills(db, ctx.workspaceId));
       const uniqueUseCases = [...new Set(input.useCases)];
       let created = 0;
       let updated = 0;
@@ -1635,7 +2085,20 @@ export function registerPlatformExtensionRoutes(
           const fetched = await fetchUpstreamSkill(
             entry.source,
             entry.skillPath,
+            entry.commit,
           );
+          if (context) {
+            const { outcome } = context.catalog.import(
+              fetched,
+              uniqueUseCases,
+              true,
+              { key: skillKey, version: lockfile.version, entry },
+            );
+            if (outcome === "created") created++;
+            else if (outcome === "updated") updated++;
+            else unchanged++;
+            continue;
+          }
           const match = existingRows.find(
             (r) =>
               (r.source === fetched.source &&
@@ -1685,7 +2148,17 @@ export function registerPlatformExtensionRoutes(
           });
         }
       }
-      return { created, updated, unchanged, failed };
+      const result = { created, updated, unchanged, failed };
+      if (
+        context &&
+        (await context.publish(
+          reply,
+          "Sync workspace skills from lockfile",
+          result,
+        ))
+      )
+        return reply;
+      return result;
     },
   );
 
@@ -1694,11 +2167,6 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const rows = await db
-        .select()
-        .from(workspaceAgentSkills)
-        .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
-        .orderBy(asc(workspaceAgentSkills.name));
       const skills: Record<
         string,
         {
@@ -1708,12 +2176,26 @@ export function registerPlatformExtensionRoutes(
           computedHash: string;
         }
       > = {};
-      for (const row of rows) {
+      const context = await contextSkillCatalog(ctx, "read");
+      const file = context?.files.find(
+        (file) => file.path === "skills-lock.json",
+      );
+      const lock = file
+        ? syncSkillsLockSchema.shape.lockfile
+            .unwrap()
+            .parse(JSON.parse(file.content))
+        : null;
+      for (const row of context?.catalog.list() ??
+        (await storedSkills(ctx.workspaceId))) {
         if (
           row.source &&
           row.skillPath &&
           row.computedHash &&
-          row.sourceType !== "manual"
+          row.sourceType !== "manual" &&
+          !Object.values(lock?.skills ?? {}).some(
+            (entry) =>
+              entry.source === row.source && entry.skillPath === row.skillPath,
+          )
         ) {
           const slug =
             row.name
@@ -1728,7 +2210,7 @@ export function registerPlatformExtensionRoutes(
           };
         }
       }
-      return { version: 1, skills };
+      return { version: 1, ...lock, skills: { ...skills, ...lock?.skills } };
     },
   );
 
@@ -3098,14 +3580,18 @@ export function registerPlatformExtensionRoutes(
           });
         const contextArtifacts = await reviewContextArtifacts(evidenceRun?.id);
         const [skills, workspacePrompt] = await Promise.all([
-          loadActiveSkills(ctx.workspaceId, "review"),
+          loadActiveSkills(
+            ctx.workspaceId,
+            "review",
+            pullRequestInfo ? null : appRun,
+            evidenceRun,
+            repositoryPin && repositoryPin.kind !== "context"
+              ? { id: repositoryPin.connectionId, revision: baseRevision }
+              : undefined,
+          ),
           getWorkspacePrompt(db, ctx.workspaceId, "code_review"),
         ]);
-        const criteria = [
-          formatSkillsBlock(skills),
-          designContext.promptBlock,
-          workspacePrompt,
-        ]
+        const criteria = [skills, designContext.promptBlock, workspacePrompt]
           .filter(Boolean)
           .join("\n\n");
         const promptPayload = JSON.stringify({
@@ -3909,15 +4395,15 @@ export function registerPlatformExtensionRoutes(
       },
     });
 
-    const [poSkillsList, storyReviewPrompt] = await Promise.all([
+    const [poSkills, storyReviewPrompt] = await Promise.all([
       loadActiveSkills(
         ctx.workspaceId,
         "po",
         capabilities.includes("core") ? (appRun ?? null) : null,
+        ctxRun ? contextPin : null,
       ),
       getWorkspacePrompt(db, ctx.workspaceId, "story_review"),
     ]);
-    const poSkills = formatSkillsBlock(poSkillsList);
     const instruction = [
       `You are reviewing a saved ${feature ? "feature proposal" : "Product Story draft"} against the workspace's canonical context, Penpot designs, and application source code.`,
       ...(impact
@@ -6074,6 +6560,7 @@ export function registerPlatformExtensionRoutes(
           requestId: request.id,
           storyArtifactId,
           ...omitUndefined(body),
+          loadDesignGuidance,
           capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
         });
@@ -6586,18 +7073,22 @@ export function registerPlatformExtensionRoutes(
 
   // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
 
-  async function loadEnabledWorkspaceSkills(workspaceId: string) {
+  async function loadEnabledWorkspaceSkills(
+    workspaceId: string,
+    revision?: string | null,
+  ) {
     const rows = await db
       .select()
       .from(workspaceAgentSkills)
       .where(
         and(
-          eq(workspaceAgentSkills.workspaceId, workspaceId),
+          visibleWorkspaceSkills(db, workspaceId, revision),
           eq(workspaceAgentSkills.enabled, true),
         ),
       )
       .orderBy(asc(workspaceAgentSkills.name), asc(workspaceAgentSkills.id));
     return rows.map((s) => ({
+      workspaceSkillId: s.id,
       name: s.name,
       description: s.description,
       instructions: s.instructions,
@@ -7118,7 +7609,13 @@ export function registerPlatformExtensionRoutes(
           thread,
           latestContextRun: loadStoryContextRun ?? latestContextRun,
         }),
-      loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
+      loadWorkspaceSkills: () =>
+        loadEnabledWorkspaceSkills(workspaceId, storyRevision),
+      loadContextGuidance: async () =>
+        repositoryGuidance(
+          await readGuidanceFiles(workspaceId, storyRevision),
+          "context",
+        ),
       lookupWorkspaceContext: createWorkspaceContextLookup(db, {
         workspaceId,
         latestContextRun,
@@ -8539,6 +9036,7 @@ export function registerPlatformExtensionRoutes(
         .select({
           id: interactiveThreads.id,
           worktreePath: interactiveThreads.worktreePath,
+          storyRevision: interactiveThreads.storyRevision,
         })
         .from(interactiveThreads)
         .where(
@@ -8554,10 +9052,17 @@ export function registerPlatformExtensionRoutes(
           "thread_not_found",
           "Interactive thread not found",
         );
-      const workspaceSkills = await loadEnabledWorkspaceSkills(ctx.workspaceId);
+      const workspaceSkills = await loadEnabledWorkspaceSkills(
+        ctx.workspaceId,
+        thread.storyRevision,
+      );
       const skills = await listWorktreeSkills(
         thread.worktreePath,
         workspaceSkills,
+        repositoryGuidance(
+          await readGuidanceFiles(ctx.workspaceId, thread.storyRevision),
+          "context",
+        ),
       );
       return skills.map((s) => workbenchSkillSummarySchema.parse(s));
     },
@@ -12163,20 +12668,14 @@ export function registerPlatformExtensionRoutes(
           typeof args.useCase === "string"
             ? agentSkillUseCaseSchema.parse(args.useCase)
             : undefined;
-        const rows = await db
-          .select()
-          .from(workspaceAgentSkills)
-          .where(
-            and(
-              eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
-              eq(workspaceAgentSkills.enabled, true),
-            ),
-          )
-          .orderBy(asc(workspaceAgentSkills.name));
-        const filtered = rawUseCase
-          ? rows.filter((r) => r.useCases.includes(rawUseCase))
-          : rows;
-        return respond({ skills: filtered.map(publicAgentSkill) });
+        const skills = await listedSkills(ctx);
+        return respond({
+          skills: skills.filter(
+            (skill) =>
+              skill.enabled &&
+              (!rawUseCase || skill.useCases.includes(rawUseCase)),
+          ),
+        });
       }
 
       if (toolName === "decide_code_review_finding") {
@@ -12288,12 +12787,30 @@ export function registerPlatformExtensionRoutes(
             : "";
         if (!storyArtifactId)
           return fail(-32602, "storyArtifactId is required");
+        const mockup = storyMockupRequestSchema.parse(args);
+        if (source.kind === "workbench") {
+          const thread = await loadWorkspaceWorkbenchThread(
+            ctx.workspaceId,
+            source.threadId,
+          );
+          if (
+            thread?.storyRevision &&
+            (storyArtifactId === thread.storyArtifactId ||
+              storyArtifactId === thread.storyPath) &&
+            thread.storyRevision !== mockup.artifactRevision
+          )
+            return fail(
+              -32602,
+              "Use the story revision pinned to this thread.",
+            );
+        }
         const result = await createOrIterateStoryPenpotMockup(db, {
           workspaceId: ctx.workspaceId,
           user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
           requestId,
           storyArtifactId,
-          ...omitUndefined(storyMockupRequestSchema.parse(args)),
+          ...omitUndefined(mockup),
+          loadDesignGuidance,
           capabilities: ctx.access.capabilities,
           encryptionKey: options.encryptionKey,
         });

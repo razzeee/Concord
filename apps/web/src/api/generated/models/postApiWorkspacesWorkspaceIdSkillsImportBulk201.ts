@@ -7,11 +7,11 @@
 import type { PostApiWorkspacesWorkspaceIdSkillsImportBulk201FailedItem } from './postApiWorkspacesWorkspaceIdSkillsImportBulk201FailedItem';
 
 export type PostApiWorkspacesWorkspaceIdSkillsImportBulk201 = {
-  source: string;
-  ref: string;
-  total: number;
   created: number;
   updated: number;
   unchanged: number;
+  source: string;
+  ref: string;
+  total: number;
   failed: PostApiWorkspacesWorkspaceIdSkillsImportBulk201FailedItem[];
 };

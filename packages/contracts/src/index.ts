@@ -5,6 +5,10 @@ import {
   commandSecretNameSchema,
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
+import {
+  isRepositoryGuidancePath,
+  repositorySnapshotLimits,
+} from "./repository-guidance.js";
 import { workbenchProfileRestrictionSchema } from "./delivery.js";
 import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
 import {
@@ -595,19 +599,35 @@ export const runnerCheckoutResponseSchema = z
     revision: z.string().regex(/^[0-9a-f]{40,64}$/),
   })
   .strict();
-export const runnerSnapshotSchema = runnerCheckoutSchema;
+export * from "./repository-guidance.js";
+export const runnerSnapshotSchema = runnerCheckoutSchema.extend({
+  guidanceRepositoryId: idSchema.optional(),
+});
 export const repositorySnapshotFileSchema = z
   .object({
     path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
-    content: z.string().max(512 * 1024),
+    content: z.string().max(repositorySnapshotLimits.maxFileBytes),
   })
   .strict();
 export const runnerSnapshotResponseSchema = z
   .object({
     revision: z.string().regex(/^[0-9a-f]{40,64}$/),
-    files: z.array(repositorySnapshotFileSchema).max(500),
+    files: z
+      .array(repositorySnapshotFileSchema)
+      .max(repositorySnapshotLimits.maxFiles),
   })
   .strict();
+export const runnerGuidanceResponseSchema = runnerSnapshotResponseSchema.extend(
+  {
+    files: z
+      .array(
+        repositorySnapshotFileSchema.extend({
+          path: z.string().refine(isRepositoryGuidancePath),
+        }),
+      )
+      .max(repositorySnapshotLimits.maxFiles),
+  },
+);
 
 export const applicationRepositoryPathSchema = z
   .string()
@@ -2612,6 +2632,10 @@ export const agentSkillSchema = z
     source: z.string().trim().max(500).nullable(),
     sourceType: z.enum(["manual", "github", "url"]).nullable(),
     skillPath: z.string().trim().max(500).nullable(),
+    contentHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
     computedHash: z
       .string()
       .regex(/^[0-9a-f]{64}$/)
@@ -2634,15 +2658,20 @@ export const skillsLockEntrySchema = z.object({
   sourceType: z.string().trim().min(1).max(40).default("github"),
   skillPath: z.string().trim().min(1).max(500),
   computedHash: z.string().trim().optional(),
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{40,64}$/)
+    .optional(),
 });
+export const skillsLockSchema = z
+  .object({
+    version: z.union([z.literal(1), z.literal(2)]),
+    skills: z.record(z.string(), skillsLockEntrySchema.loose()),
+  })
+  .loose();
 export const syncSkillsLockSchema = z
   .object({
-    lockfile: z
-      .object({
-        version: z.literal(1),
-        skills: z.record(z.string(), skillsLockEntrySchema),
-      })
-      .optional(),
+    lockfile: skillsLockSchema.optional(),
     useCases: z
       .array(agentSkillUseCaseSchema)
       .min(1)
@@ -2661,6 +2690,7 @@ export const createAgentSkillSchema = z
   .strict();
 export const updateAgentSkillSchema = z
   .object({
+    expectedContentHash: agentSkillSchema.shape.contentHash,
     name: z.string().trim().min(1).max(120).optional(),
     description: z.string().trim().max(500).optional(),
     instructions: z.string().trim().min(1).max(40_000).optional(),
@@ -2668,6 +2698,9 @@ export const updateAgentSkillSchema = z
     enabled: z.boolean().optional(),
   })
   .strict();
+export const deleteAgentSkillQuerySchema = updateAgentSkillSchema.pick({
+  expectedContentHash: true,
+});
 export type AgentSkillUseCase = z.infer<typeof agentSkillUseCaseSchema>;
 export type AgentSkill = z.infer<typeof agentSkillSchema>;
 export type CreateAgentSkill = z.infer<typeof createAgentSkillSchema>;

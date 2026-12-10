@@ -166,6 +166,8 @@ import {
   contextIndexRuns,
   contextReviews,
   createDatabase,
+  hasActiveLegacySkills,
+  retireAdoptedSkills,
   gitForgeConnections,
   gitForgeWebhookDeliveries,
   indexedApplicationFiles,
@@ -190,6 +192,7 @@ import {
 import {
   createGitForgeProvider,
   decryptRepositoryCredential,
+  readOutgoingContextGuidance,
   encryptRepositoryCredential,
   GitForgeError,
   getGitForgeWebhookAdapter,
@@ -199,6 +202,8 @@ import {
   type GitForgeProviderType,
   type RepositoryDraftPreviewer,
   type RepositorySnapshotReader,
+  type RepositoryBatchPublisher,
+  type RepositoryResolver,
 } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import {
@@ -257,6 +262,8 @@ export type AppOptions = {
   cookieSecure: boolean;
   repositoryEncryptionKey: string;
   repositorySnapshotReader?: RepositorySnapshotReader;
+  skillPublisher?: RepositoryBatchPublisher;
+  skillResolver?: RepositoryResolver;
   repositoryDraftPreviewer?: RepositoryDraftPreviewer;
   gitForgeProviderFactory?: (
     provider: GitForgeProviderType,
@@ -435,6 +442,9 @@ export async function createApp(options: AppOptions) {
         encryptionKey: options.repositoryEncryptionKey,
         webOrigin: options.webOrigin,
         pinnedAnalysisSource,
+        repositorySnapshotReader: options.repositorySnapshotReader,
+        skillPublisher: options.skillPublisher,
+        skillResolver: options.skillResolver,
         commandArtifacts: options.commandArtifacts,
         browserRunnerReady: options.browserRunnerReady,
         internalToken: options.runnerVerificationToken,
@@ -6727,6 +6737,36 @@ export async function createApp(options: AppOptions) {
             workspaceId,
             "repositories.manage",
           );
+          const target = and(
+            eq(repositoryConnections.workspaceId, workspaceId),
+            selector,
+            expected.connectionId
+              ? eq(repositoryConnections.id, expected.connectionId)
+              : undefined,
+            expected.generation
+              ? eq(repositoryConnections.generation, expected.generation)
+              : undefined,
+            isNull(repositoryConnections.deletedAt),
+          );
+          if (
+            rawKind === "context" &&
+            (await hasActiveLegacySkills(tx, workspaceId))
+          ) {
+            const [connection] = await tx
+              .select()
+              .from(repositoryConnections)
+              .where(target)
+              .for("update");
+            if (connection) {
+              const outgoing = await readOutgoingContextGuidance(
+                connection,
+                options.skillResolver,
+                options.repositorySnapshotReader,
+                options.repositoryEncryptionKey,
+              );
+              await retireAdoptedSkills(tx, workspaceId, outgoing);
+            }
+          }
           const [connection] = await tx
             .update(repositoryConnections)
             .set({
@@ -6745,19 +6785,7 @@ export async function createApp(options: AppOptions) {
               generation: sql`${repositoryConnections.generation} + 1`,
               updatedAt: new Date(),
             })
-            .where(
-              and(
-                eq(repositoryConnections.workspaceId, workspaceId),
-                selector,
-                expected.connectionId
-                  ? eq(repositoryConnections.id, expected.connectionId)
-                  : undefined,
-                expected.generation
-                  ? eq(repositoryConnections.generation, expected.generation)
-                  : undefined,
-                isNull(repositoryConnections.deletedAt),
-              ),
-            )
+            .where(target)
             .returning();
           if (!connection) {
             if (expected.connectionId)

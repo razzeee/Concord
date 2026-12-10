@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import { penpotReviewTarget } from "@concord/contracts";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as workbench from "./interactive-workbench.js";
+import * as piDurable from "@concord/agents/pi-durable";
+import { ContextSkills } from "./context-skills.js";
 import { openInteractivePiSession } from "@concord/agents/interactive";
 import { interactiveThreads } from "@concord/database";
 import {
@@ -21,6 +23,7 @@ import { and, eq, sql } from "drizzle-orm";
 import {
   analysisSessions,
   auditEvents,
+  jobOutbox,
   contextIndexRuns,
   indexedContextArtifacts,
   indexedContextRelationships,
@@ -40,6 +43,8 @@ import {
   repositoryRevisions,
   users,
   workspaceAgentProfiles,
+  workspaceAgentSkills,
+  visibleWorkspaceSkills,
   workspaceMemberships,
   workspaces,
 } from "@concord/database";
@@ -1467,6 +1472,143 @@ describe.skipIf(!url)(
       await database.db
         .delete(analysisSessions)
         .where(eq(analysisSessions.id, runId));
+    });
+
+    test("AI mockups read design guidance at the story pin and recheck it before writing", async () => {
+      const revision = "c".repeat(40);
+      const newRevision = "d".repeat(40);
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId,
+          name: "Mockup designer",
+          scope: "workspace_bot",
+          provider: "local",
+          model: "test",
+          createdByUserId: owner!.id,
+        })
+        .returning();
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId,
+          kind: "context",
+          url: "https://design.test/context.git",
+          ref: "main",
+          currentRevision: revision,
+          status: "current",
+        })
+        .returning();
+      const [run] = await database.db
+        .insert(contextIndexRuns)
+        .values({
+          workspaceId,
+          connectionId: repo!.id,
+          revision,
+          current: true,
+          status: "completed",
+          jobId: randomUUID(),
+        })
+        .returning();
+      await database.db.insert(indexedContextArtifacts).values({
+        runId: run!.id,
+        type: "story",
+        stableId: "refund",
+        path: "stories/refund.md",
+        markdown: "Confirm the refund.",
+        authoritative: true,
+        searchDocument: "refund",
+      });
+      const catalog = new ContextSkills(
+        workspaceId,
+        repo!.id,
+        [],
+        new Date().toISOString(),
+      );
+      catalog.save({
+        name: "Labels",
+        description: "",
+        enabled: true,
+        useCases: ["design"],
+        instructions: "Label every refund action.",
+      });
+      catalog.save({
+        name: "Review",
+        description: "",
+        enabled: true,
+        useCases: ["review"],
+        instructions: "Review-only rule.",
+      });
+      const snapshot = vi.fn(
+        async ({ revision: pin }: { revision: string }) => ({
+          revision: pin,
+          files: [
+            { path: "DESIGN.md", content: "Use the workspace palette." },
+            ...[...catalog.writes].map(([path, content]) => ({
+              path,
+              content,
+            })),
+          ],
+        }),
+      );
+      const designApp = await createApp({
+        repositoryEncryptionKey: encryptionKey,
+        databaseUrl: url!,
+        webOrigin: "http://web.test",
+        cookieSecure: false,
+        logger: false,
+        repositorySnapshotReader: snapshot,
+        skillResolver: async () => ({
+          revision: newRevision,
+          sourceTimestamp: new Date().toISOString(),
+        }),
+      });
+      const model = vi
+        .spyOn(piDurable, "generateModelText")
+        .mockImplementation(async () => {
+          await database.db
+            .update(repositoryConnections)
+            .set({ currentRevision: newRevision })
+            .where(eq(repositoryConnections.id, repo!.id));
+          return "{}";
+        });
+      try {
+        const response = await designApp.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/stories/refund/penpot-mockup`,
+          headers: { cookie: ownerCookie },
+          payload: {
+            artifactRevision: revision,
+            agentProfileId: profile!.id,
+            sourceId: randomUUID(),
+          },
+        });
+        expect(snapshot).toHaveBeenCalledWith(
+          expect.objectContaining({ guidanceRepositoryId: repo!.id, revision }),
+        );
+        const prompt = model.mock.calls[0]?.[0].prompt;
+        expect(prompt).toContain("Confirm the refund.");
+        expect(prompt).toContain("Use the workspace palette.");
+        expect(prompt).toContain("Label every refund action.");
+        expect(prompt).not.toContain("Review-only rule.");
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json().error.code).toBe(
+          "artifact_revision_unavailable",
+        );
+      } finally {
+        model.mockRestore();
+        await designApp.close();
+        await database.db
+          .delete(repositoryConnections)
+          .where(eq(repositoryConnections.id, repo!.id));
+        await database.db
+          .delete(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, profile!.id));
+      }
     });
 
     test("a second member can read the recovered mockup after snapshot storage fails", async () => {
@@ -2989,6 +3131,507 @@ describe.skipIf(!url)(
       });
     });
 
+    test("skill writes wait for the first context synchronization", async () => {
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId: otherWorkspaceId,
+          kind: "context",
+          pendingUrl: "https://skills.example.test/team/context.git",
+          pendingRef: "main",
+          pendingSourceGeneration: 1,
+        })
+        .returning();
+      try {
+        const path = `/api/workspaces/${otherWorkspaceId}/skills`;
+        const headers = { cookie: ownerCookie };
+        expect(
+          (await app.inject({ method: "GET", url: path, headers })).statusCode,
+        ).toBe(200);
+        const response = await app.inject({
+          method: "POST",
+          url: path,
+          headers,
+          payload: {
+            name: "Pending",
+            instructions: "Wait.",
+            useCases: ["review"],
+          },
+        });
+        expect(response.statusCode, response.body).toBe(409);
+        expect(response.json().error.code).toBe("context_repository_not_ready");
+      } finally {
+        await database.db
+          .delete(repositoryConnections)
+          .where(eq(repositoryConnections.id, repo!.id));
+      }
+    });
+
+    test("publishes skills to the context repository and keeps proposed edits out of the active catalog", async () => {
+      const workspace = otherWorkspaceId;
+      const base = "a".repeat(40);
+      let head = base;
+      let publication = 0;
+      const mainFiles = new Map<string, string>();
+      let mergeProposed: () => void = () => {
+        throw new Error("No proposed skill changes");
+      };
+      const encrypted = encryptRepositoryCredential(
+        { token: "fixture" },
+        encryptionKey,
+      );
+      const [forge] = await database.db
+        .insert(gitForgeConnections)
+        .values({
+          workspaceId: workspace,
+          provider: "gitlab",
+          baseUrl: "https://skills.example.test",
+          accountId: 7,
+          accountUsername: "owner",
+          apiTokenEncrypted: encrypted,
+          webhookSecretEncrypted: encrypted,
+        })
+        .returning();
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({
+          workspaceId: workspace,
+          kind: "context",
+          fullName: "team/context",
+          gitForgeConnectionId: forge!.id,
+          url: "https://skills.example.test/team/context.git",
+          externalRepositoryId: 7,
+          defaultBranch: "main",
+          ref: "main",
+          currentRevision: base,
+        })
+        .returning();
+      await database.db.insert(contextIndexRuns).values({
+        workspaceId: workspace,
+        connectionId: repo!.id,
+        revision: base,
+        current: true,
+        status: "completed",
+        jobId: randomUUID(),
+      });
+      const reindexJobs = () =>
+        database.db
+          .select()
+          .from(jobOutbox)
+          .where(
+            and(
+              eq(jobOutbox.queue, "context-reindex"),
+              sql`${jobOutbox.payload}->>'connectionId' = ${repo!.id}`,
+            ),
+          );
+      const skillApp = await createApp({
+        databaseUrl: url!,
+        webOrigin: "http://web.test",
+        cookieSecure: false,
+        repositoryEncryptionKey: encryptionKey,
+        logger: false,
+        skillResolver: async () => ({
+          revision: head,
+          sourceTimestamp: new Date().toISOString(),
+        }),
+        repositorySnapshotReader: async ({
+          revision,
+          guidanceRepositoryId,
+        }) => {
+          expect(guidanceRepositoryId).toBe(repo!.id);
+          expect(revision).toBe(head);
+          return {
+            revision,
+            files: [...mainFiles].map(([path, content]) => ({ path, content })),
+          };
+        },
+        skillPublisher: async (input) => {
+          expect(input.baseRevision).toBe(head);
+          const revision = (++publication).toString(16).padStart(40, "0");
+          const apply = () => {
+            head = revision;
+            for (const file of input.files)
+              mainFiles.set(file.path, file.content);
+            for (const path of input.removeSkills ?? []) mainFiles.delete(path);
+          };
+          if (input.advanceSource) apply();
+          else mergeProposed = apply;
+          return {
+            revision,
+            branch: input.branch,
+            filesWritten: input.files.length,
+          };
+        },
+      });
+      const fetch = vi
+        .spyOn(globalThis, "fetch")
+        .mockImplementation(async (_url, init) => {
+          if (String(_url).endsWith("/skills/missing/SKILL.md"))
+            return new Response(null, { status: 404 });
+          if (String(_url).endsWith("/skills/proposed/SKILL.md"))
+            return new Response("---\nname: proposed\n---\nNew instructions.");
+          if (
+            String(_url) ===
+            "https://raw.githubusercontent.com/team/skills/HEAD/skills/legacy/SKILL.md"
+          )
+            return new Response(
+              "---\nname: Migrated skill\n---\nUpdated upstream.",
+            );
+          if (
+            String(_url) ===
+            `https://raw.githubusercontent.com/team/skills/${base}/skills/check/SKILL.md`
+          )
+            return new Response("---\nname: check\n---\nCheck the output.");
+          if (init?.method !== "POST") return Response.json([]);
+          const { source_branch, target_branch } = JSON.parse(
+            String(init.body),
+          );
+          return Response.json({
+            id: 3,
+            iid: 3,
+            state: "opened",
+            web_url:
+              "https://skills.example.test/team/context/merge_requests/3",
+            source_branch,
+            target_branch,
+          });
+        });
+      try {
+        const path = `/api/workspaces/${workspace}/skills`;
+        const headers = { cookie: ownerCookie };
+        for (let i = 0; i < 500; i++) mainFiles.set(`skills/${i}/SKILL.md`, "");
+        const oversized = await skillApp.inject({
+          method: "POST",
+          url: path,
+          headers,
+          payload: {
+            name: "One too many",
+            instructions: "Review.",
+            useCases: ["review"],
+          },
+        });
+        expect(oversized.statusCode, oversized.body).toBe(413);
+        expect(publication).toBe(0);
+        mainFiles.clear();
+        const saved = await skillApp.inject({
+          method: "POST",
+          url: path,
+          headers,
+          payload: {
+            name: "Receipts",
+            instructions: "Published guidance",
+            useCases: ["review"],
+          },
+        });
+        expect(saved.statusCode, saved.body).toBe(201);
+        expect(await reindexJobs()).toMatchObject([
+          {
+            payload: {
+              connectionId: repo!.id,
+              revision: head,
+              generation: repo!.generation + 1,
+            },
+          },
+        ]);
+        expect(
+          await database.db
+            .select()
+            .from(repositoryRevisions)
+            .where(eq(repositoryRevisions.connectionId, repo!.id)),
+        ).toMatchObject([{ revision: head }]);
+        expect(
+          await database.db
+            .select()
+            .from(contextIndexRuns)
+            .where(eq(contextIndexRuns.connectionId, repo!.id)),
+        ).toMatchObject([{ revision: base, current: true }]);
+        expect(mainFiles.get(".agents/skills/receipts/SKILL.md")).toContain(
+          "Published guidance",
+        );
+        const externalPath = "skills/external/SKILL.md";
+        mainFiles.set(externalPath, "Original instructions.");
+        const listSkills = () =>
+          skillApp.inject({ method: "GET", url: path, headers });
+        const external = (await listSkills())
+          .json()
+          .find((skill: { name: string }) => skill.name === "external");
+        expect(external.contentHash).toMatch(/^[0-9a-f]{64}$/);
+        const toggle = (expectedContentHash?: string) =>
+          skillApp.inject({
+            method: "PATCH",
+            url: `${path}/${external.id}`,
+            headers,
+            payload: { enabled: false, expectedContentHash },
+          });
+        expect((await toggle()).statusCode).toBe(409);
+        mainFiles.set(externalPath, "Revised outside Concord.");
+        expect((await toggle(external.contentHash)).statusCode).toBe(409);
+        expect(mainFiles.get(externalPath)).toBe("Revised outside Concord.");
+        const current = (await listSkills())
+          .json()
+          .find((skill: { id: string }) => skill.id === external.id);
+        const toggled = await toggle(current.contentHash);
+        expect(toggled.statusCode, toggled.body).toBe(200);
+        expect(toggled.json().contentHash).not.toBe(current.contentHash);
+        expect((await toggle(current.contentHash)).statusCode).toBe(409);
+        const remove = (skillId: string, expectedContentHash?: string) =>
+          skillApp.inject({
+            method: "DELETE",
+            url: `${path}/${skillId}`,
+            headers,
+            query: expectedContentHash ? { expectedContentHash } : {},
+          });
+        const beforeDelete = publication;
+        expect((await remove(external.id)).statusCode).toBe(409);
+        expect(
+          (await remove(external.id, current.contentHash)).statusCode,
+        ).toBe(409);
+        expect(publication).toBe(beforeDelete);
+        expect(
+          (await remove(external.id, toggled.json().contentHash)).statusCode,
+        ).toBe(204);
+        expect(mainFiles.has(externalPath)).toBe(false);
+        mainFiles.set(
+          "skills-lock.json",
+          JSON.stringify({
+            version: 2,
+            skills: {
+              check: {
+                source: "team/skills",
+                sourceType: "github",
+                skillPath: "skills/check/SKILL.md",
+                commit: base,
+              },
+            },
+          }),
+        );
+        const sync = await skillApp.inject({
+          method: "POST",
+          url: `${path}/sync-lock`,
+          headers,
+          payload: {},
+        });
+        expect(sync.json()).toMatchObject({ created: 1, failed: [] });
+        expect(mainFiles.get(".agents/skills/check/SKILL.md")).toContain(
+          "Check the output.",
+        );
+        expect(
+          JSON.parse(mainFiles.get("skills-lock.json")!).skills.check.commit,
+        ).toBe(base);
+        await database.db
+          .update(workspaces)
+          .set({ contextPublicationMode: "forge_review" })
+          .where(eq(workspaces.id, workspace));
+        const jobsBeforeReview = await reindexJobs();
+        const proposedPath = "skills/proposed/SKILL.md";
+        const missingPath = "skills/missing/SKILL.md";
+        const reviewResult = {
+          reviewUrl:
+            "https://skills.example.test/team/context/merge_requests/3",
+          created: 1,
+          updated: 0,
+          unchanged: 0,
+        };
+        const bulk = await skillApp.inject({
+          method: "POST",
+          url: `${path}/import-bulk`,
+          headers,
+          payload: {
+            reference: "team/skills",
+            useCases: ["review"],
+            skillPaths: [proposedPath, missingPath],
+          },
+        });
+        expect(bulk.statusCode, bulk.body).toBe(202);
+        expect(bulk.json()).toEqual({
+          ...reviewResult,
+          source: "team/skills",
+          ref: "HEAD",
+          total: 2,
+          failed: [{ skillPath: missingPath, reason: "HTTP 404" }],
+        });
+        const lock = await skillApp.inject({
+          method: "POST",
+          url: `${path}/sync-lock`,
+          headers,
+          payload: {
+            lockfile: {
+              version: 2,
+              skills: {
+                proposed: { source: "team/skills", skillPath: proposedPath },
+                missing: { source: "team/skills", skillPath: missingPath },
+              },
+            },
+          },
+        });
+        expect(lock.statusCode, lock.body).toBe(202);
+        expect(lock.json()).toEqual({
+          ...reviewResult,
+          failed: [
+            {
+              name: "missing",
+              reason: expect.stringContaining("Could not find SKILL.md"),
+            },
+          ],
+        });
+        const pending = await skillApp.inject({
+          method: "PATCH",
+          url: `${path}/${saved.json().id}`,
+          headers,
+          payload: {
+            instructions: "Proposed guidance",
+            expectedContentHash: saved.json().contentHash,
+          },
+        });
+        expect(pending.statusCode, pending.body).toBe(202);
+        expect(await reindexJobs()).toEqual(jobsBeforeReview);
+        expect(pending.json().reviewUrl).toContain("/merge_requests/3");
+        const listed = await skillApp.inject({
+          method: "GET",
+          url: path,
+          headers,
+        });
+        expect(listed.json()).toContainEqual(
+          expect.objectContaining({
+            id: saved.json().id,
+            instructions: "Published guidance",
+          }),
+        );
+        const [owner] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, ownerEmail));
+        const [legacy] = await database.db
+          .insert(workspaceAgentSkills)
+          .values({
+            workspaceId: workspace,
+            createdByUserId: owner!.id,
+            name: "Original skill",
+            instructions: "Legacy instructions.",
+            useCases: ["review"],
+            sourceType: "github",
+            source: "team/skills",
+            skillPath: "skills/legacy/SKILL.md",
+          })
+          .returning();
+        const legacyUrl = `${path}/${legacy!.id}`;
+        const activeLegacy = async () =>
+          (await listSkills())
+            .json()
+            .filter((s: { id: string }) => s.id === legacy!.id);
+        const original = await activeLegacy();
+        const preMergeRevision = head;
+        const edit = await skillApp.inject({
+          method: "PATCH",
+          url: legacyUrl,
+          headers,
+          payload: {
+            name: "Patched",
+            expectedContentHash: original[0].contentHash,
+          },
+        });
+        expect(edit.statusCode, edit.body).toBe(202);
+        expect(await activeLegacy()).toEqual(original);
+        expect(
+          (await remove(legacy!.id, original[0].contentHash)).statusCode,
+        ).toBe(202);
+        expect(await activeLegacy()).toEqual(original);
+        const refresh = await skillApp.inject({
+          method: "POST",
+          url: `${legacyUrl}/refresh`,
+          headers,
+        });
+        expect(refresh.statusCode, refresh.body).toBe(202);
+        expect(await activeLegacy()).toEqual(original);
+        mergeProposed();
+        const merged = await activeLegacy();
+        expect(merged).toEqual([
+          expect.objectContaining({
+            name: "Migrated skill",
+            instructions: "Updated upstream.",
+          }),
+        ]);
+        expect(
+          (await remove(legacy!.id, original[0].contentHash)).statusCode,
+        ).toBe(409);
+        expect(
+          (await remove(legacy!.id, merged[0].contentHash)).statusCode,
+        ).toBe(202);
+        expect(await activeLegacy()).toEqual(merged);
+        mergeProposed();
+        expect(await activeLegacy()).toEqual([]);
+        expect((await remove(legacy!.id)).statusCode).toBe(404);
+        const pinnedLegacy = () =>
+          database.db
+            .select()
+            .from(workspaceAgentSkills)
+            .where(
+              and(
+                eq(workspaceAgentSkills.id, legacy!.id),
+                visibleWorkspaceSkills(
+                  database.db,
+                  workspace,
+                  preMergeRevision,
+                  repo!.id,
+                ),
+              ),
+            );
+        expect(await pinnedLegacy()).toMatchObject([
+          { instructions: "Legacy instructions." },
+        ]);
+        mainFiles.clear();
+        head = "e".repeat(40);
+        await database.db
+          .update(repositoryConnections)
+          .set({
+            url: "https://skills.example.test/team/replacement.git",
+            currentRevision: head,
+            sourceGeneration: repo!.sourceGeneration + 1,
+          })
+          .where(eq(repositoryConnections.id, repo!.id));
+        expect(await activeLegacy()).toEqual([]);
+        expect(await pinnedLegacy()).toEqual([]);
+        const [justDeleted] = await database.db
+          .insert(workspaceAgentSkills)
+          .values({
+            workspaceId: workspace,
+            createdByUserId: owner!.id,
+            name: "Deleted before disconnect",
+            instructions: "Legacy instructions.",
+            useCases: ["review"],
+          })
+          .returning();
+        mainFiles.set(
+          ".concord/skill-adoptions.json",
+          JSON.stringify({ [justDeleted!.id]: null }),
+        );
+        const disconnected = await skillApp.inject({
+          method: "DELETE",
+          url: `/api/workspaces/${workspace}/repositories/context`,
+          headers,
+        });
+        expect(disconnected.statusCode, disconnected.body).toBe(204);
+        expect((await listSkills()).json()).not.toContainEqual(
+          expect.objectContaining({ id: justDeleted!.id }),
+        );
+        expect(await activeLegacy()).toEqual([]);
+        expect((await remove(legacy!.id)).statusCode).toBe(404);
+      } finally {
+        fetch.mockRestore();
+        await skillApp.close();
+        await database.db
+          .update(workspaces)
+          .set({ contextPublicationMode: "direct" })
+          .where(eq(workspaces.id, workspace));
+        await database.db
+          .delete(repositoryConnections)
+          .where(eq(repositoryConnections.id, repo!.id));
+        await database.db
+          .delete(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, forge!.id));
+      }
+    });
+
     test("manages multi-use-case agent skills, filters by useCase, and exposes them via MCP", async () => {
       const createSkill = await app.inject({
         method: "POST",
@@ -3005,6 +3648,15 @@ describe.skipIf(!url)(
       expect(createSkill.statusCode).toBe(201);
       const skill = createSkill.json();
       expect(skill.useCases).toEqual(["po", "implementation", "review"]);
+      expect(skill.contentHash).toMatch(/^[a-f0-9]{64}$/);
+      const legacyEdit = await app.inject({
+        method: "PATCH",
+        url: `/api/workspaces/${workspaceId}/skills/${skill.id}`,
+        headers: { cookie: ownerCookie },
+        payload: { description: "Updated without a context file" },
+      });
+      expect(legacyEdit.statusCode, legacyEdit.body).toBe(200);
+      expect(legacyEdit.json().contentHash).not.toBe(skill.contentHash);
 
       const poSkills = await app.inject({
         method: "GET",
@@ -3015,6 +3667,28 @@ describe.skipIf(!url)(
       expect(poSkills.json().map((s: { id: string }) => s.id)).toContain(
         skill.id,
       );
+      const expectedContentHash = poSkills
+        .json()
+        .find((s: { id: string }) => s.id === skill.id).contentHash;
+      expect(expectedContentHash).toBe(legacyEdit.json().contentHash);
+      const edits = await Promise.all(
+        [ownerCookie, engineerCookie].map((cookie, index) =>
+          app.inject({
+            method: "PATCH",
+            url: `/api/workspaces/${workspaceId}/skills/${skill.id}`,
+            headers: { cookie },
+            payload: { description: `Editor ${index}`, expectedContentHash },
+          }),
+        ),
+      );
+      expect(edits.map((edit) => edit.statusCode).sort()).toEqual([200, 409]);
+      const staleDelete = await app.inject({
+        method: "DELETE",
+        url: `/api/workspaces/${workspaceId}/skills/${skill.id}`,
+        headers: { cookie: engineerCookie },
+        query: { expectedContentHash },
+      });
+      expect(staleDelete.statusCode).toBe(409);
 
       const designSkills = await app.inject({
         method: "GET",
@@ -3043,6 +3717,13 @@ describe.skipIf(!url)(
           (s: { id: string }) => s.id,
         ),
       ).toContain(skill.id);
+
+      const legacyDelete = await app.inject({
+        method: "DELETE",
+        url: `/api/workspaces/${workspaceId}/skills/${skill.id}`,
+        headers: { cookie: ownerCookie },
+      });
+      expect(legacyDelete.statusCode, legacyDelete.body).toBe(204);
 
       // Import upstream SKILL.md, refresh when upstream changes, and export skills-lock.json
       let skillBody =

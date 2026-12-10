@@ -8,6 +8,7 @@ import type { PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileSkills } fro
 import type { PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion } from './postApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion';
 
 export type PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfile = {
-  version: PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion;
+  version: typeof PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion[keyof typeof PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileVersion];
   skills: PostApiWorkspacesWorkspaceIdSkillsSyncLockBodyLockfileSkills;
+  [key: string]: unknown;
 };

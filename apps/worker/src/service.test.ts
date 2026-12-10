@@ -7,7 +7,7 @@ import {
   test,
   vi,
 } from "vitest";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   analysisSessionAttempts,
   analysisSessionEvents,
@@ -34,6 +34,7 @@ import {
   sessionEvents,
   users,
   workspaceMemberships,
+  workspaceAgentSkills,
   workspaceProvisioning,
   workspaces,
 } from "@concord/database";
@@ -4538,6 +4539,16 @@ integration("workspace worker durability", () => {
 
   test("repository synchronization records one exact revision without exposing its credential", async () => {
     const secret = "worker-repository-secret";
+    const [legacy] = await database.db
+      .insert(workspaceAgentSkills)
+      .values({
+        workspaceId,
+        createdByUserId: userId,
+        name: "Preexisting",
+        instructions: "Original instructions.",
+        useCases: ["analysis"],
+      })
+      .returning();
     const [connection] = await database.db
       .insert(repositoryConnections)
       .values({
@@ -4571,6 +4582,18 @@ integration("workspace worker durability", () => {
       "first-job",
       resolver,
       encryptionKey,
+      async ({ revision, guidanceRepositoryId }) => {
+        expect(guidanceRepositoryId).toBe(connection!.id);
+        return {
+          revision,
+          files: [
+            {
+              path: ".concord/skill-adoptions.json",
+              content: JSON.stringify({ [legacy!.id]: null }),
+            },
+          ],
+        };
+      },
     );
     await processRepositorySynchronization(
       database.db,
@@ -4581,6 +4604,12 @@ integration("workspace worker durability", () => {
     );
 
     expect(resolver).toHaveBeenCalledOnce();
+    expect(
+      await database.db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(eq(workspaceAgentSkills.id, legacy!.id)),
+    ).toMatchObject([{ retiredAt: expect.any(Date) }]);
     expect(resolver.mock.calls[0]?.[0]).toMatchObject({
       credential: { token: secret },
     });
@@ -4623,6 +4652,80 @@ integration("workspace worker durability", () => {
     expect(
       JSON.stringify(await database.db.select().from(auditEvents)),
     ).not.toContain(secret);
+  });
+
+  test("replacing context reconciles merged legacy deletions on the outgoing branch", async () => {
+    const oldUrl = "https://git.example/outgoing.git";
+    const newUrl = "https://git.example/replacement.git";
+    const [connection] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "context",
+        url: oldUrl,
+        ref: "main",
+        currentRevision: "a".repeat(40),
+        pendingUrl: newUrl,
+        pendingRef: "replacement",
+        pendingSourceGeneration: 2,
+      })
+      .returning();
+    const [deleted, retained] = await database.db
+      .insert(workspaceAgentSkills)
+      .values(
+        ["Deleted", "Retained"].map((name) => ({
+          workspaceId,
+          createdByUserId: userId,
+          name,
+          instructions: name,
+          useCases: ["analysis" as const],
+        })),
+      )
+      .returning();
+    await processRepositorySynchronization(
+      database.db,
+      {
+        workspaceId,
+        connectionId: connection!.id,
+        generation: 1,
+        operationId: crypto.randomUUID(),
+        requestedByUserId: userId,
+        action: "repositories.manage",
+      },
+      "replace",
+      async ({ url, ref }) => {
+        expect(ref).toBe(url === oldUrl ? "main" : "replacement");
+        return {
+          revision: (url === oldUrl ? "b" : "c").repeat(40),
+          sourceTimestamp: new Date().toISOString(),
+        };
+      },
+      encryptionKey,
+      async ({ revision, url }) => {
+        if (url === oldUrl) expect(revision).toBe("b".repeat(40));
+        return {
+          revision,
+          files:
+            url === oldUrl
+              ? [
+                  {
+                    path: ".concord/skill-adoptions.json",
+                    content: JSON.stringify({ [deleted!.id]: null }),
+                  },
+                ]
+              : [],
+        };
+      },
+    );
+    expect(
+      await database.db.select().from(repositoryConnections),
+    ).toMatchObject([{ url: newUrl, sourceGeneration: 2 }]);
+    expect(
+      await database.db
+        .select()
+        .from(workspaceAgentSkills)
+        .where(isNull(workspaceAgentSkills.retiredAt)),
+    ).toMatchObject([{ id: retained!.id }]);
   });
 
   test("repository synchronization preserves its last revision when access becomes unavailable", async () => {

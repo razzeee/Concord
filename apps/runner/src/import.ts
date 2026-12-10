@@ -695,9 +695,17 @@ export async function publishContextBatch(
     for (const file of input.files) {
       await writeSafeFile(workDir, file.path, file.content);
     }
+    if (input.removeSkills?.length) {
+      const removed = await runHardenedGit(
+        ["--literal-pathspecs", "rm", "--", ...input.removeSkills],
+        { cwd: workDir, allowProtocols: "file" },
+      );
+      if (removed.exitCode !== 0)
+        throw new ImportRunnerError("publication_conflict");
+    }
 
     const add = await runHardenedGit(
-      ["add", "--", ...input.files.map((f) => f.path)],
+      ["--literal-pathspecs", "add", "--", ...input.files.map((f) => f.path)],
       {
         cwd: workDir,
         allowProtocols: "file",
@@ -757,7 +765,7 @@ export async function publishContextBatch(
       return {
         branch: input.ref,
         revision,
-        filesWritten: input.files.length,
+        filesWritten: input.files.length + (input.removeSkills?.length ?? 0),
       };
     }
 
@@ -778,7 +786,7 @@ export async function publishContextBatch(
     return {
       branch: input.branch,
       revision,
-      filesWritten: input.files.length,
+      filesWritten: input.files.length + (input.removeSkills?.length ?? 0),
     };
   } finally {
     await rm(workDir, { recursive: true, force: true });

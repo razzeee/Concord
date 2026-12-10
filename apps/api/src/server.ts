@@ -11,6 +11,8 @@ import { createPenpotProvider } from "@concord/penpot";
 import {
   createGitForgeProvider,
   createRunnerRepositoryDraftPreviewer,
+  createRunnerBatchPublisher,
+  createRunnerRepositoryResolver,
   createRunnerRepositorySnapshotReader,
 } from "@concord/git";
 
@@ -67,6 +69,14 @@ const app = await createApp({
   cookieSecure,
   repositoryEncryptionKey,
   repositorySnapshotReader,
+  skillPublisher: createRunnerBatchPublisher(
+    process.env.RUNNER_URL ?? "http://127.0.0.1:4102",
+    runnerToken,
+  ),
+  skillResolver: createRunnerRepositoryResolver(
+    process.env.RUNNER_URL ?? "http://127.0.0.1:4102",
+    runnerToken,
+  ),
   repositoryDraftPreviewer,
   gitForgeProviderFactory: createGitForgeProvider,
   penpotProviderFactory: createPenpotProvider,
