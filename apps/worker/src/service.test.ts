@@ -8797,9 +8797,15 @@ integration("workspace worker durability", () => {
     ]);
   });
 
-  test.each(["open", "closed"] as const)(
-    "updating an open context review rechecks the host state (%s) before advancing its existing head",
-    async (hostState) => {
+  test.each([
+    ["open", true, false],
+    ["open", false, false],
+    ["open", true, true],
+    ["closed", false, false],
+  ] as const)(
+    "updating an open context review rechecks the host state (%s, approval retained: %s, external push: %s) before recording the head",
+    { timeout: 30_000 },
+    async (hostState, retainedApproval, externalPush) => {
       const root = await mkdtemp(join(tmpdir(), "concord-worker-review-"));
       onTestFinished(() => rm(root, { recursive: true, force: true }));
       const remote = join(root, "host.git");
@@ -8875,7 +8881,7 @@ integration("workspace worker durability", () => {
         .set({
           externalPullRequestId: 91,
           pullRequestNumber: 12,
-          pullRequestUrl: "https://forge.example.test/pulls/12",
+          pullRequestUrl: "https://forge.example.test/worker/context/pulls/12",
           state: "approved",
           approvedBy: "reviewer",
           approvedAt: new Date(),
@@ -8906,6 +8912,7 @@ integration("workspace worker durability", () => {
           publishRequestedAt: new Date(),
         })
         .returning();
+      const approval = vi.fn(async () => retainedApproval);
       const updateReview = (publish: RepositoryDraftPublisher) =>
         processContextDraftPublication(
           database.db,
@@ -8928,6 +8935,7 @@ integration("workspace worker durability", () => {
           undefined,
           () => ({
             ...createForgejoProvider("https://forge.example.test", token),
+            hasPullRequestApproval: approval,
             getPullRequest: async () => ({
               number: 12,
               title: "Payments",
@@ -8967,19 +8975,86 @@ integration("workspace worker durability", () => {
         ]);
         return;
       }
-      await expect(
-        updateReview(async (input) => {
-          await publisher(input);
-          throw new Error("Runner response lost after push");
-        }),
-      ).rejects.toThrow("Runner response lost after push");
+      if (retainedApproval) {
+        approval.mockRejectedValueOnce(
+          new Error("Approval lookup unavailable"),
+        );
+        await expect(updateReview(publisher)).rejects.toThrow(
+          "Approval lookup unavailable",
+        );
+      } else {
+        await expect(
+          updateReview(async (input) => {
+            await publisher(input);
+            throw new Error("Runner response lost after push");
+          }),
+        ).rejects.toThrow("Runner response lost after push");
+      }
+      if (externalPush) {
+        git("-C", seed, "fetch", "-q", remote, review!.headBranch);
+        git("-C", seed, "checkout", "-q", "--detach", "FETCH_HEAD");
+        git(
+          "-C",
+          seed,
+          "-c",
+          "user.name=Reviewer",
+          "-c",
+          "user.email=reviewer@example.test",
+          "commit",
+          "--allow-empty",
+          "-qm",
+          "External change",
+        );
+        git(
+          "-C",
+          seed,
+          "push",
+          "-q",
+          remote,
+          `HEAD:refs/heads/${review!.headBranch}`,
+        );
+      }
       const acceptedHead = git(
         "--git-dir",
         remote,
         "rev-parse",
         review!.headBranch,
       );
+      const synchronize = async (deliveryId: string) => {
+        await database.db.insert(gitForgeWebhookDeliveries).values({
+          connectionId: fixture.forgejoConnection.id,
+          deliveryId,
+          event: "pull_request",
+          checksum: "a".repeat(64),
+          rawBody: pullRequestPayload({
+            action: "synchronized",
+            id: 91,
+            number: 12,
+            headBranch: review!.headBranch,
+            headRevision: acceptedHead,
+            baseRevision: targetHead,
+          }),
+        });
+        await processForgejoWebhookDelivery(
+          database.db,
+          { connectionId: fixture.forgejoConnection.id, deliveryId },
+          deliveryId,
+          vi.fn<RepositoryResolver>(),
+          encryptionKey,
+        );
+      };
+      await synchronize("before-retry");
       await updateReview(publisher);
+      await updateReview(publisher);
+      const receipts = await database.db
+        .select()
+        .from(sessionEvents)
+        .where(
+          eq(
+            sessionEvents.operationKey,
+            `context-draft-publish:${operationId}`,
+          ),
+        );
       const nextHead = git(
         "--git-dir",
         remote,
@@ -8987,6 +9062,22 @@ integration("workspace worker durability", () => {
         review!.headBranch,
       );
       expect(nextHead).toBe(acceptedHead);
+      if (externalPush) {
+        expect(await database.db.select().from(contextReviews)).toMatchObject([
+          {
+            state: "stale",
+            headRevision: fixture.headRevision,
+            approvedBy: null,
+          },
+        ]);
+        expect(receipts).toMatchObject([
+          { type: "context_draft.publication_failed" },
+        ]);
+        return;
+      }
+      expect(receipts).toMatchObject([
+        { type: "context_review.updated", payload: { head: acceptedHead } },
+      ]);
       expect(git("--git-dir", remote, "rev-parse", `${nextHead}^`)).toBe(
         fixture.headRevision,
       );
@@ -9009,37 +9100,18 @@ integration("workspace worker durability", () => {
           headRevision: nextHead,
           externalPullRequestId: 91,
           pullRequestUrl: review!.pullRequestUrl,
-          approvedBy: null,
-          approvedAt: null,
-          state: "open",
+          approvedBy: retainedApproval ? "reviewer" : null,
+          approvedAt: retainedApproval ? review!.approvedAt : null,
+          state: retainedApproval ? "approved" : "open",
         },
       ]);
-      await database.db.insert(gitForgeWebhookDeliveries).values({
-        connectionId: fixture.forgejoConnection.id,
-        deliveryId: "confirmed-update",
-        event: "pull_request",
-        checksum: "a".repeat(64),
-        rawBody: pullRequestPayload({
-          action: "synchronized",
-          id: 91,
-          number: 12,
-          headBranch: review!.headBranch,
-          headRevision: nextHead,
-          baseRevision: targetHead,
-        }),
-      });
-      await processForgejoWebhookDelivery(
-        database.db,
-        {
-          connectionId: fixture.forgejoConnection.id,
-          deliveryId: "confirmed-update",
-        },
-        "confirm-update",
-        vi.fn<RepositoryResolver>(),
-        encryptionKey,
-      );
+      await synchronize("confirmed-update");
       expect(await database.db.select().from(contextReviews)).toMatchObject([
-        { id: review!.id, state: "open", headRevision: nextHead },
+        {
+          id: review!.id,
+          state: retainedApproval ? "approved" : "open",
+          headRevision: nextHead,
+        },
       ]);
     },
   );
