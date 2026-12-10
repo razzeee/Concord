@@ -4,6 +4,7 @@ import type { BrowserCheck, BrowserCheckProposal } from "@concord/contracts";
 test("review one criterion before each attempt and keep the original evidence after archival", async ({
   page,
 }, testInfo) => {
+  test.setTimeout(90000);
   const workspaceId = "11111111-2222-4333-8444-555555555555";
   const base = `/api/workspaces/${workspaceId}`;
   const path = "context/product/stories/draft.md";
@@ -18,6 +19,7 @@ test("review one criterion before each attempt and keep the original evidence af
     revision: "b".repeat(40),
   };
   let archived = false;
+  let canRun = true;
   let reordered = false;
   const attempts: BrowserCheck[] = [];
   await page.route(
@@ -37,6 +39,21 @@ test("review one criterion before each attempt and keep the original evidence af
               { ...criterion, offset: 51 },
             ]
           : [criterion];
+      if (
+        attempts.some(
+          (attempt) =>
+            attempt.hasScreenshot &&
+            url ===
+              `${base}/stories/draft/browser-checks/${attempt.id}/screenshot`,
+        )
+      )
+        return route.fulfill({
+          contentType: "image/png",
+          body: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAZwAAANMAQAAAABAmyaSAAAAQklEQVR4nO3BMQEAAADCoPVPbQo/oAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB4G668AAH93C17AAAAAElFTkSuQmCC",
+            "base64",
+          ),
+        });
       if (url.endsWith("/stories/draft/browser-checks")) {
         if (route.request().method() === "POST") {
           const proposal = route
@@ -58,6 +75,7 @@ test("review one criterion before each attempt and keep the original evidence af
         return route.fulfill({
           json: {
             storyRevision,
+            storyCurrent: !archived,
             criteria,
             application,
             attempts,
@@ -93,9 +111,11 @@ test("review one criterion before each attempt and keep the original evidence af
             id: workspaceId,
             slug: "drafts",
             name: "Drafts",
-            roles: ["engineer"],
+            roles: [canRun ? "engineer" : "viewer"],
             capabilities: ["core", "product"],
-            actions: ["workspace.view", "engineering.use"],
+            actions: canRun
+              ? ["workspace.view", "engineering.use"]
+              : ["workspace.view"],
           },
         ],
         [`${base}/artifact`]: {
@@ -154,12 +174,22 @@ test("review one criterion before each attempt and keep the original evidence af
     storyRevision: revision,
     application,
   });
+  await select.selectOption(String(criterion.offset));
   reordered = true;
+  await expect(card.getByRole("button", { name: "Reload story" })).toBeVisible({
+    timeout: 20000,
+  });
+  await expect(
+    card.getByRole("button", { name: "Confirm browser check" }),
+  ).toBeDisabled();
+  await card.screenshot({
+    path: testInfo.outputPath("story-revision-changed.png"),
+  });
   await expect(card.getByText(/^Action: Submit a named draft/)).toHaveCSS(
     "white-space",
     "pre-wrap",
   );
-  await page.reload();
+  await card.getByRole("button", { name: "Reload story" }).click();
   await card.getByRole("button", { name: "Retry check" }).click();
   await expect(select).toHaveValue("51");
   await expect(card.getByLabel("Expected outcome")).toHaveValue(
@@ -190,22 +220,36 @@ test("review one criterion before each attempt and keep the original evidence af
     criterion: { ...criterion, offset: 51 },
   });
   expect(attempts[1]).toMatchObject({ storyRevision: revision, criterion });
-  attempts.unshift(
-    {
-      ...attempts[0]!,
-      id: crypto.randomUUID(),
-      outcome: "Passed",
-      observation: "The submitted draft is listed after reload.",
-      hasScreenshot: true,
-    },
-    {
-      ...attempts[0]!,
-      id: crypto.randomUUID(),
-      outcome: "Failed",
-      observation: "The list is empty after reload.",
-    },
-  );
+  for (const outcome of ["Failed", "Passed"] as const) {
+    await card.getByRole("button", { name: "Retry check" }).first().click();
+    await card.getByRole("button", { name: "Confirm browser check" }).click();
+    await expect(pending).toBeVisible();
+    Object.assign(attempts[0]!, {
+      outcome,
+      observation:
+        outcome === "Passed"
+          ? "The submitted draft is listed after reload."
+          : "The list is empty after reload.",
+      hasScreenshot: outcome === "Passed",
+    });
+    await page.reload();
+    await expect(
+      card.getByRole("heading", {
+        name: `${outcome} ${attempts[0]!.observation}`,
+      }),
+    ).toBeVisible();
+  }
+  canRun = false;
+  await page.reload();
+  await expect(
+    card.getByRole("link", { name: "Open screenshot" }),
+  ).toBeVisible();
+  await expect(card.getByRole("button")).toHaveCount(0);
+  await expect(card.getByLabel("Acceptance criterion")).toHaveCount(0);
+  await card.getByRole("link", { name: "Open screenshot" }).click();
+  await expect(page.locator("img")).toHaveJSProperty("naturalWidth", 412);
   archived = true;
+  await page.goBack();
   await page.reload();
   await expect(
     card.getByRole("heading", {
@@ -224,8 +268,11 @@ test("review one criterion before each attempt and keep the original evidence af
     `${base}/stories/draft/browser-checks/${attempts[0]!.id}/screenshot`,
   );
   await expect(card.getByText("Tested an earlier story revision")).toHaveCount(
-    4,
+    2,
   );
+  await expect(
+    card.getByText("Confirmed against an earlier story revision"),
+  ).toHaveCount(2);
   await expect(card.getByText(criterion.text, { exact: true })).toHaveCount(4);
   await expect(card.getByRole("button")).toHaveCount(0);
   const screenshot = testInfo.outputPath("archived-checks.png");
@@ -234,4 +281,6 @@ test("review one criterion before each attempt and keep the original evidence af
     path: screenshot,
     contentType: "image/png",
   });
+  await card.getByRole("link", { name: "Open screenshot" }).click();
+  await expect(page.locator("img")).toHaveJSProperty("naturalWidth", 412);
 });

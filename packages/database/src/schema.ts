@@ -979,6 +979,7 @@ export const storyBrowserChecks = pgTable(
       .notNull(),
     outcome: text("outcome").$type<BrowserCheck["outcome"]>().notNull(),
     observation: text("observation").notNull(),
+    requireScreenshot: boolean("require_screenshot").notNull().default(false),
     screenshot: jsonb("screenshot").$type<{
       checksum: string;
       bytes: number;

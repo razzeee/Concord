@@ -221,7 +221,11 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(
         (await get(`${path}/${interrupted.id}`, reviewer)).json(),
       ).toMatchObject({ outcome: "Blocked", hasScreenshot: false });
-      const submitted = await post(proposal);
+      const submitted = await post({
+        ...proposal,
+        action: 'Submit a draft named "Release notes" and reload.',
+        expected: "My named draft remains in the list.",
+      });
       expect(submitted.statusCode, submitted.body).toBe(201);
       const captured = submitted.json();
       expect(captured.outcome).toBe("Pending");
@@ -238,6 +242,11 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       const body = await prepareCommandExecution(db, job);
       if (body?.version !== "command-execution-v1")
         throw Error("Pinned command was not dispatched");
+      expect(body.command.command.arguments.slice(-3)).toEqual([
+        draftPreviewAction,
+        draftPreviewExpectation,
+        "Release notes",
+      ]);
       expect(body.command.sources).toContainEqual(
         expect.objectContaining({
           kind: "code",
@@ -252,6 +261,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           viewport: { width: 390, height: 844 },
           outcome: "Passed",
           observation: draftPreviewExpectation,
+          draftName: "Release notes",
           screenshot: png.toString("base64"),
         }),
       );

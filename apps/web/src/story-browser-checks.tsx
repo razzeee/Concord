@@ -36,7 +36,9 @@ export function StoryBrowserChecks({
     useState<BrowserCheckProposal | null>(null);
   const data = history.data;
   const application =
-    canRun && data?.storyRevision === revision ? data.application : null;
+    canRun && data?.storyCurrent && data.storyRevision === revision
+      ? data.application
+      : null;
   const criteria = data?.criteria ?? [];
   const applicationChanged =
     proposal &&
@@ -76,6 +78,25 @@ export function StoryBrowserChecks({
           <p role="alert">Browser check history is unavailable.</p>
         ) : (
           <>
+            {canRun &&
+              data &&
+              (!data.storyCurrent ||
+                revision !== data.storyRevision ||
+                (proposal && !application)) && (
+                <div role="alert">
+                  <p>
+                    The story or its application changed. Reload the story to
+                    review the current revision.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => window.location.reload()}
+                  >
+                    Reload story
+                  </Button>
+                </div>
+              )}
             {application && criteria.length > 0 && (
               <Field>
                 <FieldLabel htmlFor="browser-criterion">
@@ -119,12 +140,12 @@ export function StoryBrowserChecks({
             {canRun && data && !data.application && (
               <p>No synchronized application revision is available.</p>
             )}
-            {proposal && application && (
+            {proposal && (
               <form
                 className="flex flex-col gap-4"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (applicationChanged) return;
+                  if (!application || applicationChanged) return;
                   confirm.mutate(
                     { workspaceId, storyArtifactId: storyId, data: proposal },
                     {
@@ -147,6 +168,17 @@ export function StoryBrowserChecks({
                   </code>
                 </p>
                 <FieldGroup>
+                  {data?.previewDefaults && (
+                    <p>
+                      To choose a name, enter{" "}
+                      <code>
+                        Submit a draft named "Release notes" and reload.
+                      </code>{" "}
+                      Set the expected outcome to{" "}
+                      <code>The submitted draft is listed after reload.</code>{" "}
+                      or <code>The list is empty after reload.</code>
+                    </p>
+                  )}
                   {(["action", "expected"] as const).map((key) => (
                     <Field key={key}>
                       <FieldLabel htmlFor={`browser-${key}`}>
@@ -209,6 +241,7 @@ export function StoryBrowserChecks({
                     type="submit"
                     disabled={
                       confirm.isPending ||
+                      !application ||
                       Boolean(applicationChanged) ||
                       !proposal.action.trim() ||
                       !proposal.expected.trim()
@@ -252,9 +285,14 @@ export function StoryBrowserChecks({
                 </blockquote>
                 {attempt.storyRevision !== revision && (
                   <p>
-                    {revision === data.storyRevision
-                      ? "Tested an earlier story revision"
-                      : "Tested a different story revision"}
+                    {attempt.outcome === "Pending" ||
+                    attempt.outcome === "Blocked"
+                      ? revision === data.storyRevision
+                        ? "Confirmed against an earlier story revision"
+                        : "Confirmed against a different story revision"
+                      : revision === data.storyRevision
+                        ? "Tested an earlier story revision"
+                        : "Tested a different story revision"}
                   </p>
                 )}
                 <p className="whitespace-pre-wrap">Action: {attempt.action}</p>

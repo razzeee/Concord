@@ -1,6 +1,8 @@
 import {
   commandRequestSchema,
   commandLimits,
+  draftPreviewAction,
+  draftPreviewInstructions,
   type BrowserPreviewConfig,
   type BrowserCheckProposal,
   type Capability,
@@ -42,6 +44,10 @@ export async function queueBrowserCheck(
 ) {
   const now = new Date();
   const operationId = crypto.randomUUID();
+  const instructions = draftPreviewInstructions(
+    proposal.action,
+    proposal.expected,
+  );
   await tx.insert(analysisSessions).values({
     id,
     workspaceId: workspaceId,
@@ -103,8 +109,9 @@ export async function queueBrowserCheck(
             width: proposal.width,
             height: proposal.height,
           }),
-          proposal.action,
-          proposal.expected,
+          instructions ? draftPreviewAction : proposal.action,
+          instructions?.expected ?? proposal.expected,
+          instructions?.name ?? "",
         ],
         workingDirectory: ".",
       },

@@ -1,16 +1,48 @@
 import { createHash } from "node:crypto";
+import { PNG } from "pngjs";
 import {
   draftPreviewRecordSchema,
+  draftPreviewInstructions,
+  type DraftPreviewRecord,
   type BrowserCheckProposal,
   type CommandResult,
 } from "@concord/contracts";
 import type { CommandArtifactStore } from "./artifact-store.js";
 
 type Evidence = {
-  outcome: "Passed" | "Failed" | "Blocked";
+  outcome: DraftPreviewRecord["outcome"];
   observation: string;
   screenshot: { bytes: number; checksum: string } | null;
 };
+
+function isViewportScreenshot(png: Buffer, width: number, height: number) {
+  if (
+    png.length < 45 ||
+    png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+    png.readUInt32BE(8) !== 13 ||
+    png.toString("latin1", 12, 16) !== "IHDR" ||
+    png.readUInt32BE(16) !== width ||
+    png.readUInt32BE(20) !== height ||
+    png[28] !== 0
+  )
+    return false;
+  for (let offset = 33; offset + 12 <= png.length;) {
+    const length = png.readUInt32BE(offset);
+    const type = png.toString("latin1", offset + 4, offset + 8);
+    offset += length + 12;
+    if (type === "IHDR" || offset > png.length) return false;
+    if (type === "IEND") {
+      if (length !== 0 || offset !== png.length) return false;
+      try {
+        PNG.sync.read(png, { checkCRC: true });
+        return true;
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
 
 export async function collectBrowserCheck(
   check: { id: string; workspaceId: string; proposal: BrowserCheckProposal },
@@ -44,14 +76,26 @@ export async function collectBrowserCheck(
   } catch {
     return blocked("The runner observation could not be read.");
   }
+  const instructions = draftPreviewInstructions(
+    check.proposal.action,
+    check.proposal.expected,
+  );
   if (
     record.id !== check.id ||
     record.revision !== check.proposal.application.revision ||
     record.viewport.width !== check.proposal.width ||
     record.viewport.height !== check.proposal.height ||
     (record.outcome !== "Blocked" &&
-      (record.outcome === "Passed") !==
-        (record.observation === check.proposal.expected))
+      (!instructions ||
+        ![
+          "The submitted draft is listed after reload.",
+          "The list is empty after reload.",
+          "The submitted draft is missing from the list after reload.",
+        ].includes(record.observation) ||
+        instructions.name !==
+          (record.draftName ?? "Disposable contributor draft") ||
+        (record.outcome === "Passed") !==
+          (record.observation === instructions.expected)))
   )
     return blocked(
       "The runner observation does not match the confirmed check.",
@@ -64,11 +108,7 @@ export async function collectBrowserCheck(
   if (typeof record.screenshot === "string") {
     const png = Buffer.from(record.screenshot, "base64");
     if (
-      png.length >= 33 &&
-      png.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" &&
-      png.toString("ascii", 12, 16) === "IHDR" &&
-      png.readUInt32BE(16) === check.proposal.width &&
-      png.readUInt32BE(20) === check.proposal.height
+      isViewportScreenshot(png, check.proposal.width, check.proposal.height)
     ) {
       const checksum = createHash("sha256").update(png).digest("hex");
       try {
@@ -79,13 +119,15 @@ export async function collectBrowserCheck(
         );
         evidence.screenshot = { checksum, bytes: png.length };
       } catch {
-        return requireScreenshot
+        return requireScreenshot && evidence.outcome !== "Blocked"
           ? blocked("The required screenshot could not be stored.")
           : evidence;
       }
     }
   }
-  return requireScreenshot && !evidence.screenshot
+  return requireScreenshot &&
+    !evidence.screenshot &&
+    evidence.outcome !== "Blocked"
     ? blocked("The required screenshot is unavailable.")
     : evidence;
 }

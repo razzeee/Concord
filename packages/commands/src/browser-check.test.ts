@@ -36,10 +36,29 @@ test.each([
   [record, false, "Failed"],
   [record, true, "Blocked"],
   [{ ...record, outcome: "Passed" }, false, "Blocked"],
+  [
+    { ...record, observation: "The contributor fixture is missing." },
+    false,
+    "Blocked",
+  ],
   [{ ...record, id: randomUUID() }, false, "Blocked"],
   [{ ...record, revision: "c".repeat(40) }, false, "Blocked"],
   [{ ...record, viewport: { width: 844, height: 390 } }, false, "Blocked"],
   [{ ...record, screenshot: "broken" }, true, "Blocked"],
+  [
+    { ...record, screenshot: "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzez" },
+    true,
+    "Blocked",
+  ],
+  [
+    {
+      ...record,
+      outcome: "Blocked",
+      observation: "The contributor fixture is missing.",
+    },
+    true,
+    "Blocked",
+  ],
 ] as const)(
   "validates the runner observation and capture requirement %#",
   async (observed, required, outcome) => {
@@ -67,9 +86,10 @@ test.each([
         },
       },
     } as const;
-    expect(
-      await collectBrowserCheck(check, receipt, required, store),
-    ).toMatchObject({ outcome, screenshot: null });
+    const result = await collectBrowserCheck(check, receipt, required, store);
+    expect(result).toMatchObject({ outcome, screenshot: null });
+    if (observed.outcome === "Blocked")
+      expect(result.observation).toBe(observed.observation);
     expect(store.put).not.toHaveBeenCalled();
   },
 );
