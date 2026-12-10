@@ -141,7 +141,7 @@ export function ImportPageView({
     concord.usePostApiWorkspacesWorkspaceIdImportsImportIdCancel({
       mutation: {
         onSuccess: async () => {
-          toast.add({ title: "Cancellation requested" });
+          toast({ title: "Cancellation requested" });
           await queryClient.invalidateQueries({
             queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
               workspace.id,
@@ -149,7 +149,7 @@ export function ImportPageView({
           });
         },
         onError: (error) => {
-          toast.add({
+          toast({
             title:
               error instanceof ApiError
                 ? error.message
@@ -236,7 +236,7 @@ export function ImportPageView({
         },
         { cache: "no-store" },
       );
-      toast.add({ title: "Code import queued" });
+      toast({ title: "Code import queued" });
       setConfirmReplace(false);
       await queryClient.invalidateQueries({
         queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
@@ -323,7 +323,7 @@ export function ImportPageView({
           { cache: "no-store" },
         );
       }
-      toast.add({ title: "Story import queued" });
+      toast({ title: "Story import queued" });
       await queryClient.invalidateQueries({
         queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
           workspace.id,
@@ -331,7 +331,7 @@ export function ImportPageView({
       });
     } catch (error) {
       if (error instanceof ApiError && isAuthoringReadinessError(error)) {
-        toast.add({ title: error.message });
+        toast({ title: error.message });
         refreshStorySetup();
       } else {
         setStoryError(
@@ -363,7 +363,7 @@ export function ImportPageView({
           ),
       });
       codeTokenRef.current?.focus();
-      toast.add({
+      toast({
         title:
           "Non-secret fields pre-filled. Enter a fresh one-time token if needed.",
       });
@@ -389,7 +389,7 @@ export function ImportPageView({
       if (storyTokenRef.current) storyTokenRef.current.value = "";
       setStoryError(null);
       storyTokenRef.current?.focus();
-      toast.add({
+      toast({
         title: "Previous import details restored.",
       });
     }

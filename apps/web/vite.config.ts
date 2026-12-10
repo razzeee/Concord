@@ -42,7 +42,8 @@ export default defineConfig(({ mode }) => ({
           if (id.includes("/@tanstack/")) return "navigation";
           if (/\/node_modules\/(react|react-dom|scheduler)\//.test(id))
             return "react";
-          if (id.includes("/@base-ui/")) return "ui";
+          if (id.includes("vite/preload-helper")) return "preload-helper";
+          if (id.includes("/@ui-sdk/")) return "ui";
           if (
             id.includes("/node_modules/zod/") ||
             id.includes("/packages/contracts/")

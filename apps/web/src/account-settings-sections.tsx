@@ -27,7 +27,7 @@ export function AccountProfileSection({
       onMutate: () => onError(null),
       onSuccess: async ({ name }) => {
         setNameDraft(null);
-        toast.add({ title: "Display name updated" });
+        toast({ title: "Display name updated" });
         await onPatchUser({ name });
       },
       onError: (err) => onError(err.message),
@@ -103,7 +103,7 @@ export function AccountPasswordSection({
         setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
-        toast.add({ title: "Password updated" });
+        toast({ title: "Password updated" });
       },
       onError: (err) => setPasswordError(err.message),
     },
@@ -357,7 +357,7 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
         setCredentials(res.credentials);
         setShowCredentials(true);
       }
-      toast.add({ title: "Penpot account connected" });
+      toast({ title: "Penpot account connected" });
       await client.invalidateQueries({ queryKey: penpotQueryKey });
     } catch (err) {
       setActionError(
@@ -400,9 +400,9 @@ export function AccountPenpotSection({ open }: { open: boolean }) {
   const copyValue = async (label: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      toast.add({ title: `Copied ${label}` });
+      toast({ title: `Copied ${label}` });
     } catch {
-      toast.add({
+      toast({
         title: "Copy failed",
         description: "Select and copy the value manually.",
       });

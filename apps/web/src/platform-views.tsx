@@ -1105,7 +1105,9 @@ export function DraftAiReviewCard({
                       variant="outline"
                       size="sm"
                       disabled={
-                        !addFinding || isStale || retained.data?.sourcesChanged
+                        !addFinding ||
+                        isStale ||
+                        !!retained.data?.sourcesChanged
                       }
                       onClick={() =>
                         addFinding?.("acceptance_criteria", finding.detail)
@@ -1205,7 +1207,7 @@ export function DraftAiReviewCard({
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={isStale || retained.data?.sourcesChanged}
+                      disabled={isStale || !!retained.data?.sourcesChanged}
                       onClick={() => addDesignLink(`/${link.target}`)}
                     >
                       Add design link to draft
@@ -1233,7 +1235,7 @@ export function DraftAiReviewCard({
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={isStale || retained.data?.sourcesChanged}
+                    disabled={isStale || !!retained.data?.sourcesChanged}
                     onClick={() =>
                       addDesignLink(
                         penpotReviewTarget(result.sessionId, object),
@@ -1264,7 +1266,9 @@ export function DraftAiReviewCard({
                       size="sm"
                       className="mt-2"
                       disabled={
-                        !addFinding || isStale || retained.data?.sourcesChanged
+                        !addFinding ||
+                        isStale ||
+                        !!retained.data?.sourcesChanged
                       }
                       onClick={() =>
                         addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)
@@ -1729,7 +1733,7 @@ export function StoryDesignLinksCard({
     concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({
       mutation: {
         onSuccess: async (result) => {
-          toast.add({
+          toast({
             description: result.boardWriteConfirmed
               ? `${result.boardName}: ${result.shapeCount} editable elements. ${result.generator.mode === "wireframe" ? "Starter wireframe." : (result.generator.model ?? "")}`.trim()
               : undefined,
@@ -1843,7 +1847,7 @@ export function StoryDesignLinksCard({
             ),
         }),
       ]);
-      toast.add({
+      toast({
         title: `Draft opened with "${name}" unlinked`,
         description:
           "Save and publish the draft to remove the mapping from Git.",
@@ -1853,7 +1857,7 @@ export function StoryDesignLinksCard({
         params: { workspaceSlug, draftNumber: String(created.number) },
       });
     } catch (err) {
-      toast.add({
+      toast({
         title: "Could not start unlink draft",
         description:
           err instanceof Error
@@ -2781,7 +2785,7 @@ export function DeliveryHubView({
       {
         mutation: {
           onError: (error) =>
-            toast.add({
+            toast({
               type: "error",
               title: "Could not update finding",
               description: error.message,
@@ -2896,9 +2900,9 @@ export function DeliveryHubView({
         await navigator.clipboard.writeText(
           `${pr.url} (${pr.headRef})\n${prompt}`,
         );
-        toast.add({ title: "You copied the finding." });
+        toast({ title: "You copied the finding." });
       } catch {
-        toast.add({
+        toast({
           type: "error",
           title: "Concord could not copy the finding.",
         });

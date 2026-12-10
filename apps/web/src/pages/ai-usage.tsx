@@ -737,12 +737,12 @@ export function AgentsViewSection({
   } = usePostApiWorkspacesWorkspaceIdAgentsviewSync({
     mutation: {
       onSuccess: (res) => {
-        toast.add({
+        toast({
           title: `Synced ${res.synced} ${res.synced === 1 ? "session" : "sessions"} to AgentsView`,
         });
       },
       onError: (err) => {
-        toast.add({
+        toast({
           type: "error",
           title: "Could not sync sessions",
           description: err.message,

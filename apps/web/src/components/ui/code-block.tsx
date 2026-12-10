@@ -106,14 +106,13 @@ function CodeBlockCopyButton({
   return (
     <>
       <Button
-        data-slot="code-block-copy-button"
         data-copied={copied || undefined}
         variant={variant}
         size={size}
         aria-label={copied ? "Copied" : "Copy"}
         className={cn(className)}
-        onClick={(event) => {
-          onClick?.(event);
+        onClick={(event, details) => {
+          onClick?.(event, details);
           navigator.clipboard
             .writeText(value)
             .then(() => setCopied(true))

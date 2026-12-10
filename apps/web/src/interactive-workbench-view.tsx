@@ -1362,7 +1362,7 @@ export function InteractiveWorkbenchPanel({
       if (thread.status === "active") {
         setComposer(draft);
       } else if (search.findingDraft) {
-        toast.add({
+        toast({
           title: "This thread is no longer active.",
           description: "Return to Delivery to copy the finding.",
         });
@@ -1569,7 +1569,7 @@ export function InteractiveWorkbenchPanel({
       {
         mutation: {
           onError: (error) =>
-            toast.add({
+            toast({
               type: "error",
               title: "Could not update finding",
               description: error.message,
@@ -1676,7 +1676,7 @@ export function InteractiveWorkbenchPanel({
     concord.usePatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
         onError: (error) =>
-          toast.add({
+          toast({
             type: "error",
             title: "Could not update thread",
             description: error.message,
@@ -1688,13 +1688,13 @@ export function InteractiveWorkbenchPanel({
           ]);
           if (variables.data.title !== undefined) {
             setRenameDialogOpen(false);
-            toast.add({ title: `Renamed thread to "${updated.title}".` });
+            toast({ title: `Renamed thread to "${updated.title}".` });
           } else if (variables.data.status === "archived") {
-            toast.add({ title: "Thread archived." });
+            toast({ title: "Thread archived." });
           } else if (variables.data.status === "active") {
-            toast.add({ title: "Thread restored." });
+            toast({ title: "Thread restored." });
           } else if (variables.data.permissionMode !== undefined) {
-            toast.add({
+            toast({
               title: `Switched to ${formatWorkbenchPermissionMode(updated.permissionMode)} mode.`,
             });
           }
@@ -1706,7 +1706,7 @@ export function InteractiveWorkbenchPanel({
     concord.useDeleteApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId({
       mutation: {
         onError: (error) =>
-          toast.add({
+          toast({
             type: "error",
             title: "Could not delete thread",
             description: error.message,
@@ -1714,7 +1714,7 @@ export function InteractiveWorkbenchPanel({
         onSuccess: async () => {
           setDeleteDialogOpen(false);
           setDiffOpen(false);
-          toast.add({ title: "Thread deleted." });
+          toast({ title: "Thread deleted." });
           await client.invalidateQueries({ queryKey: threadsKey });
           onSelect(null, { replace: true });
         },
@@ -1901,14 +1901,14 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact({
       mutation: {
         onError: (error) =>
-          toast.add({
+          toast({
             type: "error",
             title: "Could not compact context",
             description: error.message,
           }),
         onSuccess: async () => {
           setComposer("");
-          toast.add({ title: "Compacting conversation context..." });
+          toast({ title: "Compacting conversation context..." });
           await client.invalidateQueries({ queryKey: detailKey });
         },
       },
@@ -1918,7 +1918,7 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReset({
       mutation: {
         onError: (error) =>
-          toast.add({
+          toast({
             type: "error",
             title: "Could not reset context",
             description: error.message,
@@ -1926,7 +1926,7 @@ export function InteractiveWorkbenchPanel({
         onSuccess: async () => {
           setResetDialogOpen(false);
           setResetHandoff("");
-          toast.add({ title: "Context reset" });
+          toast({ title: "Context reset" });
           await Promise.all([
             client.invalidateQueries({ queryKey: detailKey }),
             client.invalidateQueries({ queryKey: threadsKey }),
@@ -1953,13 +1953,13 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry({
       mutation: {
         onError: (error) =>
-          toast.add({
+          toast({
             type: "error",
             title: "Retry failed",
             description: error.message,
           }),
         onSuccess: async (res) => {
-          toast.add({
+          toast({
             title: res.compacted
               ? "Compacting context and resuming run."
               : "Resumed run.",
@@ -2027,13 +2027,13 @@ export function InteractiveWorkbenchPanel({
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr({
       mutation: {
         onError: (error) =>
-          toast.add({
+          toast({
             type: "error",
             title: "Push failed",
             description: error.message,
           }),
         onSuccess: async (res) => {
-          toast.add({
+          toast({
             title: `Pushed ${res.headSha.slice(0, 8)} to PR #${res.pullRequestNumber}.`,
           });
           await Promise.all([

@@ -189,7 +189,7 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
     mutation: {
       onSuccess: async (res) => {
         if (res.connection)
-          toast.add({
+          toast({
             title: `Connected built-in Penpot as ${res.connection.account.name}`,
           });
         await Promise.all([
@@ -206,7 +206,7 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
         ]);
       },
       onError: (err) => {
-        toast.add({
+        toast({
           title: "Could not connect built-in Penpot",
           description:
             err instanceof Error
@@ -469,8 +469,7 @@ function UserPenpotCounterpartCard({
   const provision = concord.usePostApiAccountPenpotProvision({
     mutation: {
       onSuccess: async (res) => {
-        if (res.teamAccess)
-          toast.add({ title: "Added to workspace Penpot team" });
+        if (res.teamAccess) toast({ title: "Added to workspace Penpot team" });
         if (res.credentials) {
           setCredentials(res.credentials);
           setShowCredentials(true);
@@ -510,9 +509,9 @@ function UserPenpotCounterpartCard({
   const copy = async (field: "email" | "password", value: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      toast.add({ title: `Copied ${field}` });
+      toast({ title: `Copied ${field}` });
     } catch {
-      toast.add({
+      toast({
         title: "Copy failed",
         description: "Select and copy the value manually.",
       });
@@ -774,7 +773,7 @@ function ConnectionControls({
     },
   );
   const removeSource = useRemovePenpotSource(workspaceId, {
-    onSuccess: () => toast.add({ title: "Design file source removed" }),
+    onSuccess: () => toast({ title: "Design file source removed" }),
     onError: (err) =>
       setError(err.message || "Could not remove design file source."),
   });
@@ -786,7 +785,7 @@ function ConnectionControls({
         setToken("");
         setCallback("");
         setMessage("Penpot disconnected.");
-        toast.add({ title: "Penpot disconnected" });
+        toast({ title: "Penpot disconnected" });
         await Promise.all([
           client.invalidateQueries({
             queryKey:
@@ -844,7 +843,7 @@ function ConnectionControls({
         setMessage(
           `Connected built-in Penpot as ${result.connection.account.name}.`,
         );
-        toast.add({
+        toast({
           title: `Connected built-in Penpot as ${result.connection.account.name}`,
         });
         await client.invalidateQueries({
@@ -1238,7 +1237,7 @@ function Source({
   const remove = useRemovePenpotSource(workspaceId, {
     onSuccess: () => {
       setRemoveOpen(false);
-      toast.add({ title: `Removed ${source.name}` });
+      toast({ title: `Removed ${source.name}` });
     },
   });
   const workspaceSlug = useWorkspaceSlug(workspaceId);

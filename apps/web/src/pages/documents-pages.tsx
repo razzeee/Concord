@@ -212,7 +212,7 @@ export function DocumentsPage({
     concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
       mutation: {
         onSuccess: async () => {
-          toast.add({ title: "Draft abandoned" });
+          toast({ title: "Draft abandoned" });
           await queryClient.invalidateQueries({
             queryKey:
               concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
@@ -840,7 +840,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
     mutation: {
       onError: (error) => {
         if (isAuthoringReadinessError(error)) {
-          toast.add({ title: error.message });
+          toast({ title: error.message });
           retry();
         }
       },

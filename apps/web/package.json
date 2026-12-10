@@ -11,7 +11,6 @@
     "test": "vitest run --exclude 'dist/**' --passWithNoTests"
   },
   "dependencies": {
-    "@base-ui/react": "^1.7.0",
     "@concord/context": "workspace:*",
     "@concord/contracts": "workspace:*",
     "@concord/reporting": "workspace:*",
@@ -24,7 +23,6 @@
     "@tanstack/react-router": "^1.131.35",
     "@ui-sdk/react": "0.1.0-beta.24",
     "class-variance-authority": "^0.7.1",
-    "cmdk": "^1.1.1",
     "cn": "^0.5.2",
     "date-fns": "^4.4.0",
     "lucide-react": "^1.39.0",

@@ -117,7 +117,7 @@ const MCP_TOOLS = [
 
 function errorToast(title: string) {
   return (error: { message: string }) => {
-    toast.add({
+    toast({
       type: "error",
       title,
       description: error.message,
@@ -165,10 +165,10 @@ function CopyTextButton({
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
-      toast.add({ title: `Copied ${label}` });
+      toast({ title: `Copied ${label}` });
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.add({
+      toast({
         title: "Copy failed",
         description: "Select and copy the value manually.",
       });
@@ -559,7 +559,7 @@ function ProvidersTab({
   const createAgent = concord.usePostApiWorkspacesWorkspaceIdAgents({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "AI provider saved" });
+        toast({ title: "AI provider saved" });
         setComposerOpen(false);
         await invalidateAgents();
       },
@@ -592,7 +592,7 @@ function ProvidersTab({
       onError: errorToast("Could not remove provider"),
       onSuccess: async () => {
         setPendingDeleteAgent(null);
-        toast.add({ title: "Provider removed" });
+        toast({ title: "Provider removed" });
         await invalidateAgents();
       },
     },
@@ -931,7 +931,7 @@ function ProviderConnectionFields({
         ) {
           setModelInput(res.models[0]!.id);
         }
-        toast.add({
+        toast({
           title: `Detected ${res.provider} (${res.models.length} models)`,
         });
       },
@@ -1167,7 +1167,7 @@ function EditAgentForm({
   const updateAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "AI provider updated" });
+        toast({ title: "AI provider updated" });
         await onSaved();
         onClose();
       },
@@ -1436,7 +1436,7 @@ function SkillsTab({
   const createSkill = concord.usePostApiWorkspacesWorkspaceIdSkills({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "Skill saved" });
+        toast({ title: "Skill saved" });
         setAddOpen(false);
         await client.invalidateQueries({ queryKey: skillsKey });
       },
@@ -1446,7 +1446,7 @@ function SkillsTab({
   const importSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsImport({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "Skill imported" });
+        toast({ title: "Skill imported" });
         setAddOpen(false);
         await client.invalidateQueries({ queryKey: skillsKey });
       },
@@ -1487,7 +1487,7 @@ function SkillsTab({
             ? `Updated "${res.skill.name}" to latest upstream hash.`
             : `"${res.skill.name}" is already up to date.`;
           setSkillSyncMsg(msg);
-          toast.add({ title: msg });
+          toast({ title: msg });
           await client.invalidateQueries({ queryKey: skillsKey });
         },
       },
@@ -1498,7 +1498,7 @@ function SkillsTab({
       onSuccess: async (res) => {
         const msg = `Synced skills-lock.json: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`;
         setSkillSyncMsg(msg);
-        toast.add({ title: "Lockfile synced" });
+        toast({ title: "Lockfile synced" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
     },
@@ -1530,7 +1530,7 @@ function SkillsTab({
     mutation: {
       onSuccess: async () => {
         setEditingSkill(null);
-        toast.add({ title: "Skill updated" });
+        toast({ title: "Skill updated" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
     },
@@ -1541,7 +1541,7 @@ function SkillsTab({
       onError: errorToast("Could not delete skill"),
       onSuccess: async () => {
         setPendingDeleteSkill(null);
-        toast.add({ title: "Skill deleted" });
+        toast({ title: "Skill deleted" });
         await client.invalidateQueries({ queryKey: skillsKey });
       },
     },
@@ -1561,7 +1561,7 @@ function SkillsTab({
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      toast.add({
+      toast({
         type: "error",
         title: "Could not export lockfile",
         description:
@@ -2553,7 +2553,7 @@ function WorkflowPromptsTab({
           delete next[saved.key];
           return next;
         });
-        toast.add({ title: `Saved "${saved.label}" prompt` });
+        toast({ title: `Saved "${saved.label}" prompt` });
         await client.invalidateQueries({ queryKey: promptsKey });
       },
     },
@@ -2577,7 +2577,7 @@ function WorkflowPromptsTab({
             delete next[reset.key];
             return next;
           });
-          toast.add({ title: `Reset "${reset.label}" to built-in default` });
+          toast({ title: `Reset "${reset.label}" to built-in default` });
           await client.invalidateQueries({ queryKey: promptsKey });
         },
       },
@@ -2873,7 +2873,7 @@ function McpServerTab({
     mutation: {
       onSuccess: async (created) => {
         setNewTokenSecret(created.secret);
-        toast.add({ title: "MCP token created" });
+        toast({ title: "MCP token created" });
         await client.invalidateQueries({ queryKey: mcpTokensKey });
       },
     },
@@ -2889,7 +2889,7 @@ function McpServerTab({
         onError: errorToast("Could not revoke MCP token"),
         onSuccess: async () => {
           setPendingRevokeToken(null);
-          toast.add({ title: "MCP token revoked" });
+          toast({ title: "MCP token revoked" });
           await client.invalidateQueries({ queryKey: mcpTokensKey });
         },
       },

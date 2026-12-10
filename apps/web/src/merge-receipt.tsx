@@ -166,10 +166,10 @@ export function useMergeReceipt(workspaceId: string) {
       !!workspace?.actions.includes("product.use"),
     );
     const description = storyDescription(result);
-    const receipt = toast.add({
+    const receipt = toast({
       title: `Merged PR #${result.pullRequestNumber}${result.mergeCommitSha ? ` at ${result.mergeCommitSha.slice(0, 8)}` : ""}.`,
       description,
-      timeout: path ? 0 : undefined,
+      ...(path && { duration: Infinity }),
     });
     if (!path) return;
     const detail = await client
@@ -184,17 +184,17 @@ export function useMergeReceipt(workspaceId: string) {
     if (!editableStory(detail, result)) {
       toast.update(receipt, {
         description: `${description} ${unavailableStory}`,
-        timeout: 5000,
+        duration: 5000,
       });
       return;
     }
     toast.update(receipt, {
-      timeout: 0,
+      duration: Infinity,
       description: description + " Open the current story to edit a draft.",
-      actionProps: {
-        children: openCurrentStory,
-        onClick: () => {
-          toast.close(receipt);
+      action: {
+        label: openCurrentStory,
+        onAction: () => {
+          toast.dismiss(receipt);
           void navigate(storyDestination(workspaceSlug, path, result));
         },
       },

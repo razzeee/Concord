@@ -90,10 +90,10 @@ function CopyButton({
     try {
       await navigator.clipboard.writeText(value);
       setCopied(true);
-      toast.add({ title: `Copied ${label}` });
+      toast({ title: `Copied ${label}` });
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.add({ title: `Could not copy ${label}` });
+      toast({ title: `Could not copy ${label}` });
     }
   };
 
@@ -160,7 +160,7 @@ export function WorkspaceAccessTokensSection({
         setSelectedScopes(["workbench:read"]);
         setExpiryPreset("none");
         setCustomExpiryDate("");
-        toast.add({ title: "Workspace access token created" });
+        toast({ title: "Workspace access token created" });
         await client.invalidateQueries({ queryKey: tokensKey });
       },
     },
@@ -171,7 +171,7 @@ export function WorkspaceAccessTokensSection({
       mutation: {
         onSuccess: async () => {
           setPendingRevoke(null);
-          toast.add({ title: "Workspace access token revoked" });
+          toast({ title: "Workspace access token revoked" });
           await client.invalidateQueries({ queryKey: tokensKey });
         },
       },

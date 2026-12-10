@@ -50,8 +50,8 @@ export function WorkbenchPermissionModePicker({
   value,
   onChange,
   variant = "button",
-  disabled,
-  pending,
+  disabled = false,
+  pending = false,
 }: {
   value: WorkbenchPermissionMode;
   onChange: (next: WorkbenchPermissionMode) => void;
@@ -140,7 +140,7 @@ export function WorkbenchPermissionModePicker({
               <DropdownMenuRadioItem
                 key={option.value}
                 value={option.value}
-                closeOnClick
+                closeOnSelect
                 className="items-start py-2"
               >
                 <div className="flex min-w-0 flex-col gap-0.5">

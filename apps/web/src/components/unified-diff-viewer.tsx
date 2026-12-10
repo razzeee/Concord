@@ -87,7 +87,7 @@ function InlineDiffFindingCard({
   item,
   isActive,
   canDecide,
-  deciding,
+  deciding = false,
   onSelect,
   onDecide,
   onAskAgent,

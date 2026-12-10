@@ -133,7 +133,7 @@ export function WorkspaceSettingsPage({
       onSuccess: async () => {
         setNameDraft(null);
         await invalidateWorkspaces();
-        toast.add({ title: "Workspace renamed" });
+        toast({ title: "Workspace renamed" });
       },
     },
   });
@@ -143,7 +143,7 @@ export function WorkspaceSettingsPage({
       onSuccess: async () => {
         setCapabilitiesDraft(null);
         await invalidateWorkspaces();
-        toast.add({ title: "Workspace capabilities updated" });
+        toast({ title: "Workspace capabilities updated" });
       },
     },
   });
@@ -155,7 +155,7 @@ export function WorkspaceSettingsPage({
         setNameDraft(null);
         setCapabilitiesDraft(null);
         await invalidateWorkspaces();
-        toast.add({
+        toast({
           title: updated.archivedAt
             ? "Workspace archived"
             : "Workspace restored",
@@ -167,7 +167,7 @@ export function WorkspaceSettingsPage({
   const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "Publication policy saved" });
+        toast({ title: "Publication policy saved" });
         await invalidateWorkspaces();
       },
     },
@@ -176,7 +176,7 @@ export function WorkspaceSettingsPage({
   const saveWorkbenchPermissionMode = concord.usePatchApiWorkspacesWorkspaceId({
     mutation: {
       onSuccess: async () => {
-        toast.add({ title: "Workbench permission default saved" });
+        toast({ title: "Workbench permission default saved" });
         await invalidateWorkspaces();
       },
     },
@@ -844,7 +844,7 @@ function CommandAccessPolicySection({
     mutation: {
       onSuccess: (data) => {
         client.setQueryData(key, data);
-        toast.add({ title: "Command access policy saved" });
+        toast({ title: "Command access policy saved" });
       },
     },
   });

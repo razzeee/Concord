@@ -1,4 +1,4 @@
-import { useId, useMemo } from "react";
+import { useId, useMemo, useState } from "react";
 import { SearchIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -13,7 +13,6 @@ import {
   ComboboxItem,
   ComboboxList,
   ComboboxTrigger,
-  useComboboxFilter,
 } from "@/components/ui/combobox";
 import { InputGroupAddon } from "@/components/ui/input-group";
 
@@ -93,7 +92,8 @@ export function RichCombobox({
   "aria-label"?: string;
   "aria-invalid"?: boolean;
 }) {
-  const { contains } = useComboboxFilter();
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const [query, setQuery] = useState("");
   const selectedDetailsId = useId();
 
   const selectedOption = useMemo(
@@ -103,30 +103,22 @@ export function RichCombobox({
 
   return (
     <Combobox
-      items={options}
-      value={selectedOption}
-      onValueChange={(next) => onValueChange(next?.value ?? "")}
+      value={selectedOption?.value ?? null}
+      onValueChange={(next) => onValueChange(next ?? "")}
+      query={query}
+      onQueryChange={setQuery}
+      onOpenChange={(open) => {
+        if (open) setQuery("");
+      }}
+      onOpenChangeComplete={(open) => {
+        if (!open) trigger?.focus();
+      }}
       disabled={disabled}
-      itemToStringLabel={(option) => option.label}
-      isItemEqualToValue={(a, b) => a.value === b.value}
-      filter={(option, query) =>
-        contains(
-          [
-            option.label,
-            option.subtitle,
-            option.badge,
-            option.keywords,
-            option.value,
-          ]
-            .filter(Boolean)
-            .join(" "),
-          query,
-        )
-      }
       autoHighlight
     >
       <ComboboxTrigger
-        id={id}
+        {...(id && { id })}
+        ref={setTrigger}
         render={<Button type="button" variant="outline" />}
         disabled={disabled}
         aria-label={ariaLabel}
@@ -150,10 +142,12 @@ export function RichCombobox({
         )}
       </ComboboxTrigger>
       <ComboboxContent
+        anchor={trigger}
         aria-label={popupLabel ?? ariaLabel ?? "Select option"}
         className="w-[min(max(var(--anchor-width),22rem),var(--available-width))]"
       >
         <ComboboxInput
+          autoFocus
           showTrigger={false}
           aria-label={
             searchLabel ?? `Search ${ariaLabel?.toLowerCase() ?? "options"}`
@@ -178,15 +172,22 @@ export function RichCombobox({
         <ComboboxList
           aria-label={listLabel ?? popupLabel ?? ariaLabel ?? "Options"}
         >
-          {(option: RichComboboxOption) => (
+          {options.map((option) => (
             <ComboboxItem
               key={option.value}
-              value={option}
+              value={option.value}
+              label={option.label}
+              keywords={[
+                option.value,
+                option.subtitle,
+                option.badge,
+                option.keywords,
+              ].filter((word): word is string => !!word)}
               data-value={option.value}
             >
               <RichOptionContent option={option} />
             </ComboboxItem>
-          )}
+          ))}
         </ComboboxList>
       </ComboboxContent>
     </Combobox>

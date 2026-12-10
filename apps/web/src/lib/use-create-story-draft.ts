@@ -25,7 +25,7 @@ export function useCreateStoryDraft(workspaceId: string | undefined) {
         });
       },
       onError: (error) => {
-        toast.add({
+        toast({
           type: "error",
           title: "Could not create story",
           description: error.message,
