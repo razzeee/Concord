@@ -2769,10 +2769,9 @@ export function DeliveryHubView({
   const historyPinned = !!(
     historySource.connectionId && historySource.sourceGeneration
   );
-  const forgeUnavailable =
-    prsQuery.data?.delivery?.unavailable ||
-    (prsQuery.isError &&
-      (!prsQuery.error.status || prsQuery.error.status >= 500));
+  const forgeUnavailable = prsQuery.isError
+    ? !prsQuery.error.status || prsQuery.error.status >= 500
+    : !!prsQuery.data?.delivery?.unavailable;
   const historicalDetail =
     !selectedPr &&
     forgeUnavailable &&
@@ -2780,8 +2779,9 @@ export function DeliveryHubView({
     !!initialPrNumber &&
     !!initialPrUrl;
   const canLoadHistory =
-    historyPinned ||
-    (!historyConnectionId && prsQuery.isSuccess && !forgeUnavailable);
+    (prsQuery.isSuccess &&
+      (historyPinned || (!historyConnectionId && !forgeUnavailable))) ||
+    (historyPinned && forgeUnavailable);
   const queueSummary = concord.useGetApiWorkspacesWorkspaceIdCodeReviewsSummary(
     workspaceId,
     { ...historySource, pullRequestNumbers: prs.map((pr) => pr.number) },
@@ -2885,7 +2885,7 @@ export function DeliveryHubView({
     });
   }
   const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
-  const reviews = reviewsQuery.data ?? [];
+  const reviews = canLoadHistory ? (reviewsQuery.data ?? []) : [];
   const stories = storiesQuery.data?.artifacts ?? [];
 
   const repositorySearch = omitUndefined({
