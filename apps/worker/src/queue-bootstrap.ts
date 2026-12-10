@@ -4,12 +4,22 @@ type QueueClient = Pick<PgBoss, "createQueue">;
 export const gitForgeWebhookRetryLimit = 2;
 export const workspaceProvisioningRetryLimit = 2;
 export const contextIndexRetryDelaySeconds = 60;
+export const repositorySynchronizationFailureQueue =
+  "repository-synchronization-failed";
 
-export async function createWorkerQueues(boss: QueueClient) {
+export async function createWorkerQueues(
+  boss: QueueClient & Pick<PgBoss, "updateQueue">,
+) {
   await boss.createQueue("workspace-created", {
     retryLimit: workspaceProvisioningRetryLimit,
   });
-  await boss.createQueue("repository-synchronize");
+  await boss.createQueue(repositorySynchronizationFailureQueue);
+  await boss.createQueue("repository-synchronize", {
+    deadLetter: repositorySynchronizationFailureQueue,
+  });
+  await boss.updateQueue("repository-synchronize", {
+    deadLetter: repositorySynchronizationFailureQueue,
+  });
   await boss.createQueue("context-branch-check");
   await boss.createQueue("draft-branch-check");
   await boss.createQueue("context-draft-publish");

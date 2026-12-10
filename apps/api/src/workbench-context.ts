@@ -38,6 +38,20 @@ import {
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
+export function isWorkbenchApplicationAvailable(
+  connection: Pick<
+    typeof repositoryConnections.$inferSelect,
+    "status" | "pendingUrl" | "generation" | "refreshGeneration"
+  >,
+) {
+  return (
+    connection.pendingUrl === null &&
+    (connection.status === "current" ||
+      (connection.status === "stale" &&
+        connection.refreshGeneration === connection.generation))
+  );
+}
+
 export async function threadApplicationRun(
   db: Pick<Database, "select">,
   workspaceId: string,
@@ -111,6 +125,48 @@ export async function threadApplicationRun(
     )
     .limit(1);
   return match?.run;
+}
+
+export async function pinWorkbenchCommandApplication(
+  tx: Pick<Database, "select">,
+  workspaceId: string,
+  threadId: string,
+) {
+  const run = await threadApplicationRun(tx, workspaceId, threadId);
+  if (!run)
+    throw new Error(
+      "Workbench source does not have a matching application index.",
+    );
+  const [connection] = await tx
+    .select({
+      status: repositoryConnections.status,
+      pendingUrl: repositoryConnections.pendingUrl,
+      generation: repositoryConnections.generation,
+      refreshGeneration: repositoryConnections.refreshGeneration,
+    })
+    .from(repositoryConnections)
+    .where(
+      and(
+        eq(repositoryConnections.workspaceId, workspaceId),
+        eq(repositoryConnections.id, run.connectionId),
+        eq(repositoryConnections.sourceGeneration, run.sourceGeneration),
+        eq(repositoryConnections.url, run.sourceUrl),
+        isNull(repositoryConnections.deletedAt),
+      ),
+    )
+    .for("share");
+  if (!connection || !isWorkbenchApplicationAvailable(connection))
+    throw new Error(
+      "Workbench application repository is no longer available for this thread.",
+    );
+  return {
+    kind: "code",
+    availability: "available",
+    connectionId: run.connectionId,
+    sourceGeneration: run.sourceGeneration,
+    revision: run.revision,
+    applicationIndexRunId: run.id,
+  } as const;
 }
 
 const MAX_STORY_EXCERPT_CHARS = 4_000;
