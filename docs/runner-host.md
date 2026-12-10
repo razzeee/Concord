@@ -108,7 +108,7 @@ This one-slot example is illustrative. Replace its marker ID and journal UUID wi
 
 Private runner storage and `command-sources` must be owned by the service identity and inaccessible to unrelated users. Keep the same physical private storage and inventory for every runner instance using this pool. Source staging retains the existing layout and atomic-publication rules. Unknown nonempty unleased slots are refused, not treated as disposable host data.
 
-Build and publish `apps/runner/supervisor/Dockerfile` through trusted CI or the dedicated rootless builder. Its Node and Rust bases are digest-pinned and Cargo dependencies are locked. Install `repository@sha256:<manifest digest>` in the dedicated store before enabling execution. A config ID is not a substitute for the repository manifest digest. Required image labels are `concord.supervisor=command-supervisor-v1` and `concord.attestation=command-attestation-v2`; declared volumes are forbidden. The v2 capability requires protected setup for clean/probe modes as well as workloads. Older images are rejected before allocation. The native client never calls a pull endpoint.
+Install a trusted supervisor image by repository manifest digest in the dedicated store before enabling execution. A config ID is not a substitute for the manifest digest. Required image labels are `concord.supervisor=command-supervisor-v1` and `concord.attestation=command-attestation-v2`; declared volumes are forbidden. The v2 capability requires protected setup for clean/probe modes as well as workloads. Older images are rejected before allocation. The native client never calls a pull endpoint.
 
 Configure the runner override with these values plus the existing independent signing and verification keys:
 
@@ -262,9 +262,17 @@ Run targeted runner tests for Podman/pool/runtime injection. `pnpm exec tsc -p t
 
 `pnpm test:isolation` is a separate fail-closed gate, not part of ordinary unit-test selection. It requires all runtime and artifact directory settings and `RUNNER_ISOLATION_POOL_ID` equal to the UUID of an administrator-designated test pool. It fails during setup when prerequisites are missing; there is no skip switch or fake runtime fallback. It creates only operation-owned fixtures and reclaims leases through runtime cleanup. Do not point it at a production pool.
 
-The [draft preview qualification cases](../tests/isolation/command-runtime.test.ts) require `specpi-browser-qa@0.3.0` under `/opt/concord/browser-qa/node_modules` in the pinned command image. Install its Playwright 1.62.1 Chromium headless shell and system libraries when building the image. The workload user needs read access to Playwright's browser cache inside the container. The sandbox cannot download dependencies.
+Build the [browser command image](../apps/runner/browser-qa/Containerfile) on the trusted builder. Set `SUPERVISOR_IMAGE` to the digest-pinned supervisor image with Node, npm, and a Playwright-supported Debian or Ubuntu base. Set `BROWSER_IMAGE` to the repository and tag you will publish.
 
-To enable story checks, set `CONCORD_DRAFT_PREVIEW` on the API using the [preview configuration schema](../packages/contracts/src/browser-checks.ts). The pinned repository must contain the [driver](../tests/isolation/draft-preview-check.mjs), [server](../tests/isolation/draft-preview.mjs), and [page](../tests/isolation/draft-preview.html) at its root. Qualify each revision on the designated runner before enabling it. Leave the setting unset to record blocked attempts.
+```sh
+podman build --build-arg SUPERVISOR_IMAGE="$SUPERVISOR_IMAGE" \
+  -t "$BROWSER_IMAGE" apps/runner/browser-qa
+podman push "$BROWSER_IMAGE"
+```
+
+Install the published digest in the runner's store and set `RUNNER_COMMAND_IMAGE` to that digest. The image contains the check driver, Chromium headless shell, and its libraries. Qualify the image with `pnpm test:isolation` and `pnpm test:acceptance` on the designated disposable test pool before production use.
+
+To enable a repository, commit [concord-draft-preview.json](../tests/isolation/concord-draft-preview.json) and a disposable [preview server](../tests/isolation/draft-preview.mjs) at its root. The example server serves this [draft page](../tests/isolation/draft-preview.html). Concord reads the manifest from the exact application revision in the confirmed proposal. New commits inherit the setting without an API restart. Remove the manifest to disable checks after the next synchronization. A missing or invalid manifest records a blocked attempt.
 
 The driver supports submitting a named draft and reloading the page. It can check whether the draft remains listed or the list is empty. Other instructions produce a blocked result. The application preview and browser share the command sandbox. The worker reads the command receipt and stores the PNG under the confirming attempt.
 

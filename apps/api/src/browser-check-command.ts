@@ -100,7 +100,7 @@ export async function queueBrowserCheck(
       command: {
         executable: "node",
         arguments: [
-          "/inputs/code/draft-preview-check.mjs",
+          "/opt/concord/browser-qa/draft-preview-check.mjs",
           config.fixture,
           config.requireScreenshot ? "required" : "optional",
           JSON.stringify({

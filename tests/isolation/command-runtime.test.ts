@@ -137,7 +137,7 @@ beforeAll(async () => {
   for (const file of [
     "draft-preview.html",
     "draft-preview.mjs",
-    "draft-preview-check.mjs",
+    "concord-draft-preview.json",
   ]) {
     await writeFile(
       join(repository, file),
@@ -374,7 +374,7 @@ test.each([
   async (fixture, capture, outcome, observation) => {
     const id = crypto.randomUUID();
     const request = await start([
-      "/inputs/code/draft-preview-check.mjs",
+      "/opt/concord/browser-qa/draft-preview-check.mjs",
       fixture,
       capture,
       JSON.stringify({ id, revision, width: 390, height: 844 }),

@@ -246,8 +246,6 @@ export type AppOptions = {
   databaseUrl: string;
   runnerVerificationToken?: string | undefined;
   commandArtifacts?: CommandArtifactStore | undefined;
-  browserPreview?:
-    import("@concord/contracts").BrowserPreviewConfig | undefined;
   browserRunnerReady?: () => Promise<boolean>;
   webOrigin: string;
   publicApiUrl?: string;
@@ -435,7 +433,6 @@ export async function createApp(options: AppOptions) {
         webOrigin: options.webOrigin,
         pinnedAnalysisSource,
         commandArtifacts: options.commandArtifacts,
-        browserPreview: options.browserPreview,
         browserRunnerReady: options.browserRunnerReady,
         internalToken: options.runnerVerificationToken,
       }),
