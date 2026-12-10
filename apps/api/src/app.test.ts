@@ -7959,6 +7959,28 @@ integration("walking-skeleton API", () => {
     const input = await snapshot();
     expect(input.statusCode, input.body).toBe(201);
     expect((await snapshot()).json().id).toBe(input.json().id);
+    const colleague = await signIn("draft-editor@example.com");
+    const membership = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie, origin },
+      payload: { email: "draft-editor@example.com", roles: ["product_owner"] },
+    });
+    expect(membership.statusCode, membership.body).toBe(201);
+    const reportUrl = `/api/workspaces/${workspaceId}/drafts/${input.json().id}/ai-review`;
+    expect(
+      (await app.inject({ method: "GET", url: reportUrl, headers: { cookie } }))
+        .statusCode,
+    ).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: reportUrl,
+          headers: { cookie: colleague },
+        })
+      ).statusCode,
+    ).toBe(404);
     const unfinished = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/drafts`,

@@ -1813,7 +1813,7 @@ export async function createApp(options: AppOptions) {
       }
       return {
         filter: and(
-          visibleWorkspaceAnalysisSessions(workspaceId),
+          visibleWorkspaceAnalysisSessions(workspaceId, userId),
           artifactId
             ? sql`${analysisSessions.origin}->>'artifactId' = ${artifactId}`
             : undefined,
@@ -1899,7 +1899,7 @@ export async function createApp(options: AppOptions) {
         }
       }
       const filter = and(
-        visibleWorkspaceAnalysisSessions(workspaceId),
+        visibleWorkspaceAnalysisSessions(workspaceId, userId),
         sessionMatcher,
         productFilter,
       );
