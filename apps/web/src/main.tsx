@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import type { SelectWorkbenchThread } from "@/interactive-workbench-view";
 import { reactErrorOptions } from "@/lib/reporting";
@@ -2589,8 +2590,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                         ) : s.nextRunAt ? (
                           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                             {new Date(s.nextRunAt).toLocaleString(undefined, {
-                              month: "short",
-                              day: "numeric",
+                              month: "2-digit",
+                              day: "2-digit",
                               hour: "2-digit",
                               minute: "2-digit",
                             })}
@@ -6801,7 +6802,7 @@ function ReviewDraft({
           {review.approval ? (
             <p>
               Approved by {review.approval.approvedBy} on{" "}
-              {new Date(review.approval.approvedAt).toLocaleString()}.
+              {formatExactTime(review.approval.approvedAt)}.
             </p>
           ) : null}
           {review.error ? <p>{review.error.message}</p> : null}

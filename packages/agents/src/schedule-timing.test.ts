@@ -185,10 +185,10 @@ describe("schedule timing", () => {
     expect(
       formatCadenceSummary({
         triggerKind: "once",
-        runAt: new Date("2026-12-10T09:30:00.000Z"),
+        runAt: new Date("2026-12-09T09:30:00.000Z"),
         timezone: "UTC",
       }),
-    ).toContain("Once on");
+    ).toContain("Once on Dec 09, 2026");
   });
 
   test("evaluates downtime recovery for recurring and one-off schedules", () => {

@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useState } from "react";
@@ -1293,7 +1294,7 @@ function Source({
         ) : null}
         <p className="text-sm text-muted-foreground">
           {source.synchronizedAt
-            ? `Last synchronized ${new Date(source.synchronizedAt).toLocaleString()}`
+            ? `Last synchronized ${formatExactTime(source.synchronizedAt)}`
             : "Not yet synchronized"}
         </p>
         {source.errorCode ? (
@@ -1403,7 +1404,7 @@ function Source({
               {snapshot.id === source.currentSnapshotId
                 ? " / Current snapshot"
                 : " / Prior snapshot"}{" "}
-              / {new Date(snapshot.createdAt).toLocaleString()}
+              / {formatExactTime(snapshot.createdAt)}
             </summary>
             <dl className="my-4 grid min-w-0 gap-3 text-xs">
               {[

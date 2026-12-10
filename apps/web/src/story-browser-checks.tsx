@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import { useState } from "react";
 import { z } from "zod";
 import { v5 as nameUuid } from "uuid";
@@ -546,7 +547,7 @@ export function StoryBrowserChecks({
                   <code>{attempt.application.revision}</code>
                 </p>
                 <p className="break-all text-sm text-muted-foreground">
-                  Confirmed {new Date(attempt.confirmedAt).toLocaleString()} by{" "}
+                  Confirmed {formatExactTime(attempt.confirmedAt)} by{" "}
                   {attempt.confirmedBy}
                 </p>
                 {attempt.hasScreenshot ? (

@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import { omitUndefined, gitForgeConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Link } from "@tanstack/react-router";
@@ -543,17 +544,13 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                             [
                               "Source time",
                               connection.sourceTimestamp
-                                ? new Date(
-                                    connection.sourceTimestamp,
-                                  ).toLocaleString()
+                                ? formatExactTime(connection.sourceTimestamp)
                                 : "Not recorded",
                             ],
                             [
                               "Last checked",
                               connection.synchronizedAt
-                                ? new Date(
-                                    connection.synchronizedAt,
-                                  ).toLocaleString()
+                                ? formatExactTime(connection.synchronizedAt)
                                 : "Not yet",
                             ],
                             ["Error code", connection.errorCode],
@@ -984,7 +981,7 @@ function GitForgeSection({
                       : "Not configured",
                   ],
                   ["Base URL", connection.baseUrl],
-                  ["Updated", new Date(connection.updatedAt).toLocaleString()],
+                  ["Updated", formatExactTime(connection.updatedAt)],
                   ["Error code", connection.errorCode],
                 ]
                   .filter(([, value]) => value !== null)
