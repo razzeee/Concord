@@ -1319,7 +1319,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
           </CardTitle>
           <CardDescription>
             <span className="capitalize">
-              {workspace.role.replaceAll("_", " ")}
+              {workspace.roles.join(", ").replaceAll("_", " ")}
             </span>
             {archived
               ? " · Read-only"
@@ -8046,7 +8046,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
           />
         ) : module === "design" ? (
           <PenpotArea
-            key={`${workspaceId}-${workspace?.role}`}
+            key={`${workspaceId}-${workspace?.roles.join(",")}`}
             workspace={workspace!}
           />
         ) : (

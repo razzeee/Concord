@@ -4,10 +4,10 @@ import { inviteUserToPenpotTeam } from "./index.js";
 const teamId = "8e8cab60-f197-4a7f-acdb-d34afa723182";
 const email = "designer@example.com";
 test.each([
-  ["admin", "admin"],
-  ["viewer", "viewer"],
-  ["designer", "editor"],
-] as const)("adds a %s counterpart once", async (role, expectedRole) => {
+  [["designer", "admin"], "admin"],
+  [["viewer"], "viewer"],
+  [["viewer", "designer"], "editor"],
+] as const)("adds a %s counterpart once", async (roles, expectedRole) => {
   let joined = false;
   const calls: string[] = [];
   const rpc = vi.fn<typeof fetch>(async (url, options) => {
@@ -22,7 +22,7 @@ test.each([
     if (method === "create-team-invitations") {
       expect(token).toBe("Token owner");
       expect(body).toEqual({ teamId, role: expectedRole, emails: [email] });
-      joined = role !== "viewer";
+      joined = expectedRole !== "viewer";
     } else if (method === "get-team-invitation-token") {
       expect(token).toBe("Token owner");
       return Response.json({ token: "invitation" });
@@ -38,11 +38,11 @@ test.each([
     ownerToken: "owner",
     memberToken: "member",
     email,
-    role,
+    roles: [...roles],
     sources: [
       {
         sourceUrl:
-          role === "admin"
+          expectedRole === "admin"
             ? null
             : `https://penpot.test/#/workspace?team-id=${teamId}`,
         fileId: crypto.randomUUID(),
@@ -54,8 +54,8 @@ test.each([
   expect(
     calls.filter((method) => method === "create-team-invitations"),
   ).toHaveLength(1);
-  expect(calls.includes("get-team")).toBe(role === "admin");
-  expect(calls.includes("verify-token")).toBe(role === "viewer");
+  expect(calls.includes("get-team")).toBe(expectedRole === "admin");
+  expect(calls.includes("verify-token")).toBe(expectedRole === "viewer");
 });
 
 test.each([0, 2])(
@@ -80,7 +80,7 @@ test.each([0, 2])(
           ownerToken: "owner",
           memberToken: "member",
           email,
-          role: "designer",
+          roles: ["designer"],
           sources: [],
         },
         rpc,

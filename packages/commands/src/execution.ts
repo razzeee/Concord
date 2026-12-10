@@ -149,7 +149,7 @@ async function authority(
         workspace.capabilities.includes(capability),
       ) ||
       decideWorkspaceAction(
-        requester?.role ?? null,
+        requester?.roles ?? null,
         workspace.capabilities as Capability[],
         "engineering.use",
         workspace.archivedAt !== null,

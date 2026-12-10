@@ -6,7 +6,16 @@
  */
 
 export type PatchApiWorkspacesWorkspaceIdMembersMemberIdBody = {
-  role: 'admin' | 'product_owner' | 'designer' | 'engineer' | 'viewer';
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  expectedRoles: ('admin' | 'product_owner' | 'designer' | 'engineer' | 'viewer')[];
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  roles: ('admin' | 'product_owner' | 'designer' | 'engineer' | 'viewer')[];
 } | {
   aiValidationEnabled: boolean;
 };

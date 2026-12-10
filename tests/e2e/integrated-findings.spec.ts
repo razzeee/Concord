@@ -272,7 +272,7 @@ for (const theme of ["light", "dark"] as const) {
               id: WORKSPACE_ID,
               name: "Acme Billing",
               slug: "acme-billing",
-              role: "admin",
+              roles: ["admin"],
               actions: [
                 "product.use",
                 "engineering.use",
@@ -834,7 +834,7 @@ for (const theme of ["light", "dark"] as const) {
             id: WORKSPACE_ID,
             name: "Acme Billing",
             slug: "acme-billing",
-            role: "admin",
+            roles: ["admin"],
             actions: [
               "product.use",
               "engineering.use",
@@ -850,7 +850,7 @@ for (const theme of ["light", "dark"] as const) {
             id: "u1",
             name: "Maya Chen",
             email: "maya@acme.test",
-            role: "admin",
+            roles: ["admin"],
           },
         ],
         [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {

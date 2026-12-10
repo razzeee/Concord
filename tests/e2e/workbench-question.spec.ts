@@ -110,7 +110,7 @@ for (const theme of ["light", "dark"] as const)
             id: workspaceId,
             slug: "billing",
             name: "Billing",
-            role: "engineer",
+            roles: ["engineer"],
             actions: ["engineering.use"],
             capabilities: ["core"],
           },

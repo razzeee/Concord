@@ -262,10 +262,10 @@ describe.skipIf(!url)(
       workspaceId = ws!.id;
 
       await database.db.insert(workspaceMemberships).values([
-        { workspaceId, userId: ownerId, role: "admin" },
-        { workspaceId, userId: engineerId, role: "engineer" },
-        { workspaceId, userId: teammateId, role: "engineer" },
-        { workspaceId, userId: viewerId, role: "viewer" },
+        { workspaceId, userId: ownerId, roles: ["admin"] },
+        { workspaceId, userId: engineerId, roles: ["engineer"] },
+        { workspaceId, userId: teammateId, roles: ["engineer"] },
+        { workspaceId, userId: viewerId, roles: ["viewer"] },
       ]);
 
       const [forge] = await database.db

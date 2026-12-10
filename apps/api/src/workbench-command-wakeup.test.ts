@@ -164,7 +164,7 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
     await database.db.insert(workspaceMemberships).values({
       workspaceId,
       userId: ownerId,
-      role: "admin",
+      roles: ["admin"],
     });
     const [profile] = await database.db
       .insert(workspaceAgentProfiles)

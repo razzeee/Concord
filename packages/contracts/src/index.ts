@@ -145,6 +145,14 @@ export const workspaceRoleSchema = z.enum([
   "engineer",
   "viewer",
 ]);
+export const workspaceRolesSchema = z
+  .array(workspaceRoleSchema)
+  .min(1)
+  .max(workspaceRoleSchema.options.length)
+  .refine(
+    (roles) => new Set(roles).size === roles.length,
+    "Roles must be unique",
+  );
 export const workspaceActionSchema = z.enum([
   "workspace.view",
   "workspace.setup",
@@ -279,7 +287,7 @@ export const workspaceSchema = z.object({
   name: z.string().min(2).max(100),
   slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
   capabilities: capabilitiesSchema,
-  role: workspaceRoleSchema,
+  roles: workspaceRolesSchema,
   actions: z.array(workspaceActionSchema),
   contextPublicationMode: contextPublicationModeSchema,
   workbenchPermissionMode: workbenchPermissionModeSchema,
@@ -313,16 +321,17 @@ export const updateWorkspaceSchema = z
 export const workspaceMemberSchema = userSchema
   .pick({ id: true, email: true, name: true, avatarUrl: true })
   .extend({
-    role: workspaceRoleSchema,
+    roles: workspaceRolesSchema,
     aiValidationEnabled: z.boolean(),
     isAdministrator: z.boolean().optional(),
   });
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
-  role: workspaceRoleSchema,
+  roles: workspaceRolesSchema,
 });
 export const changeWorkspaceMemberRoleSchema = z.object({
-  role: workspaceRoleSchema,
+  expectedRoles: workspaceRolesSchema,
+  roles: workspaceRolesSchema,
 });
 export const updateWorkspaceMemberSchema = z.union([
   changeWorkspaceMemberRoleSchema.strict(),

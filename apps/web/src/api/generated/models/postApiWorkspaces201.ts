@@ -7,7 +7,7 @@
 import type { PostApiWorkspaces201ActionsItem } from './postApiWorkspaces201ActionsItem';
 import type { PostApiWorkspaces201CapabilitiesItem } from './postApiWorkspaces201CapabilitiesItem';
 import type { PostApiWorkspaces201ContextPublicationMode } from './postApiWorkspaces201ContextPublicationMode';
-import type { PostApiWorkspaces201Role } from './postApiWorkspaces201Role';
+import type { PostApiWorkspaces201RolesItem } from './postApiWorkspaces201RolesItem';
 import type { PostApiWorkspaces201WorkbenchPermissionMode } from './postApiWorkspaces201WorkbenchPermissionMode';
 
 export type PostApiWorkspaces201 = {
@@ -21,7 +21,11 @@ export type PostApiWorkspaces201 = {
   /** @pattern ^[a-z0-9]+(?:-[a-z0-9]+)*$ */
   slug: string;
   capabilities: PostApiWorkspaces201CapabilitiesItem[];
-  role: PostApiWorkspaces201Role;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  roles: PostApiWorkspaces201RolesItem[];
   actions: PostApiWorkspaces201ActionsItem[];
   contextPublicationMode: PostApiWorkspaces201ContextPublicationMode;
   workbenchPermissionMode: PostApiWorkspaces201WorkbenchPermissionMode;

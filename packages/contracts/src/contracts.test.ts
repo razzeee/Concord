@@ -192,9 +192,20 @@ describe("workspace contract", () => {
     expect(
       addWorkspaceMemberSchema.parse({
         email: " Member@Example.com ",
-        role: "viewer",
+        roles: ["viewer"],
       }).email,
     ).toBe("member@example.com");
+  });
+
+  it.each([
+    { roles: [] },
+    { roles: ["viewer", "viewer"] },
+    { roles: ["unknown"] },
+  ])("rejects invalid workspace role assignments: $roles", ({ roles }) => {
+    expect(
+      addWorkspaceMemberSchema.safeParse({ email: "member@example.com", roles })
+        .success,
+    ).toBe(false);
   });
 
   it("requires the requesting user in workspace jobs", () => {
@@ -259,7 +270,7 @@ describe("workspace contract", () => {
       name: "Concord",
       slug: "concord",
       capabilities: ["core"],
-      role: "admin",
+      roles: ["admin"],
       actions: ["workspace.view"],
       contextPublicationMode: "direct",
       workbenchPermissionMode: "supervised",

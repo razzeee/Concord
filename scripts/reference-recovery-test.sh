@@ -99,7 +99,7 @@ DATABASE_URL="postgres://postgres:fixture@${port}/postgres" pnpm db:migrate
 BEGIN;
 INSERT INTO users (name,email,password_hash) VALUES ('Reviewer','reviewer@example.test','fixture') RETURNING id AS uid \gset
 INSERT INTO workspaces (name,slug,capabilities) VALUES ('Recovery','recovery','{core,product}') RETURNING id AS wid \gset
-INSERT INTO workspace_memberships (workspace_id,user_id,role) VALUES (:'wid',:'uid','admin');
+INSERT INTO workspace_memberships (workspace_id,user_id,roles) VALUES (:'wid',:'uid','{admin}');
 INSERT INTO repository_connections (workspace_id,kind,url,ref,current_revision,status) VALUES (:'wid','context',:'url','main',:'pin','current') RETURNING id AS repo \gset
 INSERT INTO context_index_runs (workspace_id,connection_id,revision,job_id,status,current) VALUES (:'wid',:'repo',:'pin','fixture','completed',true) RETURNING id AS run \gset
 INSERT INTO indexed_context_artifacts (run_id,path,stable_id,title,markdown,authoritative,search_document)

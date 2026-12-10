@@ -61,15 +61,36 @@ describe("workspace policy", () => {
       "design",
       "delivery",
     ];
-    expect(getWorkspaceActions(role, capabilities)).toEqual(actions);
+    expect(getWorkspaceActions([role], capabilities)).toEqual(actions);
+  });
+
+  test("combines role grants without duplicating actions or enabling disabled capabilities", () => {
+    expect(
+      getWorkspaceActions(
+        ["designer", "product_owner"],
+        ["core", "product", "design"],
+      ),
+    ).toEqual([
+      "workspace.view",
+      "design.use",
+      "schedules.manage",
+      "product.use",
+    ]);
+    expect(
+      decideWorkspaceAction(
+        ["designer", "product_owner"],
+        ["core"],
+        "design.use",
+      ).reason,
+    ).toBe("capability_disabled");
   });
 
   test("requires the action capability after the role grant", () => {
-    expect(decideWorkspaceAction("admin", ["core"], "product.use")).toEqual({
+    expect(decideWorkspaceAction(["admin"], ["core"], "product.use")).toEqual({
       outcome: "deny",
       reason: "capability_disabled",
     });
-    expect(decideWorkspaceAction("viewer", ["core"], "product.use")).toEqual({
+    expect(decideWorkspaceAction(["viewer"], ["core"], "product.use")).toEqual({
       outcome: "deny",
       reason: "role_forbidden",
     });
@@ -86,7 +107,9 @@ describe("workspace policy", () => {
           const required = requiredCapabilities[action];
           return !required || capabilities.includes(required);
         });
-        expect(getWorkspaceActions(role, capabilities), role).toEqual(expected);
+        expect(getWorkspaceActions([role], capabilities), role).toEqual(
+          expected,
+        );
       }
     },
   );
@@ -122,53 +145,65 @@ describe("workspace policy", () => {
       "design",
       "delivery",
     ];
-    expect(getWorkspaceActions("admin", capabilities, true)).toEqual([
+    expect(getWorkspaceActions(["admin"], capabilities, true)).toEqual([
       "workspace.view",
       "workspace.setup",
     ]);
-    expect(getWorkspaceActions("engineer", capabilities, true)).toEqual([
+    expect(getWorkspaceActions(["engineer"], capabilities, true)).toEqual([
       "workspace.view",
     ]);
-    expect(getWorkspaceActions("viewer", capabilities, true)).toEqual([
+    expect(getWorkspaceActions(["viewer"], capabilities, true)).toEqual([
       "workspace.view",
     ]);
     expect(
-      decideWorkspaceAction("admin", capabilities, "product.use", true),
+      decideWorkspaceAction(["admin"], capabilities, "product.use", true),
     ).toEqual({ outcome: "deny", reason: "workspace_archived" });
     expect(
-      decideWorkspaceAction("admin", capabilities, "members.manage", true),
+      decideWorkspaceAction(["admin"], capabilities, "members.manage", true),
     ).toEqual({ outcome: "deny", reason: "workspace_archived" });
     expect(
-      decideWorkspaceAction("admin", capabilities, "repositories.manage", true),
+      decideWorkspaceAction(
+        ["admin"],
+        capabilities,
+        "repositories.manage",
+        true,
+      ),
     ).toEqual({ outcome: "deny", reason: "workspace_archived" });
     expect(
-      decideWorkspaceAction("viewer", capabilities, "workspace.setup", true),
+      decideWorkspaceAction(["viewer"], capabilities, "workspace.setup", true),
     ).toEqual({ outcome: "deny", reason: "role_forbidden" });
     expect(
       decideWorkspaceAction(null, capabilities, "workspace.view", true),
     ).toEqual({ outcome: "deny", reason: "membership_required" });
     expect(
-      decideWorkspaceAction("admin", capabilities, "schedules.manage", true),
+      decideWorkspaceAction(["admin"], capabilities, "schedules.manage", true),
     ).toEqual({ outcome: "deny", reason: "workspace_archived" });
     expect(
       decideWorkspaceAction(
-        "product_owner",
+        ["product_owner"],
         capabilities,
         "schedules.manage",
         true,
       ),
     ).toEqual({ outcome: "deny", reason: "workspace_archived" });
     expect(
-      decideWorkspaceAction("viewer", capabilities, "schedules.manage", false),
+      decideWorkspaceAction(
+        ["viewer"],
+        capabilities,
+        "schedules.manage",
+        false,
+      ),
     ).toEqual({ outcome: "deny", reason: "role_forbidden" });
   });
 
   test("allows admins and engineers to read analysis history even on archived workspaces", () => {
-    expect(decideAnalysisRead("admin", ["core"])).toEqual({ outcome: "allow" });
-    expect(decideAnalysisRead("engineer", ["core"])).toEqual({
+    expect(decideAnalysisRead(["admin"], ["core"])).toEqual({
       outcome: "allow",
     });
-    expect(decideAnalysisRead("viewer", ["core"])).toEqual({
+    expect(decideAnalysisRead(["engineer"], ["core"])).toEqual({
+      outcome: "allow",
+    });
+    expect(decideAnalysisRead(["viewer"], ["core"])).toEqual({
       outcome: "deny",
       reason: "role_forbidden",
     });

@@ -482,7 +482,7 @@ integration("walking-skeleton API", () => {
         .select()
         .from(workspaceMemberships)
         .where(eq(workspaceMemberships.workspaceId, workspaceId)),
-    ).toMatchObject([{ role: "admin" }]);
+    ).toMatchObject([{ roles: ["admin"] }]);
     expect(
       await database.db
         .select()
@@ -523,7 +523,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "viewer@example.com"));
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
     const viewerCookie = await signIn("viewer@example.com");
 
     const unavailable = await app.inject({
@@ -583,7 +583,7 @@ integration("walking-skeleton API", () => {
     expect(enabled.statusCode, enabled.body).toBe(200);
     expect(enabled.json()).toMatchObject({
       id: workspaceId,
-      role: "admin",
+      roles: ["admin"],
       contextPublicationMode: "forge_review",
     });
     await database.db
@@ -639,7 +639,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "viewer@example.com"));
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
     const viewerCookie = await signIn("viewer@example.com");
 
     expect(
@@ -724,7 +724,7 @@ integration("walking-skeleton API", () => {
       method: "POST",
       url: `/api/workspaces/${workspaceId}/members`,
       headers: { cookie: ownerCookie, origin },
-      payload: { email: "new@example.com", role: "viewer" },
+      payload: { email: "new@example.com", roles: ["viewer"] },
     });
     expect(memberWhileArchived.statusCode).toBe(403);
     expect(memberWhileArchived.json()).toMatchObject({
@@ -1006,7 +1006,7 @@ integration("walking-skeleton API", () => {
         .where(eq(users.email, "reviewer@example.com"));
       await database.db
         .insert(workspaceMemberships)
-        .values({ workspaceId, userId: reviewer!.id, role: "engineer" });
+        .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
       const created = await app.inject({
         method: "POST",
         url: `/api/workspaces/${workspaceId}/analysis-sessions`,
@@ -2505,15 +2505,15 @@ integration("walking-skeleton API", () => {
       method: "POST",
       url: `/api/workspaces/${workspaceId}/members`,
       headers: { cookie: ownerCookie, origin },
-      payload: { email: " Member@Example.com ", role: "viewer" },
+      payload: { email: " Member@Example.com ", roles: ["viewer"] },
     });
     expect(added.statusCode).toBe(201);
-    expect(added.json()).toMatchObject({ id: member.id, role: "viewer" });
+    expect(added.json()).toMatchObject({ id: member.id, roles: ["viewer"] });
     const duplicate = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/members`,
       headers: { cookie: ownerCookie, origin },
-      payload: { email: "member@example.com", role: "viewer" },
+      payload: { email: "member@example.com", roles: ["viewer"] },
     });
     expect(duplicate.statusCode).toBe(409);
 
@@ -2532,7 +2532,10 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/members/${member.id}`,
       headers: { cookie: ownerCookie, origin },
-      payload: { role: "product_owner" },
+      payload: {
+        roles: ["product_owner", "designer"],
+        expectedRoles: ["viewer"],
+      },
     });
     expect(changed.statusCode).toBe(200);
     expect(
@@ -2552,7 +2555,14 @@ integration("walking-skeleton API", () => {
           headers: { cookie: memberCookie },
         })
       ).statusCode,
-    ).toBe(403);
+    ).toBe(200);
+    const stale = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/members/${member.id}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { roles: ["viewer"], expectedRoles: ["viewer"] },
+    });
+    expect(stale.statusCode).toBe(409);
     const outsiderCookie = await signIn("outsider@example.com");
     const outsiderWorkspace = await app.inject({
       method: "POST",
@@ -2604,11 +2614,18 @@ integration("walking-skeleton API", () => {
         .where(eq(users.email, "admin@example.com"))
     )[0]!;
 
+    const expanded = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/members/${admin.id}`,
+      headers: { cookie, origin },
+      payload: { roles: ["engineer", "admin"], expectedRoles: ["admin"] },
+    });
+    expect(expanded.statusCode).toBe(200);
     const demoted = await app.inject({
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}/members/${admin.id}`,
       headers: { cookie, origin },
-      payload: { role: "engineer" },
+      payload: { roles: ["engineer"], expectedRoles: ["engineer", "admin"] },
     });
     expect(demoted.statusCode).toBe(409);
     expect(demoted.json()).toMatchObject({
@@ -2635,7 +2652,7 @@ integration("walking-skeleton API", () => {
         .select()
         .from(workspaceMemberships)
         .where(eq(workspaceMemberships.workspaceId, workspaceId)),
-    ).toMatchObject([{ role: "admin" }]);
+    ).toMatchObject([{ roles: ["engineer", "admin"] }]);
   });
 
   test("additional application connections can be managed independently of the primary", async () => {
@@ -2711,7 +2728,7 @@ integration("walking-skeleton API", () => {
     )[0]!;
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer.id, roles: ["viewer"] });
     const viewerCookie = await signIn("viewer@example.com");
     const secret = "repository-token-that-must-not-leak";
 
@@ -2883,7 +2900,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "viewer@example.com"));
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
     const viewerCookie = await signIn("viewer@example.com");
     const token = "forgejo-token-that-must-not-leak";
 
@@ -3804,7 +3821,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "viewer@example.com"));
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
     const viewerCookie = await signIn("viewer@example.com");
     forgejoRepositories = [
       {
@@ -5464,7 +5481,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "viewer@example.com"));
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
     const viewerCookie = await signIn("viewer@example.com");
     const [connection] = await database.db
       .insert(repositoryConnections)
@@ -7060,7 +7077,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "admin@example.com"));
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "viewer" })
+      .set({ roles: ["viewer"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     expect((await create()).statusCode).toBe(403);
     expect(
@@ -7083,7 +7100,7 @@ integration("walking-skeleton API", () => {
     ).toBe(403);
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "admin" })
+      .set({ roles: ["admin"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     await database.db
       .update(workspaces)
@@ -7304,7 +7321,7 @@ integration("walking-skeleton API", () => {
       .where(eq(users.email, "admin@example.com"));
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "designer" })
+      .set({ roles: ["designer"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     expect(
       (
@@ -7320,7 +7337,7 @@ integration("walking-skeleton API", () => {
 
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "engineer" })
+      .set({ roles: ["engineer"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     expect(
       (
@@ -7336,7 +7353,7 @@ integration("walking-skeleton API", () => {
 
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "product_owner" })
+      .set({ roles: ["product_owner"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     expect(
       (
@@ -7353,7 +7370,7 @@ integration("walking-skeleton API", () => {
 
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "viewer" })
+      .set({ roles: ["viewer"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     expect(
       (
@@ -7367,7 +7384,7 @@ integration("walking-skeleton API", () => {
 
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "admin" })
+      .set({ roles: ["admin"] })
       .where(eq(workspaceMemberships.userId, user!.id));
     await database.db
       .update(workspaces)

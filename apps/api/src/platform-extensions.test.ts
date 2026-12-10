@@ -108,9 +108,9 @@ describe.skipIf(!url)(
       workspaceId = ws!.id;
       otherWorkspaceId = other!.id;
       await database.db.insert(workspaceMemberships).values([
-        { workspaceId, userId: owner!.id, role: "admin" },
-        { workspaceId, userId: engineer!.id, role: "engineer" },
-        { workspaceId: otherWorkspaceId, userId: owner!.id, role: "admin" },
+        { workspaceId, userId: owner!.id, roles: ["admin"] },
+        { workspaceId, userId: engineer!.id, roles: ["engineer"] },
+        { workspaceId: otherWorkspaceId, userId: owner!.id, roles: ["admin"] },
       ]);
 
       app = await createApp({
@@ -261,7 +261,7 @@ describe.skipIf(!url)(
         await database.db.insert(workspaceMemberships).values({
           workspaceId: otherWorkspaceId,
           userId: engineer!.id,
-          role: "viewer",
+          roles: ["viewer"],
         });
         for (const payload of [
           { kind: "dismissed" },
@@ -348,7 +348,7 @@ describe.skipIf(!url)(
       const workspaceId = ws!.id;
       await database.db
         .insert(workspaceMemberships)
-        .values({ workspaceId, userId: owner!.id, role: "admin" });
+        .values({ workspaceId, userId: owner!.id, roles: ["admin"] });
       const [connection] = await database.db
         .insert(gitForgeConnections)
         .values({
@@ -623,8 +623,8 @@ describe.skipIf(!url)(
           .from(users)
           .where(eq(users.email, engineerEmail));
         await database.db.insert(workspaceMemberships).values([
-          { workspaceId, userId: owner!.id, role: "admin" },
-          { workspaceId, userId: viewer!.id, role: "viewer" },
+          { workspaceId, userId: owner!.id, roles: ["admin"] },
+          { workspaceId, userId: viewer!.id, roles: ["viewer"] },
         ]);
         const [connection] = await database.db
           .insert(gitForgeConnections)
@@ -842,8 +842,8 @@ describe.skipIf(!url)(
           .from(users)
           .where(eq(users.email, engineerEmail));
         await database.db.insert(workspaceMemberships).values([
-          { workspaceId: ws!.id, userId: owner!.id, role: "admin" },
-          { workspaceId: ws!.id, userId: viewer!.id, role: "viewer" },
+          { workspaceId: ws!.id, userId: owner!.id, roles: ["admin"] },
+          { workspaceId: ws!.id, userId: viewer!.id, roles: ["viewer"] },
         ]);
         const encrypted = encryptRepositoryCredential(
           { token: "test-token" },
@@ -936,7 +936,7 @@ describe.skipIf(!url)(
         await database.db.insert(workspaceMemberships).values({
           workspaceId: otherWorkspaceId,
           userId: engineer!.id,
-          role: "viewer",
+          roles: ["viewer"],
         });
         const [thread] = await database.db
           .insert(interactiveThreads)
@@ -1710,7 +1710,7 @@ describe.skipIf(!url)(
       try {
         await database.db
           .insert(workspaceMemberships)
-          .values({ workspaceId, userId: owner!.id, role: "designer" });
+          .values({ workspaceId, userId: owner!.id, roles: ["designer"] });
         const artifactRevision = "b".repeat(40);
         const [repo] = await database.db
           .insert(repositoryConnections)
@@ -1924,7 +1924,7 @@ describe.skipIf(!url)(
       try {
         await database.db
           .insert(workspaceMemberships)
-          .values({ workspaceId, userId: owner!.id, role: "product_owner" });
+          .values({ workspaceId, userId: owner!.id, roles: ["product_owner"] });
         const [repo] = await database.db
           .insert(repositoryConnections)
           .values({
@@ -2240,7 +2240,7 @@ describe.skipIf(!url)(
         await database.db.insert(workspaceMemberships).values({
           workspaceId,
           userId: contributor!.id,
-          role: "product_owner",
+          roles: ["product_owner"],
         });
         const productHeaders = {
           cookie: `${sessionCookieName}=${(await createSession(database.db, contributor!.id)).token}`,
@@ -3113,7 +3113,7 @@ describe.skipIf(!url)(
         vi.stubEnv("AGENTSVIEW_WORKSPACE_ID", ws!.id);
         await database.db
           .insert(workspaceMemberships)
-          .values({ workspaceId: ws!.id, userId: owner!.id, role: "admin" });
+          .values({ workspaceId: ws!.id, userId: owner!.id, roles: ["admin"] });
         const encrypted = encryptRepositoryCredential(
           { token: "fixture" },
           encryptionKey,
@@ -3799,7 +3799,7 @@ describe.skipIf(!url)(
         .values({
           workspaceId: otherWorkspaceId,
           userId: engineer!.id,
-          role: "viewer",
+          roles: ["viewer"],
         })
         .onConflictDoNothing();
       const dir = await mkdtemp(join(tmpdir(), "workbench-reset-"));

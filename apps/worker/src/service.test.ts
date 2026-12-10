@@ -217,9 +217,11 @@ integration("workspace worker durability", () => {
       .insert(workspaces)
       .values({ name: "Worker", slug: "worker", capabilities: ["core"] })
       .returning();
-    await database.db
-      .insert(workspaceMemberships)
-      .values({ workspaceId: workspace!.id, userId: user!.id, role: "admin" });
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId: workspace!.id,
+      userId: user!.id,
+      roles: ["admin"],
+    });
     workspaceId = workspace!.id;
     userId = user!.id;
   });
@@ -403,7 +405,7 @@ integration("workspace worker durability", () => {
       .returning();
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: reviewer!.id, role: "engineer" });
+      .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
     await reviewCommand(database.db, {
       workspaceId,
       analysisSessionId: fixture.session.id,
@@ -1214,7 +1216,7 @@ integration("workspace worker durability", () => {
       .returning();
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: canceller!.id, role: "engineer" });
+      .values({ workspaceId, userId: canceller!.id, roles: ["engineer"] });
     let receivedSignal: AbortSignal | undefined;
     const never = new Promise<IteratorResult<AgentSessionEvent>>(() => {});
     const returnNever = new Promise<IteratorResult<AgentSessionEvent>>(
@@ -1713,9 +1715,11 @@ integration("workspace worker durability", () => {
         passwordHash: "unused",
       })
       .returning();
-    await database.db
-      .insert(workspaceMemberships)
-      .values({ workspaceId, userId: retryingEngineer!.id, role: "engineer" });
+    await database.db.insert(workspaceMemberships).values({
+      workspaceId,
+      userId: retryingEngineer!.id,
+      roles: ["engineer"],
+    });
     const [retry] = await database.db
       .insert(analysisSessionAttempts)
       .values({
@@ -1806,7 +1810,7 @@ integration("workspace worker durability", () => {
       .returning();
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+      .values({ workspaceId, userId: viewer!.id, roles: ["viewer"] });
     const unauthorizedJob = { ...fixture.job, requestedByUserId: viewer!.id };
     await processAnalysisSession(
       database.db,
@@ -1909,7 +1913,7 @@ integration("workspace worker durability", () => {
       .returning();
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: reviewer!.id, role: "engineer" });
+      .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
     await reviewCommand(database.db, {
       workspaceId,
       analysisSessionId: fixture.session.id,
@@ -2077,7 +2081,7 @@ integration("workspace worker durability", () => {
       .returning();
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId: reviewer!.id, role: "engineer" });
+      .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
     await reviewCommand(database.db, {
       workspaceId,
       analysisSessionId: fixture.session.id,
@@ -2909,7 +2913,7 @@ integration("workspace worker durability", () => {
         .returning();
       await database.db
         .insert(workspaceMemberships)
-        .values({ workspaceId, userId: reviewer!.id, role: "engineer" });
+        .values({ workspaceId, userId: reviewer!.id, roles: ["engineer"] });
       await reviewCommand(database.db, {
         workspaceId,
         analysisSessionId: fixture.session.id,
@@ -2985,7 +2989,7 @@ integration("workspace worker durability", () => {
             ).toBe("running");
             await database.db
               .update(workspaceMemberships)
-              .set({ role: "viewer" })
+              .set({ roles: ["viewer"] })
               .where(eq(workspaceMemberships.userId, userId));
             const signedBodyDigest = commandBodyDigest(JSON.stringify(body));
             expect(
@@ -3044,7 +3048,7 @@ integration("workspace worker durability", () => {
         ).toBe("failed");
         await database.db
           .update(workspaceMemberships)
-          .set({ role: "admin" })
+          .set({ roles: ["admin"] })
           .where(eq(workspaceMemberships.userId, userId));
         await processCommandExecution(database.db, outbox!.payload, runner);
         expect(execute).toHaveBeenCalledTimes(2);
@@ -3510,7 +3514,7 @@ integration("workspace worker durability", () => {
       .values({ workspaceId, operationId, requestedByUserId: userId });
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "viewer" })
+      .set({ roles: ["viewer"] })
       .where(eq(workspaceMemberships.workspaceId, workspaceId));
     const data = {
       workspaceId,
@@ -4141,7 +4145,7 @@ integration("workspace worker durability", () => {
       .returning();
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId: otherWorkspace!.id, userId, role: "admin" });
+      .values({ workspaceId: otherWorkspace!.id, userId, roles: ["admin"] });
     let repositoryId = 100;
     const names: string[] = [];
     const provider: ForgejoProvider = {
@@ -4418,7 +4422,7 @@ integration("workspace worker durability", () => {
     });
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "viewer" })
+      .set({ roles: ["viewer"] })
       .where(eq(workspaceMemberships.userId, userId));
 
     const stop = await startWorker(databaseUrl!, 0);
@@ -7077,7 +7081,7 @@ integration("workspace worker durability", () => {
                 if (change === "membership")
                   await tx
                     .update(workspaceMemberships)
-                    .set({ role: "viewer" })
+                    .set({ roles: ["viewer"] })
                     .where(eq(workspaceMemberships.userId, userId));
                 if (change === "source")
                   await tx
@@ -7498,7 +7502,7 @@ integration("workspace worker durability", () => {
       .where(eq(workspaces.id, workspaceId));
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "designer" })
+      .set({ roles: ["designer"] })
       .where(eq(workspaceMemberships.userId, userId));
     const baseRevision = "f".repeat(40);
     const path = "context/product/stories/protected.md";
@@ -7697,7 +7701,7 @@ integration("workspace worker durability", () => {
         if (change === "role")
           await database.db
             .update(workspaceMemberships)
-            .set({ role: "viewer" })
+            .set({ roles: ["viewer"] })
             .where(eq(workspaceMemberships.userId, userId));
         if (change === "mode")
           await database.db

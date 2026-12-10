@@ -123,7 +123,7 @@ async function authorize(
       "Workspace not found",
     );
   const decision = decideWorkspaceAction(
-    access.role,
+    access.roles,
     access.capabilities,
     action,
     access.archived,
@@ -189,14 +189,14 @@ export function registerWorkspaceImportRoutes(
 
       const canCode =
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "repositories.manage",
           access.archived,
         ).outcome === "allow";
       const canStories =
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "product.use",
           access.archived,
@@ -737,14 +737,14 @@ export function registerWorkspaceImportRoutes(
           );
         const canCode =
           decideWorkspaceAction(
-            access.role,
+            access.roles,
             access.capabilities,
             "repositories.manage",
             access.archived,
           ).outcome === "allow";
         const canStories =
           decideWorkspaceAction(
-            access.role,
+            access.roles,
             access.capabilities,
             "product.use",
             access.archived,

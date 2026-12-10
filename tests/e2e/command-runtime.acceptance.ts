@@ -198,7 +198,7 @@ test("a second workspace member reviews a real parked command in Workbench", asy
     const workspace = `/api/workspaces/${membership.id}`;
     await post(page.request, baseURL!, `${workspace}/members`, {
       email: reviewerEmail,
-      role: "engineer",
+      roles: ["engineer"],
     });
     await expect
       .poll(
@@ -337,7 +337,7 @@ for (const outcome of ["approve", "deny", "cancel"] as const) {
       const workspaceUrl = `/api/workspaces/${workspace.id}`;
       await post(page.request, origin, `${workspaceUrl}/members`, {
         email: reviewerEmail,
-        role: "engineer",
+        roles: ["engineer"],
       });
       await page.goto(`/${workspace.slug}`);
       await expect(

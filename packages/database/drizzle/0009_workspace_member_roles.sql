@@ -1,0 +1,3 @@
+ALTER TABLE "workspace_memberships" RENAME COLUMN "role" TO "roles";--> statement-breakpoint
+ALTER TABLE "workspace_memberships" ALTER COLUMN "roles" TYPE "workspace_role"[] USING ARRAY["roles"];--> statement-breakpoint
+ALTER TABLE "workspace_memberships" ADD CONSTRAINT "workspace_membership_roles_required" CHECK (cardinality("workspace_memberships"."roles") > 0 and array_position("workspace_memberships"."roles", NULL) is null);

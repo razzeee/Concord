@@ -54,7 +54,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     await database.db.insert(workspaceMemberships).values({
       workspaceId,
       userId: adminUserId,
-      role: "admin",
+      roles: ["admin"],
     });
 
     const [forgejo] = await database.db

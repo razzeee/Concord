@@ -4,10 +4,14 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { PostApiWorkspacesWorkspaceIdMembersBodyRole } from './postApiWorkspacesWorkspaceIdMembersBodyRole';
+import type { PostApiWorkspacesWorkspaceIdMembersBodyRolesItem } from './postApiWorkspacesWorkspaceIdMembersBodyRolesItem';
 
 export type PostApiWorkspacesWorkspaceIdMembersBody = {
   /** @pattern ^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$ */
   email: string;
-  role: PostApiWorkspacesWorkspaceIdMembersBodyRole;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  roles: PostApiWorkspacesWorkspaceIdMembersBodyRolesItem[];
 };

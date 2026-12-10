@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne } from "drizzle-orm";
+import { and, eq, arrayOverlaps, ne } from "drizzle-orm";
 import { type createDatabase, workspaceMemberships } from "@concord/database";
 import { getRolesAllowingAction } from "@concord/policy";
 
@@ -18,7 +18,7 @@ export async function hasOtherCommandReviewer(
     .where(
       and(
         eq(workspaceMemberships.workspaceId, workspaceId),
-        inArray(workspaceMemberships.role, reviewerRoles),
+        arrayOverlaps(workspaceMemberships.roles, reviewerRoles),
         ne(workspaceMemberships.userId, excludedUserId),
       ),
     )

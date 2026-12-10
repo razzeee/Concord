@@ -93,7 +93,7 @@ describe.skipIf(!url)("Penpot API", () => {
     )[0]!.id;
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId, role: "admin" });
+      .values({ workspaceId, userId, roles: ["admin"] });
     testConnection.mockClear();
   });
   afterAll(async () => {
@@ -133,7 +133,7 @@ describe.skipIf(!url)("Penpot API", () => {
     ).toBe(401);
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "designer" })
+      .set({ roles: ["designer"] })
       .where(eq(workspaceMemberships.userId, userId));
     expect(
       (
@@ -148,7 +148,7 @@ describe.skipIf(!url)("Penpot API", () => {
     expect(testConnection).not.toHaveBeenCalled();
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "admin" })
+      .set({ roles: ["admin"] })
       .where(eq(workspaceMemberships.userId, userId));
     expect(
       (
@@ -513,7 +513,7 @@ describe.skipIf(!url)("Penpot API", () => {
     const sourceId = added.json().source.id;
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "viewer" })
+      .set({ roles: ["viewer"] })
       .where(eq(workspaceMemberships.userId, userId));
     expect(
       (
@@ -553,7 +553,7 @@ describe.skipIf(!url)("Penpot API", () => {
     )[0]!;
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId: other.id, userId, role: "admin" });
+      .values({ workspaceId: other.id, userId, roles: ["admin"] });
     expect(
       (
         await app.inject({

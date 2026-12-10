@@ -25,7 +25,7 @@ test.beforeEach(async ({ page }) => {
         id: workspaceId,
         name: "Product workspace",
         slug: "product-workspace",
-        role: "admin",
+        roles: ["admin"],
         capabilities: ["core", "product", "delivery"],
         actions: ["workspace.view", "product.use", "delivery.use"],
       },

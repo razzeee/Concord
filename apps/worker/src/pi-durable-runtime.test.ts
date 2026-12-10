@@ -103,7 +103,7 @@ describe.skipIf(!url)("Pi Durable live worker runtime resolution", () => {
     });
     await database.db
       .insert(workspaceMemberships)
-      .values({ workspaceId, userId, role: "admin" });
+      .values({ workspaceId, userId, roles: ["admin"] });
   });
 
   afterAll(async () => {

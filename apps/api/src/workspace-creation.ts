@@ -29,7 +29,7 @@ export async function createWorkspace(
   const operationId = crypto.randomUUID();
   await tx
     .insert(workspaceMemberships)
-    .values({ workspaceId: created.id, userId: actorId, role: "admin" });
+    .values({ workspaceId: created.id, userId: actorId, roles: ["admin"] });
   await recordAudit(tx, {
     workspaceId: created.id,
     actorId,
@@ -69,7 +69,7 @@ export async function addWorkspaceMembership(
   input: {
     workspaceId: string;
     userId: string;
-    role: (typeof workspaceMemberships.$inferInsert)["role"];
+    roles: (typeof workspaceMemberships.$inferInsert)["roles"];
     actorId: string;
     requestId: string;
   },
@@ -77,7 +77,7 @@ export async function addWorkspaceMembership(
   await tx.insert(workspaceMemberships).values({
     workspaceId: input.workspaceId,
     userId: input.userId,
-    role: input.role,
+    roles: input.roles,
   });
   await recordAudit(tx, {
     workspaceId: input.workspaceId,
@@ -87,6 +87,6 @@ export async function addWorkspaceMembership(
     targetId: input.userId,
     requestId: input.requestId,
     outcome: "succeeded",
-    metadata: { newRole: input.role },
+    metadata: { newRoles: input.roles },
   });
 }

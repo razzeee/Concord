@@ -791,7 +791,7 @@ export async function processAnalysisSession(
         (data.action === "product.use" && access?.aiValidationEnabled)) &&
       session.capabilities.every((cap) => access?.capabilities.includes(cap))
         ? decideWorkspaceAction(
-            access?.role ?? null,
+            access?.roles ?? null,
             access?.capabilities ?? [],
             data.action,
             access?.archived ?? false,
@@ -1532,7 +1532,7 @@ async function decideWorkspaceJob(tx: Transaction, data: WorkspaceJob) {
     { forUpdate: true },
   );
   return decideWorkspaceAction(
-    access?.role ?? null,
+    access?.roles ?? null,
     access?.capabilities ?? [],
     data.action,
     access?.archived,
@@ -2150,7 +2150,7 @@ export async function processRepositorySynchronization(
       { forUpdate: true },
     );
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       data.action,
       access?.archived,
@@ -2262,7 +2262,7 @@ export async function processRepositorySynchronization(
       { forUpdate: true },
     );
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       data.action,
       access?.archived,
@@ -3917,7 +3917,7 @@ export async function processContextDraftPublication(
     )
       data.action = "product.use";
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       data.action,
       access?.archived,
@@ -4120,7 +4120,7 @@ export async function processContextDraftPublication(
         { forUpdate: true },
       );
       const decision = decideWorkspaceAction(
-        access?.role ?? null,
+        access?.roles ?? null,
         access?.capabilities ?? [],
         data.action,
         access?.archived,
@@ -4478,7 +4478,7 @@ export async function processContextReviewOpening(
     )
       data.action = "product.use";
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       data.action,
       access?.archived,
@@ -4563,7 +4563,7 @@ export async function processContextReviewOpening(
       { forUpdate: true },
     );
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       data.action,
       access?.archived,
@@ -4677,7 +4677,7 @@ export async function processContextReviewOpening(
       { forUpdate: true },
     );
     const decision = decideWorkspaceAction(
-      access?.role ?? null,
+      access?.roles ?? null,
       access?.capabilities ?? [],
       data.action,
       access?.archived,

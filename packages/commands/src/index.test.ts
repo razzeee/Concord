@@ -89,8 +89,8 @@ integration("durable command approval", () => {
       .returning();
     workspaceId = workspace!.id;
     await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: requesterId, role: "admin" },
-      { workspaceId, userId: reviewerId, role: "engineer" },
+      { workspaceId, userId: requesterId, roles: ["admin"] },
+      { workspaceId, userId: reviewerId, roles: ["designer", "engineer"] },
     ]);
     await startSession();
   });
@@ -1104,7 +1104,7 @@ integration("durable command approval", () => {
     if (scenario === "lost-role")
       await database.db
         .update(workspaceMemberships)
-        .set({ role: "viewer" })
+        .set({ roles: ["viewer"] })
         .where(eq(workspaceMemberships.userId, reviewerId));
     if (scenario === "nonmember")
       await database.db

@@ -7,7 +7,7 @@
 import type { GetApiWorkspaces200ItemActionsItem } from './getApiWorkspaces200ItemActionsItem';
 import type { GetApiWorkspaces200ItemCapabilitiesItem } from './getApiWorkspaces200ItemCapabilitiesItem';
 import type { GetApiWorkspaces200ItemContextPublicationMode } from './getApiWorkspaces200ItemContextPublicationMode';
-import type { GetApiWorkspaces200ItemRole } from './getApiWorkspaces200ItemRole';
+import type { GetApiWorkspaces200ItemRolesItem } from './getApiWorkspaces200ItemRolesItem';
 import type { GetApiWorkspaces200ItemWorkbenchPermissionMode } from './getApiWorkspaces200ItemWorkbenchPermissionMode';
 
 export type GetApiWorkspaces200Item = {
@@ -21,7 +21,11 @@ export type GetApiWorkspaces200Item = {
   /** @pattern ^[a-z0-9]+(?:-[a-z0-9]+)*$ */
   slug: string;
   capabilities: GetApiWorkspaces200ItemCapabilitiesItem[];
-  role: GetApiWorkspaces200ItemRole;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  roles: GetApiWorkspaces200ItemRolesItem[];
   actions: GetApiWorkspaces200ItemActionsItem[];
   contextPublicationMode: GetApiWorkspaces200ItemContextPublicationMode;
   workbenchPermissionMode: GetApiWorkspaces200ItemWorkbenchPermissionMode;

@@ -37,14 +37,13 @@ export function useWorkspaceMembersDirectory(workspaceId: string) {
   return useMemo(() => {
     const byEmail = new Map<
       string,
-      { id: string; name: string; email: string; role?: string }
+      { id: string; name: string; email: string }
     >();
     for (const member of membersQuery.data ?? []) {
       byEmail.set(member.email.toLowerCase(), {
         id: member.id,
         name: member.name,
         email: member.email,
-        role: member.role,
       });
     }
     const me = session.data?.user;

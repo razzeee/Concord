@@ -140,7 +140,7 @@ export async function authenticateWorkspaceAccessToken(
   }
 
   const decision = decideWorkspaceAction(
-    access.role,
+    access.roles,
     access.capabilities,
     input.requiredAction,
     access.archived,

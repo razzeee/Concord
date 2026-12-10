@@ -121,7 +121,7 @@ test("grant always-allow and revoke thread command grants in the Workbench dock"
           id: workspaceId,
           slug: "billing",
           name: "Billing",
-          role: "engineer",
+          roles: ["engineer"],
           actions: ["engineering.use", "reviews.manage"],
           capabilities: ["core"],
         },

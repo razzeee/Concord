@@ -291,6 +291,9 @@ import {
 } from "./workbench-context.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
+type WorkspaceAccess = NonNullable<
+  Awaited<ReturnType<typeof loadWorkspaceAccess>>
+>;
 type Database = ReturnType<typeof createDatabase>["db"];
 
 function implementationSlug(value: string) {
@@ -860,7 +863,7 @@ export function registerPlatformExtensionRoutes(
     if (!ctx) return;
     if (
       decideWorkspaceAction(
-        ctx.access.role,
+        ctx.access.roles,
         ctx.access.capabilities,
         "product.use",
       ).outcome !== "allow"
@@ -1070,15 +1073,11 @@ export function registerPlatformExtensionRoutes(
     return filtered.map(publicAgentSkill);
   });
 
-  function canManageWorkspaceBots(access: {
-    role: Parameters<typeof decideWorkspaceAction>[0];
-    capabilities: Capability[];
-    archived: boolean;
-  }) {
+  function canManageWorkspaceBots(access: WorkspaceAccess) {
     return (
       !access.archived &&
       decideWorkspaceAction(
-        access.role,
+        access.roles,
         access.capabilities,
         "workspace.setup",
         access.archived,
@@ -1086,22 +1085,18 @@ export function registerPlatformExtensionRoutes(
     );
   }
 
-  function canManageWorkspaceAiAssets(access: {
-    role: Parameters<typeof decideWorkspaceAction>[0];
-    capabilities: Capability[];
-    archived: boolean;
-  }) {
+  function canManageWorkspaceAiAssets(access: WorkspaceAccess) {
     return (
       !access.archived &&
       (canManageWorkspaceBots(access) ||
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "engineering.use",
           access.archived,
         ).outcome === "allow" ||
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "product.use",
           access.archived,
@@ -1984,7 +1979,7 @@ export function registerPlatformExtensionRoutes(
     const action =
       scope === "workspace_bot" ? "workspace.setup" : "workspace.view";
     if (
-      decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, action)
+      decideWorkspaceAction(ctx.access.roles, ctx.access.capabilities, action)
         .outcome !== "allow"
     ) {
       throw new ExtensionHttpError(
@@ -2168,13 +2163,13 @@ export function registerPlatformExtensionRoutes(
     if (input.scope === "user_agent") {
       const canUse =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
         ).outcome === "allow" ||
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "product.use",
           ctx.access.archived,
@@ -2391,13 +2386,13 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       const canRecord =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
         ).outcome === "allow" ||
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "reviews.manage",
           ctx.access.archived,
@@ -2492,13 +2487,13 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       const canDecide =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "reviews.manage",
           ctx.access.archived,
         ).outcome === "allow" ||
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
@@ -2563,13 +2558,13 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       const canRun =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
         ).outcome === "allow" ||
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "reviews.manage",
           ctx.access.archived,
@@ -3413,7 +3408,7 @@ export function registerPlatformExtensionRoutes(
     }
     if (
       decideWorkspaceAction(
-        ctx.access.role,
+        ctx.access.roles,
         ctx.access.capabilities,
         "product.use",
       ).outcome !== "allow"
@@ -4054,7 +4049,7 @@ export function registerPlatformExtensionRoutes(
       );
       if (
         !access?.aiValidationEnabled ||
-        decideWorkspaceAction(access.role, access.capabilities, "product.use")
+        decideWorkspaceAction(access.roles, access.capabilities, "product.use")
           .outcome !== "allow"
       )
         throw new ExtensionHttpError(
@@ -4213,7 +4208,7 @@ export function registerPlatformExtensionRoutes(
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
       const decision = decideWorkspaceAction(
-        ctx.access.role,
+        ctx.access.roles,
         ctx.access.capabilities,
         "engineering.use",
         ctx.access.archived,
@@ -4245,7 +4240,7 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       if (
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "product.use",
           ctx.access.archived,
@@ -4892,14 +4887,7 @@ export function registerPlatformExtensionRoutes(
 
   // ==================== 2F. STORY <-> PENPOT DESIGN LINKS ====================
 
-  function authorizeDesignMapping(
-    access: {
-      role: Parameters<typeof decideWorkspaceAction>[0];
-      capabilities: Capability[];
-      archived: boolean;
-    },
-    edit: boolean,
-  ) {
+  function authorizeDesignMapping(access: WorkspaceAccess, edit: boolean) {
     if (!access.capabilities.includes("design"))
       throw new ExtensionHttpError(
         403,
@@ -4910,13 +4898,13 @@ export function registerPlatformExtensionRoutes(
       requireWritableWorkspace(access);
       if (
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "product.use",
           access.archived,
         ).outcome !== "allow" &&
         decideWorkspaceAction(
-          access.role,
+          access.roles,
           access.capabilities,
           "design.use",
           access.archived,
@@ -5462,13 +5450,13 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       const canMerge =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "reviews.manage",
           ctx.access.archived,
         ).outcome === "allow" ||
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
@@ -5614,7 +5602,7 @@ export function registerPlatformExtensionRoutes(
           ).some(
             (action) =>
               decideWorkspaceAction(
-                access?.role ?? null,
+                access?.roles ?? null,
                 access?.capabilities ?? [],
                 action,
                 access?.archived,
@@ -6873,7 +6861,7 @@ export function registerPlatformExtensionRoutes(
   type WorkspaceActorContext = {
     user: { id: string; email: string; name: string };
     workspaceId: string;
-    access: NonNullable<Awaited<ReturnType<typeof loadWorkspaceAccess>>>;
+    access: WorkspaceAccess;
     patScopes?: WorkspaceAccessTokenScope[];
   };
 
@@ -6888,7 +6876,7 @@ export function registerPlatformExtensionRoutes(
     }
     if (
       decideWorkspaceAction(
-        ctx.access.role,
+        ctx.access.roles,
         ctx.access.capabilities,
         "reviews.manage",
         ctx.access.archived,
@@ -7030,7 +7018,7 @@ export function registerPlatformExtensionRoutes(
     requireWritableWorkspace(ctx.access);
     if (
       decideWorkspaceAction(
-        ctx.access.role,
+        ctx.access.roles,
         ctx.access.capabilities,
         "engineering.use",
         ctx.access.archived,
@@ -7362,7 +7350,7 @@ export function registerPlatformExtensionRoutes(
       }
       const userCanApproveCommands =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "reviews.manage",
           ctx.access.archived,
@@ -7448,13 +7436,13 @@ export function registerPlatformExtensionRoutes(
         requireWritableWorkspace(ctx.access);
         const canRevoke =
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "reviews.manage",
             ctx.access.archived,
           ).outcome === "allow" ||
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "engineering.use",
             ctx.access.archived,
@@ -8016,7 +8004,7 @@ export function registerPlatformExtensionRoutes(
     requireWritableWorkspace(ctx.access);
     if (
       decideWorkspaceAction(
-        ctx.access.role,
+        ctx.access.roles,
         ctx.access.capabilities,
         "engineering.use",
         ctx.access.archived,
@@ -8691,7 +8679,7 @@ export function registerPlatformExtensionRoutes(
         found.scheduleId !== null || found.scheduleRunId !== null;
       const engineeringAllowed =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
@@ -8699,7 +8687,7 @@ export function registerPlatformExtensionRoutes(
       const scheduleManageAllowed =
         isScheduledThread &&
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "schedules.manage",
           ctx.access.archived,
@@ -9026,7 +9014,7 @@ export function registerPlatformExtensionRoutes(
       requireWritableWorkspace(ctx.access);
       if (
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
@@ -9253,8 +9241,8 @@ export function registerPlatformExtensionRoutes(
       requireWritableWorkspace(ctx.access);
       if (
         ctx.workspaceId !== process.env.AGENTSVIEW_WORKSPACE_ID ||
-        decideAnalysisRead(ctx.access.role, ctx.access.capabilities).outcome !==
-          "allow"
+        decideAnalysisRead(ctx.access.roles, ctx.access.capabilities)
+          .outcome !== "allow"
       ) {
         throw new ExtensionHttpError(
           403,
@@ -9487,7 +9475,7 @@ export function registerPlatformExtensionRoutes(
       requireWritableWorkspace(ctx.access);
       if (
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "engineering.use",
           ctx.access.archived,
@@ -10088,7 +10076,7 @@ export function registerPlatformExtensionRoutes(
       if (!ctx) return;
       const canManageMembers =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "members.manage",
           false,
@@ -10190,7 +10178,7 @@ export function registerPlatformExtensionRoutes(
       );
       const canManageMembers =
         decideWorkspaceAction(
-          ctx.access.role,
+          ctx.access.roles,
           ctx.access.capabilities,
           "members.manage",
           ctx.access.archived,
@@ -11192,13 +11180,13 @@ export function registerPlatformExtensionRoutes(
       if (toolName === "record_code_review") {
         const canRecord =
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "engineering.use",
             ctx.access.archived,
           ).outcome === "allow" ||
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "reviews.manage",
             ctx.access.archived,
@@ -11274,13 +11262,13 @@ export function registerPlatformExtensionRoutes(
       if (toolName === "decide_code_review_finding") {
         const canDecide =
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "reviews.manage",
             ctx.access.archived,
           ).outcome === "allow" ||
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "engineering.use",
             ctx.access.archived,
@@ -11536,7 +11524,7 @@ export function registerPlatformExtensionRoutes(
       if (toolName === "send_workbench_message") {
         if (
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "engineering.use",
             ctx.access.archived,
@@ -11676,7 +11664,7 @@ export function registerPlatformExtensionRoutes(
       if (toolName === "abort_workbench_thread") {
         if (
           decideWorkspaceAction(
-            ctx.access.role,
+            ctx.access.roles,
             ctx.access.capabilities,
             "engineering.use",
             ctx.access.archived,

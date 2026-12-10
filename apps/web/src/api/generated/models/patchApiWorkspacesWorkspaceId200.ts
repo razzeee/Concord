@@ -7,7 +7,7 @@
 import type { PatchApiWorkspacesWorkspaceId200ActionsItem } from './patchApiWorkspacesWorkspaceId200ActionsItem';
 import type { PatchApiWorkspacesWorkspaceId200CapabilitiesItem } from './patchApiWorkspacesWorkspaceId200CapabilitiesItem';
 import type { PatchApiWorkspacesWorkspaceId200ContextPublicationMode } from './patchApiWorkspacesWorkspaceId200ContextPublicationMode';
-import type { PatchApiWorkspacesWorkspaceId200Role } from './patchApiWorkspacesWorkspaceId200Role';
+import type { PatchApiWorkspacesWorkspaceId200RolesItem } from './patchApiWorkspacesWorkspaceId200RolesItem';
 import type { PatchApiWorkspacesWorkspaceId200WorkbenchPermissionMode } from './patchApiWorkspacesWorkspaceId200WorkbenchPermissionMode';
 
 export type PatchApiWorkspacesWorkspaceId200 = {
@@ -21,7 +21,11 @@ export type PatchApiWorkspacesWorkspaceId200 = {
   /** @pattern ^[a-z0-9]+(?:-[a-z0-9]+)*$ */
   slug: string;
   capabilities: PatchApiWorkspacesWorkspaceId200CapabilitiesItem[];
-  role: PatchApiWorkspacesWorkspaceId200Role;
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  roles: PatchApiWorkspacesWorkspaceId200RolesItem[];
   actions: PatchApiWorkspacesWorkspaceId200ActionsItem[];
   contextPublicationMode: PatchApiWorkspacesWorkspaceId200ContextPublicationMode;
   workbenchPermissionMode: PatchApiWorkspacesWorkspaceId200WorkbenchPermissionMode;

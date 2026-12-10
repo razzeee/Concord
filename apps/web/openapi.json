@@ -36113,15 +36113,20 @@
                           ]
                         }
                       },
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "admin",
-                          "product_owner",
-                          "designer",
-                          "engineer",
-                          "viewer"
-                        ]
+                      "roles": {
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "admin",
+                            "product_owner",
+                            "designer",
+                            "engineer",
+                            "viewer"
+                          ]
+                        }
                       },
                       "actions": {
                         "type": "array",
@@ -36178,7 +36183,7 @@
                       "name",
                       "slug",
                       "capabilities",
-                      "role",
+                      "roles",
                       "actions",
                       "contextPublicationMode",
                       "workbenchPermissionMode",
@@ -36331,15 +36336,20 @@
                         ]
                       }
                     },
-                    "role": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "product_owner",
-                        "designer",
-                        "engineer",
-                        "viewer"
-                      ]
+                    "roles": {
+                      "minItems": 1,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "admin",
+                          "product_owner",
+                          "designer",
+                          "engineer",
+                          "viewer"
+                        ]
+                      }
                     },
                     "actions": {
                       "type": "array",
@@ -36396,7 +36406,7 @@
                     "name",
                     "slug",
                     "capabilities",
-                    "role",
+                    "roles",
                     "actions",
                     "contextPublicationMode",
                     "workbenchPermissionMode",
@@ -39159,15 +39169,20 @@
                         ]
                       }
                     },
-                    "role": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "product_owner",
-                        "designer",
-                        "engineer",
-                        "viewer"
-                      ]
+                    "roles": {
+                      "minItems": 1,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "admin",
+                          "product_owner",
+                          "designer",
+                          "engineer",
+                          "viewer"
+                        ]
+                      }
                     },
                     "actions": {
                       "type": "array",
@@ -39224,7 +39239,7 @@
                     "name",
                     "slug",
                     "capabilities",
-                    "role",
+                    "roles",
                     "actions",
                     "contextPublicationMode",
                     "workbenchPermissionMode",
@@ -39366,15 +39381,20 @@
                           "null"
                         ]
                       },
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "admin",
-                          "product_owner",
-                          "designer",
-                          "engineer",
-                          "viewer"
-                        ]
+                      "roles": {
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "admin",
+                            "product_owner",
+                            "designer",
+                            "engineer",
+                            "viewer"
+                          ]
+                        }
                       },
                       "aiValidationEnabled": {
                         "type": "boolean"
@@ -39387,7 +39407,7 @@
                       "id",
                       "email",
                       "name",
-                      "role",
+                      "roles",
                       "aiValidationEnabled"
                     ],
                     "additionalProperties": false
@@ -39491,20 +39511,25 @@
                     "format": "email",
                     "pattern": "^(?!\\.)(?!.*\\.\\.)([A-Za-z0-9_'+\\-\\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
                   },
-                  "role": {
-                    "type": "string",
-                    "enum": [
-                      "admin",
-                      "product_owner",
-                      "designer",
-                      "engineer",
-                      "viewer"
-                    ]
+                  "roles": {
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "admin",
+                        "product_owner",
+                        "designer",
+                        "engineer",
+                        "viewer"
+                      ]
+                    }
                   }
                 },
                 "required": [
                   "email",
-                  "role"
+                  "roles"
                 ]
               }
             }
@@ -39553,15 +39578,20 @@
                         "null"
                       ]
                     },
-                    "role": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "product_owner",
-                        "designer",
-                        "engineer",
-                        "viewer"
-                      ]
+                    "roles": {
+                      "minItems": 1,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "admin",
+                          "product_owner",
+                          "designer",
+                          "engineer",
+                          "viewer"
+                        ]
+                      }
                     },
                     "aiValidationEnabled": {
                       "type": "boolean"
@@ -39574,7 +39604,7 @@
                     "id",
                     "email",
                     "name",
-                    "role",
+                    "roles",
                     "aiValidationEnabled"
                   ],
                   "additionalProperties": false
@@ -39676,19 +39706,40 @@
                   {
                     "type": "object",
                     "properties": {
-                      "role": {
-                        "type": "string",
-                        "enum": [
-                          "admin",
-                          "product_owner",
-                          "designer",
-                          "engineer",
-                          "viewer"
-                        ]
+                      "expectedRoles": {
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "admin",
+                            "product_owner",
+                            "designer",
+                            "engineer",
+                            "viewer"
+                          ]
+                        }
+                      },
+                      "roles": {
+                        "minItems": 1,
+                        "maxItems": 5,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "admin",
+                            "product_owner",
+                            "designer",
+                            "engineer",
+                            "viewer"
+                          ]
+                        }
                       }
                     },
                     "required": [
-                      "role"
+                      "expectedRoles",
+                      "roles"
                     ],
                     "additionalProperties": false
                   },
@@ -39760,15 +39811,20 @@
                         "null"
                       ]
                     },
-                    "role": {
-                      "type": "string",
-                      "enum": [
-                        "admin",
-                        "product_owner",
-                        "designer",
-                        "engineer",
-                        "viewer"
-                      ]
+                    "roles": {
+                      "minItems": 1,
+                      "maxItems": 5,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "admin",
+                          "product_owner",
+                          "designer",
+                          "engineer",
+                          "viewer"
+                        ]
+                      }
                     },
                     "aiValidationEnabled": {
                       "type": "boolean"
@@ -39781,7 +39837,7 @@
                     "id",
                     "email",
                     "name",
-                    "role",
+                    "roles",
                     "aiValidationEnabled"
                   ],
                   "additionalProperties": false

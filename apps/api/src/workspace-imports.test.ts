@@ -143,9 +143,9 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     workspaceId = ws!.id;
 
     await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: admin!.id, role: "admin" },
-      { workspaceId, userId: po!.id, role: "product_owner" },
-      { workspaceId, userId: viewer!.id, role: "viewer" },
+      { workspaceId, userId: admin!.id, roles: ["admin"] },
+      { workspaceId, userId: po!.id, roles: ["product_owner"] },
+      { workspaceId, userId: viewer!.id, roles: ["viewer"] },
     ]);
 
     adminCookie = await loginAs("admin@import.test", "AdminPassword123!");

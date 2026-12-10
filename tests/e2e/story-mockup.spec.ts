@@ -79,7 +79,7 @@ test("recover the snapshot link for the selected design file after reload", asyn
             id: workspaceId,
             slug: "atlas",
             name: "Atlas",
-            role: reader ? "viewer" : "designer",
+            roles: [reader ? "viewer" : "designer"],
             actions: reader
               ? ["workspace.view"]
               : ["workspace.view", "design.use"],

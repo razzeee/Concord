@@ -53,7 +53,7 @@ test("switches between workspace and personal provider usage", async ({
           id,
           name: "Workspace",
           slug: "workspace",
-          role: "admin",
+          roles: ["admin"],
           actions: ["workspace.setup", "workspace.view", "engineering.use"],
           capabilities: ["core"],
         },

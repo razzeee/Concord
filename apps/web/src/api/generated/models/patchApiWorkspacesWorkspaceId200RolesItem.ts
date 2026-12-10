@@ -5,10 +5,10 @@
  * OpenAPI spec version: 1.0
  */
 
-export type GetApiWorkspacesWorkspaceIdMembers200ItemRole = typeof GetApiWorkspacesWorkspaceIdMembers200ItemRole[keyof typeof GetApiWorkspacesWorkspaceIdMembers200ItemRole];
+export type PatchApiWorkspacesWorkspaceId200RolesItem = typeof PatchApiWorkspacesWorkspaceId200RolesItem[keyof typeof PatchApiWorkspacesWorkspaceId200RolesItem];
 
 
-export const GetApiWorkspacesWorkspaceIdMembers200ItemRole = {
+export const PatchApiWorkspacesWorkspaceId200RolesItem = {
   admin: 'admin',
   product_owner: 'product_owner',
   designer: 'designer',

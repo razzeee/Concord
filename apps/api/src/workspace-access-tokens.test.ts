@@ -78,10 +78,14 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     otherWorkspaceId = other!.id;
 
     await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: ownerId, role: "admin" },
-      { workspaceId, userId: engineerId, role: "engineer" },
-      { workspaceId: otherWorkspaceId, userId: ownerId, role: "admin" },
-      { workspaceId: otherWorkspaceId, userId: engineerId, role: "engineer" },
+      { workspaceId, userId: ownerId, roles: ["admin"] },
+      { workspaceId, userId: engineerId, roles: ["engineer"] },
+      { workspaceId: otherWorkspaceId, userId: ownerId, roles: ["admin"] },
+      {
+        workspaceId: otherWorkspaceId,
+        userId: engineerId,
+        roles: ["engineer"],
+      },
     ]);
 
     app = await createApp({
@@ -532,7 +536,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     await database.db.insert(workspaceMemberships).values({
       workspaceId: archWs!.id,
       userId: engineerId,
-      role: "engineer",
+      roles: ["engineer"],
     });
     const archTokenRes = await app.inject({
       method: "POST",
@@ -580,7 +584,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
 
     await database.db
       .update(workspaceMemberships)
-      .set({ role: "viewer" })
+      .set({ roles: ["viewer"] })
       .where(
         and(
           eq(workspaceMemberships.workspaceId, archWs!.id),
@@ -626,7 +630,7 @@ describe.skipIf(!url)("Workspace Access Tokens & Bearer Auth", () => {
     await database.db.insert(workspaceMemberships).values({
       workspaceId,
       userId: tempUser!.id,
-      role: "engineer",
+      roles: ["engineer"],
     });
     const tempSession = await createSession(database.db, tempUser!.id);
     const tempCookie = `${sessionCookieName}=${tempSession.token}`;
