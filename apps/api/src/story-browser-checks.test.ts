@@ -157,6 +157,49 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         width: 390,
         height: 844,
       };
+      const mcp = async (name: string, args: object, cookie = contributor) =>
+        (
+          await app.inject({
+            url: `/api/workspaces/${workspaceId}/mcp`,
+            method: "POST",
+            headers: { cookie, origin: "http://web.test" },
+            payload: {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "tools/call",
+              params: { name, arguments: { storyId: "submit", ...args } },
+            },
+          })
+        ).json();
+      const proposed = await mcp("propose_story_browser_check", { proposal });
+      const link = new URL(
+        JSON.parse(proposed.result.content[0].text).reviewUrl,
+      );
+      expect(link.origin + link.pathname).toBe(
+        `http://web.test/${workspaceId}/artifacts/context/product/stories/submit.md`,
+      );
+      expect(
+        JSON.parse(
+          new URLSearchParams(link.hash.slice(1)).get("browserCheck")!,
+        ),
+      ).toEqual(proposal);
+      expect(
+        (await mcp("propose_story_browser_check", { proposal }, reviewer)).error
+          .code,
+      ).toBe(-32001);
+      expect(
+        (
+          await mcp("propose_story_browser_check", {
+            proposal: { ...proposal, storyRevision: "c".repeat(40) },
+          })
+        ).error.code,
+      ).toBe(-32602);
+      expect(
+        JSON.parse(
+          (await mcp("get_story_browser_checks", {}, reviewer)).result
+            .content[0].text,
+        ).attempts,
+      ).toEqual([]);
       expect((await post(proposal, reviewer)).statusCode).toBe(403);
       expect(
         (
@@ -325,6 +368,17 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         ).statusCode,
       ).toBe(404);
       const imagePath = `${path}/${captured!.id}/screenshot`;
+      const evidence = JSON.parse(
+        (await mcp("get_story_browser_checks", {}, reviewer)).result.content[0]
+          .text,
+      );
+      expect(evidence.attempts).toContainEqual(
+        expect.objectContaining({
+          id: captured.id,
+          outcome: "Passed",
+          screenshotUrl: `http://web.test${imagePath}`,
+        }),
+      );
       const resultPath = `${path}/${captured!.id}`;
       expect((await get(resultPath, reviewer)).json()).toMatchObject({
         outcome: "Passed",

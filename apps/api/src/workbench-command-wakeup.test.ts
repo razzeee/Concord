@@ -61,6 +61,7 @@ describe("internal Workbench command notify auth", () => {
     app = Fastify({ logger: false });
     const fakeDb = {} as Parameters<typeof registerPlatformExtensionRoutes>[1];
     registerPlatformExtensionRoutes(app, fakeDb, {
+      webOrigin: "http://web.test",
       encryptionKey: Buffer.alloc(32, 7).toString("base64"),
       pinnedAnalysisSource: async () => {
         throw new Error("unused");

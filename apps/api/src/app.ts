@@ -432,6 +432,7 @@ export async function createApp(options: AppOptions) {
       db,
       omitUndefined({
         encryptionKey: options.repositoryEncryptionKey,
+        webOrigin: options.webOrigin,
         pinnedAnalysisSource,
         commandArtifacts: options.commandArtifacts,
         browserPreview: options.browserPreview,
