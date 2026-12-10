@@ -503,6 +503,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.contextDraftSchema,
     c.createContextDraftSchema,
   ),
+  "POST /impact-reports/drafts": response(
+    201,
+    c.contextDraftSchema,
+    c.impactReportDraftSchema,
+  ),
   "POST /implementation-plans": response(
     201,
     c.contextDraftSchema,

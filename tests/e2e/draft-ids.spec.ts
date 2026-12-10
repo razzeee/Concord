@@ -37,24 +37,29 @@ test.beforeEach(async ({ page }) => {
       { kind: "context", status: "current", revision: "a".repeat(40) },
     ],
   };
-  await page.route("**/api/**", (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (
-      [`${base}/stories/drafts`, `${base}/drafts`].includes(path) &&
-      route.request().method() === "POST"
-    ) {
-      return route.fulfill({
-        status: 201,
-        json: { id: draftId, number: draftNumber },
-      });
-    }
-    if (path === `${base}/drafts/${draftNumber}`)
-      return route.fulfill({
-        status: 404,
-        json: { error: { message: "Draft not found" } },
-      });
-    return route.fulfill({ json: responses[path] ?? [] });
-  });
+  await page.route(
+    (url) => url.pathname.startsWith("/api/"),
+    (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (
+        [`${base}/stories/drafts`, `${base}/impact-reports/drafts`].includes(
+          path,
+        ) &&
+        route.request().method() === "POST"
+      ) {
+        return route.fulfill({
+          status: 201,
+          json: { id: draftId, number: draftNumber },
+        });
+      }
+      if (path === `${base}/drafts/${draftNumber}`)
+        return route.fulfill({
+          status: 404,
+          json: { error: { message: "Draft not found" } },
+        });
+      return route.fulfill({ json: responses[path] ?? [] });
+    },
+  );
 });
 
 test("creates a story draft when the browser lacks crypto.randomUUID", async ({
@@ -114,6 +119,11 @@ test("saves a requirement impact draft when the browser lacks crypto.randomUUID"
     revision: "b".repeat(40),
     text: "Limit cumulative refunds.",
   };
+  const latest = {
+    path,
+    revision: "c".repeat(40),
+    text: "Limit refunds per invoice.",
+  };
   await page.route(`**${base}/artifact?*`, (route) =>
     route.fulfill({
       json: {
@@ -139,46 +149,49 @@ test("saves a requirement impact draft when the browser lacks crypto.randomUUID"
     }),
   );
   await page.route(`**${base}/requirements/refunds/revisions`, (route) =>
-    route.fulfill({ json: [before.revision, after.revision] }),
+    route.fulfill({ json: [before.revision, after.revision, latest.revision] }),
   );
-  await page.route(`**${base}/requirements/refunds/impact`, (route) =>
-    route.fulfill({
+  await page.route(`**${base}/requirements/refunds/impact`, (route) => {
+    const selected =
+      route.request().postDataJSON().after === latest.revision ? latest : after;
+    return route.fulfill({
       json: {
         contextConnectionId: workspaceId,
         before,
-        after,
+        after: selected,
         change: {
           explanation: "The limit now applies cumulatively.",
           beforeExcerpt: before.text,
-          afterExcerpt: after.text,
+          afterExcerpt: selected.text,
         },
         features: [],
         relatedArtifacts: [],
         deletedArtifacts: [],
         notes: [],
       },
-    }),
-  );
+    });
+  });
 
-  await page.goto(`/product-workspace/artifacts/${path}`);
-  await page.getByLabel("Before revision").selectOption(before.revision);
-  await page.getByLabel("After revision").selectOption(after.revision);
-  await page
-    .getByRole("button", { name: "Compare requirement revisions" })
-    .click();
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        response.url().endsWith(`${base}/drafts`) &&
-        response.request().method() === "POST",
-    ),
-    page.getByRole("button", { name: "Save impact report as draft" }).click(),
-  ]);
-  const body = response.request().postDataJSON();
-  expect(body.artifact.id).toMatch(/^impact-refunds-/);
-  expect(body.artifact.id.slice("impact-refunds-".length)).toMatch(uuid);
-  expect(body.path).toBe(
-    `context/delivery/impact-reviews/${body.artifact.id}.md`,
-  );
-  await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
+  const save = page.getByRole("button", {
+    name: "Save impact report as draft",
+  });
+  for (const selected of [after, latest]) {
+    await page.goto(`/product-workspace/artifacts/${path}`);
+    await page.getByLabel("Before revision").selectOption(before.revision);
+    await page.getByLabel("After revision").selectOption(selected.revision);
+    await page
+      .getByRole("button", { name: "Compare requirement revisions" })
+      .click();
+    const [response] = await Promise.all([
+      page.waitForResponse(`**${base}/impact-reports/drafts`),
+      save.click(),
+    ]);
+    const body = response.request().postDataJSON();
+    expect(body.target).toBe("refunds");
+    for (const version of [before, selected]) {
+      expect(body.markdown).toContain(version.text);
+      expect(body.markdown).toContain(version.revision);
+    }
+    await expect(page).toHaveURL(new RegExp(`/drafts/${draftNumber}$`));
+  }
 });

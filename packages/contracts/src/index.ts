@@ -1061,6 +1061,9 @@ export const createContextDraftSchema = z
     artifact: draftArtifactInputSchema.optional(),
   })
   .strict();
+export const impactReportDraftSchema = draftArtifactInputSchema
+  .pick({ title: true, owners: true, capabilities: true, markdown: true })
+  .extend({ target: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/) });
 export const updateContextDraftSchema = draftArtifactInputSchema;
 export const startImplementationPlanSchema = z
   .object({

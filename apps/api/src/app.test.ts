@@ -6508,6 +6508,81 @@ integration("walking-skeleton API", () => {
     },
   );
 
+  test("impact saves recover one draft and preserve earlier citations", async () => {
+    const cookie = await signIn();
+    const workspaceId = (
+      await app.inject({
+        method: "POST",
+        url: "/api/workspaces",
+        headers: { cookie, origin },
+        payload: {
+          name: "Impact",
+          slug: "impact",
+          capabilities: ["core", "delivery"],
+        },
+      })
+    ).json().id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      status: "current",
+      url: "https://git.example/context.git",
+      currentRevision: pinnedRevision,
+    });
+    const target = `${"r".repeat(179)}-refund-limit`;
+    const save = (after: string, owners: string[] = []) =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/impact-reports/drafts`,
+        headers: { cookie, origin },
+        payload: {
+          target,
+          title: `Requirement impact: ${target}`,
+          owners,
+          capabilities: ["delivery"],
+          markdown: `Before: original\n\nAfter: ${after}`,
+        },
+      });
+    const concurrent = await Promise.all([save("first"), save("first")]);
+    for (const response of concurrent)
+      expect(response.statusCode, response.body).toBe(201);
+    const original = concurrent[0]!.json();
+    const filename = original.path.split("/").at(-1);
+    expect(filename).toMatch(/^impact-[a-z]+-[a-f0-9]{64}\.md$/);
+    expect(Buffer.byteLength(filename)).toBeLessThanOrEqual(255);
+    expect(concurrent[1]!.json()).toEqual(original);
+    const changed = await save("second");
+    expect(changed.statusCode, changed.body).toBe(201);
+    expect(changed.json().number).not.toBe(original.number);
+    expect(changed.json().path).not.toBe(original.path);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: null })
+      .where(eq(repositoryConnections.workspaceId, workspaceId));
+    expect((await save("first", ["another-owner"])).json()).toEqual(original);
+    expect(original).toMatchObject({
+      status: "draft",
+      publishedRevision: null,
+      review: null,
+      artifact: {
+        markdown: "Before: original\n\nAfter: first",
+        relationships: [{ type: "depends-on", target }],
+      },
+    });
+    expect(await database.db.select().from(contextDrafts)).toHaveLength(2);
+    expect(
+      await database.db
+        .select()
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "context_draft.created")),
+    ).toHaveLength(2);
+    await database.db
+      .update(workspaceMemberships)
+      .set({ roles: ["viewer"] })
+      .where(eq(workspaceMemberships.workspaceId, workspaceId));
+    expect((await save("first")).statusCode).toBe(403);
+  });
+
   test("a follow-up draft keeps its verified receipt across repository changes and member sessions", async () => {
     const cookie = await signIn();
     const reviewer = await signIn("reviewer@example.com");

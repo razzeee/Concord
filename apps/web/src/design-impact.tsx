@@ -38,76 +38,80 @@ export function DesignImpact({
   const [beforeId, setBeforeId] = useState("");
   const [afterId, setAfterId] = useState("");
   const idPrefix = useId();
-  const [showReport, setShowReport] = useState(false);
+  const [report, setReport] = useState<{
+    changes: string[];
+    citations: string[];
+    evidence: { label: string; href: string }[];
+  } | null>(null);
   const before = snapshots.find((snapshot) => snapshot.id === beforeId);
   const after = snapshots.find((snapshot) => snapshot.id === afterId);
   if (snapshots.length < 2)
     return <p>Two recorded snapshots are needed to compare design impact.</p>;
-  const previous = before?.objects.find((object) => object.id === objectId);
-  const next = after?.objects.find((object) => object.id === objectId);
-  const changes: string[] = [];
-  if (previous && next) {
-    if (previous.name !== next.name)
-      changes.push(`Name changed from “${previous.name}” to “${next.name}”.`);
-    if (previous.kind !== next.kind)
-      changes.push(`Kind changed from ${previous.kind} to ${next.kind}.`);
-    if (previous.pageId !== next.pageId)
-      changes.push("The object moved to a different page.");
-    if (!changes.length)
-      changes.push("No change in the recorded name, kind or page.");
-  } else if (previous)
-    changes.push("The mapped object is absent from the after snapshot.");
-  else if (next)
-    changes.push("The mapped object appears in the after snapshot.");
-  else changes.push("The mapped object is absent from both snapshots.");
-  const citations =
-    before && after
-      ? [
-          `Affected feature: ${feature.id} has a represented-by mapping to this object.`,
-          `${feature.path} · artifact revision ${feature.revision ?? "unknown"}`,
-          `Source ${sourceId} · object ${objectId}`,
-          ...(
-            [
-              ["Before", before, previous],
-              ["After", after, next],
-            ] as const
-          ).map(
-            ([label, snapshot, object]) =>
-              `${label}: ${object ? `${object.kind} “${object.name}”` : "Object absent"} · revision ${snapshot.sourceRevision} · snapshot ${snapshot.id}`,
-          ),
-          ...(sourceStatus === "current"
-            ? []
-            : [
-                `Current design impact is unknown: the Penpot source is ${sourceStatus}.`,
-              ]),
-          "This comparison covers recorded object metadata. It does not establish visual or behavior changes, or change the accepted mapping.",
-        ]
-      : [];
-  const root = `${window.location.origin}/${workspaceSlug}`;
-  const evidence =
-    before && after
-      ? [
-          ...[
-            ["Before snapshot", before.id],
-            ["After snapshot", after.id],
-          ].map(([label, snapshot]) => ({
-            label,
-            href: `${root}/design-evidence?${new URLSearchParams({ source: sourceId, snapshot: snapshot!, object: objectId })}`,
-          })),
-          ...(feature.revision
-            ? [
-                {
-                  label: "Mapped feature",
-                  href: `${root}/context-evidence?${new URLSearchParams({
-                    connectionId: feature.connectionId,
-                    path: feature.path,
-                    revision: feature.revision,
-                  })}`,
-                },
-              ]
-            : []),
-        ]
-      : [];
+  function compare() {
+    if (!before || !after) return;
+    const previous = before.objects.find((object) => object.id === objectId);
+    const next = after.objects.find((object) => object.id === objectId);
+    const changes: string[] = [];
+    if (previous && next) {
+      if (previous.name !== next.name)
+        changes.push(`Name changed from “${previous.name}” to “${next.name}”.`);
+      if (previous.kind !== next.kind)
+        changes.push(`Kind changed from ${previous.kind} to ${next.kind}.`);
+      if (previous.pageId !== next.pageId)
+        changes.push("The object moved to a different page.");
+      if (!changes.length)
+        changes.push("No change in the recorded name, kind or page.");
+    } else if (previous)
+      changes.push("The mapped object is absent from the after snapshot.");
+    else if (next)
+      changes.push("The mapped object appears in the after snapshot.");
+    else changes.push("The mapped object is absent from both snapshots.");
+    const citations = [
+      `Affected feature: ${feature.id} has a represented-by mapping to this object.`,
+      `${feature.path} · artifact revision ${feature.revision ?? "unknown"}`,
+      `Source ${sourceId} · object ${objectId}`,
+      ...(
+        [
+          ["Before", before, previous],
+          ["After", after, next],
+        ] as const
+      ).map(
+        ([label, snapshot, object]) =>
+          `${label}: ${object ? `${object.kind} “${object.name}”` : "Object absent"} · revision ${snapshot.sourceRevision} · snapshot ${snapshot.id}`,
+      ),
+      ...(sourceStatus === "current"
+        ? []
+        : [
+            `Current design impact is unknown: the Penpot source is ${sourceStatus}.`,
+          ]),
+      "This comparison covers recorded object metadata. It does not establish visual or behavior changes, or change the accepted mapping.",
+    ];
+    const root = `${window.location.origin}/${workspaceSlug}`;
+    const evidence = [
+      ...(
+        [
+          ["Before snapshot", before.id],
+          ["After snapshot", after.id],
+        ] as const
+      ).map(([label, snapshot]) => ({
+        label,
+        href: `${root}/design-evidence?${new URLSearchParams({ source: sourceId, snapshot, object: objectId })}`,
+      })),
+      ...(feature.revision
+        ? [
+            {
+              label: "Mapped feature",
+              href: `${root}/context-evidence?${new URLSearchParams({
+                connectionId: feature.connectionId,
+                path: feature.path,
+                revision: feature.revision,
+              })}`,
+            },
+          ]
+        : []),
+    ];
+    setReport({ changes, citations, evidence });
+  }
   return (
     <div className="space-y-3">
       <h4 className="font-medium">Compare linked design snapshots</h4>
@@ -121,7 +125,7 @@ export function DesignImpact({
               className="w-full"
               value={label === "Before" ? beforeId : afterId}
               onChange={(event) => {
-                setShowReport(false);
+                setReport(null);
                 (label === "Before" ? setBeforeId : setAfterId)(
                   event.target.value,
                 );
@@ -142,26 +146,26 @@ export function DesignImpact({
         variant="outline"
         size="sm"
         disabled={!before || !after || before.id === after.id}
-        onClick={() => setShowReport(true)}
+        onClick={compare}
       >
         Compare design snapshots
       </Button>
-      {showReport && before && after && (
+      {report && (
         <section
           aria-label="Design impact report"
           className="space-y-2 break-words border-t pt-3"
         >
           <h4 className="font-medium">Design impact report</h4>
-          {changes.map((change) => (
+          {report.changes.map((change) => (
             <p key={change}>{change}</p>
           ))}
-          {citations.map((text) => (
+          {report.citations.map((text) => (
             <p className="break-all" key={text}>
               {text}
             </p>
           ))}
           <div className="flex flex-wrap gap-3">
-            {evidence.map((link) => (
+            {report.evidence.map((link) => (
               <a
                 className="underline"
                 key={link.href}
@@ -180,9 +184,11 @@ export function DesignImpact({
               title={`Design impact: ${feature.id}`}
               markdown={() =>
                 [
-                  ...changes,
-                  ...citations,
-                  ...evidence.map((link) => `[${link.label}](${link.href})`),
+                  ...report.changes,
+                  ...report.citations,
+                  ...report.evidence.map(
+                    (link) => `[${link.label}](${link.href})`,
+                  ),
                 ].join("\n\n")
               }
             />

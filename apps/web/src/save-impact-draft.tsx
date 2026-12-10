@@ -3,7 +3,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { Capability } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
-import { createUuid } from "@/lib/uuid";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 
 export type ImpactDraftContext = {
@@ -27,7 +26,7 @@ export function SaveImpactDraft({
   const queryClient = useQueryClient();
   const { workspaceId, owners, capabilities } = context;
   const workspaceSlug = useWorkspaceSlug(workspaceId);
-  const save = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+  const save = concord.usePostApiWorkspacesWorkspaceIdImpactReportsDrafts({
     mutation: {
       onSuccess: async (draft) => {
         await queryClient.invalidateQueries({
@@ -42,21 +41,14 @@ export function SaveImpactDraft({
     },
   });
   function submitSave() {
-    const id = `impact-${target}-${createUuid()}`;
     save.mutate({
       workspaceId,
       data: {
-        path: `context/delivery/impact-reviews/${id}.md`,
-        artifact: {
-          id,
-          type: "impact-review",
-          title,
-          status: "proposed",
-          owners,
-          capabilities,
-          relationships: [{ type: "depends-on", target }],
-          markdown: markdown(),
-        },
+        target,
+        title,
+        owners,
+        capabilities,
+        markdown: markdown(),
       },
     });
   }
