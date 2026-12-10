@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import { useEffect, useState } from "react";
 import {
   AlertCircleIcon,
@@ -289,9 +290,7 @@ function ApprovalExpiryCountdown({
   return (
     <Tooltip>
       <TooltipTrigger render={badge} />
-      <TooltipContent>
-        Expires at {new Date(expiresAt).toLocaleString()}
-      </TooltipContent>
+      <TooltipContent>Expires at {formatExactTime(expiresAt)}</TooltipContent>
     </Tooltip>
   );
 }

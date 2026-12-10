@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { matchesStoryPullRequest } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
@@ -921,7 +922,7 @@ export function DraftAiReviewCard({
                   </>
                 ) : null}
                 <dt>Completed</dt>
-                <dd>{new Date(result.completedAt).toLocaleString()}</dd>
+                <dd>{formatExactTime(result.completedAt)}</dd>
                 <dt>Saved draft SHA-256</dt>
                 <dd>{result.draftContentHash}</dd>
                 <dt>Draft base revision</dt>
@@ -1636,7 +1637,7 @@ function MappingHistory({
                     {object?.name ?? "Object absent"}
                   </span>{" "}
                   · revision {snapshot.sourceRevision} ·{" "}
-                  {new Date(snapshot.createdAt).toLocaleString()}
+                  {formatExactTime(snapshot.createdAt)}
                 </p>
               );
             })

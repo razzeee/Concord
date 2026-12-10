@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import { useEffect, useState } from "react";
 import { getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdArtifactsNameUrl } from "@/api/generated/concord";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
@@ -239,7 +240,7 @@ export function CommandReceiptCard({
           <dt>Review deadline</dt>
           <dd>
             {receipt.decision.expiresAt
-              ? new Date(receipt.decision.expiresAt).toLocaleString()
+              ? formatExactTime(receipt.decision.expiresAt)
               : "No review required"}
           </dd>
         </dl>
@@ -263,7 +264,7 @@ export function CommandReceiptCard({
         {receipt.review ? (
           <p className="wrap-anywhere text-sm">
             {receipt.review.outcome} by {receipt.review.reviewerUserId} at{" "}
-            {new Date(receipt.review.decidedAt).toLocaleString()}
+            {formatExactTime(receipt.review.decidedAt)}
             {receipt.review.note ? `. ${receipt.review.note}` : ""}
           </p>
         ) : null}
@@ -413,8 +414,8 @@ export function CommandReceiptCard({
           <ol className="mt-3 flex flex-col gap-3 text-xs">
             {[...receipt.audit].reverse().map((event) => (
               <li key={event.id} className="wrap-anywhere">
-                <time>{new Date(event.createdAt).toLocaleString()}</time>{" "}
-                {event.action}: {event.outcome}
+                <time>{formatExactTime(event.createdAt)}</time> {event.action}:{" "}
+                {event.outcome}
                 {event.actorId ? ` (${event.actorId})` : ""}
                 <pre className="mt-1 whitespace-pre-wrap font-mono">
                   {JSON.stringify(event.metadata, null, 2)}

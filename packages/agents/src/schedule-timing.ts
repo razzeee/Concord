@@ -395,7 +395,7 @@ export function formatCadenceSummary(config: ScheduleTimingConfig): string {
     const formatted = new Intl.DateTimeFormat("en-US", {
       timeZone: isValidIanaTimezone(config.timezone) ? config.timezone : "UTC",
       month: "short",
-      day: "numeric",
+      day: "2-digit",
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",

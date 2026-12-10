@@ -1,3 +1,4 @@
+import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -4156,7 +4157,7 @@ export function InteractiveWorkbenchPanel({
                 {prReviews.map((review) => (
                   <NativeSelectOption key={review.id} value={review.id}>
                     Review at {review.headRevision.slice(0, 8)} ·{" "}
-                    {new Date(review.createdAt).toLocaleString()}
+                    {formatExactTime(review.createdAt)}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
