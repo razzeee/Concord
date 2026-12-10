@@ -5169,6 +5169,7 @@ export function registerPlatformExtensionRoutes(
     const [source] = await tx
       .select({
         connectionId: repositoryConnections.id,
+        fullName: repositoryConnections.fullName,
         generation: repositoryConnections.sourceGeneration,
         revision: repositoryConnections.currentRevision,
       })
@@ -5190,7 +5191,12 @@ export function registerPlatformExtensionRoutes(
       .for("share");
     return source?.revision &&
       commitShaSchema.safeParse(source.revision).success
-      ? { ...source, revision: source.revision }
+      ? {
+          connectionId: source.connectionId,
+          generation: source.generation,
+          revision: source.revision,
+          ...(source.fullName ? { fullName: source.fullName } : {}),
+        }
       : null;
   }
 
@@ -5500,7 +5506,7 @@ export function registerPlatformExtensionRoutes(
           capabilities: story.capabilities,
           confirmedBy: ctx.user.id,
           confirmationId,
-          proposal,
+          proposal: { ...proposal, application },
           outcome: queued ? "Pending" : "Blocked",
           requireScreenshot: config?.requireScreenshot ?? false,
           observation,
@@ -11857,6 +11863,7 @@ export function registerPlatformExtensionRoutes(
         const checks = await readStoryChecks(ctx, storyId);
         const application = checks.application;
         if (
+          !application ||
           !checks.storyCurrent ||
           !matchesCheckCriterion(
             checks.storyRevision,
@@ -11870,8 +11877,9 @@ export function registerPlatformExtensionRoutes(
             "Read the current story criteria and application revision before proposing a check.",
           );
         const slug = await loadWorkspaceSlug(ctx.workspaceId);
+        const reviewProposal = { ...proposal, application };
         const fragment = new URLSearchParams({
-          browserCheck: JSON.stringify(proposal),
+          browserCheck: JSON.stringify(reviewProposal),
           confirmationId: crypto.randomUUID(),
         });
         const reviewUrl = new URL(
@@ -11879,7 +11887,10 @@ export function registerPlatformExtensionRoutes(
           options.webOrigin,
         );
         reviewUrl.hash = fragment.toString();
-        return respond({ reviewUrl: reviewUrl.href, proposal });
+        return respond({
+          reviewUrl: reviewUrl.href,
+          proposal: reviewProposal,
+        });
       }
       if (toolName === "workspace_overview") {
         const [repos, designSources] = await Promise.all([

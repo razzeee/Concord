@@ -21,6 +21,7 @@ test("review one criterion before each attempt and keep the original evidence af
   const deletion = { offset: 70, text: "- Only the owner can delete a draft." };
   const application = {
     connectionId: workspaceId,
+    fullName: "drafts/web",
     generation: 1,
     revision: "b".repeat(40),
   };
@@ -217,6 +218,9 @@ test("review one criterion before each attempt and keep the original evidence af
     linkedProposal.action,
   );
   await expect(card.getByLabel("Viewport width")).toHaveValue("412");
+  await expect(
+    card.getByText("Application repository: drafts/web", { exact: false }),
+  ).toBeVisible();
   expect(attempts).toHaveLength(0);
   await card.screenshot({ path: testInfo.outputPath("linked-proposal.png") });
   await card.getByRole("button", { name: "Cancel" }).click();
@@ -401,7 +405,32 @@ test("review one criterion before each attempt and keep the original evidence af
     reordered = true;
   }
   canRun = false;
+  const original = attempts[1]!.application;
+  attempts[0]!.application = {
+    ...original,
+    fullName: "drafts/replacement",
+    generation: original.generation + 1,
+  };
+  delete attempts[2]!.application.fullName;
   await page.reload();
+  const recorded = card.getByRole("article");
+  await expect(recorded.nth(0)).toContainText(
+    "Application repository: drafts/replacement",
+  );
+  await expect(recorded.nth(0)).toContainText(
+    `Connection: ${original.connectionId} (generation 2)`,
+  );
+  await expect(recorded.nth(1)).toContainText(
+    "Application repository: drafts/web",
+  );
+  await expect(recorded.nth(1)).toContainText(
+    `Connection: ${original.connectionId} (generation 1)`,
+  );
+  await expect(recorded.nth(0)).toContainText(original.revision);
+  await expect(recorded.nth(1)).toContainText(original.revision);
+  await expect(recorded.nth(2)).toContainText(
+    "Application repository: Name not recorded",
+  );
   await expect(
     card.getByRole("link", { name: "Open screenshot" }),
   ).toBeVisible();
