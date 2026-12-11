@@ -573,6 +573,20 @@ test("workbench docks command approvals above the composer and collapses queued 
       "review_expired",
       pastExpiry,
     ),
+    makeReceipt(
+      "10000000-0000-4000-8000-000000000005",
+      "pnpm",
+      ["test"],
+      "failed",
+      null,
+    ),
+    makeReceipt(
+      "10000000-0000-4000-8000-000000000006",
+      "pnpm",
+      ["test"],
+      "completed",
+      null,
+    ),
   ];
   let approvedCommandId: string | null = null;
 
@@ -632,10 +646,32 @@ test("workbench docks command approvals above the composer and collapses queued 
           view: {
             busy: false,
             items: [
+              ...["failed", "completed", "policy_denied"].flatMap(
+                (status, idx) => [
+                  {
+                    id: `call-${idx}`,
+                    kind: "tool_call",
+                    toolName: "request_command",
+                    toolCallId: `test-${idx}`,
+                    text: JSON.stringify({
+                      executable: "pnpm",
+                      arguments: [idx === 2 ? "publish" : "test"],
+                    }),
+                  },
+                  {
+                    id: `result-${idx}`,
+                    kind: "tool_result",
+                    toolName: "request_command",
+                    toolCallId: `test-${idx}`,
+                    isError: status !== "completed",
+                    text: `commandId: cmd-${idx}\nstatus: ${status}${idx === 0 ? "\nexitCode: 1\n\nstdout:\nExpected blue, received red" : ""}`,
+                  },
+                ],
+              ),
               {
                 id: "m-1",
                 kind: "assistant",
-                text: "I updated the cube color settings and want to run the test suite.",
+                text: "I updated the cube color settings. Tests passed on retry.",
               },
             ],
             activeTools: [],
@@ -677,9 +713,8 @@ test("workbench docks command approvals above the composer and collapses queued 
   expect(approvalBox!.y).toBeGreaterThan(transcriptBox!.y);
   expect(approvalBox!.y).toBeLessThan(composerBox!.y);
 
-  // Queued and expired commands stay collapsed into a single summary strip until expanded.
   const stripToggle = commandsStrip.getByRole("button", {
-    name: /2 queued · 1 expired/,
+    name: "5 commands · 2 queued",
   });
   await expect(stripToggle).toHaveAttribute("aria-expanded", "false");
   await expect(commandsStrip.getByText("git diff --check")).toHaveCount(0);
@@ -687,6 +722,27 @@ test("workbench docks command approvals above the composer and collapses queued 
   await stripToggle.click();
   await expect(stripToggle).toHaveAttribute("aria-expanded", "true");
   await expect(commandsStrip.getByText("git diff --check")).toBeVisible();
+  await expect(
+    commandsStrip.getByText("pnpm test", { exact: true }),
+  ).toHaveCount(2);
+  await expect(
+    commandsStrip.getByText("Failed", { exact: true }),
+  ).toBeVisible();
+
+  const trace = page.getByRole("button", { name: "3 steps" });
+  await expect(trace).toHaveAttribute("aria-expanded", "false");
+  await trace.click();
+  await expect(trace.locator('[data-status="error"]')).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: /pnpm publish · Policy denied/ }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: /pnpm test · Exited with code 1/ })
+    .click();
+  await expect(
+    page.getByText("Expected blue, received red", { exact: false }),
+  ).toBeVisible();
+  await trace.click();
 
   // Details button opens the receipt sheet without stretching the dock.
   await approvalBanner.getByRole("button", { name: "Details" }).click();
@@ -701,6 +757,6 @@ test("workbench docks command approvals above the composer and collapses queued 
     .toBe("10000000-0000-4000-8000-000000000001");
   await expect(approvalBanner).toHaveCount(0);
   await expect(
-    commandsStrip.getByRole("button", { name: /3 queued · 1 expired/ }),
+    commandsStrip.getByRole("button", { name: "6 commands · 3 queued" }),
   ).toBeVisible();
 });
