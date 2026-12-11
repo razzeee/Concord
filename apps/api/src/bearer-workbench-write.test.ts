@@ -26,6 +26,7 @@ import { encryptRepositoryCredential } from "@concord/git";
 import { recordCommandRequest } from "@concord/commands";
 import { commandLimits, commandRequestSchema } from "@concord/contracts";
 import {
+  analysisContinuations,
   analysisSessionAttempts,
   analysisSessionFindings,
   analysisSessionSources,
@@ -59,6 +60,7 @@ const url = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!url)(
   "Bearer Workbench write, idle threads & command approval",
+  { timeout: 15_000 },
   () => {
     const encryptionKey = Buffer.alloc(32, 9).toString("base64");
     const database = createDatabase(
@@ -1227,18 +1229,35 @@ describe.skipIf(!url)(
             agentProfileId: _botProfileId,
           },
         });
+      const attemptKey = `${workspaceId}:${sessionId}:${engineerId}:${attempt}`;
+      const loadAllocation = async () => {
+        const [allocation] = await database.db
+          .select({ threadId: analysisContinuations.threadId })
+          .from(analysisContinuations)
+          .where(eq(analysisContinuations.attemptKey, attemptKey));
+        return allocation;
+      };
       const openSession = workbench.getOrOpenInteractiveSession;
       const open = vi.spyOn(workbench, "getOrOpenInteractiveSession");
       try {
-        open.mockRejectedValueOnce(new Error("Interrupted after allocation"));
+        open.mockImplementation(async (id, load) => {
+          if (id === (await loadAllocation())?.threadId)
+            throw new Error("Interrupted after allocation");
+          return openSession(id, load);
+        });
+        const unrelated = await send(randomUUID());
+        expect(unrelated.statusCode, unrelated.body).toBe(201);
         expect((await send()).statusCode).toBe(500);
-        const [threadId] = open.mock.calls[0]!;
+        const allocation = await loadAllocation();
+        expect(allocation).toBeDefined();
+        const { threadId } = allocation!;
         await database.db
           .update(analysisSessionFindings)
           .set({ summary: "Changed after allocation" })
           .where(eq(analysisSessionFindings.id, findingId));
-        open.mockImplementationOnce(async (...args) => {
-          const handle = await openSession(...args);
+        open.mockImplementation(async (id, load) => {
+          const handle = await openSession(id, load);
+          if (id !== threadId) return handle;
           const submit = handle.submit.bind(handle);
           vi.spyOn(handle, "submit").mockImplementationOnce(
             async (...input) => {
@@ -1249,6 +1268,7 @@ describe.skipIf(!url)(
           return handle;
         });
         expect((await send()).statusCode).toBe(500);
+        open.mockImplementation(openSession);
         await workbench.closeInteractiveSession(threadId);
         for (const response of await Promise.all([
           send(attempt.toUpperCase(), engineerCookie, sessionId.toUpperCase()),
