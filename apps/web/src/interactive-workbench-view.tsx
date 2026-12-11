@@ -3376,10 +3376,10 @@ export function InteractiveWorkbenchPanel({
                   <TranscriptSkeleton label="Loading linked message" />
                 ) : (
                   <MessageScrollerProvider
-                    key={search.message ?? ""}
+                    key={`${thread.id}:${search.message ?? ""}`}
                     autoScroll={!linkedMessageId}
                   >
-                    <MessageScroller>
+                    <MessageScroller className="max-lg:max-h-[60dvh]">
                       <MessageScrollerViewport className="px-4 py-5">
                         <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
                           {linkedMessageId ? (
@@ -3489,7 +3489,6 @@ export function InteractiveWorkbenchPanel({
                                 <MessageScrollerItem
                                   key={turn.item.id}
                                   messageId={turn.item.id}
-                                  scrollAnchor
                                   {...linkedMessageProps(turn.item.id)}
                                 >
                                   <Message align="end">
