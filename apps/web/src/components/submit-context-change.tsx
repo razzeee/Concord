@@ -247,139 +247,162 @@ export function SubmitContextChange({
           </>
         )}
       <Dialog open={open} onOpenChange={changeOpen}>
-        <DialogContent>
-          <DialogHeader>
+        <DialogContent
+          initialFocus="content"
+          className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl motion-reduce:animate-none"
+        >
+          <DialogHeader className="shrink-0 border-b px-5 py-4 pe-12">
             <DialogTitle>Check changes</DialogTitle>
             <DialogDescription>
               {reviewUpdate
-                ? "Compare the proposed update with the current review."
+                ? "Compare your edits with the version already in review."
                 : version.existing
-                  ? "Compare the proposed change with the published version."
-                  : "Check the document before submitting it."}
+                  ? "Compare your edits with the published version."
+                  : "Review the new document before you submit it."}
             </DialogDescription>
           </DialogHeader>
-          {preview.isPending && <p role="status">Checking changes...</p>}
-          {(submit.error || preview.error) && (
-            <Alert variant="destructive">
-              <AlertDescription>
-                {(submit.error ?? preview.error)?.message}
-              </AlertDescription>
-            </Alert>
-          )}
-          {[submit.error?.code, preview.error?.code].some(
-            (code) => code === "stale_base" || code === "review_changed",
-          ) && (
-            <Button
-              type="button"
-              disabled={rebase.isPending}
-              onClick={() => {
-                setResolutions({});
-                rebase.mutate({ workspaceId, data });
-              }}
-            >
-              Compare latest version
-            </Button>
-          )}
-          {rebase.error && <p role="alert">{rebase.error.message}</p>}
-          {rebase.data && (
-            <section>
-              {rebase.data.conflicts.map((conflict) => (
-                <fieldset key={conflict.field}>
-                  <legend>Resolve {conflict.field}</legend>
-                  <div>
-                    Base
-                    <pre className="whitespace-pre-wrap">
-                      {displayConflict(conflict.base)}
-                    </pre>
-                  </div>
-                  {(["current", "draft"] as const).map((choice) => (
-                    <label key={choice} className="block">
-                      <input
-                        type="radio"
-                        name={conflict.field}
-                        checked={resolutions[conflict.field] === choice}
-                        onChange={() =>
-                          setResolutions({
-                            ...resolutions,
-                            [conflict.field]: choice,
-                          })
-                        }
-                      />
-                      {choice === "current"
-                        ? "Current source"
-                        : conflict.field === "artifact" &&
-                            !rebase.data?.existing
-                          ? "Restore my version"
-                          : "My edits"}
-                      <pre className="whitespace-pre-wrap">
-                        {displayConflict(conflict[choice])}
-                      </pre>
-                    </label>
-                  ))}
-                </fieldset>
-              ))}
+          <div
+            role="region"
+            aria-label="Change preview"
+            tabIndex={0}
+            className="flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain px-5 py-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          >
+            {preview.isPending && <p role="status">Checking changes...</p>}
+            {(submit.error || preview.error) && (
+              <Alert variant="destructive">
+                <AlertDescription>
+                  {(submit.error ?? preview.error)?.message}
+                </AlertDescription>
+              </Alert>
+            )}
+            {[submit.error?.code, preview.error?.code].some(
+              (code) => code === "stale_base" || code === "review_changed",
+            ) && (
               <Button
                 type="button"
-                disabled={rebase.data.conflicts.some(
-                  (c) =>
-                    !resolutions[c.field] ||
-                    (c.field === "artifact" &&
-                      resolutions[c.field] === "current"),
-                )}
+                disabled={rebase.isPending}
                 onClick={() => {
-                  const result = rebase.data!;
-                  const merged = { ...result.artifact };
-                  for (const conflict of result.conflicts) {
-                    if (
-                      conflict.field !== "artifact" &&
-                      resolutions[conflict.field] === "current"
-                    )
-                      Object.assign(merged, {
-                        [conflict.field]: conflict.current,
-                      });
-                  }
-                  const version = {
-                    ...(result.reviewUpdate || data.reviewUpdate
-                      ? {
-                          reviewUpdate:
-                            result.reviewUpdate ?? data.reviewUpdate!,
-                        }
-                      : {}),
-                    baseRevision: result.baseRevision,
-                    existing: result.existing,
-                    artifact: merged,
-                  };
-                  setRebased({ original, ...version });
-                  submit.reset();
-                  rebase.reset();
-                  preview.mutate({
-                    workspaceId,
-                    data: {
-                      ...data,
-                      ...version,
-                      artifact: omitUndefined(merged),
-                    },
-                  });
+                  setResolutions({});
+                  rebase.mutate({ workspaceId, data });
                 }}
               >
-                Check updated change
+                Compare latest version
               </Button>
-            </section>
-          )}
-          {current && (
-            <div className="max-h-96 overflow-auto">
-              {current.errors.map((error, index) => (
-                <p key={index}>{error.message}</p>
-              ))}
-              <ChangeComparison
-                before={current.previousArtifact}
-                after={version.artifact}
-                diff={current.diff}
-                updating={Boolean(reviewUpdate)}
-              />
-            </div>
-          )}
-          <DialogFooter>
+            )}
+            {rebase.error && <p role="alert">{rebase.error.message}</p>}
+            {rebase.data && (
+              <section className="flex flex-col items-start gap-4">
+                {rebase.data.conflicts.map((conflict) => (
+                  <fieldset key={conflict.field} className="min-w-0 max-w-full">
+                    <legend className="font-semibold">
+                      Resolve {conflict.field}
+                    </legend>
+                    <div>
+                      Base
+                      <pre className="wrap-anywhere whitespace-pre-wrap">
+                        {displayConflict(conflict.base)}
+                      </pre>
+                    </div>
+                    {(["current", "draft"] as const).map((choice) => (
+                      <label key={choice} className="block">
+                        <input
+                          type="radio"
+                          name={conflict.field}
+                          checked={resolutions[conflict.field] === choice}
+                          onChange={() =>
+                            setResolutions({
+                              ...resolutions,
+                              [conflict.field]: choice,
+                            })
+                          }
+                        />
+                        {choice === "current"
+                          ? "Current source"
+                          : conflict.field === "artifact" &&
+                              !rebase.data?.existing
+                            ? "Restore my version"
+                            : "My edits"}
+                        <pre className="wrap-anywhere whitespace-pre-wrap">
+                          {displayConflict(conflict[choice])}
+                        </pre>
+                      </label>
+                    ))}
+                  </fieldset>
+                ))}
+                <Button
+                  type="button"
+                  disabled={rebase.data.conflicts.some(
+                    (c) =>
+                      !resolutions[c.field] ||
+                      (c.field === "artifact" &&
+                        resolutions[c.field] === "current"),
+                  )}
+                  onClick={() => {
+                    const result = rebase.data!;
+                    const merged = { ...result.artifact };
+                    for (const conflict of result.conflicts) {
+                      if (
+                        conflict.field !== "artifact" &&
+                        resolutions[conflict.field] === "current"
+                      )
+                        Object.assign(merged, {
+                          [conflict.field]: conflict.current,
+                        });
+                    }
+                    const version = {
+                      ...(result.reviewUpdate || data.reviewUpdate
+                        ? {
+                            reviewUpdate:
+                              result.reviewUpdate ?? data.reviewUpdate!,
+                          }
+                        : {}),
+                      baseRevision: result.baseRevision,
+                      existing: result.existing,
+                      artifact: merged,
+                    };
+                    setRebased({ original, ...version });
+                    submit.reset();
+                    rebase.reset();
+                    preview.mutate({
+                      workspaceId,
+                      data: {
+                        ...data,
+                        ...version,
+                        artifact: omitUndefined(merged),
+                      },
+                    });
+                  }}
+                >
+                  Check updated change
+                </Button>
+              </section>
+            )}
+            {current && (
+              <>
+                {current.errors.length > 0 && (
+                  <Alert variant="destructive">
+                    <AlertDescription>
+                      {current.errors.map((error, index) => (
+                        <p key={index}>{error.message}</p>
+                      ))}
+                    </AlertDescription>
+                  </Alert>
+                )}
+                <ChangeComparison
+                  before={current.previousArtifact}
+                  after={version.artifact}
+                  diff={current.diff}
+                  updating={Boolean(reviewUpdate)}
+                />
+              </>
+            )}
+          </div>
+          <DialogFooter className="m-0 shrink-0 flex-col sm:flex-wrap">
+            {statusMessage && (
+              <p className="basis-full" role="status">
+                {statusMessage}
+              </p>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -388,7 +411,6 @@ export function SubmitContextChange({
             >
               Continue editing
             </Button>
-            {statusMessage && <p role="status">{statusMessage}</p>}
             {checkReceipt && !submit.isPending && (
               <Button
                 type="button"

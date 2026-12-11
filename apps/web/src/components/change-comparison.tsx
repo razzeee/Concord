@@ -1,4 +1,14 @@
 import type { DraftArtifactInput } from "@concord/contracts";
+import { ChevronRightIcon } from "lucide-react";
+import { lazy, Suspense, type ReactNode } from "react";
+import remarkGfm from "remark-gfm";
+import type { Components } from "streamdown";
+import { markdownBody } from "@/lib/page-primitives";
+import { cn } from "@/lib/utils";
+
+const Streamdown = lazy(() =>
+  import("streamdown").then(({ Streamdown }) => ({ default: Streamdown })),
+);
 
 const fields = {
   id: "Stable ID",
@@ -10,6 +20,10 @@ const fields = {
   relationships: "Relationships",
   targetRepositoryId: "Application repository",
 } as const;
+
+const previewComponents: Components = {
+  img: ({ alt }) => (alt ? <span>{alt}</span> : null),
+};
 
 function display(value: unknown): string {
   if (Array.isArray(value))
@@ -49,12 +63,33 @@ function sections(markdown: string) {
   );
 }
 
+function ComparisonDetails({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="group border-t">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 px-1 py-2 font-medium hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <ChevronRightIcon
+          aria-hidden="true"
+          className="size-4 shrink-0 text-muted-foreground group-open:rotate-90 rtl:-scale-x-100 motion-safe:transition-transform"
+        />
+        {label}
+      </summary>
+      <div className="px-1 pt-1 pb-4">{children}</div>
+    </details>
+  );
+}
+
 export function ChangeComparison({
   before,
   after,
   diff,
   updating,
-  previousLabel = updating ? "Previously submitted" : "Published",
+  previousLabel = updating ? "Previously submitted" : "Published version",
 }: {
   before?: DraftArtifactInput | null | undefined;
   after: DraftArtifactInput;
@@ -86,56 +121,93 @@ export function ChangeComparison({
       }
     }
   }
+  const document = (
+    <Suspense fallback={<p role="status">Loading document preview...</p>}>
+      <Streamdown
+        className={cn(markdownBody, "min-w-0 wrap-anywhere")}
+        mode="static"
+        remarkPlugins={[remarkGfm]}
+        components={previewComponents}
+        skipHtml
+      >
+        {after.markdown}
+      </Streamdown>
+    </Suspense>
+  );
   return (
-    <div className="flex flex-col gap-4">
+    <div className="@container flex min-w-0 flex-col gap-5">
       {changes.map(({ label, previous, proposed }) => (
         <section key={label}>
-          <h3 className="mb-2 font-semibold">{label}</h3>
-          <div className="border-s-2 border-primary ps-4">
-            <p className="text-sm text-muted-foreground">{previousLabel}</p>
-            <p className="mb-3 whitespace-pre-wrap break-words">{previous}</p>
-            <p className="text-sm text-muted-foreground">Proposed</p>
-            <p className="whitespace-pre-wrap break-words">{proposed}</p>
-          </div>
+          <h3 className="mb-2 font-semibold wrap-anywhere">{label}</h3>
+          <dl className="grid overflow-hidden rounded-lg border @sm:grid-cols-2">
+            <div className="min-w-0 bg-muted/40 px-3 py-2.5">
+              <dt className="mb-1 text-xs font-medium text-muted-foreground">
+                {previousLabel}
+              </dt>
+              <dd className="wrap-anywhere whitespace-pre-wrap">{previous}</dd>
+            </div>
+            <div className="min-w-0 border-t bg-primary/5 px-3 py-2.5 @sm:border-s @sm:border-t-0">
+              <dt className="mb-1 text-xs font-medium text-foreground">
+                Proposed version
+              </dt>
+              <dd className="wrap-anywhere whitespace-pre-wrap">{proposed}</dd>
+            </div>
+          </dl>
         </section>
       ))}
-      {before && changes.length ? (
-        <details>
-          <summary>Read the full proposed document</summary>
-          <p className="whitespace-pre-wrap break-words">{after.markdown}</p>
-        </details>
-      ) : (
-        <section>
-          <h3 className="font-semibold">{after.title}</h3>
-          <p className="whitespace-pre-wrap break-words">{after.markdown}</p>
+      {(!before || changes.length === 0) && (
+        <section className="grid min-w-0 gap-3">
+          <h3 className="font-heading text-xl leading-tight font-semibold tracking-tight wrap-anywhere">
+            {after.title}
+          </h3>
           {!before && (
-            <dl className="grid gap-2">
+            <dl className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <dt className="text-xs font-medium text-muted-foreground">
+                {fields.status}
+              </dt>
+              <dd className="text-xs font-medium">{after.status}</dd>
+            </dl>
+          )}
+          {document}
+        </section>
+      )}
+      <div>
+        {before && changes.length > 0 && (
+          <ComparisonDetails label="Full proposed document">
+            {document}
+          </ComparisonDetails>
+        )}
+        {!before && (
+          <ComparisonDetails label="Document details">
+            <dl className="grid gap-3 @sm:grid-cols-2">
               {Object.entries(fields)
                 .filter(
                   ([field]) =>
                     field !== "title" &&
+                    field !== "status" &&
                     (field !== "targetRepositoryId" || after.type === "story"),
                 )
                 .map(([field, label]) => (
                   <div key={field}>
-                    <dt className="text-sm text-muted-foreground">{label}</dt>
-                    <dd className="whitespace-pre-wrap">
+                    <dt className="mb-1 text-xs font-medium text-muted-foreground">
+                      {label}
+                    </dt>
+                    <dd className="wrap-anywhere whitespace-pre-wrap">
                       {display(after[field as keyof typeof fields])}
                     </dd>
                   </div>
                 ))}
             </dl>
-          )}
-        </section>
-      )}
-      {diff !== undefined && (
-        <details>
-          <summary>Exact Git diff</summary>
-          <pre className="whitespace-pre-wrap break-words">
-            {diff || "No changes"}
-          </pre>
-        </details>
-      )}
+          </ComparisonDetails>
+        )}
+        {diff !== undefined && (
+          <ComparisonDetails label="Exact Git diff">
+            <pre className="rounded-md bg-muted/60 p-3 font-mono text-xs/5 wrap-anywhere whitespace-pre-wrap">
+              {diff || "No changes"}
+            </pre>
+          </ComparisonDetails>
+        )}
+      </div>
     </div>
   );
 }
