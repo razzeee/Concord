@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import remarkGfm from "remark-gfm";
-import { Streamdown } from "streamdown";
+import { MarkdownPreview } from "@/components/markdown-editor";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   AlertTriangleIcon,
@@ -651,15 +650,10 @@ export function AnnotatedStoryPreview({
                   </p>
                 )
               ) : (
-                <div className={cn("text-sm", markdownClassName)}>
-                  <Streamdown
-                    mode="static"
-                    remarkPlugins={[remarkGfm]}
-                    components={{ img: () => null }}
-                  >
-                    {block.raw}
-                  </Streamdown>
-                </div>
+                <MarkdownPreview
+                  className={cn("text-sm", markdownClassName)}
+                  markdown={block.raw}
+                />
               )}
               {hasMarks ? (
                 <div className={cn(block.kind === "list_item" && "sm:ml-4")}>

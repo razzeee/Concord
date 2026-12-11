@@ -35,6 +35,7 @@ import {
   isUnfinishedDraft,
 } from "@/components/context-review-list";
 import { LocalEditList } from "@/components/local-edit-list";
+import { MarkdownPreview, MarkdownSource } from "@/components/markdown-editor";
 import {
   rememberEdit,
   forgetEdit,
@@ -84,11 +85,11 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   ErrorAlert,
+  markdownBody,
   pagePad,
   pageTitle,
   SourceNotice,
@@ -1183,20 +1184,34 @@ export function NewDocumentDraftPage({
                   />
                 </Field>
 
-                <Field>
-                  <FieldLabel htmlFor="new-doc-markdown">
-                    Content (Markdown)
-                  </FieldLabel>
-                  <Textarea
-                    id="new-doc-markdown"
-                    value={markdown}
-                    onChange={(e) => {
-                      setMarkdown(e.target.value);
-                    }}
-                    className="min-h-64 font-mono text-sm"
-                    required
-                  />
-                </Field>
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <Field className="min-w-0">
+                    <FieldLabel htmlFor="new-doc-markdown">
+                      Content (Markdown)
+                    </FieldLabel>
+                    <MarkdownSource
+                      id="new-doc-markdown"
+                      value={markdown}
+                      onChange={(event) => setMarkdown(event.target.value)}
+                      required
+                    />
+                  </Field>
+                  <section
+                    aria-labelledby="new-doc-preview-label"
+                    className="flex min-w-0 flex-col gap-2"
+                  >
+                    <h2
+                      id="new-doc-preview-label"
+                      className="text-sm font-semibold text-muted-foreground"
+                    >
+                      Live preview
+                    </h2>
+                    <MarkdownPreview
+                      markdown={markdown}
+                      className={`${markdownBody} wrap-anywhere overflow-auto rounded-lg border bg-card px-3 py-2`}
+                    />
+                  </section>
+                </div>
 
                 <div className="rounded-md border bg-muted/20 p-3">
                   <button
