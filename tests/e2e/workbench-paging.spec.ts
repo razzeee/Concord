@@ -1,5 +1,12 @@
 import { expect, test } from "@playwright/test";
 
+function replyWithParagraphs(paragraphs: number) {
+  return Array.from(
+    { length: paragraphs },
+    (_, index) => `Streaming paragraph ${index + 1}.`,
+  ).join("\n\n");
+}
+
 test("pages and refreshes Workbench history without mixing live updates across threads", async ({
   page,
 }) => {
@@ -24,6 +31,7 @@ test("pages and refreshes Workbench history without mixing live updates across t
   let secondThreadRequests = 0;
   const refreshedPage = Promise.withResolvers<void>();
   const refreshRequested = Promise.withResolvers<void>();
+  let completedText = "";
 
   await page.addInitScript(() => {
     const NativeEventSource = window.EventSource;
@@ -63,7 +71,7 @@ test("pages and refreshes Workbench history without mixing live updates across t
     };
   });
 
-  await page.route("**/api/**", async (route) => {
+  await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path === `${root}/${secondThread.id}`) secondThreadRequests += 1;
@@ -178,9 +186,9 @@ test("pages and refreshes Workbench history without mixing live updates across t
       [`${root}/${thread.id}`]: {
         thread,
         view: {
-          busy: false,
+          busy: !completedText,
           compacting: false,
-          streamingText: "",
+          streamingText: completedText ? "" : replyWithParagraphs(40),
           activeTools: [],
           pendingQuestions: [],
           queuedInputs: 0,
@@ -189,6 +197,10 @@ test("pages and refreshes Workbench history without mixing live updates across t
           items: [
             { id: "51", kind: "user", text: "Latest user question" },
             { id: "52", kind: "assistant", text: "Latest assistant reply" },
+            { id: "live-prompt", kind: "user", text: "Another question" },
+            ...(completedText
+              ? [{ id: "53", kind: "assistant", text: completedText }]
+              : []),
           ],
         },
         diff: { changedFiles: [], diff: "", headSha: null },
@@ -203,6 +215,80 @@ test("pages and refreshes Workbench history without mixing live updates across t
   await expect(page.getByText("Latest assistant reply")).toBeVisible();
   const loadEarlier = page.getByRole("button", { name: "Load earlier" });
   await expect(loadEarlier).toBeVisible();
+
+  const viewport = page.locator('[data-slot="message-scroller-viewport"]');
+  const streamReply = async (paragraphs: number, complete = false) => {
+    const text = replyWithParagraphs(paragraphs);
+    if (complete) completedText = text;
+    await page.evaluate(
+      ({ text, complete }) => {
+        window.dispatchEvent(
+          new CustomEvent("fixture-stream-update", {
+            detail: JSON.stringify({
+              busy: !complete,
+              compacting: false,
+              streamingText: complete ? "" : text,
+              activeTools: [],
+              pendingQuestions: [],
+              queuedInputs: 0,
+              beforeEntryId: "50",
+              hasEarlier: true,
+              items: [
+                { id: "51", kind: "user", text: "Latest user question" },
+                { id: "52", kind: "assistant", text: "Latest assistant reply" },
+                { id: "live-prompt", kind: "user", text: "Another question" },
+                ...(complete ? [{ id: "53", kind: "assistant", text }] : []),
+              ],
+            }),
+          }),
+        );
+      },
+      { text, complete },
+    );
+    await expect(
+      page.getByText(`Streaming paragraph ${paragraphs}.`, { exact: true }),
+    ).toBeAttached();
+  };
+  const distanceFromLatest = () =>
+    viewport.evaluate(
+      (element) =>
+        element.scrollHeight - element.clientHeight - element.scrollTop,
+    );
+
+  await expect(page.getByText("Streaming paragraph 40.")).toBeAttached();
+  await expect.poll(distanceFromLatest).toBeLessThanOrEqual(2);
+  await streamReply(60);
+  await expect.poll(distanceFromLatest).toBeLessThanOrEqual(2);
+  await expect
+    .poll(() => viewport.evaluate((element) => element.scrollTop))
+    .toBeGreaterThan(0);
+  await viewport.press("Home");
+  await expect
+    .poll(() => viewport.evaluate((element) => element.scrollTop))
+    .toBe(0);
+  const scrollToEnd = page.getByRole("button", { name: "Scroll to end" });
+  await expect(scrollToEnd).toHaveAttribute("data-active", "true");
+  await streamReply(65);
+  expect(await viewport.evaluate((element) => element.scrollTop)).toBe(0);
+  await scrollToEnd.click();
+  await expect.poll(distanceFromLatest).toBeLessThanOrEqual(2);
+
+  const lowestScroll = await viewport.evaluateHandle((element) => {
+    const position = { minimum: element.scrollTop };
+    element.addEventListener("scroll", () => {
+      position.minimum = Math.min(position.minimum, element.scrollTop);
+    });
+    return position;
+  });
+  const beforeCompletion = await lowestScroll.evaluate(
+    (position) => position.minimum,
+  );
+  await streamReply(66, true);
+  await expect.poll(distanceFromLatest).toBeLessThanOrEqual(2);
+  expect(
+    await lowestScroll.evaluate((position) => position.minimum),
+  ).toBeGreaterThanOrEqual(beforeCompletion - 2);
+  await lowestScroll.dispose();
 
   await loadEarlier.click();
   await expect(page.getByText("Page 1 assistant reply")).toBeVisible();
@@ -224,7 +310,7 @@ test("pages and refreshes Workbench history without mixing live updates across t
           items: [
             { id: "51", kind: "user", text: "Latest user question" },
             { id: "52", kind: "assistant", text: "Latest assistant reply" },
-            { id: "53", kind: "assistant", text: "Live streamed follow-up" },
+            { id: "54", kind: "assistant", text: "Live streamed follow-up" },
           ],
         }),
       }),
