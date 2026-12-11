@@ -226,6 +226,7 @@ import {
   OwnerPicker,
   RelationshipPicker,
 } from "@/components/document-pickers";
+import { WorkspaceAvatarImage } from "@/components/workspace-avatar-image";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SourcesRequiredEmpty } from "@/components/sources-required-empty";
@@ -2828,6 +2829,17 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                       className="flex items-start gap-3 border-b pb-3 last:border-b-0 last:pb-0"
                     >
                       <Avatar className="mt-0.5 size-7 shrink-0">
+                        {item.actor.id !== "system" ? (
+                          <WorkspaceAvatarImage
+                            workspaceId={workspaceId}
+                            identity={item.actor.id}
+                            avatarUrl={
+                              session?.user.id === item.actor.id
+                                ? (session.user.avatarUrl ?? null)
+                                : undefined
+                            }
+                          />
+                        ) : null}
                         <AvatarFallback
                           className={
                             item.actor.id === "system"
@@ -8542,6 +8554,16 @@ function ProductStories({
                       <CardDescription className="flex flex-wrap items-center gap-2 pt-1 text-xs">
                         <span className="inline-flex items-center gap-1.5">
                           <Avatar className="size-4">
+                            <WorkspaceAvatarImage
+                              workspaceId={workspaceId}
+                              identity={story.owners[0]}
+                              avatarUrl={
+                                session.data?.user.email.toLowerCase() ===
+                                primaryOwner.trim().toLowerCase()
+                                  ? (session.data.user.avatarUrl ?? null)
+                                  : undefined
+                              }
+                            />
                             <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">
                               {ownerInitials}
                             </AvatarFallback>

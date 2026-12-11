@@ -4,10 +4,15 @@ const secondary = "e702ed96-1052-47bf-9132-242e005587ec";
 async function openOverview(
   page: Page,
   scenario: "outage" | "request error" | "not connected" | "empty" | "recent",
-  { product = false, engineer = true } = {},
+  { product = false, engineer = true, showAvatars = false } = {},
 ) {
   const id = "2ec2e12b-826b-4eb8-a51b-49912c035be1";
   const base = `/api/workspaces/${id}`;
+  const actor = {
+    id: "ada",
+    name: "Ada Lovelace",
+    email: "ada+stories@example.com",
+  };
   await page.route(
     (url) => url.pathname.startsWith("/api/"),
     async (route) => {
@@ -20,6 +25,21 @@ async function openOverview(
             : "team/web";
       if (pathname === `${base}/pull-requests` && scenario === "request error")
         return route.fulfill({ status: 503, json: {} });
+      if (
+        showAvatars &&
+        [
+          `${base}/avatars/${actor.id}`,
+          `${base}/avatars/${encodeURIComponent(actor.email)}`,
+        ].includes(pathname)
+      ) {
+        return route.fulfill({
+          contentType: "image/png",
+          body: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS+kAAAAASUVORK5CYII=",
+            "base64",
+          ),
+        });
+      }
       const responses: Record<string, unknown> = {
         "/api/session": {
           user: { name: "Engineer", email: "eng@example.com" },
@@ -58,7 +78,34 @@ async function openOverview(
           },
         ],
         [`${base}/agents`]: [{ enabled: true }],
-        [`${base}/artifacts`]: { artifacts: [] },
+        [`${base}/artifacts`]: {
+          artifacts:
+            showAvatars && searchParams.get("type") === "story"
+              ? [
+                  {
+                    id: "story-checkout",
+                    title: "Check out",
+                    path: "context/product/stories/story-checkout.md",
+                    status: "approved",
+                    owners: [actor.email],
+                    relationships: [],
+                    errors: [],
+                  },
+                ]
+              : [],
+        },
+        [`${base}/activity`]: showAvatars
+          ? [
+              {
+                id: 1,
+                action: "context_draft.published",
+                actor,
+                createdAt: new Date().toISOString(),
+                outcome: "succeeded",
+                metadata: {},
+              },
+            ]
+          : [],
         [`${base}/penpot/sources`]: { sources: [] },
         [`${base}/pull-requests`]: {
           ...(scenario === "not connected"
@@ -223,4 +270,24 @@ test("An engineer with Product can open stories from an empty application queue 
   await expect(page.getByRole("link", { name: "Go to stories" })).toHaveCount(
     0,
   );
+});
+
+test("shows saved profile photos for activity actors and published story owners", async ({
+  page,
+}) => {
+  await openOverview(page, "empty", {
+    product: true,
+    engineer: false,
+    showAvatars: true,
+  });
+  const loadedAvatar = '[data-slot="avatar"][data-loading-status="loaded"]';
+  await expect(
+    page.locator(`${loadedAvatar} img[src$="/avatars/ada"]`),
+  ).toBeVisible();
+  await page.goto("/storefront/product");
+  await expect(
+    page.locator(
+      `${loadedAvatar} img[src$="/avatars/ada%2Bstories%40example.com"]`,
+    ),
+  ).toBeVisible();
 });

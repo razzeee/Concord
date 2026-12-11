@@ -184,6 +184,7 @@ import {
   workspaceAccessTokens,
   workspaceAgentProfiles,
   workspaceAgentSkills,
+  workspaceMemberships,
   workspaceSchedules,
   workspaces,
 } from "@concord/database";
@@ -8646,6 +8647,71 @@ export function registerPlatformExtensionRoutes(
     "context_index.completed",
     "application_index.completed",
   ];
+
+  app.get(
+    "/api/workspaces/:workspaceId/avatars/:identity",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (
+        decideWorkspaceAction(
+          ctx.access.roles,
+          ctx.access.capabilities,
+          "workspace.view",
+          ctx.access.archived,
+        ).outcome !== "allow"
+      ) {
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Workspace access is required",
+        );
+      }
+      const { identity } = request.params as { identity: string };
+      const byId = idSchema.safeParse(identity).success;
+      const membership = db
+        .select({ userId: workspaceMemberships.userId })
+        .from(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, ctx.workspaceId));
+      const activity = db
+        .select({ actorId: auditEvents.actorId })
+        .from(auditEvents)
+        .where(
+          and(
+            eq(auditEvents.workspaceId, ctx.workspaceId),
+            eq(auditEvents.actorId, users.id),
+            notInArray(auditEvents.action, AUTOMATED_ACTIVITY_ACTIONS),
+          ),
+        );
+      const [user] = await db
+        .select({ avatar: users.avatarDataUrl })
+        .from(users)
+        .where(
+          and(
+            byId
+              ? eq(users.id, identity)
+              : eq(sql`lower(${users.email})`, identity.trim().toLowerCase()),
+            or(
+              inArray(users.id, membership),
+              byId ? exists(activity) : undefined,
+            ),
+          ),
+        )
+        .limit(1);
+      const image = user?.avatar?.match(
+        /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/,
+      );
+      reply.header("Cache-Control", "private, no-cache");
+      if (!image) {
+        throw new ExtensionHttpError(
+          404,
+          "avatar_not_found",
+          "Avatar not found",
+        );
+      }
+      return reply.type(image[1]!).send(Buffer.from(image[2]!, "base64"));
+    },
+  );
 
   app.get("/api/workspaces/:workspaceId/activity", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
