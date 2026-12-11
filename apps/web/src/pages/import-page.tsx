@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import type { PostApiWorkspacesWorkspaceIdImportsStoriesBody } from "@/api/generated/models";
 import { browserForgeUrl } from "@/lib/git-forge";
 import {
   useAuthoringRepositories,
@@ -137,25 +138,47 @@ export function ImportPageView({
     Record<string, boolean>
   >({});
 
+  const refreshImports = () =>
+    queryClient.invalidateQueries({
+      queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+        workspace.id,
+      ),
+    });
   const cancelImport =
     concord.usePostApiWorkspacesWorkspaceIdImportsImportIdCancel({
       mutation: {
-        onSuccess: async () => {
-          toast({ title: "Cancellation requested" });
-          await queryClient.invalidateQueries({
-            queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
-              workspace.id,
-            ),
+        onSuccess: async (run) => {
+          toast({
+            title:
+              run.status === "cancelled"
+                ? "Import cancelled"
+                : "Cancellation requested",
           });
+          await refreshImports();
         },
-        onError: (error) => {
+        onError: async (error) => {
           toast({
             title:
               error instanceof ApiError
                 ? error.message
                 : "Could not cancel import",
           });
+          await refreshImports();
         },
+      },
+    });
+
+  const recoverReview =
+    concord.usePostApiWorkspacesWorkspaceIdImportsImportIdRecoverReview({
+      mutation: {
+        onSettled: refreshImports,
+        onError: (error) =>
+          toast({
+            title:
+              error instanceof ApiError
+                ? error.message
+                : "Could not check for the original pull request",
+          }),
       },
     });
 
@@ -171,7 +194,8 @@ export function ImportPageView({
               r.status === "queued" ||
               r.status === "running" ||
               r.applicationIndexStatus === "pending" ||
-              r.applicationIndexStatus === "running",
+              r.applicationIndexStatus === "running" ||
+              r.contextIndexStatus === "pending",
           );
           return hasActive ? 2_000 : 10_000;
         },
@@ -281,54 +305,52 @@ export function ImportPageView({
     }
     setStorySubmitting(true);
     try {
-      if (storyProvider === "github") {
-        await concord.postApiWorkspacesWorkspaceIdImportsStories(
-          workspace.id,
-          {
-            provider: "github",
-            ...(storyBaseUrl.trim() ? { baseUrl: storyBaseUrl.trim() } : {}),
-            repository: storyRepo.trim(),
-            token: tokenToSend,
-          },
-          { cache: "no-store" },
-        );
-      } else if (
-        storyProvider === "jira_cloud" ||
-        storyProvider === "jira_dc"
-      ) {
-        await concord.postApiWorkspacesWorkspaceIdImportsStories(
-          workspace.id,
-          {
-            provider: "jira",
-            deployment:
-              storyProvider === "jira_cloud" ? "cloud" : "data_center",
-            baseUrl: storyBaseUrl.trim(),
-            projectKey: storyProjectKey.trim(),
-            ...(storyProvider === "jira_cloud"
-              ? { email: storyEmail.trim() }
-              : {}),
-            token: tokenToSend,
-          },
-          { cache: "no-store" },
-        );
+      const baseUrl = storyBaseUrl.trim();
+      const input: PostApiWorkspacesWorkspaceIdImportsStoriesBody =
+        storyProvider === "github"
+          ? {
+              provider: "github",
+              ...(baseUrl ? { baseUrl } : {}),
+              repository: storyRepo.trim(),
+              token: tokenToSend,
+            }
+          : storyProvider === "jira_cloud" || storyProvider === "jira_dc"
+            ? {
+                provider: "jira",
+                deployment:
+                  storyProvider === "jira_cloud" ? "cloud" : "data_center",
+                baseUrl,
+                projectKey: storyProjectKey.trim(),
+                ...(storyProvider === "jira_cloud"
+                  ? { email: storyEmail.trim() }
+                  : {}),
+                token: tokenToSend,
+              }
+            : {
+                provider: "gitlab",
+                ...(baseUrl ? { baseUrl } : {}),
+                project: storyProjectKey.trim(),
+                token: tokenToSend,
+              };
+      const run = await concord.postApiWorkspacesWorkspaceIdImportsStories(
+        workspace.id,
+        input,
+        { cache: "no-store" },
+      );
+      await refreshImports();
+      if (run.status === "queued") {
+        toast({ title: "Story import queued" });
       } else {
-        await concord.postApiWorkspacesWorkspaceIdImportsStories(
-          workspace.id,
-          {
-            provider: "gitlab",
-            ...(storyBaseUrl.trim() ? { baseUrl: storyBaseUrl.trim() } : {}),
-            project: storyProjectKey.trim(),
-            token: tokenToSend,
-          },
-          { cache: "no-store" },
-        );
+        toast({
+          title:
+            run.status === "failed"
+              ? "Check for the pull request in the original import receipt"
+              : "Showing the original Story import receipt",
+        });
+        const receipt = document.getElementById(`import-run-${run.id}`);
+        receipt?.focus();
+        receipt?.scrollIntoView({ block: "nearest" });
       }
-      toast({ title: "Story import queued" });
-      await queryClient.invalidateQueries({
-        queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
-          workspace.id,
-        ),
-      });
     } catch (error) {
       if (error instanceof ApiError && isAuthoringReadinessError(error)) {
         toast({ title: error.message });
@@ -822,7 +844,13 @@ export function ImportPageView({
                 const isActive =
                   run.status === "queued" || run.status === "running";
                 const canRetry =
-                  run.status === "failed" || run.status === "cancelled";
+                  run.status === "cancelled" ||
+                  (run.status === "failed" &&
+                    !run.canRecoverReview &&
+                    !(
+                      run.kind === "stories" &&
+                      run.errorCode === "publication_result_uncertain"
+                    ));
                 const idxLabel =
                   run.kind === "code" && run.status === "succeeded"
                     ? indexStatusLabel(
@@ -836,6 +864,8 @@ export function ImportPageView({
                   <div
                     key={run.id}
                     className="rounded-lg border p-4 space-y-2"
+                    id={`import-run-${run.id}`}
+                    tabIndex={-1}
                     data-testid={`import-run-${run.id}`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -853,19 +883,42 @@ export function ImportPageView({
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        {isActive && (
+                        {run.canCancel && (
                           <Button
                             size="sm"
                             variant="outline"
                             disabled={
-                              (cancelImport.isPending &&
-                                cancelImport.variables?.importId === run.id) ||
-                              Boolean(run.cancelRequestedAt)
+                              cancelImport.isPending &&
+                              cancelImport.variables?.importId === run.id
                             }
                             onClick={() => handleCancel(run.id)}
                           >
                             <XCircleIcon data-icon="inline-start" />
-                            {run.cancelRequestedAt ? "Cancelling…" : "Cancel"}
+                            Cancel
+                          </Button>
+                        )}
+                        {isActive && run.cancelRequestedAt && (
+                          <span className="text-xs text-muted-foreground">
+                            Cancelling…
+                          </span>
+                        )}
+                        {run.canRecoverReview && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              recoverReview.isPending &&
+                              recoverReview.variables?.importId === run.id
+                            }
+                            onClick={() =>
+                              recoverReview.mutate({
+                                workspaceId: workspace.id,
+                                importId: run.id,
+                              })
+                            }
+                          >
+                            <RefreshCwIcon data-icon="inline-start" />
+                            Check for pull request
                           </Button>
                         )}
                         {canRetry && (
@@ -882,7 +935,12 @@ export function ImportPageView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                      <span>Stage: {STAGE_LABELS[run.stage] ?? run.stage}</span>
+                      <span>
+                        Stage:{" "}
+                        {run.stage === "publishing" && run.summary?.reviewBranch
+                          ? "Checking the pull request"
+                          : STAGE_LABELS[run.stage]}
+                      </span>
                       {run.progress.fetchedCount !== undefined && (
                         <span>Fetched: {run.progress.fetchedCount}</span>
                       )}
@@ -983,25 +1041,68 @@ export function ImportPageView({
                       </div>
                     )}
 
-                    {run.summary?.commitSha && !run.summary.pullRequestUrl && (
-                      <div className="text-xs text-muted-foreground">
-                        Atomic commit:{" "}
-                        {run.summary.commitUrl ? (
-                          <a
-                            href={browserForgeUrl(run.summary.commitUrl)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-mono text-primary underline"
-                          >
-                            {run.summary.commitSha.slice(0, 8)}
-                          </a>
+                    {run.contextIndexStatus && (
+                      <p className="text-xs text-muted-foreground">
+                        {run.contextIndexStatus === "completed" ? (
+                          <>
+                            Imported stories are available under{" "}
+                            <Link
+                              to="/$workspaceSlug/product"
+                              params={{ workspaceSlug: workspace.slug }}
+                              className="text-primary underline"
+                            >
+                              Published
+                            </Link>
+                            .
+                          </>
+                        ) : run.contextIndexStatus === "failed" ? (
+                          <>
+                            The import was published, but context indexing
+                            failed.{" "}
+                            {canCode ? (
+                              <>
+                                <Link
+                                  to="/$workspaceSlug/repositories"
+                                  params={{ workspaceSlug: workspace.slug }}
+                                  hash="context"
+                                  className="text-primary underline"
+                                >
+                                  Open the context source
+                                </Link>{" "}
+                                and select Synchronize to retry indexing.
+                              </>
+                            ) : (
+                              "Ask a workspace administrator to synchronize the context source."
+                            )}
+                          </>
+                        ) : run.contextIndexStatus === "unavailable" ? (
+                          "The current context index does not contain all imported content."
                         ) : (
-                          <span className="font-mono">
-                            {run.summary.commitSha.slice(0, 8)}
-                          </span>
+                          "The import was published and is waiting for context indexing."
                         )}
-                      </div>
+                      </p>
                     )}
+
+                    {run.summary?.commitSha &&
+                      run.summary.publicationMode === "direct" && (
+                        <div className="text-xs text-muted-foreground">
+                          Atomic commit:{" "}
+                          {run.summary.commitUrl ? (
+                            <a
+                              href={browserForgeUrl(run.summary.commitUrl)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-mono text-primary underline"
+                            >
+                              {run.summary.commitSha.slice(0, 8)}
+                            </a>
+                          ) : (
+                            <span className="font-mono">
+                              {run.summary.commitSha.slice(0, 8)}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                     {run.status === "failed" && (
                       <Alert variant="destructive">
@@ -1013,8 +1114,8 @@ export function ImportPageView({
                           {run.kind === "code" && (
                             <span className="block mt-1">
                               {run.summary?.pushStarted
-                                ? "Failure occurred after push started — confirm destructive replacement when retrying."
-                                : "Failure occurred before pushing — the managed repository was not modified."}
+                                ? "The push may have started. Check the managed repository and confirm replacement before retrying."
+                                : "Failure occurred before pushing. The managed repository was not modified."}
                             </span>
                           )}
                         </AlertDescription>

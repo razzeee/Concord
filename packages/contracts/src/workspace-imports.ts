@@ -82,6 +82,14 @@ export const workspaceImportStageSchema = z.enum([
 ]);
 export const jiraDeploymentSchema = z.enum(["cloud", "data_center"]);
 
+export const cancellableWorkspaceImportStages = [
+  "queued",
+  "validating",
+  "fetching",
+  "fetching_issues",
+  "mapping",
+] as const satisfies readonly z.infer<typeof workspaceImportStageSchema>[];
+
 export const workspaceImportWarningSchema = z
   .object({
     externalId: z.string().min(1).max(255),
@@ -256,6 +264,8 @@ export const workspaceImportRunSchema = z
     startedAt: z.string().datetime().nullable(),
     finishedAt: z.string().datetime().nullable(),
     cancelRequestedAt: z.string().datetime().nullable(),
+    canCancel: z.boolean(),
+    canRecoverReview: z.boolean(),
     applicationIndexStatus: workspaceImportIndexStatusSchema.nullable(),
     applicationIndexErrorCode: z.string().max(120).nullable(),
   })
@@ -267,6 +277,9 @@ export const workspaceImportListResponseSchema = z
       workspaceImportRunSchema.extend({
         currentIndexErrorCode: z.string().max(120).nullable(),
         browsableRevision: revisionSchema.nullable(),
+        contextIndexStatus: z
+          .enum(["pending", "completed", "failed", "unavailable"])
+          .nullable(),
       }),
     ),
   })

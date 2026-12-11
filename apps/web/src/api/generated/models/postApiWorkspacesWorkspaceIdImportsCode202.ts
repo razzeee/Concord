@@ -35,6 +35,8 @@ export type PostApiWorkspacesWorkspaceIdImportsCode202 = {
   startedAt: string | null;
   finishedAt: string | null;
   cancelRequestedAt: string | null;
+  canCancel: boolean;
+  canRecoverReview: boolean;
   applicationIndexStatus: PostApiWorkspacesWorkspaceIdImportsCode202ApplicationIndexStatus;
   applicationIndexErrorCode: string | null;
 };

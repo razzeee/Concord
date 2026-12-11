@@ -3026,10 +3026,30 @@ export const workspaceImports = pgTable(
       .notNull()
       .default({}),
     progress: jsonb("progress")
-      .$type<WorkspaceImportProgress>()
+      .$type<WorkspaceImportProgress & { attemptId?: string }>()
       .notNull()
       .default({}),
-    summary: jsonb("summary").$type<WorkspaceImportSummary | null>(),
+    summary: jsonb("summary").$type<
+      | (WorkspaceImportSummary & {
+          contextArtifacts?: {
+            stableId: string;
+            externalId: string;
+            externalUrl: string;
+            kind: "feature" | "story";
+          }[];
+          reviewRecoveryJobId?: string;
+          reviewCreateStarted?: boolean;
+          projectReferences?: string[];
+          reviewSource?: {
+            connectionId: string;
+            forgeUrl: string;
+            provider: string;
+            fullName: string;
+            ref: string;
+          };
+        })
+      | null
+    >(),
     warnings: jsonb("warnings")
       .$type<WorkspaceImportWarning[]>()
       .notNull()

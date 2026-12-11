@@ -657,6 +657,8 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
             id: 100,
             iid: 1,
             title: "First issue",
+            project_id: 42,
+            references: { full: "grp/proj#1" },
             description: "First body",
             state: "opened",
             web_url: "https://gitlab.example.com/grp/proj/-/issues/1",
@@ -690,6 +692,9 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       },
     );
     expect(sawOffsetFallback).toBe(true);
+    expect(
+      issues.find((issue) => issue.externalId === "#1")?.projectReferences,
+    ).toEqual(["42", "grp/proj"]);
     expect(
       issues.some((i) => i.kind === "feature" && i.title === "Payments Epic"),
     ).toBe(true);

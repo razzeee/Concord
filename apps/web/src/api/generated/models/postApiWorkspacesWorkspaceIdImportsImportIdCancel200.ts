@@ -35,6 +35,8 @@ export type PostApiWorkspacesWorkspaceIdImportsImportIdCancel200 = {
   startedAt: string | null;
   finishedAt: string | null;
   cancelRequestedAt: string | null;
+  canCancel: boolean;
+  canRecoverReview: boolean;
   applicationIndexStatus: PostApiWorkspacesWorkspaceIdImportsImportIdCancel200ApplicationIndexStatus;
   applicationIndexErrorCode: string | null;
 };

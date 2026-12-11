@@ -29,6 +29,175 @@ function createWorkspacePayload(role: "admin" | "product_owner" | "viewer") {
 }
 
 test.describe("Workspace Import", () => {
+  test("recovers a reloaded Story review and follows direct publication through context indexing", async ({
+    page,
+  }) => {
+    const reviewId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const directId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const revision = "a".repeat(40);
+    const context = {
+      id: WORKSPACE_ID,
+      kind: "context",
+      url: "https://git.example/acme/context.git",
+      ref: "main",
+      revision,
+      status: "current",
+    };
+    const common = {
+      workspaceId: WORKSPACE_ID,
+      kind: "stories",
+      provider: "github",
+      canCancel: false,
+      progress: {},
+      warnings: [],
+    };
+    const review = {
+      ...common,
+      id: reviewId,
+      status: "running",
+      stage: "publishing",
+      canRecoverReview: false,
+      sourceConfig: { repository: "acme/review" },
+      summary: { publicationMode: "forge_review", commitSha: revision },
+      errorCode: null as string | null,
+    };
+    const direct = {
+      ...common,
+      id: directId,
+      status: "succeeded",
+      stage: "completed",
+      sourceConfig: { repository: "acme/direct" },
+      summary: { publicationMode: "direct", commitSha: revision },
+      contextIndexStatus: "pending",
+    };
+    const posts: string[] = [];
+    const reviewUrl = "https://git.example/acme/context/pulls/7";
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (route.request().method() === "POST") {
+          posts.push(path);
+          if (path === `${BASE}/imports/stories`) {
+            expect(route.request().postDataJSON().repository).toBe(
+              "acme/review",
+            );
+            return route.fulfill({ status: 202, json: review });
+          }
+          if (path === `${BASE}/imports/${reviewId}/recover-review`) {
+            expect(route.request().postData()).toBeNull();
+            Object.assign(review, {
+              canRecoverReview: false,
+              status: "succeeded",
+              stage: "completed",
+              summary: {
+                ...review.summary,
+                pullRequestNumber: 7,
+                pullRequestUrl: reviewUrl,
+              },
+            });
+            return route.fulfill({ status: 204 });
+          }
+          if (path === `${BASE}/repositories/context/synchronize`) {
+            direct.contextIndexStatus = "completed";
+            return route.fulfill({ status: 202, json: context });
+          }
+        }
+        if (path === `${BASE}/events`)
+          return route.fulfill({ contentType: "text/event-stream", body: "" });
+        if (path === `${BASE}/git-forge`)
+          return route.fulfill({
+            status: 404,
+            json: { error: { code: "not_found" } },
+          });
+        const responses: Record<string, unknown> = {
+          "/api/session": {
+            user: {
+              id: WORKSPACE_ID,
+              name: "Admin",
+              email: "admin@example.com",
+            },
+          },
+          "/api/workspaces": [
+            {
+              ...createWorkspacePayload("admin"),
+              contextPublicationMode: "direct",
+            },
+          ],
+          [`${BASE}/repositories`]: [context],
+          [`${BASE}/imports`]: { imports: [review, direct] },
+          [`${BASE}/imports/code/preflight`]: {
+            ready: false,
+            state: "not_ready",
+          },
+          [`${BASE}/artifacts`]: { artifacts: [], indexStatus: "current" },
+        };
+        return route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
+
+    const receiptUrl = "/acme-product/repositories/import";
+    await page.goto(receiptUrl);
+    const reviewReceipt = page.getByTestId(`import-run-${reviewId}`);
+    const directReceipt = page.getByTestId(`import-run-${directId}`);
+    await expect(reviewReceipt).toContainText("Publishing canonical context");
+    await expect(
+      reviewReceipt.getByRole("button", { name: "Cancel" }),
+    ).toHaveCount(0);
+    await expect(directReceipt).toContainText("waiting for context indexing");
+
+    Object.assign(review, {
+      status: "failed",
+      stage: "failed",
+      errorCode: "review_result_uncertain",
+      canRecoverReview: true,
+    });
+    direct.contextIndexStatus = "failed";
+    await page.reload();
+    await expect(
+      reviewReceipt.getByRole("button", { name: "Retry" }),
+    ).toHaveCount(0);
+    await page.getByLabel("Repository (owner/repo)").fill("acme/review");
+    const token = page.getByLabel("One-time PAT / API token");
+    await token.fill("unused-replay-token");
+    await page.getByRole("button", { name: "Start story import" }).click();
+    await expect(reviewReceipt).toBeFocused();
+    await expect(token).toHaveValue("");
+    await reviewReceipt
+      .getByRole("button", { name: "Check for pull request" })
+      .click();
+    await expect(
+      reviewReceipt.getByRole("link", { name: "Review Pull Request #7" }),
+    ).toHaveAttribute("href", reviewUrl);
+    await expect(directReceipt).toContainText("context indexing failed");
+    await directReceipt
+      .getByRole("link", { name: "Open the context source" })
+      .click();
+    await expect(page).toHaveURL(/repositories#context$/);
+    await page
+      .locator("#context")
+      .getByRole("button", { name: "Synchronize" })
+      .click();
+    await expect
+      .poll(() => posts)
+      .toEqual([
+        `${BASE}/imports/stories`,
+        `${BASE}/imports/${reviewId}/recover-review`,
+        `${BASE}/repositories/context/synchronize`,
+      ]);
+
+    await page.goto(receiptUrl);
+    await page.reload();
+    await expect(
+      reviewReceipt.getByRole("link", { name: "Review Pull Request #7" }),
+    ).toHaveAttribute("href", reviewUrl);
+    await directReceipt.getByRole("link", { name: "Published" }).click();
+    await expect(page.getByRole("tab", { name: /Published/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+  });
+
   test("opens indexed Code and recovers the primary source from a reloaded import receipt", async ({
     page,
   }) => {
@@ -671,6 +840,7 @@ test.describe("Workspace Import", () => {
             provider: body.provider,
             status: "running",
             stage: "fetching_issues",
+            canCancel: true,
             sourceConfig: {
               repository: body.repository,
               baseUrl: body.baseUrl,
@@ -703,6 +873,7 @@ test.describe("Workspace Import", () => {
             target.cancelRequestedAt = new Date().toISOString();
             target.status = "cancelled";
             target.stage = "cancelled";
+            target.canCancel = false;
           }
           return route.fulfill({ status: 200, json: target });
         }
@@ -716,6 +887,7 @@ test.describe("Workspace Import", () => {
           if (runningStory && pollCount >= 3) {
             runningStory.status = "succeeded";
             runningStory.stage = "completed";
+            runningStory.canCancel = false;
             runningStory.summary = {
               provider: "github",
               publicationMode: "forgejo_review",

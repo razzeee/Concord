@@ -374,6 +374,7 @@ export * from './getApiWorkspacesWorkspaceIdGitForgeRepositories200Item';
 export * from './getApiWorkspacesWorkspaceIdImports200';
 export * from './getApiWorkspacesWorkspaceIdImports200ImportsItem';
 export * from './getApiWorkspacesWorkspaceIdImports200ImportsItemApplicationIndexStatus';
+export * from './getApiWorkspacesWorkspaceIdImports200ImportsItemContextIndexStatus';
 export * from './getApiWorkspacesWorkspaceIdImports200ImportsItemKind';
 export * from './getApiWorkspacesWorkspaceIdImports200ImportsItemProgress';
 export * from './getApiWorkspacesWorkspaceIdImports200ImportsItemProvider';

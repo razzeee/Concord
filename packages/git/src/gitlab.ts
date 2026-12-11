@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { commitShaSchema, type CommitStatus } from "@concord/contracts";
 import {
   GitForgeError,
+  GitForgePullRequestRejectedError,
   GitForgeRequestError,
   type GitForgeConnection,
   type GitForgeProvider,
@@ -9,6 +10,7 @@ import {
   type GitForgePullRequestDetail,
   type GitForgePullRequestEvent,
   type GitForgePullRequestFile,
+  type GitForgePullRequestIdentity,
   type GitForgePullRequestReviewEvent,
   type GitForgePushEvent,
   type GitForgeRepository,
@@ -616,6 +618,43 @@ export function createGitLabProvider(
     return { id, username };
   };
 
+  const operationMarker = (operationId: string) =>
+    `<!-- concord-operation: ${operationId} -->`;
+  const findPullRequest = async (
+    input: GitForgePullRequestIdentity,
+    allowOpenMatch: boolean,
+  ) => {
+    const marker = operationMarker(input.operationId);
+    let openMatch: GitForgePullRequest | null = null;
+    for (let page = 1; ; page += 1) {
+      const response = await request(
+        "GET",
+        `${projectPath(input.fullName)}/merge_requests?state=all&source_branch=${encodeURIComponent(input.head)}&target_branch=${encodeURIComponent(input.base)}&per_page=50&page=${page}`,
+      );
+      const body = await readJson(response);
+      if (!Array.isArray(body)) {
+        throw new GitForgeError("git_forge_unavailable");
+      }
+      for (const item of body) {
+        if (
+          !isRecord(item) ||
+          item.source_branch !== input.head ||
+          item.target_branch !== input.base
+        )
+          continue;
+        if (
+          typeof item.description === "string" &&
+          item.description.includes(marker)
+        )
+          return parseMergeRequestCore(item);
+        if (allowOpenMatch && !openMatch && item.state === "opened")
+          openMatch = parseMergeRequestCore(item);
+      }
+      if (body.length < 50 && !response.headers.get("x-next-page"))
+        return openMatch;
+    }
+  };
+
   return {
     type: "gitlab",
     testConnection: loadAccount,
@@ -727,39 +766,21 @@ export function createGitLabProvider(
       return { id: createdId };
     },
 
+    findOperationPullRequest(input) {
+      return findPullRequest(input, false);
+    },
+
     async ensurePullRequest(input) {
       const mrsPath = `${projectPath(input.fullName)}/merge_requests`;
-      const marker = `<!-- concord-operation: ${input.operationId} -->`;
+      const marker = operationMarker(input.operationId);
       const description = input.body.includes(marker)
         ? input.body
         : `${input.body}\n\n${marker}`;
 
-      const findExisting = async (): Promise<GitForgePullRequest | null> => {
-        const response = await request(
-          "GET",
-          `${mrsPath}?state=all&source_branch=${encodeURIComponent(input.head)}&target_branch=${encodeURIComponent(input.base)}&per_page=50`,
-        );
-        const body = await readJson(response);
-        if (!Array.isArray(body)) {
-          throw new GitForgeError("git_forge_unavailable");
-        }
-        const byMarker = body.find(
-          (item) =>
-            isRecord(item) &&
-            typeof item.description === "string" &&
-            item.description.includes(marker),
-        );
-        if (byMarker) return parseMergeRequestCore(byMarker);
-        const openMatch = body.find(
-          (item) => isRecord(item) && item.state === "opened",
-        );
-        if (openMatch) return parseMergeRequestCore(openMatch);
-        return null;
-      };
-
-      const existing = await findExisting();
+      const existing = await findPullRequest(input, !input.matchOperationOnly);
       if (existing) return existing;
 
+      await input.beforeCreate?.();
       const created = await request(
         "POST",
         mrsPath,
@@ -769,13 +790,16 @@ export function createGitLabProvider(
           title: input.title,
           description,
         },
-        [409],
+        input.matchOperationOnly ? [400, 404, 409, 422] : [409],
       );
       if (created.status === 409) {
-        const raced = await findExisting();
+        const raced = await findPullRequest(input, !input.matchOperationOnly);
         if (raced) return raced;
+        if (input.matchOperationOnly)
+          throw new GitForgePullRequestRejectedError();
         throw new GitForgeError("git_forge_unavailable");
       }
+      if (!created.ok) throw new GitForgePullRequestRejectedError();
       return parseMergeRequestCore(await readJson(created));
     },
 

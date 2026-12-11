@@ -116,6 +116,7 @@ import {
   processApplicationIndex,
   processContextDraftPublication,
   processContextIndex,
+  recordUnstartedContextIndexFailure,
   processContextReviewOpening,
   processForgejoWebhookDelivery,
   processRepositorySynchronization,
@@ -200,6 +201,31 @@ integration("workspace worker durability", () => {
   let workspaceId: string;
   let userId: string;
   const encryptionKey = Buffer.alloc(32, 9).toString("base64");
+
+  test("reuses the same queue job when Story import outbox dispatch is replayed", async () => {
+    const boss = new PgBoss(databaseUrl!);
+    await boss.start();
+    const importId = crypto.randomUUID();
+    try {
+      await boss.createQueue("workspace-import");
+      await database.db.insert(jobOutbox).values({
+        id: importId,
+        queue: "workspace-import",
+        payload: { workspaceId, importId },
+      });
+      await dispatchOutbox(database.db, boss);
+      await database.db
+        .update(jobOutbox)
+        .set({ dispatchedAt: null })
+        .where(eq(jobOutbox.id, importId));
+      await dispatchOutbox(database.db, boss);
+      const jobs = await boss.findJobs("workspace-import", { key: importId });
+      expect(jobs.map((job) => job.id)).toEqual([importId]);
+    } finally {
+      await boss.deleteJob("workspace-import", importId);
+      await boss.stop();
+    }
+  });
 
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
@@ -6237,12 +6263,26 @@ integration("workspace worker durability", () => {
     );
     await interruptedReaderStarted;
 
+    const newReader = vi.fn(async () => ({
+      revision: interruptedRevision,
+      files: [],
+    }));
     await processContextIndex(
       database.db,
       interruptedInput,
-      "interrupted-index",
-      async () => ({ revision: interruptedRevision, files: [] }),
+      "manual-retry",
+      newReader,
       encryptionKey,
+      async () => false,
+    );
+    expect(newReader).not.toHaveBeenCalled();
+    await processContextIndex(
+      database.db,
+      interruptedInput,
+      "manual-retry",
+      newReader,
+      encryptionKey,
+      async (jobId) => jobId === "interrupted-index",
     );
     releaseInterruptedReader();
     await interruptedAttempt;
@@ -6266,6 +6306,58 @@ integration("workspace worker durability", () => {
           attempts: 2,
           errorCode: null,
         }),
+      ]),
+    );
+    const unstartedRevision = "d".repeat(40);
+    await database.db
+      .update(repositoryConnections)
+      .set({ currentRevision: unstartedRevision })
+      .where(eq(repositoryConnections.id, connection!.id));
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: connection!.id,
+      operationId: crypto.randomUUID(),
+      revision: unstartedRevision,
+      url: connection!.url!,
+      ref: connection!.ref!,
+      sourceTimestamp: new Date(),
+    });
+    const unstartedInput = { ...interruptedInput, revision: unstartedRevision };
+    await recordUnstartedContextIndexFailure(
+      database.db,
+      unstartedInput,
+      "never-started",
+    );
+    await recordUnstartedContextIndexFailure(
+      database.db,
+      unstartedInput,
+      "never-started",
+    );
+    expect(
+      await database.db
+        .select()
+        .from(contextIndexRuns)
+        .where(eq(contextIndexRuns.revision, unstartedRevision)),
+    ).toEqual([
+      expect.objectContaining({
+        status: "failed",
+        errorCode: "context_index_interrupted",
+      }),
+    ]);
+    await processContextIndex(
+      database.db,
+      unstartedInput,
+      "retry",
+      async () => ({ revision: unstartedRevision, files: [] }),
+      encryptionKey,
+    );
+    expect(
+      await database.db
+        .select()
+        .from(contextIndexRuns)
+        .where(eq(contextIndexRuns.revision, unstartedRevision)),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ status: "completed", current: true }),
       ]),
     );
   });

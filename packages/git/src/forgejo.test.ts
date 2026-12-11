@@ -591,7 +591,7 @@ describe("createForgejoProvider", () => {
   });
 
   it("reuses an open or closed pull request with the same head, base, and operation marker", async () => {
-    const otherPullRequests = Array.from({ length: 50 }, (_, index) =>
+    const otherPullRequests = Array.from({ length: 2 }, (_, index) =>
       pullRequestPayload({
         id: index + 1,
         number: index + 1,
@@ -606,17 +606,21 @@ describe("createForgejoProvider", () => {
     });
     const request = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(otherPullRequests))
+      .mockResolvedValueOnce(
+        Response.json(otherPullRequests, {
+          headers: {
+            link: '<https://forge.example.test/api/v1/repos/product/context/pulls?page=2>; rel="next"',
+          },
+        }),
+      )
       .mockResolvedValueOnce(Response.json([existing]));
 
     const pullRequest = await createForgejoProvider(
       "https://forge.example.test",
       "token",
       request,
-    ).ensurePullRequest({
+    ).findOperationPullRequest({
       fullName: "product team/context repo",
-      title: "Update product context",
-      body: "Published by Concord",
       head: "concord/draft-42",
       base: "main",
       operationId: "operation-42",

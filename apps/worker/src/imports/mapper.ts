@@ -120,6 +120,8 @@ export interface MappedContextBatch {
   files: Array<{
     path: string;
     content: string;
+    stableId: string;
+    externalUrl: string;
     kind: "feature" | "story";
     externalId: string;
   }>;
@@ -190,12 +192,7 @@ export function mapExternalIssuesToContextBatch(
   const featureIdByExternal = new Map<string, string>(
     existingFeatureIdByExternal,
   );
-  const candidates: Array<{
-    path: string;
-    content: string;
-    kind: "feature" | "story";
-    externalId: string;
-  }> = [];
+  const candidates: MappedContextBatch["files"] = [];
 
   for (const feature of rawFeatures) {
     const key = `${feature.provider}\0${feature.externalId}`;
@@ -231,6 +228,8 @@ export function mapExternalIssuesToContextBatch(
     });
     candidates.push({
       path: `context/product/features/${id}.md`,
+      stableId: id,
+      externalUrl: feature.externalUrl,
       content: `${frontmatter}\n${body}\n`,
       kind: "feature",
       externalId: feature.externalId,
@@ -306,6 +305,8 @@ export function mapExternalIssuesToContextBatch(
     const markdown = `## Description\n\n${description}\n\n## Acceptance criteria\n\n${normalized.acceptanceCriteria}\n`;
     candidates.push({
       path: `context/product/stories/${id}.md`,
+      stableId: id,
+      externalUrl: story.externalUrl,
       content: `${frontmatter}\n${markdown}`,
       kind: "story",
       externalId: story.externalId,
