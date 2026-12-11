@@ -38,8 +38,8 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { MarkdownSource } from "@/components/markdown-editor";
 import { RichCombobox } from "@/components/rich-combobox";
 import {
   buildStoryInlineFindings,
@@ -649,9 +649,8 @@ export function StoryForm({
                   <FieldLabel htmlFor="story-markdown">
                     Markdown body
                   </FieldLabel>
-                  <Textarea
+                  <MarkdownSource
                     id="story-markdown"
-                    className="min-h-72 font-mono text-sm"
                     value={artifact.markdown}
                     onChange={(event) => {
                       setSectionSource(event.target.value);
@@ -676,10 +675,10 @@ export function StoryForm({
                         onSelectFinding={onSelectFinding}
                       />
                     </div>
-                    <Textarea
+                    <MarkdownSource
                       ref={descriptionRef}
                       id="story-description"
-                      className="min-h-36 font-mono text-sm"
+                      className="min-h-36"
                       placeholder="Describe the user problem, context, and intended outcome..."
                       disabled={projection.errors.length > 0}
                       value={bodyFields.description}
@@ -703,10 +702,10 @@ export function StoryForm({
                         onSelectFinding={onSelectFinding}
                       />
                     </div>
-                    <Textarea
+                    <MarkdownSource
                       ref={criteriaRef}
                       id="story-criteria"
-                      className="min-h-36 font-mono text-sm"
+                      className="min-h-36"
                       placeholder="- Given ... when ... then ..."
                       disabled={projection.errors.length > 0}
                       value={bodyFields.acceptanceCriteria}

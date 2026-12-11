@@ -341,18 +341,21 @@ test("recovers a document while its custom repository path is incomplete", async
 }) => {
   await page.goto("/product-workspace/drafts/new");
   await page.getByLabel("Title", { exact: true }).fill("Card refunds");
-  await page
-    .getByLabel("Content (Markdown)")
-    .fill("Refunds take three business days.");
+  const markdown = "## Refund timing\n\nRefunds take three business days.";
+  const editor = page.getByLabel("Content (Markdown)");
+  const previewHeading = page
+    .getByRole("region", { name: "Live preview" })
+    .getByRole("heading", { name: "Refund timing" });
+  await editor.fill(markdown);
+  await expect(previewHeading).toBeVisible();
   await page.getByRole("button", { name: /Git metadata/ }).click();
   await page.getByLabel("Repository path").fill("context/product/features/");
   await page.goto("/product-workspace/artifacts");
   await page
     .getByRole("link", { name: "Restore unsaved edits: Card refunds" })
     .click();
-  await expect(page.getByLabel("Content (Markdown)")).toHaveValue(
-    "Refunds take three business days.",
-  );
+  await expect(editor).toHaveValue(markdown);
+  await expect(previewHeading).toBeVisible();
   await page.getByRole("button", { name: /Git metadata/ }).click();
   await expect(page.getByLabel("Repository path")).toHaveValue(
     "context/product/features/",
