@@ -4,6 +4,7 @@ import { copyFile, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import * as interactive from "@concord/agents/interactive";
 import { createSession, sessionCookieName } from "@concord/auth";
 import {
   createDatabase,
@@ -15,7 +16,7 @@ import {
   workspaces,
 } from "@concord/database";
 import { eq, inArray } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createApp } from "./app.js";
 import {
   closeInteractiveSession,
@@ -519,25 +520,50 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
       } finally {
         submittedJournal.close();
       }
-      const rail = await app.inject({
-        url: `/api/workspaces/${workspaceId}/workbench/threads`,
-        headers: { cookie: readerCookie },
+      let resumeBackfill!: () => void;
+      const backfillPaused = new Promise<void>((resolve) => {
+        resumeBackfill = resolve;
       });
-      expect(rail.headers["x-concord-next-cursor"]).toBeDefined();
-      expect(rail.json()).not.toContainEqual(
-        expect.objectContaining({ id: historical.id }),
-      );
+      const readBatch = interactive.readInteractiveSearchBatch;
+      const backfill = vi
+        .spyOn(interactive, "readInteractiveSearchBatch")
+        .mockImplementation(async (...args) => {
+          const [storagePath, state] = args;
+          if (
+            storagePath === historical.storagePath &&
+            state.beforeEntryId !== null
+          ) {
+            await backfillPaused;
+          }
+          return readBatch(...args);
+        });
+      try {
+        const rail = await app.inject({
+          url: `/api/workspaces/${workspaceId}/workbench/threads`,
+          headers: { cookie: readerCookie },
+        });
+        expect(rail.headers["x-concord-next-cursor"]).toBeDefined();
+        expect(rail.json()).not.toContainEqual(
+          expect.objectContaining({ id: historical.id }),
+        );
 
-      await expect
-        .poll(
-          async () => (await search(readerCookie, "bronze sprocket")).json(),
-          { timeout: 10_000 },
-        )
-        .toMatchObject({ complete: false, total: 1 });
-      expect(
-        (await search(readerCookie, "copper sprocket")).json(),
-      ).toMatchObject({ complete: false, total: 0 });
-      historical.append(352, "pi.assistant", content("New brass sprocket"));
+        await expect
+          .poll(
+            async () => (await search(readerCookie, "bronze sprocket")).json(),
+            { timeout: 10_000 },
+          )
+          .toMatchObject({ complete: false, total: 1 });
+        expect(
+          (await search(readerCookie, "steel sprocket")).json(),
+        ).toMatchObject({ complete: false, total: 0 });
+        expect(
+          (await search(readerCookie, "copper sprocket")).json(),
+        ).toMatchObject({ complete: false, total: 0 });
+        historical.append(352, "pi.assistant", content("New brass sprocket"));
+      } finally {
+        resumeBackfill();
+        backfill.mockRestore();
+      }
       await app.close();
       historical.append(
         353,
