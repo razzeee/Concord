@@ -452,6 +452,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
         botId,
         workspaceId,
         "Saturday import",
+        false,
       );
       const empty = await createThread();
       await database.db.insert(interactiveThreads).values(
@@ -474,6 +475,7 @@ describe.skipIf(!databaseUrl)("Workbench message search", () => {
           updatedAt: new Date("2025-01-01"),
         })
         .where(eq(interactiveThreads.id, historical.id));
+      historical.initialize();
       const content = (text: string) => [{ content: [{ type: "text", text }] }];
       historical.append(2, "pi.user", content("Rebuilt steel sprocket"));
       historical.append(
