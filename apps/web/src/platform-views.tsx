@@ -132,6 +132,12 @@ import {
 } from "./components/ui/native-select.js";
 import { encodeRepoPath, useWorkspaceSlug } from "@/lib/workspace-route";
 
+const pullRequestDate = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+});
+
 function impactEvidenceLinks(workspaceSlug: string, report: RequirementImpact) {
   const root = `${window.location.origin}/${workspaceSlug}`;
   return {
@@ -3282,6 +3288,23 @@ export function DeliveryHubView({
             <span>#{pr.number}</span>
             <span className="capitalize">{pr.state}</span>
             <span className="truncate font-mono">{pr.headRef}</span>
+          </span>
+          <span className="mt-1 flex flex-wrap gap-x-4 text-xs text-muted-foreground empty:hidden">
+            {Object.entries({
+              Created: pr.createdAt,
+              "Last updated": pr.updatedAt,
+            }).map(([label, iso]) => {
+              const timestamp = Date.parse(iso);
+              if (Number.isNaN(timestamp)) return null;
+              return (
+                <span key={label}>
+                  {label}{" "}
+                  <time dateTime={iso} title={formatExactTime(iso)}>
+                    {pullRequestDate.format(timestamp)}
+                  </time>
+                </span>
+              );
+            })}
           </span>
         </div>
         <div className="col-start-2 flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground sm:col-start-auto">

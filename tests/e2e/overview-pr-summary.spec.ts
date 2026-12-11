@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const secondary = "e702ed96-1052-47bf-9132-242e005587ec";
+const createdAt = "2026-11-30T09:30:00Z";
+const updatedAt = "2026-12-03T16:45:00Z";
+
 async function openOverview(
   page: Page,
   scenario: "outage" | "request error" | "not connected" | "empty" | "recent",
@@ -74,13 +77,15 @@ async function openOverview(
               }),
           delivery: { unavailable: scenario === "outage" },
           pullRequests:
-            scenario === "recent" && !searchParams.has("delivery")
+            scenario === "recent" && fullName !== "team/mobile"
               ? ["open", "closed", "merged"].map((state, index) => ({
                   number: index + 1,
                   title: `Change ${index + 1}`,
                   state,
                   headRef: "topic",
                   url: `https://forge.example/team/web/pulls/${index + 1}`,
+                  createdAt,
+                  updatedAt,
                 }))
               : fullName === "team/mobile" &&
                   searchParams.get("include") === "41"
@@ -142,6 +147,23 @@ test("Overview reports a disconnected primary application", async ({
   await expect(
     page.getByText(/the primary application repository is not connected/),
   ).toBeVisible();
+});
+test("Recent pull requests show creation and last update dates", async ({
+  page,
+}) => {
+  const { card } = await openOverview(page, "recent");
+  await card.click();
+  await page
+    .getByRole("combobox", { name: "Repository under review" })
+    .selectOption("context");
+  await expect(page.getByText("team/docs", { exact: true })).toBeVisible();
+  const row = page.getByRole("link", { name: /^Change 1 / });
+  const created = row.getByText(/^Created /);
+  const updated = row.getByText(/^Last updated /);
+  await expect(created).toBeVisible();
+  await expect(updated).toBeVisible();
+  await expect(created.locator("time")).toHaveAttribute("datetime", createdAt);
+  await expect(updated.locator("time")).toHaveAttribute("datetime", updatedAt);
 });
 test("Overview leads to the secondary repository's forge list and pinned review", async ({
   page,
