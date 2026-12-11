@@ -2499,14 +2499,17 @@ export function InteractiveWorkbenchPanel({
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Link
-                    to="/$workspaceSlug/agents"
-                    params={{ workspaceSlug }}
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
                     aria-label="Configure agents"
-                    className={cn(
-                      buttonVariants({ size: "icon-xs", variant: "ghost" }),
-                      "text-muted-foreground hover:text-foreground",
-                    )}
+                    className="text-muted-foreground hover:text-foreground"
+                    render={
+                      <Link
+                        to="/$workspaceSlug/agents"
+                        params={{ workspaceSlug }}
+                      />
+                    }
                   />
                 }
               >

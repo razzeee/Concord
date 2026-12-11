@@ -72,14 +72,27 @@ function EmptyMedia({
   );
 }
 
-function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
+const emptyTitleVariants = cva(
+  "font-heading text-sm font-medium tracking-tight",
+  {
+    variants: {
+      variant: {
+        default: "",
+        section: "text-base font-semibold",
+      },
+    },
+  },
+);
+
+function EmptyTitle({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & VariantProps<typeof emptyTitleVariants>) {
   return (
     <div
       data-slot="empty-title"
-      className={cn(
-        "font-heading text-sm font-medium tracking-tight",
-        className,
-      )}
+      className={cn(emptyTitleVariants({ variant, className }))}
       {...props}
     />
   );

@@ -64,6 +64,7 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  surfaceCard,
 } from "@/components/ui/card";
 import {
   Empty,
@@ -90,10 +91,8 @@ import {
   ErrorAlert,
   pagePad,
   pageTitle,
-  sectionTitle,
   SourceNotice,
   studioContainer,
-  surfaceCard,
   WorkspaceShell,
 } from "@/lib/page-primitives";
 import {
@@ -500,7 +499,7 @@ export function DocumentsPage({
                   sourceRevision={artifacts.data.sourceRevision}
                   indexStatus={artifacts.data.indexStatus}
                 />
-                <Card className={`overflow-hidden ${surfaceCard}`}>
+                <Card variant="surface">
                   <CardContent className="p-0">
                     {artifacts.data.artifacts.length > 0 ? (
                       <ul className="divide-y divide-border/70">
@@ -561,7 +560,7 @@ export function DocumentsPage({
                     ) : (
                       <Empty className="border-0 py-14">
                         <EmptyHeader>
-                          <EmptyTitle className={sectionTitle}>
+                          <EmptyTitle variant="section">
                             No documents match
                           </EmptyTitle>
                           <EmptyDescription>

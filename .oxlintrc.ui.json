@@ -5,6 +5,7 @@
   "ignorePatterns": ["apps/web/src/api/generated/**"],
   "rules": {
     "shadcn/no-raw-colors": "error",
-    "shadcn/no-unknown-classes": "error"
+    "shadcn/no-unknown-classes": "error",
+    "shadcn/require-static-classes": "error"
   }
 }

@@ -17,10 +17,6 @@ export const pageTitle =
   "text-[1.625rem] sm:text-[2rem] font-semibold tracking-[-0.025em] leading-[1.15]";
 export const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 export const studioContainer = "mx-auto w-full max-w-[1320px]";
-export const surfaceCard = "border-border/80 ring-border/80 bg-card/70";
-export const inspectorCard = "border-border/80 ring-border/80 bg-card/55";
-export const cardHeaderBorder = "border-b border-border/70 pb-4";
-export const cardSectionTitle = "text-[0.95rem] font-semibold tracking-tight";
 export const sectionTitle = "text-base font-semibold tracking-tight";
 export const eyebrow = "text-xs font-medium text-muted-foreground";
 export const pin =
