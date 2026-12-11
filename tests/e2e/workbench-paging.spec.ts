@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("pages earlier Workbench transcript entries and deduplicates live SSE updates", async ({
+test("pages and refreshes Workbench history without mixing live updates across threads", async ({
   page,
 }) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
@@ -14,13 +14,25 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
     updatedAt: new Date().toISOString(),
   };
   const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+  const secondThread = {
+    ...thread,
+    id: "04fbd4a1-9fd9-46e1-a763-9199692081d8",
+    number: 2,
+    title: "Another debugging thread",
+  };
   const requestedCursors: string[] = [];
+  let secondThreadRequests = 0;
+  const refreshedPage = Promise.withResolvers<void>();
+  const refreshRequested = Promise.withResolvers<void>();
 
   await page.addInitScript(() => {
     const NativeEventSource = window.EventSource;
     window.EventSource = class extends NativeEventSource {
       constructor(url: string | URL, init?: EventSourceInit) {
         super(url, init);
+        this.addEventListener("error", (event) =>
+          event.stopImmediatePropagation(),
+        );
         window.addEventListener("fixture-stream-update", (event) =>
           this.dispatchEvent(
             new MessageEvent("update", {
@@ -29,24 +41,66 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
           ),
         );
       }
+
+      override removeEventListener(
+        ...args: Parameters<EventSource["removeEventListener"]>
+      ) {
+        if (args[0] === "thread_updated") {
+          this.dispatchEvent(new MessageEvent("thread_updated"));
+        }
+        if (args[0] === "stream_error") {
+          this.dispatchEvent(
+            new MessageEvent("stream_error", {
+              data: JSON.stringify({
+                message: "Old thread stream failed",
+                recoverable: false,
+              }),
+            }),
+          );
+        }
+        super.removeEventListener(...args);
+      }
     };
   });
 
   await page.route("**/api/**", async (route) => {
     const url = new URL(route.request().url());
     const path = url.pathname;
+    if (path === `${root}/${secondThread.id}`) secondThreadRequests += 1;
     if (path.endsWith("/stream")) {
       return route.fulfill({ status: 204 });
+    }
+    if (path === `${root}/${secondThread.id}/entries`) {
+      return route.fulfill({
+        json: {
+          items: [
+            { id: "1", kind: "user", text: "Second thread earlier entry" },
+          ],
+          beforeEntryId: null,
+          hasEarlier: false,
+        },
+      });
     }
     if (path === `${root}/${thread.id}/entries`) {
       const before = url.searchParams.get("before") ?? "";
       requestedCursors.push(before);
       if (before === "50") {
+        const refreshing = requestedCursors.length > 1;
+        if (refreshing) {
+          refreshRequested.resolve();
+          await refreshedPage.promise;
+        }
         return route.fulfill({
           json: {
             items: [
               { id: "49", kind: "user", text: "Page 1 user question" },
-              { id: "50", kind: "assistant", text: "Page 1 assistant reply" },
+              {
+                id: "50",
+                kind: "assistant",
+                text: refreshing
+                  ? "Refreshed earlier reply"
+                  : "Page 1 assistant reply",
+              },
               { id: "51", kind: "user", text: "Latest user question" },
             ],
             beforeEntryId: "48",
@@ -104,7 +158,23 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
       [`/api/workspaces/${workspaceId}/agents/models`]: [],
       [`/api/workspaces/${workspaceId}/code-reviews`]: [],
       [`${root}/${thread.id}/skills`]: [],
-      [root]: [thread],
+      [root]: [thread, secondThread],
+      [`${root}/${secondThread.id}`]: {
+        thread: secondThread,
+        view: {
+          busy: false,
+          compacting: false,
+          streamingText: "",
+          activeTools: [],
+          pendingQuestions: [],
+          queuedInputs: 0,
+          beforeEntryId: "2",
+          hasEarlier: true,
+          items: [{ id: "2", kind: "assistant", text: "Second thread reply" }],
+        },
+        diff: { changedFiles: [], diff: "", headSha: null },
+        commands: [],
+      },
       [`${root}/${thread.id}`]: {
         thread,
         view: {
@@ -168,4 +238,27 @@ test("pages earlier Workbench transcript entries and deduplicates live SSE updat
   await expect(page.getByText("Origin prompt from start")).toBeVisible();
   await expect(loadEarlier).toHaveCount(0);
   expect(requestedCursors).toEqual(["50", "48"]);
+  const rail = page.getByRole("complementary", { name: "Stories and threads" });
+  const railToggle = rail.getByRole("button", { name: /^Workbench/ });
+  if (await railToggle.isVisible()) await railToggle.click();
+  await rail.getByText(secondThread.title, { exact: true }).click();
+  await expect(page.getByText("Second thread reply")).toBeVisible();
+  await expect(page.getByText("Origin prompt from start")).toHaveCount(0);
+  await expect(page.getByText("Old thread stream failed")).toHaveCount(0);
+  expect(secondThreadRequests).toBe(1);
+
+  await loadEarlier.click();
+  await expect(page.getByText("Second thread earlier entry")).toBeVisible();
+  if (await railToggle.isVisible()) await railToggle.click();
+  await rail.getByText(thread.title, { exact: true }).click();
+  await expect(page.getByText("Latest assistant reply")).toBeVisible();
+  await page.clock.setFixedTime(new Date(Date.now() + 11_000));
+  await loadEarlier.click();
+  try {
+    await refreshRequested.promise;
+    await expect(page.getByText("Page 1 assistant reply")).toHaveCount(0);
+  } finally {
+    refreshedPage.resolve();
+  }
+  await expect(page.getByText("Refreshed earlier reply")).toBeVisible();
 });

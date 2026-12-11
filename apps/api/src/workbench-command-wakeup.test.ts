@@ -26,6 +26,8 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
+  workspaceScheduleRuns,
+  workspaceSchedules,
   workspaces,
 } from "@concord/database";
 import { bootstrapAdministrator } from "@concord/auth";
@@ -392,7 +394,10 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       stdout: " M file.ts\n",
     });
 
-    const signalCommandResult = vi.fn(async () => "delivered" as const);
+    const signalCommandResult = vi
+      .fn<InteractiveSessionHandle["signalCommandResult"]>()
+      .mockResolvedValueOnce("delivered")
+      .mockResolvedValue("duplicate");
     let journalReadFailed = false;
     const journal = vi
       .spyOn(interactive, "readWorkbenchCommandsToResume")
@@ -413,6 +418,8 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
       .spyOn(workbench, "getOrOpenInteractiveSession")
       .mockResolvedValue({
         signalCommandResult,
+        subscribe: async () => () => {},
+        closed: Promise.resolve({ kind: "ended" }),
       } as unknown as InteractiveSessionHandle);
 
     try {
@@ -436,19 +443,67 @@ describe.skipIf(!url)("Workbench command wakeup DB integration", () => {
           .where(eq(commandRequests.id, commandId));
       }
       signalCommandResult.mockClear();
-      const response = await app.inject({
-        method: "POST",
-        url: `/api/internal/workbench/commands/${commandId}/notify`,
-        headers: { authorization: `Bearer ${internalToken}` },
-        payload: {},
-      });
+      const notify = () =>
+        app.inject({
+          method: "POST",
+          url: `/api/internal/workbench/commands/${commandId}/notify`,
+          headers: { authorization: `Bearer ${internalToken}` },
+          payload: {},
+        });
+      if (!terminalAtRestart) {
+        const first = await notify();
+        expect(first.json()).toEqual({
+          notified: true,
+          delivered: true,
+          status: "delivered",
+        });
+      }
+      let scheduledRunId: string | undefined;
+      if (terminalAtRestart) {
+        const [schedule] = await database.db
+          .insert(workspaceSchedules)
+          .values({
+            workspaceId,
+            name: "Command wakeup",
+            prompt: "Check the worktree",
+            triggerKind: "once",
+            timezone: "UTC",
+            runAt: now,
+          })
+          .returning();
+        const [run] = await database.db
+          .insert(workspaceScheduleRuns)
+          .values({
+            workspaceId,
+            scheduleId: schedule!.id,
+            threadId: thread!.id,
+            triggerSource: "manual",
+            scheduledFor: now,
+            status: "waiting_for_attention",
+            statusReason: "Waiting for command approval",
+          })
+          .returning();
+        scheduledRunId = run!.id;
+        await database.db
+          .update(interactiveThreads)
+          .set({ scheduleId: schedule!.id, scheduleRunId: scheduledRunId })
+          .where(eq(interactiveThreads.id, thread!.id));
+      }
+      const response = await notify();
       expect(response.statusCode, response.body).toBe(200);
       expect(response.json()).toEqual({
         notified: true,
-        delivered: true,
-        status: "delivered",
+        delivered: false,
+        status: "duplicate",
       });
       expect(signalCommandResult).toHaveBeenCalledWith("7", loaded);
+      if (scheduledRunId) {
+        const [run] = await database.db
+          .select()
+          .from(workspaceScheduleRuns)
+          .where(eq(workspaceScheduleRuns.id, scheduledRunId));
+        expect(run).toMatchObject({ status: "running", statusReason: null });
+      }
     } finally {
       journal.mockRestore();
       openSpy.mockRestore();

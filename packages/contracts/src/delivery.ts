@@ -133,6 +133,14 @@ export const workbenchThreadPresenceEventSchema = z.object({
   threadId: z.string(),
   viewers: z.array(workbenchThreadViewerSchema),
 });
+
+export const workbenchThreadStreamErrorSchema = z.object({
+  message: z.string(),
+  recoverable: z.boolean(),
+});
+export type WorkbenchThreadStreamError = z.infer<
+  typeof workbenchThreadStreamErrorSchema
+>;
 export type WorkbenchThreadPresenceEvent = z.infer<
   typeof workbenchThreadPresenceEventSchema
 >;
