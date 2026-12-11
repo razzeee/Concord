@@ -1,4 +1,7 @@
-import { omitUndefined } from "@concord/contracts";
+import {
+  omitUndefined,
+  WORKSPACE_PROMPT_DEFINITIONS,
+} from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "@tanstack/react-router";
@@ -368,7 +371,8 @@ export function WorkspaceAgentsView({
                 </span>
               ) : (
                 <span className="rounded-full bg-muted px-1.5 py-0.25 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
-                  {promptsQuery.data?.length ?? 4}
+                  {promptsQuery.data?.length ??
+                    WORKSPACE_PROMPT_DEFINITIONS.length}
                 </span>
               )}
             </TabsTrigger>

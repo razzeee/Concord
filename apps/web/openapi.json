@@ -9278,6 +9278,7 @@
                           "implement_workbench",
                           "story_review",
                           "code_review",
+                          "pull_request_description",
                           "penpot_mockup"
                         ]
                       },
@@ -9474,6 +9475,7 @@
                         "implement_workbench",
                         "story_review",
                         "code_review",
+                        "pull_request_description",
                         "penpot_mockup"
                       ]
                     },
@@ -9646,6 +9648,7 @@
                         "implement_workbench",
                         "story_review",
                         "code_review",
+                        "pull_request_description",
                         "penpot_mockup"
                       ]
                     },

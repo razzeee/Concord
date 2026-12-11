@@ -326,6 +326,53 @@ export async function readWorktreeDiff(
   };
 }
 
+export async function readPullRequestChanges(input: {
+  worktreePath: string;
+  repositoryUrl: string;
+  baseBranch: string;
+  headSha: string;
+  username: string;
+  token: string;
+}) {
+  const git = { cwd: input.worktreePath };
+  const baseRef = `refs/concord/pr-base/${randomUUID()}`;
+  try {
+    await runGit(
+      [
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--",
+        input.repositoryUrl,
+        `refs/heads/${input.baseBranch}:${baseRef}`,
+      ],
+      { ...git, auth: { username: input.username, token: input.token } },
+    );
+    const [commits, diff] = await Promise.all([
+      runGit(
+        ["log", "--format=%h %s%n%b", `${baseRef}..${input.headSha}`, "--"],
+        git,
+      ),
+      runGit(
+        [
+          "diff",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--no-color",
+          "--stat",
+          "--patch",
+          `${baseRef}...${input.headSha}`,
+          "--",
+        ],
+        git,
+      ),
+    ]);
+    return { commits, diff };
+  } finally {
+    await runGit(["update-ref", "-d", baseRef], git);
+  }
+}
+
 export async function commitAndPushWorktree(input: {
   worktreePath: string;
   repositoryUrl: string;
@@ -335,7 +382,7 @@ export async function commitAndPushWorktree(input: {
   username: string;
   token: string;
   expectedBranchHead?: string | undefined;
-  beforePush?: () => Promise<void>;
+  beforePush?: (headSha: string) => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
   const statusOut = await runGit(["status", "--porcelain"], {
     cwd: input.worktreePath,
@@ -366,7 +413,7 @@ export async function commitAndPushWorktree(input: {
     cwd: input.worktreePath,
     auth: { username: input.username, token: input.token },
   };
-  await input.beforePush?.();
+  await input.beforePush?.(headSha);
   try {
     await runGit(
       [

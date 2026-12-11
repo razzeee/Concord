@@ -4,6 +4,7 @@ export const workspacePromptKeySchema = z.enum([
   "implement_workbench",
   "story_review",
   "code_review",
+  "pull_request_description",
   "penpot_mockup",
 ]);
 
@@ -59,6 +60,19 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
         "Step 1 — Spec & correctness: review the supplied code (and PR diff if present) against the canonical product stories, acceptance criteria, and Penpot designs. Focus on missing requirements, logic bugs, race conditions, security/authorization flaws, and broken error handling.",
         "Step 2 — Verify every finding: confirm each issue against the actual code. Drop speculative concerns, pure style nitpicks, and anything already decided in priorDecisionsDoNotRepeat.",
         "Step 3 — Prioritize & advise: rank remaining findings strictly by real impact (critical = data loss/security/crash, high = broken acceptance criterion or bug, medium = edge case or maintainability risk, low = minor cleanup) and emit concise, actionable merge advice.",
+      ].join("\n"),
+    },
+    {
+      key: "pull_request_description",
+      label: "Workbench pull request",
+      description:
+        "Instructions for writing the title and body of a new pull request from Workbench.",
+      variables: [],
+      defaultContent: [
+        "Write a short, specific title that describes what the pull request changes.",
+        "In the Markdown body, explain why the change was made and summarize the behavior a reviewer should check.",
+        "Report checks only when the thread provides evidence they ran. Mention any relevant gaps in verification.",
+        "Use the Git diff to verify what actually changed. Leave out abandoned work, private discussion, and credentials.",
       ].join("\n"),
     },
     {
