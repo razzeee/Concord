@@ -1502,12 +1502,6 @@ export function InteractiveWorkbenchPanel({
         ...threadSource,
         expectedPullRequestUrl: thread?.pullRequestUrl ?? undefined,
         ...recheck,
-        ...(selectedModel
-          ? {
-              agentProfileId: selectedModel.agentProfileId,
-              model: selectedModel.model,
-            }
-          : {}),
       }),
     });
   }
@@ -2766,7 +2760,6 @@ export function InteractiveWorkbenchPanel({
             onOpenChange={setNewThreadDialogOpen}
             initialTitle={newThreadSeed.title}
             initialPrompt={newThreadSeed.prompt}
-            initialModel={selectedModel}
             story={newThreadSeed.story}
             onCreated={(created) =>
               onSelect({ id: created.id, number: created.number })

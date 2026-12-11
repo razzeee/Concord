@@ -58,7 +58,6 @@ function NewThreadDialogForm({
   workspaceId,
   initialTitle,
   initialPrompt,
-  initialModel,
   story,
   onCancel,
   onCreated,
@@ -66,7 +65,6 @@ function NewThreadDialogForm({
   workspaceId: string;
   initialTitle: string;
   initialPrompt: string;
-  initialModel: SelectedModel | null;
   story?: ThreadStory | undefined;
   onCancel: () => void;
   onCreated: (thread: { id: string; number?: number }) => void;
@@ -87,7 +85,7 @@ function NewThreadDialogForm({
     ? readiness.application.activeRepository.description
     : readiness.application?.description;
   const [prompt, setPrompt] = useState(initialPrompt);
-  const [model, setModel] = useState<SelectedModel | null>(initialModel);
+  const [model, setModel] = useState<SelectedModel | null>(null);
   const [permissionModeOverride, setPermissionModeOverride] =
     useState<WorkbenchPermissionMode | null>(null);
   const permissionMode: WorkbenchPermissionMode =
@@ -259,7 +257,6 @@ export function NewThreadDialog({
   onCreated,
   initialTitle = "",
   initialPrompt = "",
-  initialModel = null,
   story,
 }: {
   workspaceId: string;
@@ -268,7 +265,6 @@ export function NewThreadDialog({
   onCreated: (thread: { id: string; number?: number }) => void;
   initialTitle?: string;
   initialPrompt?: string;
-  initialModel?: SelectedModel | null;
   story?: ThreadStory | undefined;
 }) {
   return (
@@ -286,7 +282,6 @@ export function NewThreadDialog({
             workspaceId={workspaceId}
             initialTitle={initialTitle}
             initialPrompt={initialPrompt}
-            initialModel={initialModel}
             story={story}
             onCancel={() => onOpenChange(false)}
             onCreated={(thread) => {
