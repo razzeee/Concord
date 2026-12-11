@@ -239,6 +239,8 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
+  inspectorCard,
+  surfaceCard,
 } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -325,12 +327,9 @@ import {
   canImportWorkspaceStories,
 } from "@/lib/workspace-permissions";
 import {
-  cardHeaderBorder,
-  cardSectionTitle,
   displayTitle,
   ErrorAlert,
   eyebrow,
-  inspectorCard,
   markdownBody,
   PageHeading,
   pagePad,
@@ -342,7 +341,6 @@ import {
   sessionOptions,
   SourceNotice,
   studioContainer,
-  surfaceCard,
   traceabilityRow,
   useDocumentTitle,
   Wordmark,
@@ -2356,7 +2354,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           <Card className="mt-6 border-primary/30 bg-card">
             <CardHeader className="flex flex-col gap-2 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <CardTitle className={sectionTitle}>
+                <CardTitle variant="section">
                   Finish setting up this workspace
                 </CardTitle>
                 <CardDescription>
@@ -2413,9 +2411,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           <div className="flex min-w-0 flex-col gap-6">
             <Card>
               <CardHeader className="border-b pb-4">
-                <CardTitle className={sectionTitle}>
-                  Needs your attention
-                </CardTitle>
+                <CardTitle variant="section">Needs your attention</CardTitle>
                 <CardDescription>
                   Actionable items scoped to your role in this workspace.
                 </CardDescription>
@@ -2677,7 +2673,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               <Card>
                 <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
                   <div>
-                    <CardTitle className={sectionTitle}>Schedules</CardTitle>
+                    <CardTitle variant="section">Schedules</CardTitle>
                     <CardDescription>
                       {!canManageSchedules &&
                       overviewSchedules.some((s) => s.needsAttention)
@@ -2753,7 +2749,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 
           <Card>
             <CardHeader className="border-b pb-4">
-              <CardTitle className={sectionTitle}>Team activity</CardTitle>
+              <CardTitle variant="section">Team activity</CardTitle>
               <CardDescription>
                 Recent actions across stories, designs, coding threads, and pull
                 requests.
@@ -3661,8 +3657,8 @@ function DesignEvidencePage() {
           </Alert>
         ) : (
           <Card>
-            <CardHeader className={cardHeaderBorder}>
-              <CardTitle className={cardSectionTitle}>
+            <CardHeader divided>
+              <CardTitle variant="subsection">
                 {object ? `${object.kind} “${object.name}”` : "Object"}
               </CardTitle>
               <CardDescription>
@@ -3735,8 +3731,8 @@ function ContextEvidencePage() {
         ) : detail.data.artifact ? (
           <>
             <Card>
-              <CardHeader className={cardHeaderBorder}>
-                <CardTitle className={cardSectionTitle}>
+              <CardHeader divided>
+                <CardTitle variant="subsection">
                   <h2>Recorded Markdown</h2>
                 </CardTitle>
               </CardHeader>
@@ -3747,8 +3743,8 @@ function ContextEvidencePage() {
               </CardContent>
             </Card>
             <Card>
-              <CardHeader className={cardHeaderBorder}>
-                <CardTitle className={cardSectionTitle}>
+              <CardHeader divided>
+                <CardTitle variant="subsection">
                   <h2>Recorded properties and relationships</h2>
                 </CardTitle>
               </CardHeader>
@@ -4521,7 +4517,7 @@ function ArtifactPage() {
 
               {/* Dedicated Sticky Inspector Rail */}
               <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6">
-                <Card className={inspectorCard}>
+                <Card variant="inspector">
                   <CardHeader className="border-b border-border/70 pb-3">
                     <CardTitle className="text-xs font-semibold text-muted-foreground">
                       Properties
@@ -4703,7 +4699,7 @@ function ArtifactPage() {
                 </Card>
 
                 {hasTraceability ? (
-                  <Card className={inspectorCard}>
+                  <Card variant="inspector">
                     <CardHeader className="border-b border-border/70 pb-3">
                       <CardTitle className="text-xs font-semibold text-muted-foreground">
                         Traceability
@@ -5075,9 +5071,9 @@ function StartImplementationPlan({
   });
   return (
     <section aria-label="Implementation planning">
-      <Card className={surfaceCard}>
-        <CardHeader className={cardHeaderBorder}>
-          <CardTitle className={cardSectionTitle}>
+      <Card variant="surface">
+        <CardHeader divided>
+          <CardTitle variant="subsection">
             <h2>Implementation planning</h2>
           </CardTitle>
           <CardDescription className="text-xs">
@@ -5268,10 +5264,10 @@ function InlineStoryValidationCard({
   if (!detail.isSuccess || !session) return null;
 
   return (
-    <Card className={surfaceCard}>
-      <CardHeader className={cardHeaderBorder}>
+    <Card variant="surface">
+      <CardHeader divided>
         <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
+          <CardTitle variant="subsection" className="flex items-center gap-2">
             <SparklesIcon className="size-4 text-muted-foreground" />
             AI validation
           </CardTitle>
@@ -8008,7 +8004,7 @@ function DraftPreview({
     return (
       <Empty className="h-fit rounded-sm">
         <EmptyHeader>
-          <EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle>
+          <EmptyTitle variant="section">Preview not prepared</EmptyTitle>
           <EmptyDescription>
             Save to check the {noun} and see the Git diff.
           </EmptyDescription>

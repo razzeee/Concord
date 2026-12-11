@@ -366,6 +366,11 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await expect(page).toHaveURL(/\/rubix\/workbench\/1$/);
   const rail = page.getByRole("complementary", { name: "Stories and threads" });
   await expect(rail).toBeVisible();
+  const configureAgents = rail.getByRole("link", { name: "Configure agents" });
+  await configureAgents.press("Enter");
+  await expect(page).toHaveURL(/\/rubix\/agents$/);
+  await page.goBack();
+  await expect(configureAgents).toBeVisible();
   const railToggle = rail.getByRole("button", { name: /^Workbench/ });
   if (await railToggle.isVisible()) await railToggle.click();
   await expect(rail.getByRole("button", { name: /Working/ })).toHaveCount(0);

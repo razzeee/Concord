@@ -97,13 +97,7 @@ import {
   SparklesIcon,
   TerminalSquareIcon,
 } from "lucide-react";
-import {
-  cardHeaderBorder,
-  cardSectionTitle,
-  ErrorAlert,
-  ListSkeleton,
-  surfaceCard,
-} from "@/lib/page-primitives";
+import { ErrorAlert, ListSkeleton } from "@/lib/page-primitives";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
 import { Button, buttonVariants } from "./components/ui/button.js";
@@ -247,9 +241,9 @@ export function RequirementImpactCard({
     concord.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
   const links = report.data && impactEvidenceLinks(workspace.slug, report.data);
   return (
-    <Card className={surfaceCard}>
-      <CardHeader className={cardHeaderBorder}>
-        <CardTitle className={cardSectionTitle}>Requirement impact</CardTitle>
+    <Card variant="surface">
+      <CardHeader divided>
+        <CardTitle variant="subsection">Requirement impact</CardTitle>
         <CardDescription>
           Compare two recorded versions and trace relationships through
           features, decisions, plans, and acceptance evidence.
@@ -1433,13 +1427,11 @@ export function ImplementStoryCard({
     });
   }
   return (
-    <Card className={surfaceCard}>
-      <CardHeader className={cardHeaderBorder}>
+    <Card variant="surface">
+      <CardHeader divided>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
-            <CardTitle
-              className={`flex items-center gap-2 ${cardSectionTitle}`}
-            >
+            <CardTitle variant="subsection" className="flex items-center gap-2">
               <TerminalSquareIcon className="size-4 text-muted-foreground" />
               Implementation &amp; pull requests
             </CardTitle>
@@ -1936,13 +1928,11 @@ export function StoryDesignLinksCard({
   ]).size;
 
   return (
-    <Card className={surfaceCard}>
-      <CardHeader className={cardHeaderBorder}>
+    <Card variant="surface">
+      <CardHeader divided>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 space-y-0.5">
-            <CardTitle
-              className={`flex items-center gap-2 ${cardSectionTitle}`}
-            >
+            <CardTitle variant="subsection" className="flex items-center gap-2">
               <LayersIcon className="size-4 text-muted-foreground" />
               Linked Penpot designs
               {totalMapped > 0 ? (
