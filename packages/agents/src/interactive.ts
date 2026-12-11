@@ -626,6 +626,7 @@ export function createConcordSkillsExtension(input: {
               : []),
             "When a user message includes `@path` or `@symbol (path:line)` mentions, bounded excerpts may be attached as `<mentioned_file>` or `<mentioned_symbol>` blocks; use `read` if you need more of a file.",
             "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
+            "In your final reply, report verification against the final revision. If the same check passes after a retry, report the pass without listing earlier failed attempts. If a required check still fails, could not run, or was not reverified after further edits, say so. Report any blocker that still prevents requested work. Name the check or action once so the user can find it in the thread history. Do not infer a pass from an edit or a different check. Leave routine tool errors and recovered attempts in the activity history.",
           ].join("\n"),
         { tag: false },
       ),

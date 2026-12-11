@@ -1,7 +1,6 @@
 import { formatExactTime } from "@/lib/time";
 import { useEffect, useState } from "react";
 import {
-  AlertCircleIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -172,83 +171,34 @@ export function partitionThreadCommands<
 }
 
 export function summarizeBackgroundCommands(
-  commands: readonly {
-    status: CommandReceipt["status"];
-    decision: { expiresAt: string | null };
-  }[],
-  nowMs: number,
+  commands: readonly Pick<CommandReceipt, "status">[],
 ): {
   label: string;
   hasRunning: boolean;
-  hasActive: boolean;
-  hasFailure: boolean;
 } {
   let running = 0;
   let queued = 0;
-  let failed = 0;
-  let denied = 0;
-  let expired = 0;
-  let completed = 0;
-  let cancelled = 0;
-  let stale = 0;
-  let waiting = 0;
-
   for (const cmd of commands) {
-    switch (effectiveCommandStatus(cmd, nowMs)) {
-      case "running":
-        running += 1;
-        break;
-      case "execution_queued":
-        queued += 1;
-        break;
-      case "failed":
-      case "timed_out":
-        failed += 1;
-        break;
-      case "review_denied":
-      case "policy_denied":
-        denied += 1;
-        break;
-      case "review_expired":
-        expired += 1;
-        break;
-      case "completed":
-        completed += 1;
-        break;
-      case "cancelled":
-        cancelled += 1;
-        break;
-      case "stale":
-        stale += 1;
-        break;
-      case "waiting_for_approval":
-        waiting += 1;
-        break;
-    }
+    if (cmd.status === "running") running += 1;
+    if (cmd.status === "execution_queued") queued += 1;
   }
 
-  const parts: string[] = [];
+  const parts = [
+    `${commands.length} ${commands.length === 1 ? "command" : "commands"}`,
+  ];
   if (running > 0) parts.push(`${running} running`);
   if (queued > 0) parts.push(`${queued} queued`);
-  if (failed > 0) parts.push(`${failed} failed`);
-  if (denied > 0) parts.push(`${denied} denied`);
-  if (expired > 0) parts.push(`${expired} expired`);
-  if (completed > 0) parts.push(`${completed} completed`);
-  if (cancelled > 0) parts.push(`${cancelled} cancelled`);
-  if (stale > 0) parts.push(`${stale} stale`);
-  if (waiting > 0) parts.push(`${waiting} awaiting review`);
 
   return {
-    label:
-      parts.join(" · ") ||
-      `${commands.length} ${commands.length === 1 ? "command" : "commands"}`,
+    label: parts.join(" · "),
     hasRunning: running > 0,
-    hasActive: running > 0 || queued > 0,
-    hasFailure: failed > 0 || denied > 0,
   };
 }
 
-function formatStatusLabel(status: CommandReceipt["status"]): string {
+function formatStatusLabel(
+  status: CommandReceipt["status"],
+  exitCode?: number | null,
+): string {
   switch (status) {
     case "execution_queued":
       return "Queued";
@@ -257,11 +207,13 @@ function formatStatusLabel(status: CommandReceipt["status"]): string {
     case "review_expired":
       return "Expired";
     case "review_denied":
-      return "Denied";
+      return "Approval denied";
     case "policy_denied":
       return "Policy denied";
     case "timed_out":
       return "Timed out";
+    case "failed":
+      return exitCode ? `Exited with code ${exitCode}` : "Failed";
     default:
       return status.replaceAll("_", " ");
   }
@@ -358,7 +310,7 @@ export function ComposerCommandDock({
   const inspectedCommand = inspectCommandId
     ? (commands.find((cmd) => cmd.id === inspectCommandId) ?? null)
     : null;
-  const summary = summarizeBackgroundCommands(backgroundCommands, now);
+  const summary = summarizeBackgroundCommands(backgroundCommands);
 
   const permissions = { userId, canManageReviews, canUseEngineering };
 
@@ -530,9 +482,6 @@ export function ComposerCommandDock({
               <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
                 {summary.label}
               </span>
-              <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
-                {backgroundCommands.length}
-              </span>
               <ChevronDownIcon
                 className={cn(
                   "size-3.5 shrink-0 transition-transform",
@@ -548,11 +497,6 @@ export function ComposerCommandDock({
                   {backgroundCommands.map((cmd) => {
                     const status = effectiveCommandStatus(cmd, now);
                     const commandLine = formatCommandLine(cmd);
-                    const isFailed =
-                      status === "failed" ||
-                      status === "timed_out" ||
-                      status === "policy_denied" ||
-                      status === "review_denied";
                     const isRunning = status === "running";
                     const isQueued = status === "execution_queued";
                     const isDone = status === "completed";
@@ -574,10 +518,10 @@ export function ComposerCommandDock({
                             <span className="size-1.5 rounded-full bg-primary/75" />
                           ) : isDone ? (
                             <CheckIcon className="size-3 text-success" />
-                          ) : isFailed ? (
-                            <AlertCircleIcon className="size-3 text-destructive" />
-                          ) : (
+                          ) : status === "waiting_for_approval" ? (
                             <ClockIcon className="size-3 text-muted-foreground/75" />
+                          ) : (
+                            <TerminalIcon className="size-3 text-muted-foreground/75" />
                           )}
                         </ItemMedia>
                         <ItemContent className="min-w-0">
@@ -589,14 +533,13 @@ export function ComposerCommandDock({
                           <span
                             className={cn(
                               "shrink-0 text-[11px] capitalize",
-                              isFailed
-                                ? "text-destructive"
-                                : isDone
-                                  ? "text-success"
-                                  : "text-muted-foreground",
+                              isDone ? "text-success" : "text-muted-foreground",
                             )}
                           >
-                            {formatStatusLabel(status)}
+                            {formatStatusLabel(
+                              status,
+                              cmd.execution?.result?.exitCode,
+                            )}
                           </span>
                           <Button
                             type="button"
@@ -841,19 +784,12 @@ export function ComposerCommandDock({
                     {formatCommandLine(inspectedCommand)}
                   </SheetTitle>
                   <Badge
-                    variant={
-                      inspectedCommand.status === "waiting_for_approval"
-                        ? "default"
-                        : inspectedCommand.status === "failed" ||
-                            inspectedCommand.status === "policy_denied" ||
-                            inspectedCommand.status === "review_denied"
-                          ? "destructive"
-                          : "secondary"
-                    }
+                    variant="secondary"
                     className="h-5 shrink-0 px-1.5 text-[10px] capitalize"
                   >
                     {formatStatusLabel(
                       effectiveCommandStatus(inspectedCommand, now),
+                      inspectedCommand.execution?.result?.exitCode,
                     )}
                   </Badge>
                 </div>

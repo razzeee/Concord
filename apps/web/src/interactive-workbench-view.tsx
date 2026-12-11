@@ -53,7 +53,6 @@ import {
   type DiffReviewFinding,
 } from "@/lib/diff-annotations";
 import {
-  AlertCircleIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
   BookOpenIcon,
@@ -265,8 +264,6 @@ type PairedToolStep = {
   toolCallId?: string | undefined;
   argsText?: string;
   resultText?: string;
-  isError: boolean;
-  isMissingFile: boolean;
   label: string;
 };
 
@@ -548,18 +545,6 @@ function LoadErrorAlert({
   return alert;
 }
 
-function isMissingFileRead(
-  toolName: string,
-  isError: boolean,
-  resultText?: string,
-): boolean {
-  return (
-    toolName === "read" &&
-    isError &&
-    /ENOENT|no such file or directory/i.test(resultText ?? "")
-  );
-}
-
 function cleanToolOutput(raw: string): string {
   return raw
     .replace(/^<harness>\s*\n?/gm, "")
@@ -571,58 +556,25 @@ function cleanToolOutput(raw: string): string {
     .trim();
 }
 
-type ToolCategory = "read" | "edit" | "run";
-
-const TOOL_META: Record<
-  string,
-  { category: ToolCategory; verb: string; icon: typeof WrenchIcon }
-> = {
-  read: { category: "read", verb: "Read", icon: FileTextIcon },
-  grep: { category: "read", verb: "Searched", icon: SearchIcon },
-  find: { category: "read", verb: "Found", icon: SearchIcon },
-  ls: { category: "read", verb: "Listed", icon: FolderOpenIcon },
-  write: { category: "edit", verb: "Wrote", icon: FilePenIcon },
-  edit: { category: "edit", verb: "Edited", icon: FilePenIcon },
-  bash: { category: "run", verb: "Ran", icon: TerminalIcon },
-  request_command: { category: "run", verb: "Ran", icon: TerminalIcon },
-  codemode: { category: "run", verb: "Ran script", icon: WrenchIcon },
-  subagent: { category: "run", verb: "Subagent", icon: BotIcon },
-  skill: { category: "run", verb: "Loaded skill", icon: BookOpenIcon },
-  workspace_context: { category: "read", verb: "Context", icon: BookOpenIcon },
+const TOOL_META: Record<string, { verb: string; icon: typeof WrenchIcon }> = {
+  read: { verb: "Read", icon: FileTextIcon },
+  grep: { verb: "Searched", icon: SearchIcon },
+  find: { verb: "Found", icon: SearchIcon },
+  ls: { verb: "Listed", icon: FolderOpenIcon },
+  write: { verb: "Wrote", icon: FilePenIcon },
+  edit: { verb: "Edited", icon: FilePenIcon },
+  bash: { verb: "Ran", icon: TerminalIcon },
+  request_command: { verb: "Requested command", icon: TerminalIcon },
+  codemode: { verb: "Ran script", icon: WrenchIcon },
+  subagent: { verb: "Subagent", icon: BotIcon },
+  skill: { verb: "Loaded skill", icon: BookOpenIcon },
+  workspace_context: { verb: "Context", icon: BookOpenIcon },
 };
-
-function summarizeTraceSteps(steps: PairedToolStep[]): string {
-  let reads = 0;
-  let edits = 0;
-  let runs = 0;
-  let missing = 0;
-  let failures = 0;
-  for (const step of steps) {
-    if (step.isMissingFile) {
-      missing += 1;
-      continue;
-    }
-    if (step.isError) failures += 1;
-    const category = TOOL_META[step.toolName]?.category ?? "run";
-    if (category === "read") reads += 1;
-    else if (category === "edit") edits += 1;
-    else runs += 1;
-  }
-  const parts: string[] = [];
-  if (reads > 0) parts.push(`${reads} read`);
-  if (edits > 0) parts.push(`${edits} edited`);
-  if (runs > 0) parts.push(`${runs} ran`);
-  if (missing > 0) parts.push(`${missing} not found`);
-  if (failures > 0) parts.push(`${failures} failed`);
-  const verb = edits > 0 ? "Worked through" : "Explored";
-  return `${verb} ${steps.length} steps${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
-}
 
 function formatToolLabel(
   toolName: string,
   argsText?: string,
   isError?: boolean,
-  isMissingFile?: boolean,
 ): string {
   let parsed: Record<string, unknown> | null = null;
   if (argsText) {
@@ -630,14 +582,7 @@ function formatToolLabel(
       const v = JSON.parse(argsText);
       if (v && typeof v === "object" && !Array.isArray(v))
         parsed = v as Record<string, unknown>;
-    } catch {
-      /* ignore */
-    }
-  }
-  if (isMissingFile) {
-    return typeof parsed?.path === "string"
-      ? `Checked ${parsed.path} (not found)`
-      : "Checked file (not found)";
+    } catch {}
   }
   if (toolName === "skill" && typeof parsed?.name === "string") {
     return isError
@@ -675,7 +620,7 @@ function formatToolLabel(
       .join(" ")
       .replace(/\s+/g, " ")
       .trim();
-    return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
+    return `${isError ? "Failed" : "Requested"} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
   }
   if (
     (toolName === "read" || toolName === "write" || toolName === "edit") &&
@@ -691,6 +636,55 @@ function formatToolLabel(
     return toolName === "codemode" ? "Failed script" : `Failed ${toolName}`;
   }
   return verb;
+}
+
+function formatToolResultLabel(
+  item: NormalizedTranscriptItem,
+  toolName: string,
+  argsText?: string,
+): string {
+  const label = formatToolLabel(toolName, argsText);
+  const text = item.text ?? "";
+  if (
+    toolName === "read" &&
+    item.isError &&
+    /ENOENT|no such file or directory/i.test(text)
+  ) {
+    return `${label.replace(/^Read\b/, "Checked")} · File not found`;
+  }
+  if (toolName === "grep" && text.trim() === "No matches found.") {
+    return `${label} · No matches`;
+  }
+  if (toolName === "find" && text.trim() === "No matching files found.") {
+    return `${label} · No matching files`;
+  }
+  if (toolName === "request_command") {
+    const result =
+      /^commandId: [^\n]+\r?\nstatus: (\w+)(?:\r?\nexitCode: (\d+))?/.exec(
+        text,
+      );
+    switch (result?.[1]) {
+      case "completed":
+        if (!item.isError) return `${label} · Completed`;
+        break;
+      case "failed":
+        if (result[2]) return `${label} · Exited with code ${result[2]}`;
+        break;
+      case "policy_denied":
+        return `${label} · Policy denied`;
+      case "review_denied":
+        return `${label} · Approval denied`;
+      case "review_expired":
+        return `${label} · Approval expired`;
+      case "timed_out":
+        return `${label} · Timed out`;
+      case "cancelled":
+        return `${label} · Cancelled`;
+      case "stale":
+        return `${label} · Stale`;
+    }
+  }
+  return item.isError ? formatToolLabel(toolName, argsText, true) : label;
 }
 
 function groupTranscriptItems(
@@ -712,14 +706,7 @@ function groupTranscriptItems(
         toolName: item.toolName ?? "tool",
         toolCallId: item.toolCallId,
         argsText: item.text,
-        isError: false,
-        isMissingFile: false,
-        label: formatToolLabel(
-          item.toolName ?? "tool",
-          item.text,
-          false,
-          false,
-        ),
+        label: formatToolLabel(item.toolName ?? "tool", item.text),
       };
       if (item.toolCallId) stepByCallId.set(item.toolCallId, step);
       const prev = groups[groups.length - 1];
@@ -734,30 +721,19 @@ function groupTranscriptItems(
         : undefined;
       if (existing) {
         existing.resultText = item.text;
-        existing.isError = Boolean(item.isError);
-        existing.isMissingFile = isMissingFileRead(
-          existing.toolName,
-          existing.isError,
-          item.text,
-        );
-        existing.label = formatToolLabel(
+        existing.label = formatToolResultLabel(
+          item,
           existing.toolName,
           existing.argsText,
-          existing.isError,
-          existing.isMissingFile,
         );
       } else {
         const toolName = item.toolName ?? "tool";
-        const isError = Boolean(item.isError);
-        const isMissingFile = isMissingFileRead(toolName, isError, item.text);
         const step: PairedToolStep = {
           id: item.id,
           toolName,
           toolCallId: item.toolCallId,
           resultText: item.text,
-          isError,
-          isMissingFile,
-          label: formatToolLabel(toolName, undefined, isError, isMissingFile),
+          label: formatToolResultLabel(item, toolName),
         };
         const prev = groups[groups.length - 1];
         if (prev && prev.kind === "trace") {
@@ -3656,14 +3632,9 @@ export function InteractiveWorkbenchPanel({
                             }
 
                             if (turn.kind === "trace") {
-                              const hasRealError = turn.steps.some(
-                                (step) => step.isError && !step.isMissingFile,
-                              );
                               const renderTraceStep = (
                                 step: PairedToolStep,
                               ) => {
-                                const showErrorStyle =
-                                  step.isError && !step.isMissingFile;
                                 const Icon =
                                   TOOL_META[step.toolName]?.icon ?? WrenchIcon;
                                 const cleanedResult =
@@ -3686,18 +3657,9 @@ export function InteractiveWorkbenchPanel({
                                   return (
                                     <Sheet key={step.id}>
                                       <SheetTrigger>
-                                        <TraceLine
-                                          status={
-                                            showErrorStyle ? "error" : undefined
-                                          }
-                                          className={`text-xs ${step.isMissingFile ? "opacity-65" : ""}`}
-                                        >
+                                        <TraceLine className="text-xs">
                                           <TraceIcon>
-                                            {showErrorStyle ? (
-                                              <AlertCircleIcon />
-                                            ) : (
-                                              <Icon />
-                                            )}
+                                            <Icon />
                                           </TraceIcon>
                                           <TraceTitle>{step.label}</TraceTitle>
                                           <TraceIcon>
@@ -3717,11 +3679,6 @@ export function InteractiveWorkbenchPanel({
                                         </SheetHeader>
                                         <CodeBlock
                                           size="sm"
-                                          variant={
-                                            showErrorStyle
-                                              ? "destructive"
-                                              : "default"
-                                          }
                                           className="mx-4 mb-4 w-auto"
                                         >
                                           <CodeBlockActions>
@@ -3748,31 +3705,15 @@ export function InteractiveWorkbenchPanel({
                                 return (
                                   <TraceCollapsible key={step.id}>
                                     <TraceCollapsibleTrigger>
-                                      <TraceLine
-                                        status={
-                                          showErrorStyle ? "error" : undefined
-                                        }
-                                        className={`text-xs ${step.isMissingFile ? "opacity-65" : ""}`}
-                                      >
+                                      <TraceLine className="text-xs">
                                         <TraceIcon>
-                                          {showErrorStyle ? (
-                                            <AlertCircleIcon />
-                                          ) : (
-                                            <Icon />
-                                          )}
+                                          <Icon />
                                         </TraceIcon>
                                         <TraceTitle>{step.label}</TraceTitle>
                                       </TraceLine>
                                     </TraceCollapsibleTrigger>
                                     <TraceCollapsibleContent>
-                                      <CodeBlock
-                                        size="sm"
-                                        variant={
-                                          showErrorStyle
-                                            ? "destructive"
-                                            : "default"
-                                        }
-                                      >
+                                      <CodeBlock size="sm">
                                         <CodeBlockActions>
                                           <CodeBlockCopyButton
                                             value={
@@ -3801,25 +3742,14 @@ export function InteractiveWorkbenchPanel({
                                 >
                                   {turn.steps.length > 2 ? (
                                     <Trace className="gap-1.5 pl-1">
-                                      <TraceCollapsible
-                                        defaultOpen={hasRealError}
-                                      >
+                                      <TraceCollapsible>
                                         <TraceCollapsibleTrigger>
-                                          <TraceLine
-                                            status={
-                                              hasRealError ? "error" : undefined
-                                            }
-                                            className="text-xs"
-                                          >
+                                          <TraceLine className="text-xs">
                                             <TraceIcon>
-                                              {hasRealError ? (
-                                                <AlertCircleIcon />
-                                              ) : (
-                                                <WrenchIcon />
-                                              )}
+                                              <WrenchIcon />
                                             </TraceIcon>
                                             <TraceTitle>
-                                              {summarizeTraceSteps(turn.steps)}
+                                              {turn.steps.length} steps
                                             </TraceTitle>
                                           </TraceLine>
                                         </TraceCollapsibleTrigger>

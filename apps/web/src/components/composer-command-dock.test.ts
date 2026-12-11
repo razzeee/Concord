@@ -118,14 +118,20 @@ describe("composer-command-dock helpers", () => {
       "retry",
     ]);
     expect(effectiveCommandStatus(locallyExpired, NOW)).toBe("review_expired");
-    const summary = summarizeBackgroundCommands(result.backgroundCommands, NOW);
+    const summary = summarizeBackgroundCommands(result.backgroundCommands);
     expect(summary).toEqual({
-      label: "2 queued · 1 failed · 2 expired · 1 completed",
+      label: "6 commands · 2 queued",
       hasRunning: false,
-      hasActive: true,
-      hasFailure: true,
     });
-    expect(summarizeBackgroundCommands([queued], NOW).label).toBe("1 queued");
+    expect(summarizeBackgroundCommands([queued]).label).toBe(
+      "1 command · 1 queued",
+    );
+    expect(
+      summarizeBackgroundCommands([done, expired, { status: "failed" }]),
+    ).toEqual({
+      label: "3 commands",
+      hasRunning: false,
+    });
     expect(
       partitionThreadCommands(commands, NOW, { stale: true }).pendingApprovals,
     ).toHaveLength(0);
