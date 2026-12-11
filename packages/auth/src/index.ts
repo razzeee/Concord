@@ -109,10 +109,11 @@ export async function createImpersonationSession(
 export async function getSessionContext(
   db: Pick<Database, "select">,
   token: string | undefined,
+  options: { forShare?: boolean } = {},
 ): Promise<SessionContext | null> {
   if (!token) return null;
   const now = new Date();
-  const [result] = await db
+  const query = db
     .select({
       sessionId: sessions.id,
       impersonatorId: sessions.impersonatorId,
@@ -136,6 +137,7 @@ export async function getSessionContext(
       ),
     )
     .limit(1);
+  const [result] = await (options.forShare ? query.for("share") : query);
   if (!result) return null;
 
   const user: SessionUser = {
@@ -156,7 +158,7 @@ export async function getSessionContext(
     ) {
       return null;
     }
-    const [original] = await db
+    const originalQuery = db
       .select({
         sessionId: sessions.id,
         id: users.id,
@@ -176,6 +178,9 @@ export async function getSessionContext(
         ),
       )
       .limit(1);
+    const [original] = await (options.forShare
+      ? originalQuery.for("share")
+      : originalQuery);
     if (!original || !original.isAdministrator) return null;
 
     return {
@@ -205,14 +210,16 @@ export async function loadWorkspaceAccess(
   executor: SqlExecutor,
   userId: string,
   workspaceId: string,
-  options: { forUpdate?: boolean | "no key" } = {},
+  options: { forUpdate?: boolean | "no key"; forShare?: boolean } = {},
 ) {
   const lock =
     options.forUpdate === "no key"
       ? sql` for no key update`
       : options.forUpdate
         ? sql` for update`
-        : sql``;
+        : options.forShare
+          ? sql` for share`
+          : sql``;
   const workspace = await executor.execute<{
     capabilities: Capability[];
     archivedAt: Date | null;

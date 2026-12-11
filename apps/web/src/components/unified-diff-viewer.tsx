@@ -20,7 +20,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   MinusCircleIcon,
-  RotateCcwIcon,
   ShieldCheckIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -86,20 +85,13 @@ interface AnnotationGroup {
 function InlineDiffFindingCard({
   item,
   isActive,
-  canDecide,
-  deciding = false,
   onSelect,
-  onDecide,
   onAskAgent,
   renderFindingActions,
 }: {
   item: AnchoredDiffFinding;
   isActive: boolean;
-  canDecide?: boolean;
-  deciding?: boolean;
   onSelect?: ((findingId: string) => void) | undefined;
-  onDecide?:
-    ((findingId: string, decision: ReviewFindingDecision) => void) | undefined;
   onAskAgent?: ((finding: DiffReviewFinding) => void) | undefined;
   renderFindingActions?:
     ((finding: DiffReviewFinding) => ReactNode) | undefined;
@@ -117,7 +109,7 @@ function InlineDiffFindingCard({
       <div
         data-finding-id={finding.id}
         className={cn(
-          "flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/75 bg-muted/45 px-3 py-1.5 font-sans text-xs text-muted-foreground transition-colors",
+          "flex flex-col gap-2 rounded-md border border-border/75 bg-muted/45 px-3 py-1.5 font-sans text-xs text-muted-foreground transition-colors sm:flex-row sm:items-center",
           isActive && "ring-2 ring-primary/45",
         )}
       >
@@ -127,7 +119,7 @@ function InlineDiffFindingCard({
             setExpanded(true);
             onSelect?.(finding.id);
           }}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-foreground"
+          className="flex min-w-0 items-center gap-2 text-start hover:text-foreground sm:flex-1"
         >
           <ChevronRightIcon className="size-3.5 shrink-0" />
           {finding.decision === "fixed" ? (
@@ -145,19 +137,11 @@ function InlineDiffFindingCard({
             {formatLineRange(finding.startLine, finding.endLine)}
           </span>
         </button>
-        {canDecide && onDecide ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            className="h-6 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-            disabled={deciding}
-            onClick={() => onDecide(finding.id, "open")}
-          >
-            <RotateCcwIcon className="size-3" />
-            Reopen
-          </Button>
-        ) : null}
+        {renderFindingActions && (
+          <div className="flex flex-wrap items-center gap-1">
+            {renderFindingActions(finding)}
+          </div>
+        )}
       </div>
     );
   }
@@ -278,52 +262,10 @@ function InlineDiffFindingCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
-            {isResolved ? (
-              canDecide && onDecide ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 gap-1 px-2 text-[11px]"
-                  disabled={deciding}
-                  onClick={() => onDecide(finding.id, "open")}
-                >
-                  <RotateCcwIcon className="size-3" />
-                  Reopen
-                </Button>
-              ) : null
-            ) : (
-              <>
-                {renderFindingActions?.(finding)}
-                {onAskAgent ? (
-                  <AskAgentToFixButton onClick={() => onAskAgent(finding)} />
-                ) : null}
-                {canDecide && onDecide ? (
-                  <>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-2 text-[11px] text-foreground hover:bg-success/10 hover:text-success"
-                      disabled={deciding}
-                      onClick={() => onDecide(finding.id, "fixed")}
-                    >
-                      Mark fixed
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                      disabled={deciding}
-                      onClick={() => onDecide(finding.id, "dismissed")}
-                    >
-                      Dismiss
-                    </Button>
-                  </>
-                ) : null}
-              </>
-            )}
+            {renderFindingActions?.(finding)}
+            {!isResolved && onAskAgent ? (
+              <AskAgentToFixButton onClick={() => onAskAgent(finding)} />
+            ) : null}
           </div>
         </div>
       </div>
@@ -338,9 +280,6 @@ export default function UnifiedDiffViewer({
   findings,
   activeFindingId,
   showFindings = true,
-  canDecide = false,
-  deciding = false,
-  onDecideFinding,
   onSelectFinding,
   onAskAgent,
   renderFindingActions,
@@ -351,12 +290,6 @@ export default function UnifiedDiffViewer({
   findings?: DiffReviewFinding[];
   activeFindingId?: string | null;
   showFindings?: boolean;
-  canDecide?: boolean;
-  deciding?: boolean;
-  onDecideFinding?: (
-    findingId: string,
-    decision: ReviewFindingDecision,
-  ) => void;
   onSelectFinding?: (findingId: string) => void;
   onAskAgent?: ((finding: DiffReviewFinding) => void) | undefined;
   renderFindingActions?:
@@ -510,10 +443,7 @@ export default function UnifiedDiffViewer({
                     outsideHunk: true,
                   }}
                   isActive={activeFindingId === finding.id}
-                  canDecide={canDecide}
-                  deciding={deciding}
                   onSelect={onSelectFinding}
-                  onDecide={onDecideFinding}
                   onAskAgent={onAskAgent}
                   renderFindingActions={renderFindingActions}
                 />
@@ -612,10 +542,7 @@ export default function UnifiedDiffViewer({
                             key={item.finding.id}
                             item={item}
                             isActive={activeFindingId === item.finding.id}
-                            canDecide={canDecide}
-                            deciding={deciding}
                             onSelect={onSelectFinding}
-                            onDecide={onDecideFinding}
                             onAskAgent={onAskAgent}
                             renderFindingActions={renderFindingActions}
                           />

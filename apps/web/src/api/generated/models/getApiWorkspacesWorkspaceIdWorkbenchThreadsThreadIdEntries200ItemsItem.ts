@@ -16,6 +16,8 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsIt
   text: string;
   submittedText?: string;
   author?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemAuthor;
+  /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
+  findingId?: string;
   /** @minItems 1 */
   questionAnswers?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemQuestionAnswersItem[];
   images?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntries200ItemsItemImagesItem[];

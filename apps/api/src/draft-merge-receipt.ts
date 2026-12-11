@@ -87,6 +87,7 @@ export async function verifiedDraftReceipt(
     .where(
       and(
         eq(interactiveThreads.workspaceId, workspaceId),
+        eq(interactiveThreads.reviewHandoff, false),
         lte(interactiveThreads.createdAt, event.createdAt),
         threadRepositorySource(
           receipt.connectionId,

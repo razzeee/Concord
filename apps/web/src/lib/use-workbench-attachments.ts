@@ -57,6 +57,7 @@ export function useWorkbenchAttachments(input: {
 
   const controllersRef = useRef(new Map<string, AbortController>());
   const activeFileIdsRef = useRef(new Set<string>());
+  const protectedUploadsRef = useRef(new Set<string>());
 
   const abortAndCleanupFiles = (
     threadId: string | null,
@@ -69,7 +70,11 @@ export function useWorkbenchAttachments(input: {
         controller.abort();
         controllersRef.current.delete(file.id);
       }
-      if (threadId && file.uploadedId) {
+      if (
+        threadId &&
+        file.uploadedId &&
+        !protectedUploadsRef.current.has(file.uploadedId)
+      ) {
         void deleteUploadedWorkbenchFile({
           workspaceId,
           threadId,
@@ -77,6 +82,14 @@ export function useWorkbenchAttachments(input: {
         });
       }
     }
+  };
+
+  const protectUploadsForRetry = (ids: readonly string[]) => {
+    for (const id of ids) protectedUploadsRef.current.add(id);
+  };
+
+  const releaseRetryUploads = (ids: readonly string[]) => {
+    for (const id of ids) protectedUploadsRef.current.delete(id);
   };
 
   useEffect(() => {
@@ -378,5 +391,7 @@ export function useWorkbenchAttachments(input: {
     retryFile,
     clearAfterSend,
     collectForSend,
+    protectUploadsForRetry,
+    releaseRetryUploads,
   };
 }

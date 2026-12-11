@@ -3,7 +3,7 @@ import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { omitUndefined } from "@concord/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   useWorkbenchReadiness,
@@ -11,6 +11,15 @@ import {
 } from "@/components/workspace-readiness";
 import { isUuid, useWorkspaceSlug } from "@/lib/workspace-route";
 import { createUuid } from "@/lib/uuid";
+import { ApiError } from "@/lib/api-client";
+import {
+  clearFindingSend,
+  FindingSendPendingError,
+  findingSendKey,
+  findingSendLifetimeMs,
+  readFindingSend,
+  writeFindingSend,
+} from "@/lib/finding-request-retry";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import {
   WorkbenchActiveToolsTrace,
@@ -21,6 +30,11 @@ import {
   type ReviewFindingFilter,
 } from "@/components/review-findings-bar";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
+import { FindingDecision } from "@/components/finding-decision";
+import {
+  FindingWorkbench,
+  type FindingRequest,
+} from "@/components/finding-workbench";
 import {
   FindingRecheck,
   type FindingRecheckTarget,
@@ -37,7 +51,6 @@ import {
   normalizeDiffPath,
   summarizeFindingsByFile,
   type DiffReviewFinding,
-  type ReviewFindingDecision,
 } from "@/lib/diff-annotations";
 import {
   AlertCircleIcon,
@@ -769,6 +782,7 @@ export type WorkbenchRouteSearch = {
   message?: string | undefined;
   draft?: string | undefined;
   findingDraft?: string | undefined;
+  findingRequest?: FindingRequest | undefined;
   newThread?: "1" | undefined;
   title?: string | undefined;
 };
@@ -798,6 +812,9 @@ export function InteractiveWorkbenchPanel({
   const coding = useWorkbenchReadiness(workspaceId, true, canEdit);
   const explicitSelection = search.thread ? { id: search.thread } : null;
   const [composer, setComposer] = useState("");
+  const [composerFinding, setComposerFinding] = useState<FindingRequest | null>(
+    null,
+  );
   const [threadDragActive, setThreadDragActive] = useState(false);
   const [transcriptLightbox, setTranscriptLightbox] = useState<{
     images: LightboxImageItem[];
@@ -1227,10 +1244,11 @@ export function InteractiveWorkbenchPanel({
       if (!thread) return;
       if (thread.status === "active") {
         setComposer(draft);
+        setComposerFinding(search.findingRequest ?? null);
       } else if (search.findingDraft) {
         toast({
           title: "This thread is no longer active.",
-          description: "Return to Delivery to copy the finding.",
+          description: "Return to Delivery to choose another thread.",
         });
       } else if (canEdit) {
         openNewThreadDialog({ title: thread.title, prompt: draft });
@@ -1239,10 +1257,12 @@ export function InteractiveWorkbenchPanel({
       return;
     }
     setComposer(draft);
+    setComposerFinding(null);
     onClearDraft();
   }, [
     search.draft,
     search.findingDraft,
+    search.findingRequest,
     search.newThread,
     search.title,
     search.thread,
@@ -1385,8 +1405,70 @@ export function InteractiveWorkbenchPanel({
     focusReviewFinding(filteredReviewFindings[nextIdx]!);
   }
 
-  function askAgentToFixFinding(finding: DiffReviewFinding) {
+  const findingComposerCheck = useMutation({
+    mutationFn: ({ findingId, head }: { findingId: string; head: string }) =>
+      concord.getApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
+        workspaceId,
+        findingId,
+        { head },
+      ),
+  });
+
+  async function askAgentToFixFinding(finding: DiffReviewFinding) {
+    if (
+      !pushedHead ||
+      !selectedPrReview?.connectionId ||
+      !thread ||
+      findingComposerCheck.isPending
+    )
+      return;
+    const targetThread = thread;
+    const head = pushedHead;
+    try {
+      const eligibility = await findingComposerCheck.mutateAsync({
+        findingId: finding.id,
+        head,
+      });
+      if (composerScope.current.threadId !== targetThread.id) return;
+      const current = eligibility.review.findings[0];
+      if (
+        !current ||
+        current.decision !== "open" ||
+        (current.decisionHistory?.length ?? 0) !==
+          (finding.decisionHistory?.length ?? 0)
+      ) {
+        toast({
+          type: "error",
+          title: "The finding changed. Refresh the review before sending.",
+        });
+        return;
+      }
+      if (
+        !eligibility.threads.some(
+          ({ number }) => number === targetThread.number,
+        )
+      ) {
+        toast({
+          type: "error",
+          title:
+            "This thread is no longer eligible. Choose a thread in Delivery.",
+        });
+        return;
+      }
+    } catch (error) {
+      toast({
+        type: "error",
+        title: "Could not check the thread",
+        description: error instanceof Error ? error.message : undefined,
+      });
+      return;
+    }
     setComposer(formatFindingFixPrompt(finding));
+    setComposerFinding({
+      findingId: finding.id,
+      expectedHeadRevision: head,
+      expectedDecisionVersion: finding.decisionHistory?.length ?? 0,
+    });
     setDiffOpen(false);
   }
 
@@ -1430,36 +1512,6 @@ export function InteractiveWorkbenchPanel({
     });
   }
 
-  const decideReviewFinding =
-    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision(
-      {
-        mutation: {
-          onError: (error) =>
-            toast({
-              type: "error",
-              title: "Could not update finding",
-              description: error.message,
-            }),
-          onSuccess: async () => {
-            await client.invalidateQueries({
-              queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
-                  workspaceId,
-                ),
-            });
-          },
-        },
-      },
-    );
-  function submitDecideReviewFinding({
-    findingId,
-    decision,
-  }: {
-    findingId: string;
-    decision: ReviewFindingDecision;
-  }) {
-    decideReviewFinding.mutate({ workspaceId, findingId, data: { decision } });
-  }
   const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
     try {
       const saved = Number(
@@ -1673,28 +1725,207 @@ export function InteractiveWorkbenchPanel({
   );
 
   const pendingSend = useRef<{ draft: string; requestId: string } | null>(null);
+  const composerScope = useRef({
+    threadId: activeId,
+    composer,
+    finding: composerFinding,
+  });
+  composerScope.current = {
+    threadId: activeId,
+    composer,
+    finding: composerFinding,
+  };
+  const [restoredSend, setRestoredSend] = useState<
+    | (NonNullable<Awaited<ReturnType<typeof readFindingSend>>> & {
+        key: string | null;
+        workspaceId: string;
+        threadId: string;
+        userId: string;
+      })
+    | null
+  >(null);
+  const retryFindingSend =
+    restoredSend?.workspaceId === workspaceId &&
+    restoredSend.threadId === activeId &&
+    restoredSend?.userId === currentUserId
+      ? restoredSend
+      : null;
+  const recoveryScope = `${workspaceId}:${currentUserId}:${activeId}`;
+  const [loadedRecoveryScope, setLoadedRecoveryScope] = useState<string | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!activeId || !currentUserId || !canEditRun) return;
+    const key = findingSendKey(workspaceId, currentUserId, activeId);
+    if (!key) {
+      setLoadedRecoveryScope(recoveryScope);
+      return;
+    }
+    let active = true;
+    void readFindingSend(key)
+      .then((saved) => {
+        if (active && saved)
+          setRestoredSend({
+            ...saved,
+            key,
+            workspaceId,
+            threadId: activeId,
+            userId: currentUserId,
+          });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoadedRecoveryScope(recoveryScope);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeId, canEditRun, currentUserId, recoveryScope, workspaceId]);
   const sendMessage =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({
       mutation: {
         retry: (count, error) =>
-          count === 0 && (error instanceof TypeError || error.status >= 500),
-        onSuccess: async (_data, variables) => {
-          pendingSend.current = null;
-          setComposer("");
-          attachments.clearAfterSend(variables.threadId);
-          if (linkedMessageId && thread?.id === variables.threadId) {
-            onSelect(
-              { id: thread.id, number: thread.number },
-              { replace: true },
+          count === 0 &&
+          (error instanceof TypeError ||
+            error instanceof SyntaxError ||
+            error.status >= 500),
+        onMutate: async ({ data, threadId }) => {
+          if (!data.finding || !data.requestId || !currentUserId) return;
+          attachments.protectUploadsForRetry(data.attachmentIds ?? []);
+          const draft = composerScope.current;
+          const expiresAt =
+            retryFindingSend?.data.requestId === data.requestId
+              ? retryFindingSend.expiresAt
+              : Date.now() + findingSendLifetimeMs;
+          const currentAttachments = retryFindingSend
+            ? attachments.collectForSend()
+            : null;
+          const preserveComposer =
+            retryFindingSend?.data.requestId === data.requestId &&
+            (JSON.stringify(composerFinding) !== JSON.stringify(data.finding) ||
+              composer.trim() !== data.content ||
+              !currentAttachments ||
+              JSON.stringify(currentAttachments.attachmentIds) !==
+                JSON.stringify(data.attachmentIds ?? []) ||
+              JSON.stringify(currentAttachments.images) !==
+                JSON.stringify(data.images ?? []));
+          const key = findingSendKey(workspaceId, currentUserId, threadId);
+          const saved = {
+            data: { ...data, finding: data.finding, requestId: data.requestId },
+            expiresAt,
+          };
+          let stored = false;
+          try {
+            if (!key) throw new Error("Finding request storage is unavailable");
+            await writeFindingSend(key, saved);
+            stored = true;
+          } catch (error) {
+            if (error instanceof FindingSendPendingError) {
+              const saved =
+                key && (await readFindingSend(key).catch(() => null));
+              if (saved)
+                setRestoredSend({
+                  ...saved,
+                  key,
+                  workspaceId,
+                  threadId,
+                  userId: currentUserId,
+                });
+              throw error;
+            }
+            toast({
+              type: "error",
+              title: "Keep this tab open to retry the finding request.",
+            });
+          }
+          return { preserveComposer, draft, saved, stored };
+        },
+        onSuccess: async (_data, variables, attempt) => {
+          if (variables.data.finding && currentUserId) {
+            attachments.releaseRetryUploads(variables.data.attachmentIds ?? []);
+            const key = findingSendKey(
+              workspaceId,
+              currentUserId,
+              variables.threadId,
             );
+            if (key && variables.data.requestId)
+              await clearFindingSend(key, variables.data.requestId).catch(
+                () => undefined,
+              );
+            setRestoredSend((saved) =>
+              saved?.data.requestId === variables.data.requestId ? null : saved,
+            );
+          }
+          if (pendingSend.current?.requestId === variables.data.requestId)
+            pendingSend.current = null;
+          const currentDraft = composerScope.current;
+          if (
+            !attempt ||
+            (!attempt.preserveComposer &&
+              currentDraft.threadId === variables.threadId &&
+              currentDraft.composer === attempt.draft.composer &&
+              currentDraft.finding === attempt.draft.finding)
+          ) {
+            setComposer("");
+            setComposerFinding(null);
+            attachments.clearAfterSend(variables.threadId);
+            if (linkedMessageId && thread?.id === variables.threadId) {
+              onSelect(
+                { id: thread.id, number: thread.number },
+                { replace: true },
+              );
+            }
           }
           await Promise.all([
             client.invalidateQueries({ queryKey: detailKey }),
             client.invalidateQueries({ queryKey: threadsKey }),
+            ...(variables.data.finding
+              ? [
+                  client.invalidateQueries({
+                    queryKey:
+                      concord.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryKey(
+                        workspaceId,
+                        variables.data.finding.findingId,
+                      ),
+                  }),
+                ]
+              : []),
           ]);
+        },
+        onError: async (error, { data, threadId }, attempt) => {
+          if (!data.finding || !data.requestId || !currentUserId) return;
+          const key = findingSendKey(workspaceId, currentUserId, threadId);
+          const saved =
+            attempt?.stored && key
+              ? await readFindingSend(key).catch(() => attempt.saved)
+              : attempt?.saved;
+          if (saved?.data.requestId === data.requestId)
+            setRestoredSend({
+              ...saved,
+              key,
+              workspaceId,
+              threadId,
+              userId: currentUserId,
+            });
+          if (error instanceof ApiError && error.status === 409)
+            await Promise.all([reviewsQuery.refetch(), remotePrs.refetch()]);
         },
       },
     });
+
+  function discardFindingRetry(retry: NonNullable<typeof retryFindingSend>) {
+    attachments.releaseRetryUploads(retry.data.attachmentIds ?? []);
+    setRestoredSend((saved) =>
+      saved?.data.requestId === retry.data.requestId ? null : saved,
+    );
+    if (pendingSend.current?.requestId === retry.data.requestId)
+      pendingSend.current = null;
+    sendMessage.reset();
+    if (retry.key)
+      void clearFindingSend(retry.key, retry.data.requestId).catch(
+        () => undefined,
+      );
+  }
 
   const attachments = useWorkbenchAttachments({
     workspaceId,
@@ -1726,6 +1957,20 @@ export function InteractiveWorkbenchPanel({
     content: string;
     mode: "steer" | "follow-up";
   }) {
+    if (composerFinding && loadedRecoveryScope !== recoveryScope) {
+      toast({
+        title:
+          "Concord is checking for an interrupted finding request. Try again.",
+      });
+      return;
+    }
+    if (composerFinding && retryFindingSend) {
+      toast({
+        type: "error",
+        title: "Retry or discard the interrupted finding request first.",
+      });
+      return;
+    }
     const collected = attachments.collectForSend();
     if (!collected) return;
     const { images, attachmentIds } = collected;
@@ -1734,6 +1979,7 @@ export function InteractiveWorkbenchPanel({
       ...(images.length > 0 ? { images } : {}),
       ...(attachmentIds.length > 0 ? { attachmentIds } : {}),
       mode,
+      ...(composerFinding ? { finding: composerFinding } : {}),
       ...(selectedModel
         ? {
             agentProfileId: selectedModel.agentProfileId,
@@ -1749,6 +1995,7 @@ export function InteractiveWorkbenchPanel({
       selectedModel?.model,
       collected.imageIds,
       attachmentIds,
+      composerFinding,
     ]);
     if (pendingSend.current?.draft !== draft) {
       pendingSend.current = { draft, requestId: createUuid() };
@@ -1780,6 +2027,7 @@ export function InteractiveWorkbenchPanel({
           }),
         onSuccess: async () => {
           setComposer("");
+          setComposerFinding(null);
           toast({ title: "Compacting conversation context..." });
           await client.invalidateQueries({ queryKey: detailKey });
         },
@@ -2634,7 +2882,10 @@ export function InteractiveWorkbenchPanel({
                     ? ` (${diff.changedFiles.length})`
                     : ""}
                 </Button>
-                {canPush ? (
+                {canPush &&
+                (thread.reviewHandoff
+                  ? thread.reviewPushAvailable
+                  : repositoryKind !== "context") ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -2669,6 +2920,7 @@ export function InteractiveWorkbenchPanel({
                     search={omitUndefined({
                       pr: thread.pullRequestNumber,
                       prUrl: thread.pullRequestUrl ?? undefined,
+                      repositoryKind: knownRepositoryKind,
                       ...threadSource,
                     })}
                     className={buttonVariants({
@@ -2748,6 +3000,8 @@ export function InteractiveWorkbenchPanel({
                   </Button>
                 ) : null}
                 {sourceAvailable &&
+                  repositoryKind !== "context" &&
+                  !thread.reviewHandoff &&
                   thread?.pullRequestNumber &&
                   thread.pullRequestUrl &&
                   !remotePr?.mergeReceipt &&
@@ -3332,6 +3586,18 @@ export function InteractiveWorkbenchPanel({
                                               text={displayText}
                                             />
                                           ) : null}
+                                          {turn.item.findingId && (
+                                            <Link
+                                              to="/$workspaceSlug/delivery"
+                                              params={{ workspaceSlug }}
+                                              search={{
+                                                finding: turn.item.findingId,
+                                              }}
+                                              className="text-xs text-primary underline"
+                                            >
+                                              Open review finding
+                                            </Link>
+                                          )}
                                           {loadedSkills.length > 0 ||
                                           loadedMentions.length > 0 ? (
                                             <div
@@ -3773,6 +4039,7 @@ export function InteractiveWorkbenchPanel({
                 if (
                   !showComposer &&
                   !pendingQuestion &&
+                  !(canEditRun && retryFindingSend) &&
                   threadCommands.length === 0
                 )
                   return null;
@@ -3945,7 +4212,96 @@ export function InteractiveWorkbenchPanel({
                         messageComposer
                       )}
                     </div>
-                    {showComposer && sendMessage.isError ? (
+                    {showComposer && composerFinding && (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <Link
+                          to="/$workspaceSlug/delivery"
+                          params={{ workspaceSlug }}
+                          search={{ finding: composerFinding.findingId }}
+                          className="text-primary underline"
+                        >
+                          Linked review finding
+                        </Link>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={sendMessage.isPending}
+                          onClick={() => {
+                            setComposer("");
+                            setComposerFinding(null);
+                            for (const image of attachments.images)
+                              attachments.removeImage(image.id);
+                            for (const file of attachments.files)
+                              attachments.removeFile(file.id);
+                            pendingSend.current = null;
+                            sendMessage.reset();
+                          }}
+                        >
+                          Cancel finding request
+                        </Button>
+                      </div>
+                    )}
+                    {canEditRun && retryFindingSend && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span>Interrupted finding request</span>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={sendMessage.isPending}
+                          onClick={() => {
+                            if (retryFindingSend.expiresAt <= Date.now()) {
+                              discardFindingRetry(retryFindingSend);
+                              toast({
+                                type: "error",
+                                title:
+                                  "This retry expired. Open the finding to check for a sent request.",
+                              });
+                              return;
+                            }
+                            sendMessage.mutate({
+                              workspaceId,
+                              threadId: retryFindingSend.threadId,
+                              data: retryFindingSend.data,
+                            });
+                          }}
+                        >
+                          Retry finding request
+                        </Button>
+                        {retryFindingSend.data.content && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(
+                                  retryFindingSend.data.content ?? "",
+                                );
+                                toast({
+                                  title: "You copied the request text.",
+                                });
+                              } catch {
+                                toast({
+                                  type: "error",
+                                  title:
+                                    "Concord could not copy the request text.",
+                                });
+                              }
+                            }}
+                          >
+                            Copy request text
+                          </Button>
+                        )}
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          disabled={sendMessage.isPending}
+                          onClick={() => discardFindingRetry(retryFindingSend)}
+                        >
+                          Discard retry
+                        </Button>
+                      </div>
+                    )}
+                    {(showComposer || canEditRun) && sendMessage.isError ? (
                       <p className="text-xs text-destructive">
                         {sendMessage.error.message}
                       </p>
@@ -4242,15 +4598,19 @@ export function InteractiveWorkbenchPanel({
                       findings={filteredReviewFindings}
                       activeFindingId={activeFindingId}
                       showFindings={showInlineFindings}
-                      canDecide={canEdit}
-                      deciding={decideReviewFinding.isPending}
-                      onDecideFinding={(findingId, decision) =>
-                        submitDecideReviewFinding({ findingId, decision })
-                      }
                       onSelectFinding={setActiveFindingId}
-                      renderFindingActions={
-                        canEdit && sourceAvailable && selectedPrReview
-                          ? (finding) => (
+                      renderFindingActions={(finding) => (
+                        <>
+                          {selectedPrReview?.connectionId && (
+                            <FindingWorkbench
+                              workspaceId={workspaceId}
+                              finding={finding}
+                            />
+                          )}
+                          {finding.decision === "open" &&
+                            canEdit &&
+                            sourceAvailable &&
+                            selectedPrReview && (
                               <FindingRecheck
                                 review={selectedPrReview}
                                 repositoryKind={repositoryKind}
@@ -4264,11 +4624,20 @@ export function InteractiveWorkbenchPanel({
                                   })
                                 }
                               />
-                            )
-                          : undefined
-                      }
+                            )}
+                          <FindingDecision
+                            workspaceId={workspaceId}
+                            finding={finding}
+                            canDecide={canManageReviews || canUseEngineering}
+                          />
+                        </>
+                      )}
                       onAskAgent={
-                        canEditRun && thread.status === "active"
+                        canEditRun &&
+                        thread.status === "active" &&
+                        remotePr?.state === "open" &&
+                        pushedHead &&
+                        selectedPrReview?.connectionId
                           ? askAgentToFixFinding
                           : undefined
                       }

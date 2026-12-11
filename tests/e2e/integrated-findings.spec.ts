@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 
 const WORKSPACE_ID = "7a2be443-babb-4f19-ad45-8d2d18713034";
 const THREAD_ID = "04fbd4a1-9fd9-46e1-a763-9199692081d7";
@@ -67,17 +67,28 @@ const SAMPLE_STORY_DIFF = [
 for (const theme of ["light", "dark"] as const) {
   test(`integrated code review findings in workbench diff and delivery hub (${theme})`, async ({
     page,
+    browser,
   }) => {
     test.setTimeout(60_000);
     await page.emulateMedia({ colorScheme: theme });
     const now = "2026-12-03T16:45:00.000Z";
     const connectionId = "bbbbbbbb-1111-4111-8111-111111111111";
+    const contextConnectionId = "bbbbbbbb-2222-4222-8222-222222222222";
     const sourceGeneration = 3;
     const repositoryKind =
       theme === "dark" ? "application" : "primary_application";
     const deliveryPath = `/acme-billing/delivery?repositoryKind=${repositoryKind}&connectionId=${connectionId}&sourceGeneration=${sourceGeneration}`;
     let linked = false;
     let sentMessages = 0;
+    let sentRequestId: string | null = null;
+    let editedRequest = "";
+    let canReadRequest = true;
+    let checkoutCurrent = true;
+    let finishRetry!: () => void;
+    const retryResponse = new Promise<void>((resolve) => {
+      finishRetry = resolve;
+    });
+    const message = `17.${"a".repeat(64)}`;
     let historyUnavailable = true;
     const thread = {
       id: THREAD_ID,
@@ -181,6 +192,34 @@ for (const theme of ["light", "dark"] as const) {
       createdAt: now,
     };
     const olderReviewId = "88c0e444-1f42-4d30-a7e3-288b55d1c003";
+    const contextReviewId = "73c94429-c4b5-4588-a797-0e07173c645b";
+    const contextThread = {
+      ...thread,
+      id: "bbb5b62a-9fd9-46e1-a763-9199692081d7",
+      applicationConnectionId: contextConnectionId,
+      number: 44,
+      title: "Review context proposal",
+      pullRequestUrl: "http://localhost:3000/acme/context/pulls/42",
+      reviewHandoff: true,
+      reviewPushAvailable: true,
+    };
+    const contextFinding = {
+      ...findings[0]!,
+      id: "11111111-1111-4111-8111-111111111105",
+      reviewId: contextReviewId,
+      title: "The context proposal removes a receipt requirement",
+      rechecks: [],
+    };
+    const contextReview = {
+      ...review,
+      id: contextReviewId,
+      repositoryKind: "context",
+      connectionId: contextConnectionId,
+      pullRequestUrl: contextThread.pullRequestUrl,
+      summary: "Review the context proposal",
+      findings: [contextFinding],
+    };
+    let contextThreadStarted = false;
     const applicationReviews = [
       review,
       {
@@ -199,11 +238,14 @@ for (const theme of ["light", "dark"] as const) {
       },
     ];
 
-    await page.context().route(
-      (url) => url.pathname.startsWith("/api/"),
-      async (route) => {
+    const apiRoute = [
+      (url: URL) => url.pathname.startsWith("/api/"),
+      async (route: Route) => {
         const url = new URL(route.request().url());
         const path = url.pathname;
+        const contextSource =
+          url.searchParams.get("repositoryKind") === "context" ||
+          url.searchParams.get("connectionId") === contextConnectionId;
         const method = route.request().method();
         if (
           (path.endsWith("/code-reviews/summary") ||
@@ -258,19 +300,132 @@ for (const theme of ["light", "dark"] as const) {
         const decisionMatch =
           /\/code-reviews\/findings\/([^/]+)\/decision$/.exec(path);
         if (decisionMatch && method === "POST") {
-          const body = route.request().postDataJSON() as { decision: string };
+          const body = route.request().postDataJSON() as {
+            decision: string;
+            note?: string;
+          };
           const target = applicationReviews
             .flatMap((review) => review.findings)
             .find((finding) => finding.id === decisionMatch[1]);
-          if (target) target.decision = body.decision;
+          if (target) {
+            if (
+              body.decision === "dismissed" ||
+              (body.decision === "fixed" &&
+                "rechecks" in target &&
+                target.rechecks.at(-1)?.verdict !== undefined)
+            )
+              expect(body.note?.trim()).toBeTruthy();
+            Object.assign(target, {
+              decision: body.decision,
+              decisionNote: body.note ?? null,
+              decisionHistory: [
+                ...("decisionHistory" in target &&
+                Array.isArray(target.decisionHistory)
+                  ? target.decisionHistory
+                  : []),
+                {
+                  decision: body.decision,
+                  note: body.note ?? null,
+                  actorId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  actorName: "Maya Chen",
+                  decidedAt: now,
+                  inspectedRevision: CODE_REV,
+                  recheckRunId: null,
+                },
+              ],
+            });
+          }
           return route.fulfill({ json: target ?? {} });
+        }
+        const findingId = /\/code-reviews\/findings\/([^/]+)$/.exec(path)?.[1];
+        if (findingId && method === "GET") {
+          const owner = [...applicationReviews, contextReview].find(
+            ({ findings }) => findings.some(({ id }) => id === findingId),
+          );
+          return route.fulfill({
+            json: {
+              review: {
+                ...owner,
+                findings:
+                  owner?.findings.filter(({ id }) => id === findingId) ?? [],
+              },
+              threads:
+                owner?.id === contextReviewId
+                  ? contextThreadStarted
+                    ? [
+                        {
+                          number: contextThread.number,
+                          title: contextThread.title,
+                        },
+                      ]
+                    : []
+                  : linked && checkoutCurrent && thread.status === "active"
+                    ? [
+                        { number: thread.number, title: thread.title },
+                        { number: 43, title: "Another eligible thread" },
+                      ]
+                    : [],
+              messages:
+                sentRequestId && canReadRequest && findingId === findings[0]!.id
+                  ? [{ threadNumber: thread.number, message }]
+                  : [],
+            },
+          });
+        }
+        if (path.endsWith("/workbench/threads") && method === "POST") {
+          expect(route.request().postDataJSON()).toEqual({
+            finding: {
+              findingId: contextFinding.id,
+              expectedHeadRevision: CODE_REV,
+              expectedDecisionVersion: 0,
+            },
+          });
+          contextThreadStarted = true;
+          return route.fulfill({ status: 201, json: contextThread });
+        }
+        if (
+          path.endsWith(`/workbench/threads/${contextThread.id}`) ||
+          path.endsWith(`/workbench/threads/${contextThread.number}`)
+        ) {
+          return route.fulfill({
+            json: {
+              thread: contextThread,
+              view: {
+                busy: false,
+                items: [],
+                activeTools: [],
+                queuedInputs: 0,
+                pendingQuestions: [],
+                streamingText: "",
+              },
+              commands: [],
+            },
+          });
         }
 
         if (
           path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) &&
           method === "POST"
         ) {
+          const body = route.request().postDataJSON();
+          expect(body).toMatchObject({
+            content: editedRequest,
+            finding: {
+              findingId: findings[0]!.id,
+              expectedHeadRevision: CODE_REV,
+              expectedDecisionVersion:
+                "decisionHistory" in findings[0]! &&
+                Array.isArray(findings[0]!.decisionHistory)
+                  ? findings[0]!.decisionHistory.length
+                  : 0,
+            },
+          });
+          expect(body.requestId).toBeTruthy();
           sentMessages++;
+          sentRequestId ??= body.requestId;
+          expect(body.requestId).toBe(sentRequestId);
+          if (sentMessages < 3) return route.abort("connectionreset");
+          await retryResponse;
           return route.fulfill({
             status: 202,
             json: {
@@ -281,18 +436,49 @@ for (const theme of ["light", "dark"] as const) {
             },
           });
         }
+        if (path.endsWith(`/entries/${message}`)) {
+          return route.fulfill({
+            json: {
+              linkId: message,
+              items: [
+                {
+                  id: "17",
+                  kind: "user",
+                  text: editedRequest,
+                  author: {
+                    id: "u1",
+                    name: "Maya Chen",
+                    email: "maya@acme.test",
+                  },
+                  findingId: findings[0]!.id,
+                  timestamp: now,
+                },
+              ],
+              hasEarlier: false,
+              beforeEntryId: null,
+            },
+          });
+        }
 
         if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
 
         const responses: Record<string, unknown> = {
           "/api/account/theme": { themePreference: "system" },
           "/api/session": {
-            user: {
-              id: "u1",
-              name: "Maya Chen",
-              email: "maya@acme.test",
-              themePreference: "system",
-            },
+            user:
+              route.request().frame().page().context() === page.context()
+                ? {
+                    id: "u1",
+                    name: "Maya Chen",
+                    email: "maya@acme.test",
+                    themePreference: "system",
+                  }
+                : {
+                    id: "u2",
+                    name: "Taylor Reed",
+                    email: "taylor@acme.test",
+                    themePreference: "system",
+                  },
           },
           "/api/workspaces": [
             {
@@ -331,7 +517,8 @@ for (const theme of ["light", "dark"] as const) {
             sourceStatus: "current",
             sourceErrorCode: null,
           },
-          [`/api/workspaces/${WORKSPACE_ID}/workbench/threads`]: [thread],
+          [`/api/workspaces/${WORKSPACE_ID}/workbench/threads`]:
+            contextThreadStarted ? [thread, contextThread] : [thread],
           [`/api/workspaces/${WORKSPACE_ID}/workbench/threads/${THREAD_ID}`]: {
             thread,
             view: {
@@ -374,19 +561,9 @@ for (const theme of ["light", "dark"] as const) {
                 .filter((f) => f.decision === "open").length,
             },
           ],
-          [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]:
-            url.searchParams.get("repositoryKind") === "context"
-              ? [
-                  {
-                    ...review,
-                    id: "73c94429-c4b5-4588-a797-0e07173c645b",
-                    repositoryKind: "context",
-                    pullRequestUrl:
-                      "http://localhost:3000/acme/context/pulls/42",
-                    summary: "Review the context proposal",
-                  },
-                ]
-              : applicationReviews,
+          [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]: contextSource
+            ? [contextReview]
+            : applicationReviews,
           [`/api/workspaces/${WORKSPACE_ID}/repositories`]: [
             {
               id: connectionId,
@@ -396,7 +573,8 @@ for (const theme of ["light", "dark"] as const) {
             },
           ],
           [`/api/workspaces/${WORKSPACE_ID}/pull-requests`]: {
-            connectionId,
+            connectionId: contextSource ? contextConnectionId : connectionId,
+            repositoryKind: contextSource ? "context" : repositoryKind,
             sourceGeneration,
             repositoryFullName: "acme/billing",
             repositoryUrl: "http://localhost:3000/acme/billing",
@@ -411,10 +589,9 @@ for (const theme of ["light", "dark"] as const) {
                 baseRef: "main",
                 workbenchThreadNumber: linked ? thread.number : null,
                 workbenchThreadActive: linked && thread.status === "active",
-                url:
-                  url.searchParams.get("repositoryKind") === "context"
-                    ? "http://localhost:3000/acme/context/pulls/42"
-                    : thread.pullRequestUrl,
+                url: contextSource
+                  ? contextThread.pullRequestUrl
+                  : thread.pullRequestUrl,
                 commitStatus: "success",
                 createdAt: now,
                 updatedAt: now,
@@ -455,7 +632,8 @@ for (const theme of ["light", "dark"] as const) {
 
         await route.fulfill({ json: responses[path] ?? [] });
       },
-    );
+    ] as const;
+    await page.context().route(...apiRoute);
 
     // 1. Workbench integrated diff + inline review findings
     await page.goto(`/acme-billing/workbench/42`);
@@ -538,8 +716,20 @@ for (const theme of ["light", "dark"] as const) {
     await expect(
       firstFinding.getByRole("button", { name: "Mark fixed" }),
     ).toBeVisible();
-    const observer = await page.context().newPage();
+    const observerContext = await browser.newContext({
+      baseURL: new URL(page.url()).origin,
+      viewport: page.viewportSize(),
+      colorScheme: theme,
+    });
+    await observerContext.route(...apiRoute);
+    const observer = await observerContext.newPage();
+    const observerSession = observer.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/session",
+    );
     await observer.goto(deliveryPath);
+    expect(await (await observerSession).json()).toMatchObject({
+      user: { id: "u2", name: "Taylor Reed" },
+    });
     await observer
       .getByRole("link", { name: /Clamp partial refund balances/ })
       .click();
@@ -566,7 +756,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(observedFinding).toContainText("partly fixed", {
       timeout: 12_000,
     });
-    await observer.close();
+    await observerContext.close();
     await test.info().attach("Recheck in Workbench", {
       body: await firstFinding.screenshot(),
       contentType: "image/png",
@@ -585,6 +775,15 @@ for (const theme of ["light", "dark"] as const) {
     await olderReviewButton.click();
     await expect(reviewPicker).toHaveValue(olderReviewId);
     await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    const dismissal = page.getByRole("dialog", { name: "Dismiss finding" });
+    await expect(
+      dismissal.getByRole("button", { name: "Dismiss finding" }),
+    ).toBeDisabled();
+    await dismissal
+      .getByLabel("Decision note")
+      .fill("Tracked in the follow-up review.");
+    await dismissal.getByRole("button", { name: "Dismiss finding" }).click();
+    await expect(dismissal).toBeHidden();
     await page.keyboard.press("Escape");
     await expect(
       page.getByRole("button", { name: "0 open findings at ffffffff" }),
@@ -597,23 +796,25 @@ for (const theme of ["light", "dark"] as const) {
     // 2. Delivery Hub PR diff with inline findings
     await page.goto(deliveryPath);
     await page
-      .context()
-      .grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page
       .getByRole("link", { name: /Clamp partial refund balances/ })
       .click();
-    await historicalFinding.screenshot({
-      path: test.info().outputPath("copy-finding.png"),
-    });
     await historicalFinding
-      .getByRole("button", { name: "Copy finding" })
+      .getByRole("button", { name: "Ask agent to fix" })
       .click({ timeout: 5000 });
-    const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied).toContain(thread.pullRequestUrl);
-    expect(copied).toContain("src/refunds/receipt.ts");
-    expect(copied).toContain(
-      "Unchecked mailer response and missing request timeout",
+    await expect(
+      page.getByRole("button", { name: "Start a Workbench thread" }),
+    ).toBeVisible();
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByRole("button", { name: "Copy finding" }).click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
+      `${thread.pullRequestUrl} (${thread.branch})`,
     );
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("dialog", { name: "Workbench requests" }),
+    ).toBeHidden();
     await expect(page).toHaveURL(
       new RegExp(`/delivery\\?.*connectionId=${connectionId}`),
     );
@@ -624,7 +825,9 @@ for (const theme of ["light", "dark"] as const) {
       ),
     ).toBeVisible();
     await expect(
-      page.getByText("Unchecked mailer response and missing request timeout"),
+      historicalFinding.getByText(
+        "Unchecked mailer response and missing request timeout",
+      ),
     ).toBeVisible();
 
     const deliveryFirstFinding = page.locator(
@@ -633,6 +836,17 @@ for (const theme of ["light", "dark"] as const) {
     await deliveryFirstFinding
       .getByRole("button", { name: "Mark fixed" })
       .click();
+    const override = page.getByRole("dialog", { name: "Mark finding fixed" });
+    await expect(
+      override.getByRole("button", { name: "Mark finding fixed" }),
+    ).toBeDisabled();
+    await override
+      .getByLabel("Decision note")
+      .fill("Checked the retry case in the branch.");
+    await override.screenshot({
+      path: test.info().outputPath("finding-decision.png"),
+    });
+    await override.getByRole("button", { name: "Mark finding fixed" }).click();
     await page.getByRole("button", { name: "All (3)" }).click();
     await expect(
       deliveryFirstFinding.getByRole("button", { name: "Reopen" }),
@@ -671,13 +885,22 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Hide diff" }).click();
     await expect(page.getByText("Review the context proposal")).toBeVisible();
     await page.getByRole("button", { name: "Inspect diff & findings" }).click();
-    await expect(deliveryFirstFinding).toBeVisible();
+    const contextCard = page.locator(
+      `[data-finding-id="${contextFinding.id}"]`,
+    );
+    await contextCard.getByRole("button", { name: "Ask agent to fix" }).click();
+    await page
+      .getByRole("button", { name: "Start a Workbench thread" })
+      .click();
+    await expect(page).toHaveURL(/\/workbench\/44$/);
     await expect(
-      deliveryFirstFinding.getByRole("button", { name: "Ask agent to fix" }),
-    ).toHaveCount(0);
-    await expect(
-      deliveryFirstFinding.getByRole("button", { name: "Copy finding" }),
-    ).toHaveCount(0);
+      page.getByRole("button", { name: "Push to PR" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Merge PR" })).toHaveCount(0);
+    await expect(page.getByPlaceholder(/^Ask a follow-up/)).toHaveValue(
+      /context proposal removes a receipt requirement/,
+    );
+    await page.getByRole("button", { name: "Cancel finding request" }).click();
     linked = true;
     thread.status = "archived";
     await page.goto(deliveryPath);
@@ -687,12 +910,13 @@ for (const theme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Hide diff" }).click();
     await page.getByText("Show 3 review findings as list").click();
     await page
-      .getByRole("button", { name: "Copy finding" })
+      .getByRole("button", { name: "Ask agent to fix" })
       .first()
       .click({ timeout: 5000 });
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
-      findings[0]!.title,
-    );
+    await expect(
+      page.getByRole("button", { name: "Start a Workbench thread" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
     await expect(page).toHaveURL(
       new RegExp(`/delivery\\?.*connectionId=${connectionId}`),
     );
@@ -704,16 +928,110 @@ for (const theme of ["light", "dark"] as const) {
       .getByRole("button", { name: "Ask agent to fix" })
       .first()
       .click();
+    await expect(
+      page.getByRole("button", { name: /Compose in #43/ }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: /Compose in #42/ }).click();
     await expect(page).toHaveURL(/\/workbench\/42$/);
     await expect(page.getByPlaceholder(/^Ask a follow-up/)).toHaveValue(
       /Negative remaining balance bypasses guard/,
     );
+    await page.getByRole("button", { name: "Cancel finding request" }).click();
+    await expect(page.getByPlaceholder(/^Ask a follow-up/)).toHaveValue("");
+    expect(sentMessages).toBe(0);
+    await page
+      .getByRole("button", { name: /open findings at bbbbbbbb/ })
+      .click();
+    checkoutCurrent = false;
+    await firstFinding
+      .getByRole("button", { name: "Ask agent to fix" })
+      .click();
+    await expect(
+      page.getByText(
+        "This thread is no longer eligible. Choose a thread in Delivery.",
+      ),
+    ).toBeVisible();
+    checkoutCurrent = true;
+    await firstFinding
+      .getByRole("button", { name: "Ask agent to fix" })
+      .click();
+    const composer = page.getByPlaceholder(/^Ask a follow-up/);
+    await expect(
+      page.getByRole("link", { name: "Linked review finding" }),
+    ).toBeVisible();
+    await composer.fill("/compact");
+    await page.getByRole("button", { name: "Compact context" }).click();
+    await expect(composer).toHaveValue("");
+    await expect(
+      page.getByRole("link", { name: "Linked review finding" }),
+    ).toHaveCount(0);
+    await page
+      .getByRole("button", { name: /open findings at bbbbbbbb/ })
+      .click();
+    await firstFinding
+      .getByRole("button", { name: "Ask agent to fix" })
+      .click();
+    editedRequest =
+      "Can you check this balance calculation before changing it?";
+    await expect(
+      page.getByRole("link", { name: "Linked review finding" }),
+    ).toBeVisible();
+    await composer.fill(editedRequest);
+    await page.screenshot({
+      path: test.info().outputPath("finding-composer.png"),
+    });
+    await page.getByRole("button", { name: "Send message" }).click();
+    const retryRequest = page.getByRole("button", {
+      name: "Retry finding request",
+    });
+    await expect(retryRequest).toBeVisible();
+    expect(sentMessages).toBe(2);
+    if (theme === "dark") {
+      thread.status = "archived";
+      await page.reload();
+    }
+    await expect(retryRequest).toBeVisible();
+    await retryRequest.locator("..").screenshot({
+      path: test.info().outputPath("finding-request-retry.png"),
+    });
+    await retryRequest.click();
+    await expect.poll(() => sentMessages).toBe(3);
+    if (theme === "light") await composer.fill("A different unsent question");
+    else await expect(composer).toHaveCount(0);
+    finishRetry();
+    await expect(retryRequest).toBeHidden();
+    if (theme === "light")
+      await expect(composer).toHaveValue("A different unsent question");
+    thread.status = "active";
+    expect(sentMessages).toBe(3);
+    const pinnedFinding = `/acme-billing/delivery?finding=${findings[0]!.id}`;
+    await page.goto(pinnedFinding);
+    await page.getByRole("button", { name: "Workbench requests" }).click();
+    await page
+      .getByRole("link", { name: "Open request 1 in thread #42" })
+      .click();
+    await page.reload();
+    await expect(page.getByText(editedRequest)).toBeVisible();
+    await expect(
+      page.getByText("Maya Chen", { exact: true }).last(),
+    ).toBeVisible();
+    await page.getByRole("link", { name: "Open review finding" }).click();
+    await expect(page.getByText(HEAD_REV, { exact: true })).toBeVisible();
+    await expect(
+      page.getByText(findings[0]!.title, { exact: true }),
+    ).toBeVisible();
+    canReadRequest = false;
+    await page.reload();
+    await page.getByRole("button", { name: "Workbench requests" }).click();
+    await expect(
+      page.getByText("No sent requests you can open."),
+    ).toBeVisible();
     thread.status = "archived";
     await page.goto(
       "/acme-billing/workbench/42?findingDraft=Address%20the%20finding",
     );
     await expect(
-      page.getByText("Return to Delivery to copy the finding.", {
+      page.getByText("Return to Delivery to choose another thread.", {
         exact: true,
       }),
     ).toBeVisible();
@@ -728,7 +1046,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(dialog.locator("textarea")).toHaveValue(
       "Continue the discussion",
     );
-    expect(sentMessages).toBe(0);
+    expect(sentMessages).toBe(3);
     applicationReviews.unshift({
       ...review,
       id: "88c0e444-1f42-4d30-a7e3-288b55d1c007",
@@ -769,9 +1087,19 @@ for (const theme of ["light", "dark"] as const) {
     await expect(earlier).toHaveAttribute("id", `finding-${findings[0]!.id}`);
     expect(new URL(page.url()).hash).toBe(`#finding-${findings[0]!.id}`);
     await earlier.getByRole("button", { name: "Mark fixed" }).click();
+    await page
+      .getByRole("dialog", { name: "Mark finding fixed" })
+      .getByLabel("Decision note")
+      .fill("Checked the fix outside the recheck.");
+    await page
+      .getByRole("dialog", { name: "Mark finding fixed" })
+      .getByRole("button", { name: "Mark finding fixed" })
+      .click();
     await expect(
       page.getByRole("link", { name: "1 in earlier reviews" }),
     ).toBeVisible();
+    await earlier.getByText("Decision history").click();
+    await expect(earlier.getByText(/by Maya Chen/).first()).toBeVisible();
     await page.reload();
     await earlier.getByRole("button", { name: "Reopen" }).click();
     await expect(

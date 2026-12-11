@@ -5,7 +5,8 @@ import {
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
-import { AskAgentToFixButton } from "@/components/ask-agent-to-fix-button";
+import { FindingDecision } from "@/components/finding-decision";
+import { FindingWorkbench } from "@/components/finding-workbench";
 import { DeliveryMergeReceipt, ReviewMergeButton } from "./merge-receipt";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -68,11 +69,9 @@ const UnifiedDiffViewer = lazy(
 import {
   compareSeverity,
   findingForDiff,
-  formatFindingFixPrompt,
   normalizeDiffPath,
   summarizeFindingsByFile,
   type DiffReviewFinding,
-  type ReviewFindingDecision,
 } from "@/lib/diff-annotations";
 import type {
   DeliveryPullRequests,
@@ -95,8 +94,6 @@ import {
   LayersIcon,
   Link2Icon,
   RefreshCwIcon,
-  RotateCcwIcon,
-  CopyIcon,
   SparklesIcon,
   TerminalSquareIcon,
 } from "lucide-react";
@@ -2432,9 +2429,6 @@ function DeliveryPrDiffPanel({
   prNumber,
   headRevision,
   review,
-  canEdit,
-  decisionPending,
-  onDecideFinding,
   renderFindingActions,
 }: {
   workspaceId: string;
@@ -2444,9 +2438,6 @@ function DeliveryPrDiffPanel({
   prNumber: number;
   headRevision: string | null;
   review: CodeReview | null;
-  canEdit: boolean;
-  decisionPending: boolean;
-  onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
   renderFindingActions: (finding: DiffReviewFinding) => React.ReactNode;
 }) {
   const [split, setSplit] = useState(false);
@@ -2655,9 +2646,6 @@ function DeliveryPrDiffPanel({
                   findings={filteredFindings}
                   activeFindingId={activeFindingId}
                   showFindings={showInlineFindings}
-                  canDecide={canEdit}
-                  deciding={decisionPending}
-                  onDecideFinding={onDecideFinding}
                   onSelectFinding={setActiveFindingId}
                   renderFindingActions={renderFindingActions}
                 />
@@ -2677,20 +2665,24 @@ function DeliveryPrDiffPanel({
 export function DeliveryHubView({
   workspaceId,
   canEdit,
+  canDecide,
   productEnabled,
   canUseEngineering = false,
   initialPrNumber,
   initialPrUrl,
+  initialFindingId,
   connectionId,
   sourceGeneration,
   initialKind,
 }: {
   workspaceId: string;
   canEdit: boolean;
+  canDecide: boolean;
   productEnabled: boolean;
   canUseEngineering?: boolean;
   initialPrNumber?: number | undefined;
   initialPrUrl?: string | undefined;
+  initialFindingId?: string | undefined;
   connectionId?: string | undefined;
   sourceGeneration?: number | undefined;
   initialKind?: ConnectedRepositoryKind | undefined;
@@ -2698,6 +2690,19 @@ export function DeliveryHubView({
   const client = useQueryClient();
   const navigate = useNavigate();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const pinnedFinding =
+    concord.useGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingId(
+      workspaceId,
+      initialFindingId ?? "",
+      undefined,
+      {
+        query: {
+          enabled: !!initialFindingId,
+          retry: false,
+          refetchInterval: 5000,
+        },
+      },
+    );
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const repositories =
     concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId);
@@ -2717,6 +2722,7 @@ export function DeliveryHubView({
     { type: "story" },
     {
       query: {
+        enabled: !initialFindingId,
         retry: false,
       },
     },
@@ -2732,6 +2738,7 @@ export function DeliveryHubView({
     }),
     {
       query: {
+        enabled: !initialFindingId,
         refetchInterval: 15_000,
       },
     },
@@ -2804,6 +2811,7 @@ export function DeliveryHubView({
     {
       query: {
         enabled:
+          !initialFindingId &&
           canLoadHistory &&
           (!initialPrNumber || !!selectedPr || !!historicalDetail),
         refetchInterval: initialPrNumber ? 5000 : 15000,
@@ -2851,40 +2859,6 @@ export function DeliveryHubView({
       },
     });
   }
-  const decideFindingMutation =
-    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision(
-      {
-        mutation: {
-          onError: (error) =>
-            toast({
-              type: "error",
-              title: "Could not update finding",
-              description: error.message,
-            }),
-          onSuccess: async () => {
-            await client.invalidateQueries({
-              queryKey:
-                concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
-                  workspaceId,
-                ),
-            });
-          },
-        },
-      },
-    );
-  function submitDecideFindingMutation({
-    findingId,
-    decision,
-  }: {
-    findingId: string;
-    decision: "fixed" | "dismissed" | "open";
-  }) {
-    decideFindingMutation.mutate({
-      workspaceId,
-      findingId,
-      data: { decision },
-    });
-  }
   const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
   const reviews = canLoadHistory ? (reviewsQuery.data ?? []) : [];
   const stories = storiesQuery.data?.artifacts ?? [];
@@ -2928,57 +2902,6 @@ export function DeliveryHubView({
   );
   const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
 
-  function findingAction(
-    pr: WorkspacePullRequest,
-    finding: Pick<
-      DiffReviewFinding,
-      "severity" | "title" | "filePath" | "startLine" | "endLine" | "body"
-    >,
-  ) {
-    if (!canUseEngineering || contextRepository) return null;
-    const prompt = formatFindingFixPrompt(finding);
-    const threadNumber = pr.workbenchThreadActive
-      ? pr.workbenchThreadNumber
-      : null;
-    if (threadNumber) {
-      return (
-        <AskAgentToFixButton
-          onClick={() =>
-            void navigate({
-              to: "/$workspaceSlug/workbench/$threadNumber",
-              params: {
-                workspaceSlug,
-                threadNumber: String(threadNumber),
-              },
-              search: {
-                findingDraft: prompt,
-              },
-            })
-          }
-        />
-      );
-    }
-    async function copyFinding() {
-      try {
-        await navigator.clipboard.writeText(
-          `${pr.url} (${pr.headRef})\n${prompt}`,
-        );
-        toast({ title: "You copied the finding." });
-      } catch {
-        toast({
-          type: "error",
-          title: "Concord could not copy the finding.",
-        });
-      }
-    }
-    return (
-      <Button type="button" size="xs" variant="outline" onClick={copyFinding}>
-        <CopyIcon data-icon="inline-start" />
-        Copy finding
-      </Button>
-    );
-  }
-
   function recheckButton(
     finding: DiffReviewFinding,
     review: CodeReview | null,
@@ -3000,6 +2923,29 @@ export function DeliveryHubView({
         }
       />
     );
+  }
+  function findingWorkbenchAction(
+    finding: DiffReviewFinding,
+    review: CodeReview,
+    pr?: WorkspacePullRequest,
+  ) {
+    const copySource =
+      canUseEngineering && pr && finding.decision === "open"
+        ? `${pr.url} (${pr.headRef})`
+        : undefined;
+    return review.connectionId || copySource ? (
+      <FindingWorkbench
+        workspaceId={workspaceId}
+        finding={finding}
+        head={
+          review.connectionId && canUseEngineering && pr?.state === "open"
+            ? pr.headSha
+            : null
+        }
+        copySource={copySource}
+        copyOnly={!review.connectionId}
+      />
+    ) : null;
   }
   const renderReviewBlock = (
     review: CodeReview,
@@ -3059,7 +3005,10 @@ export function DeliveryHubView({
           {review.summary}
         </p>
         {review.findings.length > 0 ? (
-          <details className="pt-1" open={earlier && openCount > 0}>
+          <details
+            className="pt-1"
+            open={!!initialFindingId || (earlier && openCount > 0)}
+          >
             <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">
               Show {review.findings.length} review{" "}
               {review.findings.length === 1 ? "finding" : "findings"} as list
@@ -3084,64 +3033,17 @@ export function DeliveryHubView({
                         {finding.title}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                       <Badge variant="outline" className="capitalize">
                         {finding.decision}
                       </Badge>
-                      {pr && finding.decision === "open"
-                        ? findingAction(pr, finding)
-                        : null}
+                      {findingWorkbenchAction(finding, review, pr)}
                       {recheckButton(finding, review, pr)}
-                      {canEdit ? (
-                        finding.decision === "open" ? (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 px-2 text-xs"
-                              disabled={decideFindingMutation.isPending}
-                              onClick={() =>
-                                submitDecideFindingMutation({
-                                  findingId: finding.id,
-                                  decision: "fixed",
-                                })
-                              }
-                            >
-                              Mark fixed
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              className="h-6 px-2 text-xs"
-                              disabled={decideFindingMutation.isPending}
-                              onClick={() =>
-                                submitDecideFindingMutation({
-                                  findingId: finding.id,
-                                  decision: "dismissed",
-                                })
-                              }
-                            >
-                              Dismiss
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 gap-1 px-2 text-xs"
-                            disabled={decideFindingMutation.isPending}
-                            onClick={() =>
-                              submitDecideFindingMutation({
-                                findingId: finding.id,
-                                decision: "open",
-                              })
-                            }
-                          >
-                            <RotateCcwIcon className="size-3" />
-                            Reopen
-                          </Button>
-                        )
-                      ) : null}
+                      <FindingDecision
+                        workspaceId={workspaceId}
+                        finding={finding}
+                        canDecide={canDecide}
+                      />
                     </div>
                   </div>
                   <code className="font-mono text-[.7rem] text-muted-foreground">
@@ -3317,15 +3219,16 @@ export function DeliveryHubView({
             prNumber={pr.number}
             headRevision={pr.headSha}
             review={latestReview}
-            canEdit={canEdit}
-            decisionPending={decideFindingMutation.isPending}
-            onDecideFinding={(findingId, decision) =>
-              submitDecideFindingMutation({ findingId, decision })
-            }
             renderFindingActions={(finding) => (
               <>
                 {recheckButton(finding, latestReview, pr)}
-                {findingAction(pr, finding)}
+                {latestReview &&
+                  findingWorkbenchAction(finding, latestReview, pr)}
+                <FindingDecision
+                  workspaceId={workspaceId}
+                  finding={finding}
+                  canDecide={canDecide}
+                />
               </>
             )}
           />
@@ -3410,6 +3313,44 @@ export function DeliveryHubView({
           className="col-start-3 row-start-1 size-4 text-muted-foreground sm:col-start-4"
         />
       </Link>
+    );
+  }
+
+  if (initialFindingId) {
+    const review = pinnedFinding.data?.review;
+    return (
+      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+        <h1 className="text-3xl font-semibold">Review finding</h1>
+        {pinnedFinding.isError ? (
+          <p role="alert">{pinnedFinding.error.message}</p>
+        ) : review ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Reviewed revision{" "}
+              <code className="break-all">{review.headRevision}</code>
+            </p>
+            {review.pullRequestNumber && review.pullRequestUrl && (
+              <Link
+                to="/$workspaceSlug/delivery"
+                params={{ workspaceSlug }}
+                search={omitUndefined({
+                  pr: review.pullRequestNumber,
+                  prUrl: review.pullRequestUrl,
+                  repositoryKind: review.repositoryKind ?? undefined,
+                  connectionId: review.connectionId,
+                  sourceGeneration: review.sourceGeneration,
+                })}
+                className="text-sm text-primary underline"
+              >
+                Open review request #{review.pullRequestNumber}
+              </Link>
+            )}
+            {renderReviewBlock(review)}
+          </>
+        ) : (
+          <p>Loading review finding…</p>
+        )}
+      </div>
     );
   }
 

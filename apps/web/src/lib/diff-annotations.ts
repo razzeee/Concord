@@ -19,6 +19,7 @@ export interface DiffReviewFinding {
   body: string;
   decision: ReviewFindingDecision;
   decisionNote?: string | null;
+  decisionHistory?: ReviewFinding["decisionHistory"];
 }
 
 export interface AnchoredDiffFinding {

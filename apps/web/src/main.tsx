@@ -65,6 +65,8 @@ import {
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
   workbenchMessageLinkSchema,
+  findingRequestSchema,
+  idSchema,
   workbenchSearchQuerySchema,
   type IndexedContextArtifact,
 } from "@concord/contracts";
@@ -778,6 +780,7 @@ function moduleSearch(search: Record<string, unknown>) {
   const repositoryKind = connectedRepositoryKindSchema.safeParse(
     search.repositoryKind,
   ).data;
+  const finding = idSchema.safeParse(search.finding).data;
   return {
     ...productSearch(search),
     ...(pr ? { pr } : {}),
@@ -789,6 +792,7 @@ function moduleSearch(search: Record<string, unknown>) {
     }),
     ...(repositoryKind && { repositoryKind }),
     ...(typeof search.prUrl === "string" ? { prUrl: search.prUrl } : {}),
+    ...(finding ? { finding } : {}),
   };
 }
 function productNavigation(search: Record<string, unknown>) {
@@ -803,6 +807,15 @@ function prefetchModuleData(
   deps: ReturnType<typeof moduleSearch>,
 ) {
   if (!workspaceId) return;
+  if (module === "delivery" && deps.finding) {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdQueryOptions(
+        workspaceId,
+        deps.finding,
+      ),
+    );
+    return;
+  }
   const workspaces = queryClient.getQueryData(
     concord.getGetApiWorkspacesQueryOptions().queryKey,
   );
@@ -937,13 +950,14 @@ const schedulesRoute = createRoute({
 const workbenchThreadRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench/$threadNumber",
-  validateSearch: (
-    search: Record<string, unknown>,
-  ): { draft?: string; findingDraft?: string; message?: string } => {
+  validateSearch: (search: Record<string, unknown>) => {
     const message = workbenchMessageLinkSchema.safeParse(
       typeof search.message === "number"
         ? String(search.message)
         : search.message,
+    );
+    const findingRequest = findingRequestSchema.safeParse(
+      search.findingRequest,
     );
     return {
       ...(typeof search.draft === "string" && search.draft
@@ -951,6 +965,9 @@ const workbenchThreadRoute = createRoute({
         : {}),
       ...(typeof search.findingDraft === "string" && search.findingDraft
         ? { findingDraft: search.findingDraft }
+        : {}),
+      ...(findingRequest.success
+        ? { findingRequest: findingRequest.data }
         : {}),
       ...(message.success
         ? { message: message.data.replace(/^\d+/, (id) => String(Number(id))) }
@@ -3408,7 +3425,8 @@ function WorkbenchPage() {
 function WorkbenchThreadPage() {
   const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const { threadNumber } = workbenchThreadRoute.useParams();
-  const { draft, findingDraft, message } = workbenchThreadRoute.useSearch();
+  const { draft, findingDraft, findingRequest, message } =
+    workbenchThreadRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useWorkbenchThreadSelect(workspaceSlug);
@@ -3416,6 +3434,7 @@ function WorkbenchThreadPage() {
     void navigate({
       to: "/$workspaceSlug/workbench/$threadNumber",
       params: { workspaceSlug, threadNumber },
+      search: {},
       replace: true,
     });
   }, [navigate, workspaceSlug, threadNumber]);
@@ -3425,7 +3444,13 @@ function WorkbenchThreadPage() {
         key={threadNumber}
         workspace={workspace}
         workspaceId={workspaceId}
-        search={{ thread: threadNumber, draft, findingDraft, message }}
+        search={{
+          thread: threadNumber,
+          draft,
+          findingDraft,
+          findingRequest,
+          message,
+        }}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
       />
@@ -8891,9 +8916,11 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
               "Review application pull requests by story and see whether each merge updated the linked story.",
           };
   const capabilityEnabled = Boolean(
-    workspace?.capabilities.includes(
-      module as "product" | "design" | "delivery",
-    ),
+    workspace &&
+    ((module === "delivery" && search.finding) ||
+      workspace.capabilities.includes(
+        module as "product" | "design" | "delivery",
+      )),
   );
   return (
     <WorkspaceShell
@@ -8945,6 +8972,10 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
             initialKind={search.repositoryKind}
             workspaceId={workspaceId}
             canEdit={Boolean(workspace?.actions.includes("delivery.use"))}
+            canDecide={Boolean(
+              workspace?.actions.includes("reviews.manage") ||
+              workspace?.actions.includes("engineering.use"),
+            )}
             productEnabled={Boolean(
               workspace?.capabilities.includes("product"),
             )}
@@ -8953,6 +8984,7 @@ function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
             )}
             initialPrNumber={search.pr}
             initialPrUrl={search.prUrl}
+            initialFindingId={search.finding}
           />
         )}
       </section>

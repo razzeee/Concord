@@ -59,6 +59,8 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread = {
   mergeRevision?: string | null;
   /** @nullable */
   pullRequestClosed?: boolean | null;
+  reviewHandoff?: boolean;
+  reviewPushAvailable?: boolean;
   busy: boolean;
   /**
      * @minimum 0

@@ -22,6 +22,7 @@ import {
   refreshThreadExportTitle,
   removeExpiredWorktrees,
   observeThreadExport,
+  WorkbenchReviewHeadChangedError,
 } from "./interactive-workbench.js";
 
 test("a reset exports without a viewer only in the configured workspace", async () => {
@@ -276,6 +277,38 @@ test("opens the pinned application commit, preserves existing threads and includ
       pushed.headSha,
     );
     expect(git(replacement, "branch", "--list", input.branch)).toBe("");
+
+    const reviewBranch = "refs/heads/proposed";
+    git(repo, "update-ref", reviewBranch, pinnedRevision);
+    const reviewPush = {
+      worktreePath: thread.worktreePath,
+      repositoryUrl: repo,
+      branch: "proposed",
+      commitMessage: "Update proposed change",
+      username: input.username,
+      token: input.token,
+    };
+    await commitAndPushWorktree({
+      ...reviewPush,
+      expectedBranchHead: pinnedRevision,
+    });
+    expect(git(repo, "rev-parse", reviewBranch)).toBe(pushed.headSha);
+    git(repo, "update-ref", reviewBranch, pinnedRevision);
+    await expect(
+      commitAndPushWorktree({
+        ...reviewPush,
+        expectedBranchHead: pushed.headSha,
+      }),
+    ).rejects.toThrow(WorkbenchReviewHeadChangedError);
+    expect(git(repo, "rev-parse", reviewBranch)).toBe(pinnedRevision);
+    git(repo, "update-ref", "-d", reviewBranch);
+    await expect(
+      commitAndPushWorktree({
+        ...reviewPush,
+        expectedBranchHead: pinnedRevision,
+      }),
+    ).rejects.toThrow(WorkbenchReviewHeadChangedError);
+    expect(git(repo, "branch", "--list", "proposed")).toBe("");
   } finally {
     vi.unstubAllEnvs();
     await rm(directory, { recursive: true, force: true });

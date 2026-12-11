@@ -58,6 +58,7 @@ import {
 } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import {
+  getSessionContext,
   getSessionUser,
   loadWorkspaceAccess,
   sessionCookieName,
@@ -100,6 +101,9 @@ import {
   discoveredAgentModelsSchema,
   draftAiReviewRequestSchema,
   idSchema,
+  findingDecisionRequiresNote,
+  findingWorkbenchQuerySchema,
+  findingRequestSchema,
   questionResponseSchema,
   importAgentSkillSchema,
   mcpTokenSchema,
@@ -231,11 +235,14 @@ import {
   closeInteractiveSession,
   commitAndPushWorktree,
   createInteractiveReportLogger,
+  getActiveWorkbenchProfileId,
   getCachedInteractiveSession,
   getOrOpenInteractiveSession,
   getThreadViewers,
   readThreadLiveStatus,
   readWorktreeDiff,
+  worktreeContainsRevision,
+  WorkbenchReviewHeadChangedError,
   refreshThreadExportTitle,
   registerThreadViewer,
   removeSessionStorage,
@@ -275,6 +282,7 @@ import {
   readInteractiveRunBusy,
   readWorkbenchCommandsToResume,
   readInteractiveSubmissionReceipt,
+  readInteractiveSubmittedEntry,
   WorkbenchImageError,
   WorkbenchModelSwitchError,
   type InteractiveMcpActor,
@@ -598,6 +606,7 @@ function publicCodeReviewFinding(row: typeof codeReviewFindings.$inferSelect) {
     decisionNote: row.decisionNote,
     decidedByUserId: row.decidedByUserId,
     decidedAt: row.decidedAt?.toISOString() ?? null,
+    decisionHistory: row.decisionHistory,
     createdAt: row.createdAt.toISOString(),
   });
 }
@@ -891,6 +900,7 @@ export function registerPlatformExtensionRoutes(
         workspaceId: patResult.workspaceId,
         access: patResult.access,
         patScopes: patResult.token.scopes,
+        patId: patResult.token.id,
       };
     }
 
@@ -3105,91 +3115,341 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  app.post(
-    "/api/workspaces/:workspaceId/code-reviews/findings/:findingId/decision",
-    async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
-      if (!ctx) return;
-      return decideFinding(
-        ctx,
-        (request.params as { findingId: string }).findingId,
-        request.body,
-        request.id,
-      );
-    },
-  );
+  type ReviewTransaction = Parameters<
+    Parameters<Database["transaction"]>[0]
+  >[0];
 
-  async function decideFinding(
-    ctx: WorkspaceActorContext,
-    rawFindingId: unknown,
-    rawDecision: unknown,
-    requestId: string,
+  async function loadReviewFinding(
+    workspaceId: string,
+    findingId: string,
+    reader: Pick<Database, "select"> = db,
+    lock = false,
   ) {
-    const { roles, capabilities, archived } = ctx.access;
-    const canDecide =
-      decideWorkspaceAction(roles, capabilities, "reviews.manage", archived)
-        .outcome === "allow" ||
-      decideWorkspaceAction(roles, capabilities, "engineering.use", archived)
-        .outcome === "allow";
-    if (!canDecide)
-      throw new ExtensionHttpError(
-        403,
-        "role_forbidden",
-        "Your workspace role cannot decide code review findings",
+    const query = reader
+      .select({ finding: codeReviewFindings, review: codeReviews })
+      .from(codeReviewFindings)
+      .innerJoin(
+        codeReviews,
+        and(
+          eq(codeReviews.id, codeReviewFindings.reviewId),
+          eq(codeReviews.workspaceId, codeReviewFindings.workspaceId),
+        ),
+      )
+      .where(
+        and(
+          eq(codeReviewFindings.id, findingId),
+          eq(codeReviewFindings.workspaceId, workspaceId),
+        ),
       );
-    const findingId = idSchema.parse(rawFindingId);
-    const input = decideCodeReviewFindingSchema.parse(rawDecision);
-    const findingScope = and(
-      eq(codeReviewFindings.id, findingId),
-      eq(codeReviewFindings.workspaceId, ctx.workspaceId),
-    );
-    const updated = await db.transaction(async (tx) => {
-      const [existing] = await tx
-        .select({ pin: codeReviews.repositoryPin })
-        .from(codeReviewFindings)
-        .innerJoin(
-          codeReviews,
-          and(
-            eq(codeReviews.id, codeReviewFindings.reviewId),
-            eq(codeReviews.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .where(findingScope)
-        .limit(1);
-      if (!existing) return null;
-      if (existing.pin)
-        await lockReviewSource(tx, ctx.workspaceId, existing.pin);
-      const [row] = await tx
-        .update(codeReviewFindings)
-        .set({
-          decision: input.decision,
-          decisionNote: input.note ?? null,
-          decidedByUserId: input.decision === "open" ? null : ctx.user.id,
-          decidedAt: input.decision === "open" ? null : new Date(),
-        })
-        .where(findingScope)
-        .returning();
-      if (!row) return null;
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "code_review.finding_decided",
-        targetType: "code_review_finding",
-        targetId: row.id,
-        requestId,
-        outcome: "succeeded",
-        metadata: { decision: row.decision },
-      });
-      return row;
-    });
-    if (!updated)
+    const [result] = await (lock
+      ? query.for("update", { of: codeReviewFindings })
+      : query);
+    if (!result)
       throw new ExtensionHttpError(
         404,
         "not_found",
         "Code review finding was not found",
       );
-    return publicCodeReviewFinding(updated);
+    return result;
   }
+
+  app.get(
+    "/api/workspaces/:workspaceId/code-reviews/findings/:findingId",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const actor = ctx;
+      const findingId = idSchema.parse(
+        (request.params as { findingId: string }).findingId,
+      );
+      const { head } = findingWorkbenchQuerySchema.parse(request.query);
+      const { review, finding } = await loadReviewFinding(
+        ctx.workspaceId,
+        findingId,
+      );
+      const pin = review.repositoryPin;
+      const canSend =
+        decideWorkspaceAction(
+          ctx.access.roles,
+          ctx.access.capabilities,
+          "engineering.use",
+          ctx.access.archived,
+        ).outcome === "allow";
+      const [candidates, requests] = await Promise.all([
+        canSend && pin && review.pullRequestNumber && review.pullRequestUrl
+          ? db
+              .select()
+              .from(interactiveThreads)
+              .where(
+                and(
+                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                  eq(
+                    interactiveThreads.applicationConnectionId,
+                    pin.connectionId,
+                  ),
+                  eq(
+                    interactiveThreads.applicationSourceGeneration,
+                    pin.sourceGeneration,
+                  ),
+                  eq(
+                    interactiveThreads.pullRequestNumber,
+                    review.pullRequestNumber,
+                  ),
+                  eq(interactiveThreads.pullRequestUrl, review.pullRequestUrl),
+                  eq(interactiveThreads.status, "active"),
+                ),
+              )
+              .orderBy(desc(interactiveThreads.updatedAt))
+          : [],
+        db
+          .select({
+            actorId: workbenchMessageRequests.actorId,
+            requestId: workbenchMessageRequests.requestId,
+            thread: interactiveThreads,
+          })
+          .from(workbenchMessageRequests)
+          .innerJoin(
+            interactiveThreads,
+            eq(interactiveThreads.id, workbenchMessageRequests.threadId),
+          )
+          .where(
+            and(
+              eq(workbenchMessageRequests.findingId, findingId),
+              eq(interactiveThreads.workspaceId, ctx.workspaceId),
+            ),
+          ),
+      ]);
+      async function readable(thread: typeof interactiveThreads.$inferSelect) {
+        try {
+          return await requireReadableJournalThread(actor, thread);
+        } catch (error) {
+          if (
+            error instanceof ExtensionHttpError &&
+            ["agent_profile_required", "thread_not_found"].includes(
+              error.errorCode,
+            )
+          )
+            return null;
+          throw error;
+        }
+      }
+      const threads = new Map(candidates.map((thread) => [thread.id, thread]));
+      for (const { thread } of requests) threads.set(thread.id, thread);
+      const accessible = new Map(
+        await Promise.all(
+          Array.from(
+            threads.values(),
+            async (thread) => [thread.id, await readable(thread)] as const,
+          ),
+        ),
+      );
+      const writableThreads = await Promise.all(
+        candidates.map(async (candidate) => {
+          const thread = accessible.get(candidate.id);
+          if (
+            !thread ||
+            thread.status !== "active" ||
+            thread.pullRequestClosed ||
+            (head &&
+              !(await worktreeContainsRevision(thread.worktreePath, head)))
+          )
+            return null;
+          return { id: thread.id, number: thread.number, title: thread.title };
+        }),
+      );
+      const messages = await Promise.all(
+        requests.map(async ({ actorId, requestId, thread }) => {
+          const current = accessible.get(thread.id);
+          if (!current) return null;
+          const entry = await readInteractiveSubmittedEntry(
+            current.storagePath,
+            actorId,
+            requestId,
+          );
+          const confirmed = entry && (await readable(current));
+          return confirmed && confirmed.storagePath === current.storagePath
+            ? {
+                id: current.id,
+                threadNumber: current.number,
+                message: entry.linkId,
+              }
+            : null;
+        }),
+      );
+      const { stillCanSend, visible } = await db.transaction(async (tx) => {
+        const access = await requireCurrentWorkspaceActor(
+          tx,
+          ctx,
+          request.cookies[sessionCookieName],
+          "workbench:read",
+        );
+        const stillCanSend =
+          decideWorkspaceAction(
+            access.roles,
+            access.capabilities,
+            "engineering.use",
+            access.archived,
+          ).outcome === "allow";
+        const ids = new Set(
+          [...writableThreads, ...messages].flatMap((item) =>
+            item ? [item.id] : [],
+          ),
+        );
+        const visible = new Map<
+          string,
+          typeof interactiveThreads.$inferSelect
+        >();
+        for (const id of ids) {
+          try {
+            const current = await requireCurrentJournalAccess(tx, ctx, id);
+            if (current.storagePath === accessible.get(id)?.storagePath)
+              visible.set(id, current);
+          } catch (error) {
+            if (
+              !(error instanceof ExtensionHttpError) ||
+              !["agent_profile_required", "thread_not_found"].includes(
+                error.errorCode,
+              )
+            )
+              throw error;
+          }
+        }
+        return { stillCanSend, visible };
+      });
+      return reply.header("Cache-Control", "private, no-store").send({
+        review: publicCodeReview(review, [finding]),
+        threads: stillCanSend
+          ? writableThreads.flatMap((thread) => {
+              const current = thread && visible.get(thread.id);
+              return pin &&
+                current?.status === "active" &&
+                !current.pullRequestClosed &&
+                current.applicationConnectionId === pin.connectionId &&
+                current.applicationSourceGeneration === pin.sourceGeneration &&
+                current.pullRequestNumber === review.pullRequestNumber &&
+                current.pullRequestUrl === review.pullRequestUrl
+                ? [{ number: current.number, title: current.title }]
+                : [];
+            })
+          : [],
+        messages: messages.flatMap((message) =>
+          message && visible.has(message.id)
+            ? [{ threadNumber: message.threadNumber, message: message.message }]
+            : [],
+        ),
+      });
+    },
+  );
+
+  function canDecideFinding(access: WorkspaceAccess) {
+    return (["reviews.manage", "engineering.use"] as const).some(
+      (action) =>
+        decideWorkspaceAction(
+          access.roles,
+          access.capabilities,
+          action,
+          access.archived,
+        ).outcome === "allow",
+    );
+  }
+
+  app.post(
+    "/api/workspaces/:workspaceId/code-reviews/findings/:findingId/decision",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      if (!canDecideFinding(ctx.access))
+        throw new ExtensionHttpError(
+          403,
+          "role_forbidden",
+          "Your workspace role cannot decide code review findings",
+        );
+      const findingId = idSchema.parse(
+        (request.params as { findingId: string }).findingId,
+      );
+      const input = decideCodeReviewFindingSchema.parse(request.body);
+      const { review } = await loadReviewFinding(ctx.workspaceId, findingId);
+      const updated = await db.transaction(async (tx) => {
+        const access = await requireCurrentWorkspaceActor(
+          tx,
+          ctx,
+          request.cookies[sessionCookieName],
+        );
+        if (!canDecideFinding(access))
+          throw new ExtensionHttpError(
+            403,
+            "role_forbidden",
+            "Your workspace role cannot decide code review findings",
+          );
+        if (review.repositoryPin)
+          await lockReviewSource(tx, ctx.workspaceId, review.repositoryPin);
+        const { finding } = await loadReviewFinding(
+          ctx.workspaceId,
+          findingId,
+          tx,
+          true,
+        );
+        const recheck = finding.rechecks.at(-1);
+        if (
+          input.expectedDecisionVersion !== finding.decisionHistory.length ||
+          input.expectedRecheckRunId !== recheck?.runId ||
+          (input.decision === "open") === (finding.decision === "open")
+        )
+          throw new ExtensionHttpError(
+            409,
+            "finding_changed",
+            "The finding changed. Review the current decision and try again.",
+          );
+        const note = input.note || null;
+        if (
+          !note &&
+          findingDecisionRequiresNote(input.decision, recheck?.verdict)
+        )
+          throw new ExtensionHttpError(
+            400,
+            "decision_note_required",
+            "Enter a reason for this decision.",
+          );
+        const decidedAt = new Date();
+        const event = {
+          decision: input.decision,
+          note,
+          actorId: ctx.user.id,
+          actorName: ctx.user.name,
+          decidedAt: decidedAt.toISOString(),
+          inspectedRevision: recheck?.headRevision ?? review.headRevision,
+          recheckRunId: recheck?.runId ?? null,
+        };
+        const [row] = await tx
+          .update(codeReviewFindings)
+          .set({
+            decision: input.decision,
+            decisionNote: note,
+            decidedByUserId: input.decision === "open" ? null : ctx.user.id,
+            decidedAt: input.decision === "open" ? null : decidedAt,
+            decisionHistory: [...finding.decisionHistory, event],
+          })
+          .where(eq(codeReviewFindings.id, findingId))
+          .returning();
+        await recordAudit(tx, {
+          workspaceId: ctx.workspaceId,
+          actorId: ctx.user.id,
+          action: "code_review.finding_decided",
+          targetType: "code_review_finding",
+          targetId: row!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            decision: event.decision,
+            inspectedRevision: event.inspectedRevision,
+            recheckRunId: event.recheckRunId,
+          },
+        });
+        return row!;
+      });
+      return publicCodeReviewFinding(updated);
+    },
+  );
 
   app.post(
     "/api/workspaces/:workspaceId/code-reviews/run",
@@ -5044,6 +5304,7 @@ export function registerPlatformExtensionRoutes(
   async function deliveryRepository(
     workspaceId: string,
     selection: ReviewSource,
+    reader: Pick<Database, "select"> = db,
   ) {
     const { repositoryKind, connectionId, sourceGeneration } = selection;
     if (
@@ -5055,7 +5316,7 @@ export function registerPlatformExtensionRoutes(
         "incomplete_repository_pin",
         "Choose a repository and its source generation.",
       );
-    const [row] = await db
+    const [row] = await reader
       .select({ repo: repositoryConnections, forge: gitForgeConnections })
       .from(repositoryConnections)
       .leftJoin(
@@ -5134,6 +5395,7 @@ export function registerPlatformExtensionRoutes(
           eq(repositoryConnections.id, pin.connectionId),
           eq(repositoryConnections.kind, pin.kind),
           eq(repositoryConnections.gitForgeConnectionId, pin.forgeId),
+          sql`${repositoryConnections.externalRepositoryId} is not distinct from ${pin.externalRepositoryId}`,
           eq(repositoryConnections.sourceGeneration, pin.sourceGeneration),
           isNull(repositoryConnections.deletedAt),
         ),
@@ -5145,6 +5407,105 @@ export function registerPlatformExtensionRoutes(
         "repository_changed",
         "The repository connection changed. Select the repository again.",
       );
+  }
+
+  async function resolveFindingRequest(
+    ctx: WorkspaceActorContext,
+    target: z.infer<typeof findingRequestSchema>,
+    initial: Awaited<ReturnType<typeof loadReviewFinding>>,
+    selection?: {
+      tx: ReviewTransaction;
+      thread?: typeof interactiveThreads.$inferSelect;
+      prepareModel?: () => Promise<void>;
+    },
+  ) {
+    const { tx, thread } = selection ?? {};
+    const { review } = initial;
+    const pin = review.repositoryPin;
+    if (
+      !pin ||
+      !review.pullRequestNumber ||
+      !review.pullRequestUrl ||
+      review.status !== "completed" ||
+      (thread &&
+        (thread.applicationConnectionId !== pin.connectionId ||
+          thread.applicationSourceGeneration !== pin.sourceGeneration ||
+          thread.pullRequestNumber !== review.pullRequestNumber ||
+          thread.pullRequestUrl !== review.pullRequestUrl))
+    )
+      throw new ExtensionHttpError(
+        409,
+        "finding_source_changed",
+        "This thread does not match the finding's review request.",
+      );
+    if (tx) await lockReviewSource(tx, ctx.workspaceId, pin);
+    const { finding } = tx
+      ? await loadReviewFinding(ctx.workspaceId, target.findingId, tx, true)
+      : initial;
+    if (
+      finding.decision !== "open" ||
+      finding.decisionHistory.length !== target.expectedDecisionVersion
+    )
+      throw new ExtensionHttpError(
+        409,
+        "finding_changed",
+        "The finding changed. Review the current decision before sending.",
+      );
+    const repository = await deliveryRepository(
+      ctx.workspaceId,
+      {
+        ...pin,
+        repositoryKind: pin.kind,
+      },
+      tx,
+    );
+    if (
+      !repository ||
+      repository.pin.forgeId !== pin.forgeId ||
+      repository.pin.externalRepositoryId !== pin.externalRepositoryId ||
+      (thread?.applicationRepositoryUrl &&
+        thread.applicationRepositoryUrl !==
+          `${repository.forge.baseUrl.replace(/\/+$/, "")}/${repository.fullName}.git`)
+    )
+      throw new ExtensionHttpError(
+        409,
+        "repository_changed",
+        "The repository connection changed. Select the repository again.",
+      );
+    if (
+      thread &&
+      !(await worktreeContainsRevision(
+        thread.worktreePath,
+        target.expectedHeadRevision,
+      ))
+    )
+      throw new ExtensionHttpError(
+        409,
+        "workbench_head_outdated",
+        "This thread does not contain the current review head. Choose another thread or start a new one in Delivery.",
+      );
+    await selection?.prepareModel?.();
+    const provider = forgeProviderFor(repository.forge, options.encryptionKey);
+    const pr = await runForgeOp(
+      "git_forge_lookup_failed",
+      (status) => `Could not inspect the review request (HTTP ${status})`,
+      () =>
+        provider.getPullRequest(repository.fullName, review.pullRequestNumber!),
+    );
+    if (
+      !pr ||
+      pr.number !== review.pullRequestNumber ||
+      pr.url !== review.pullRequestUrl ||
+      pr.state !== "open" ||
+      pr.merged ||
+      pr.headSha !== target.expectedHeadRevision
+    )
+      throw new ExtensionHttpError(
+        409,
+        "review_head_changed",
+        "The review request changed. Refresh the review before sending.",
+      );
+    return { repository, pr };
   }
 
   async function loadPullRequestStoriesAndReceipts(
@@ -5396,6 +5757,7 @@ export function registerPlatformExtensionRoutes(
             .where(
               and(
                 eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                eq(interactiveThreads.reviewHandoff, false),
                 threadReviewSource(repository),
               ),
             )
@@ -6902,6 +7264,7 @@ export function registerPlatformExtensionRoutes(
             eq(interactiveThreads.workspaceId, ctx.workspaceId),
             eq(interactiveThreads.pullRequestNumber, prNumber),
             eq(interactiveThreads.pullRequestUrl, prDetail.url),
+            eq(interactiveThreads.reviewHandoff, false),
             threadReviewSource(codeRepo),
           ),
         )
@@ -7234,8 +7597,9 @@ export function registerPlatformExtensionRoutes(
     profileId: string,
     unavailableMessage: string,
     requireEnabled = true,
+    transaction?: ReviewTransaction,
   ) {
-    const [profile] = await db
+    const query = (transaction ?? db)
       .select()
       .from(workspaceAgentProfiles)
       .where(
@@ -7245,6 +7609,7 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .limit(1);
+    const [profile] = await (transaction ? query.for("share") : query);
     const restriction = workbenchProfileRestriction(profile ?? null, userId);
     if (
       !profile ||
@@ -8249,6 +8614,7 @@ export function registerPlatformExtensionRoutes(
           pullRequestUrl: r.pullRequestUrl,
           mergeRevision: r.mergeRevision,
           pullRequestClosed: r.pullRequestClosed,
+          reviewHandoff: r.reviewHandoff,
           status: r.status,
           permissionMode: r.permissionMode,
           busy: liveStatusByThread.get(r.id)?.busy ?? false,
@@ -8332,6 +8698,7 @@ export function registerPlatformExtensionRoutes(
     workspaceId: string;
     access: WorkspaceAccess;
     patScopes?: WorkspaceAccessTokenScope[];
+    patId?: string;
   };
 
   function requireFullAccessApprovalPermission(ctx: WorkspaceActorContext) {
@@ -8483,6 +8850,7 @@ export function registerPlatformExtensionRoutes(
       inheritedModelOverride?: string | null;
     },
     requestId: string,
+    sessionToken?: string,
   ) {
     requireWritableWorkspace(ctx.access);
     if (
@@ -8544,14 +8912,32 @@ export function registerPlatformExtensionRoutes(
       }
     }
 
+    const target = body.finding;
+    const finding = target
+      ? await loadReviewFinding(ctx.workspaceId, target.findingId)
+      : null;
+    const reviewStart =
+      target && finding
+        ? await resolveFindingRequest(ctx, target, finding)
+        : null;
+    if (reviewStart && (prompt || body.branch || story || body.repositoryId))
+      throw new ExtensionHttpError(
+        400,
+        "invalid_finding_thread",
+        "Open the finding in the composer before sending a request.",
+      );
     const { codeRepo, forgejo } = await selectThreadRepository(
       ctx.workspaceId,
-      body.repositoryId,
+      reviewStart?.repository.id ?? body.repositoryId,
       story,
+      undefined,
+      reviewStart?.repository.pin.kind === "context",
     );
+    const expectedGeneration =
+      reviewStart?.repository.pin.sourceGeneration ?? body.sourceGeneration;
     if (
-      body.sourceGeneration !== undefined &&
-      codeRepo.sourceGeneration !== body.sourceGeneration
+      expectedGeneration !== undefined &&
+      codeRepo.sourceGeneration !== expectedGeneration
     )
       throw new ExtensionHttpError(
         409,
@@ -8586,7 +8972,9 @@ export function registerPlatformExtensionRoutes(
       (inheritedProfile ? (body.inheritedModelOverride ?? null) : null);
 
     const threadId = crypto.randomUUID();
-    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+    const baseBranch =
+      reviewStart?.pr.baseRef ??
+      (codeRepo.ref || codeRepo.defaultBranch || "main");
     const title = (
       body.title?.trim() ||
       (prompt
@@ -8617,8 +9005,8 @@ export function registerPlatformExtensionRoutes(
           threadId,
           repoCloneUrl: cloneUrl,
           additionalRepositoryId:
-            codeRepo.kind === "application" ? codeRepo.id : undefined,
-          pinnedRevision: codeRepo.currentRevision,
+            codeRepo.kind === "primary_application" ? undefined : codeRepo.id,
+          pinnedRevision: reviewStart?.pr.headSha ?? codeRepo.currentRevision,
           baseBranch,
           branch,
           username: gitHttpUsername(
@@ -8628,14 +9016,37 @@ export function registerPlatformExtensionRoutes(
           token: forgejoToken,
         },
         async (tx, acquireStorage) => {
-          await lockReviewSource(tx, ctx.workspaceId, {
-            kind: codeRepo.kind,
-            connectionId: codeRepo.id,
-            sourceGeneration: codeRepo.sourceGeneration,
-            forgeId: forgejo.id,
-            externalRepositoryId: codeRepo.externalRepositoryId,
-          });
-          const insertThread = await acquireStorage();
+          if (reviewStart)
+            await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
+          await lockReviewSource(
+            tx,
+            ctx.workspaceId,
+            reviewStart?.repository.pin ?? {
+              kind: codeRepo.kind,
+              connectionId: codeRepo.id,
+              sourceGeneration: codeRepo.sourceGeneration,
+              forgeId: forgejo.id,
+              externalRepositoryId: codeRepo.externalRepositoryId,
+            },
+          );
+          const insertThread = await acquireStorage().catch(
+            async (error: unknown) => {
+              if (target && finding)
+                await resolveFindingRequest(ctx, target, finding, { tx });
+              throw error;
+            },
+          );
+          if (target && finding) {
+            await resolveAuthorizedAgentProfile(
+              ctx.workspaceId,
+              ctx.user.id,
+              profile.id,
+              "Selected agent profile is unavailable",
+              true,
+              tx,
+            );
+            await resolveFindingRequest(ctx, target, finding, { tx });
+          }
           return insertThread({
             applicationConnectionId: codeRepo.id,
             applicationSourceGeneration: codeRepo.sourceGeneration,
@@ -8648,6 +9059,13 @@ export function registerPlatformExtensionRoutes(
             ...story?.pin,
             status: "active",
             permissionMode,
+            ...(reviewStart
+              ? {
+                  reviewHandoff: true,
+                  pullRequestNumber: reviewStart.pr.number,
+                  pullRequestUrl: reviewStart.pr.url,
+                }
+              : {}),
           });
         },
       );
@@ -8709,7 +9127,12 @@ export function registerPlatformExtensionRoutes(
       if (body.permissionMode === "full_access") {
         requireFullAccessApprovalPermission(ctx);
       }
-      const created = await startWorkbenchThread(ctx, body, request.id);
+      const created = await startWorkbenchThread(
+        ctx,
+        body,
+        request.id,
+        request.cookies[sessionCookieName],
+      );
       return reply.code(201).send({
         id: created.id,
         number: created.number,
@@ -8887,6 +9310,14 @@ export function registerPlatformExtensionRoutes(
           baseBranch: thread.baseBranch,
           pullRequestNumber: thread.pullRequestNumber,
           pullRequestUrl: thread.pullRequestUrl,
+          reviewHandoff: thread.reviewHandoff,
+          reviewPushAvailable:
+            thread.reviewHandoff &&
+            !!openingSource &&
+            !!reviewPushBranch(
+              openingSource.codeRepo,
+              openingSource.existingPr,
+            ),
           mergeRevision: thread.mergeRevision,
           pullRequestClosed:
             (observedClosure === null ||
@@ -9480,9 +9911,13 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  async function findWorkspaceThread(workspaceId: string, rawThreadId: string) {
+  async function findWorkspaceThread(
+    workspaceId: string,
+    rawThreadId: string,
+    transaction?: ReviewTransaction,
+  ) {
     const threadId = idSchema.parse(rawThreadId);
-    const [thread] = await db
+    const query = (transaction ?? db)
       .select()
       .from(interactiveThreads)
       .where(
@@ -9492,6 +9927,7 @@ export function registerPlatformExtensionRoutes(
         ),
       )
       .limit(1);
+    const [thread] = await (transaction ? query.for("share") : query);
     if (!thread)
       throw new ExtensionHttpError(
         404,
@@ -9598,6 +10034,21 @@ export function registerPlatformExtensionRoutes(
           "message_not_found",
           "Message not found",
         );
+      await db.transaction(async (tx) => {
+        await requireCurrentWorkspaceActor(
+          tx,
+          ctx,
+          request.cookies[sessionCookieName],
+          "workbench:read",
+        );
+        const latest = await requireCurrentJournalAccess(tx, ctx, current.id);
+        if (latest.storagePath !== current.storagePath)
+          throw new ExtensionHttpError(
+            404,
+            "message_not_found",
+            "Message not found",
+          );
+      });
       reply.header("Cache-Control", "private, no-store");
       return page;
     },
@@ -9976,20 +10427,172 @@ export function registerPlatformExtensionRoutes(
         thread,
         body,
         request.id,
+        request.cookies[sessionCookieName],
       );
       return reply.code(202).send(result);
     }),
   );
+
+  async function requireCurrentWorkspaceActor(
+    tx: ReviewTransaction,
+    ctx: WorkspaceActorContext,
+    sessionToken?: string,
+    patScope: WorkspaceAccessTokenScope = "workbench:write",
+  ) {
+    const access = await loadWorkspaceAccess(tx, ctx.user.id, ctx.workspaceId, {
+      forShare: true,
+    });
+    if (!access)
+      throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
+
+    if (ctx.patId) {
+      const [token] = await tx
+        .select({
+          expiresAt: workspaceAccessTokens.expiresAt,
+          scopes: workspaceAccessTokens.scopes,
+        })
+        .from(workspaceAccessTokens)
+        .where(
+          and(
+            eq(workspaceAccessTokens.id, ctx.patId),
+            isNull(workspaceAccessTokens.revokedAt),
+          ),
+        )
+        .for("share");
+      if (
+        !token ||
+        !token.scopes.includes(patScope) ||
+        (token.expiresAt && token.expiresAt.getTime() <= Date.now())
+      )
+        throw new ExtensionHttpError(
+          403,
+          "workspace_access_token_scope_denied",
+          "This workspace access token no longer allows this action.",
+        );
+    } else {
+      const session = await getSessionContext(tx, sessionToken, {
+        forShare: true,
+      });
+      if (session?.user.id !== ctx.user.id)
+        throw new ExtensionHttpError(
+          401,
+          "unauthorized",
+          "Sign in again before continuing.",
+        );
+    }
+    return access;
+  }
+
+  async function requireCurrentEngineeringAccess(
+    tx: ReviewTransaction,
+    ctx: WorkspaceActorContext,
+    sessionToken?: string,
+  ) {
+    const access = await requireCurrentWorkspaceActor(tx, ctx, sessionToken);
+    if (
+      decideWorkspaceAction(
+        access.roles,
+        access.capabilities,
+        "engineering.use",
+        access.archived,
+      ).outcome !== "allow"
+    )
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role does not allow this action.",
+      );
+  }
+
+  async function requireCurrentJournalAccess(
+    tx: ReviewTransaction,
+    ctx: WorkspaceActorContext,
+    threadId: string,
+  ) {
+    const current = await findWorkspaceThread(ctx.workspaceId, threadId, tx);
+    await resolveAuthorizedAgentProfile(
+      ctx.workspaceId,
+      ctx.user.id,
+      current.agentProfileId,
+      "Configured agent profile is unavailable",
+      true,
+      tx,
+    );
+    const activeProfileId = getActiveWorkbenchProfileId(threadId);
+    if (activeProfileId && activeProfileId !== current.agentProfileId)
+      await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        activeProfileId,
+        "Active agent profile is unavailable",
+        true,
+        tx,
+      );
+    return current;
+  }
+
+  async function requireCurrentThreadAccess(
+    tx: ReviewTransaction,
+    ctx: WorkspaceActorContext,
+    thread: typeof interactiveThreads.$inferSelect,
+    profileId: string,
+    sessionToken?: string,
+  ) {
+    await requireCurrentEngineeringAccess(tx, ctx, sessionToken);
+    const current = await findWorkspaceThread(ctx.workspaceId, thread.id, tx);
+    assertThreadActive(current);
+    if (
+      current.agentProfileId !== thread.agentProfileId ||
+      current.storagePath !== thread.storagePath ||
+      current.worktreePath !== thread.worktreePath ||
+      current.applicationConnectionId !== thread.applicationConnectionId ||
+      current.applicationSourceGeneration !==
+        thread.applicationSourceGeneration ||
+      current.pullRequestNumber !== thread.pullRequestNumber ||
+      current.pullRequestUrl !== thread.pullRequestUrl
+    )
+      throw new ExtensionHttpError(
+        409,
+        "thread_changed",
+        "This thread changed. Refresh it before sending.",
+      );
+
+    const switching = profileId !== current.agentProfileId;
+    await resolveAuthorizedAgentProfile(
+      ctx.workspaceId,
+      ctx.user.id,
+      current.agentProfileId,
+      "Configured agent profile is unavailable",
+      !switching,
+      tx,
+    );
+    if (switching)
+      await resolveAuthorizedAgentProfile(
+        ctx.workspaceId,
+        ctx.user.id,
+        profileId,
+        "Selected agent profile is unavailable",
+        true,
+        tx,
+      );
+  }
 
   async function submitWorkbenchMessage(
     ctx: WorkspaceActorContext,
     thread: typeof interactiveThreads.$inferSelect,
     body: z.infer<typeof postWorkbenchMessageSchema>,
     auditRequestId: string,
+    sessionToken?: string,
   ) {
     const content = body.content?.trim() ?? "";
     const images = body.images ?? [];
     const attachmentIds = body.attachmentIds ?? [];
+    if (body.finding && (!content || !body.requestId))
+      throw new ExtensionHttpError(
+        400,
+        "invalid_finding_request",
+        "A finding request requires message text and a request ID.",
+      );
     if (!content && images.length === 0 && attachmentIds.length === 0)
       throw new ExtensionHttpError(
         400,
@@ -10016,6 +10619,7 @@ export function registerPlatformExtensionRoutes(
           mode,
           requestedProfileId,
           requestedModel,
+          ...(body.finding ? [body.finding] : []),
         ]),
       )
       .digest("hex");
@@ -10029,6 +10633,14 @@ export function registerPlatformExtensionRoutes(
         "request_conflict",
         "This request ID was already used for a different message",
       );
+    if (previous && body.finding) {
+      const current = await requireReadableThreadProfile(ctx, thread);
+      await requireReadableActiveProfile(
+        ctx,
+        current,
+        await getCachedInteractiveSession(thread.id),
+      );
+    }
     if (previous?.submissionId)
       return {
         submissionId: previous.submissionId,
@@ -10089,6 +10701,10 @@ export function registerPlatformExtensionRoutes(
       );
       if (accepted) return recordAcceptedMessage(previous, accepted);
     }
+    const target = body.finding;
+    const finding = target
+      ? await loadReviewFinding(ctx.workspaceId, target.findingId)
+      : null;
     const resolved = await resolveMutationProfile(
       ctx,
       thread,
@@ -10096,6 +10712,7 @@ export function registerPlatformExtensionRoutes(
     );
     thread = resolved.thread;
     assertThreadActive(thread);
+    if (target && finding) await resolveFindingRequest(ctx, target, finding);
 
     const handle = await openMutationSession(ctx, resolved, requestedModel);
     const openedWithReplacement =
@@ -10144,6 +10761,7 @@ export function registerPlatformExtensionRoutes(
           actorId: ctx.user.id,
           requestId,
           inputHash,
+          findingId: body.finding?.findingId,
           ...metadata,
         })
         .onConflictDoUpdate({
@@ -10153,8 +10771,15 @@ export function registerPlatformExtensionRoutes(
             workbenchMessageRequests.requestId,
           ],
           set: metadata,
+          setWhere: eq(workbenchMessageRequests.inputHash, inputHash),
         })
         .returning();
+      if (!plan)
+        throw new ExtensionHttpError(
+          409,
+          "request_conflict",
+          "This request ID was already used for a different message",
+        );
       const claimKey = `${ctx.user.id}.${requestId}`;
       let claimedAttachments: Awaited<
         ReturnType<typeof claimPendingWorkbenchAttachments>
@@ -10173,10 +10798,32 @@ export function registerPlatformExtensionRoutes(
         const result = await handle.submit(
           content,
           mode,
-          { ...actorFromUser(ctx.user), requestId },
+          {
+            ...actorFromUser(ctx.user),
+            requestId,
+            ...(body.finding ? { findingId: body.finding.findingId } : {}),
+          },
           images,
           nextModel,
           claimedAttachments,
+          target && finding
+            ? ({ prepareModel, submit }) =>
+                db.transaction(async (tx) => {
+                  await requireCurrentThreadAccess(
+                    tx,
+                    ctx,
+                    thread,
+                    resolved.profile.id,
+                    sessionToken,
+                  );
+                  await resolveFindingRequest(ctx, target, finding, {
+                    tx,
+                    thread,
+                    prepareModel,
+                  });
+                  return submit();
+                })
+            : undefined,
         );
         submissionId = result.submissionId;
       } catch (err) {
@@ -10205,7 +10852,7 @@ export function registerPlatformExtensionRoutes(
           throw err;
         }
       }
-      return recordAcceptedMessage(plan!, submissionId);
+      return recordAcceptedMessage(plan, submissionId);
     } finally {
       if (openedWithReplacement && !submissionId)
         await closeInteractiveSession(thread.id);
@@ -10881,10 +11528,12 @@ export function registerPlatformExtensionRoutes(
           thread.applicationConnectionId
             ? and(
                 eq(repositoryConnections.id, thread.applicationConnectionId),
-                inArray(repositoryConnections.kind, [
-                  "primary_application",
-                  "application",
-                ]),
+                thread.reviewHandoff
+                  ? undefined
+                  : inArray(repositoryConnections.kind, [
+                      "primary_application",
+                      "application",
+                    ]),
               )
             : eq(repositoryConnections.kind, "primary_application"),
           isNull(repositoryConnections.deletedAt),
@@ -10966,6 +11615,23 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  function reviewPushBranch(
+    repository: typeof repositoryConnections.$inferSelect,
+    pr: GitForgePullRequestDetail | null,
+  ) {
+    if (
+      !pr?.headRef ||
+      pr.state !== "open" ||
+      pr.merged ||
+      pr.headRepositoryId !== repository.externalRepositoryId ||
+      [repository.defaultBranch, repository.ref, pr.baseRef].some(
+        (ref) => ref?.replace(/^refs\/heads\//, "") === pr.headRef,
+      )
+    )
+      return null;
+    return pr.headRef;
+  }
+
   async function reconcileThreadPullRequest(
     thread: typeof interactiveThreads.$inferSelect,
     version: string,
@@ -11040,7 +11706,7 @@ export function registerPlatformExtensionRoutes(
 
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr",
-    async (request, reply) => {
+    serializeThreadMutation(async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
       requireWritableWorkspace(ctx.access);
@@ -11106,6 +11772,39 @@ export function registerPlatformExtensionRoutes(
           "This pull request is closed.",
         );
       }
+      let pushBranch = thread.branch;
+      let expectedBranchHead: string | undefined;
+      if (thread.reviewHandoff) {
+        assertThreadActive(thread);
+        const current = await requireReadableThreadProfile(ctx, thread);
+        await requireReadableActiveProfile(
+          ctx,
+          current,
+          await getCachedInteractiveSession(thread.id),
+        );
+        const branch = reviewPushBranch(codeRepo, existingPr);
+        if (!branch)
+          throw new ExtensionHttpError(
+            409,
+            "review_branch_unavailable",
+            "Push this change on the Git host. Concord can update only a review branch in the connected repository.",
+          );
+        if (
+          !existingPr?.headSha ||
+          !commitShaSchema.safeParse(existingPr.headSha).success ||
+          !(await worktreeContainsRevision(
+            thread.worktreePath,
+            existingPr.headSha,
+          ))
+        )
+          throw new ExtensionHttpError(
+            409,
+            "review_head_changed",
+            "The review head changed. Update the worktree before pushing.",
+          );
+        pushBranch = branch;
+        expectedBranchHead = existingPr.headSha;
+      }
       const [legacySource] =
         !thread.applicationRepositoryUrl &&
         !thread.pullRequestNumber &&
@@ -11139,17 +11838,68 @@ export function registerPlatformExtensionRoutes(
           "This thread cannot push to the connected application repository. Start a thread from the current source.",
         );
       }
-      const pushed = await commitAndPushWorktree({
-        worktreePath: thread.worktreePath,
-        repositoryUrl,
-        branch: thread.branch,
-        commitMessage,
-        username: gitHttpUsername(
-          parseGitForgeType(forgejo.provider),
-          forgejo.accountUsername || "concord-provider",
-        ),
-        token: forgejoToken,
-      });
+      const push = () =>
+        commitAndPushWorktree({
+          worktreePath: thread.worktreePath,
+          repositoryUrl,
+          branch: pushBranch,
+          expectedBranchHead,
+          ...(thread.reviewHandoff
+            ? {
+                beforePush: async () => {
+                  const latest = await provider.getPullRequest(
+                    codeRepo.fullName!,
+                    thread.pullRequestNumber!,
+                  );
+                  if (
+                    !latest ||
+                    latest.url !== thread.pullRequestUrl ||
+                    latest.number !== thread.pullRequestNumber ||
+                    reviewPushBranch(codeRepo, latest) !== pushBranch ||
+                    latest.headSha !== expectedBranchHead
+                  )
+                    throw new ExtensionHttpError(
+                      409,
+                      "review_head_changed",
+                      "The review changed. Open the current review before pushing.",
+                    );
+                },
+              }
+            : {}),
+          commitMessage,
+          username: gitHttpUsername(
+            parseGitForgeType(forgejo.provider),
+            forgejo.accountUsername || "concord-provider",
+          ),
+          token: forgejoToken,
+        }).catch((error: unknown) => {
+          if (error instanceof WorkbenchReviewHeadChangedError)
+            throw new ExtensionHttpError(
+              409,
+              "review_head_changed",
+              error.message,
+            );
+          throw error;
+        });
+      const pushed = thread.reviewHandoff
+        ? await db.transaction(async (tx) => {
+            await requireCurrentThreadAccess(
+              tx,
+              ctx,
+              thread,
+              thread.agentProfileId,
+              request.cookies[sessionCookieName],
+            );
+            await lockReviewSource(tx, ctx.workspaceId, {
+              kind: codeRepo.kind,
+              connectionId: codeRepo.id,
+              forgeId: forgejo.id,
+              externalRepositoryId: codeRepo.externalRepositoryId,
+              sourceGeneration: codeRepo.sourceGeneration,
+            });
+            return push();
+          })
+        : await push();
 
       let prNumber = thread.pullRequestNumber;
       let prUrl = thread.pullRequestUrl;
@@ -11204,11 +11954,11 @@ export function registerPlatformExtensionRoutes(
       return {
         committed: pushed.committed,
         headSha: pushed.headSha,
-        branch: thread.branch,
+        branch: pushBranch,
         pullRequestNumber: prNumber,
         pullRequestUrl: prUrl,
       };
-    },
+    }),
   );
 
   // ==================== 3. SESSION ANALYTICS & ARCHIVE EXPORT ====================
@@ -11955,22 +12705,6 @@ export function registerPlatformExtensionRoutes(
       },
     },
     {
-      name: "decide_code_review_finding",
-      description:
-        "Mark a code review finding as open, fixed, or dismissed with an optional note.",
-      replay: "unsafe",
-      inputSchema: {
-        type: "object",
-        properties: {
-          findingId: { type: "string" },
-          decision: { type: "string", enum: ["open", "fixed", "dismissed"] },
-          note: { type: "string" },
-        },
-        required: ["findingId", "decision"],
-        additionalProperties: false,
-      },
-    },
-    {
       name: "list_penpot_designs",
       description:
         "List synced Penpot design files, boards, elements, and optional story design links in this workspace.",
@@ -12171,6 +12905,7 @@ export function registerPlatformExtensionRoutes(
     override: string | undefined,
     story: Awaited<ReturnType<typeof resolveWorkbenchStory>>,
     fallbackId?: string,
+    contextReview = false,
   ) {
     const target =
       override ??
@@ -12193,10 +12928,12 @@ export function registerPlatformExtensionRoutes(
           repositoryId
             ? and(
                 eq(repositoryConnections.id, repositoryId),
-                inArray(repositoryConnections.kind, [
-                  "primary_application",
-                  "application",
-                ]),
+                contextReview
+                  ? eq(repositoryConnections.kind, "context")
+                  : inArray(repositoryConnections.kind, [
+                      "primary_application",
+                      "application",
+                    ]),
               )
             : eq(repositoryConnections.kind, "primary_application"),
           isNull(repositoryConnections.deletedAt),
@@ -12913,30 +13650,6 @@ export function registerPlatformExtensionRoutes(
               (!rawUseCase || skill.useCases.includes(rawUseCase)),
           ),
         });
-      }
-
-      if (toolName === "decide_code_review_finding") {
-        try {
-          return respond(
-            await decideFinding(
-              ctx,
-              args.findingId,
-              { decision: args.decision, note: args.note },
-              requestId,
-            ),
-          );
-        } catch (error) {
-          if (error instanceof ExtensionHttpError) {
-            if (error.statusCode === 403)
-              return fail(
-                -32001,
-                "Insufficient role to decide code review findings",
-              );
-            if (error.statusCode === 404)
-              return fail(-32004, "Code review finding not found");
-          }
-          throw error;
-        }
       }
 
       if (toolName === "list_penpot_designs") {
