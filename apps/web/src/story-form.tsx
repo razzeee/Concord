@@ -175,9 +175,20 @@ export function StoryForm({
       repo.kind !== "context" &&
       (repo.activeGitHost || repo.provider?.fullName),
   );
+  const primaryApplication = applications.find(
+    (repo) => repo.kind === "primary_application",
+  );
+  const primaryRepositoryName =
+    primaryApplication?.activeRepository?.fullName ??
+    primaryApplication?.provider?.fullName ??
+    primaryApplication?.url;
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const criteriaRef = useRef<HTMLTextAreaElement>(null);
   const [artifact, setArtifact] = useState(startingArtifact);
+  const targetRepositoryId = artifact.targetRepositoryId;
+  const pinsPrimaryApplication =
+    primaryApplication !== undefined &&
+    targetRepositoryId === primaryApplication.id;
   const [bodyFields, setBodyFields] = useState(() =>
     projectStoryMarkdown(startingArtifact.markdown),
   );
@@ -499,36 +510,53 @@ export function StoryForm({
               <FieldLabel htmlFor="story-target">Target repository</FieldLabel>
               <NativeSelect
                 id="story-target"
-                value={artifact.targetRepositoryId ?? ""}
+                value={targetRepositoryId ?? ""}
                 disabled={!repositories.isSuccess}
                 onChange={(event) =>
                   change({ targetRepositoryId: event.target.value || null })
                 }
               >
-                <NativeSelectOption value="">
-                  Workspace default (primary application)
+                <NativeSelectOption
+                  value={pinsPrimaryApplication ? targetRepositoryId : ""}
+                >
+                  {primaryRepositoryName
+                    ? `${primaryRepositoryName}, workspace default`
+                    : "Workspace default"}
                 </NativeSelectOption>
-                {artifact.targetRepositoryId &&
-                  !applications.some(
-                    (repo) => repo.id === artifact.targetRepositoryId,
-                  ) && (
-                    <NativeSelectOption value={artifact.targetRepositoryId}>
-                      Unavailable target repository
-                    </NativeSelectOption>
-                  )}
-                {applications.map((repo) => (
-                  <NativeSelectOption key={repo.id} value={repo.id}>
-                    {repo.activeRepository?.fullName ??
-                      repo.provider?.fullName ??
-                      repo.url}
+                {targetRepositoryId &&
+                !applications.some((repo) => repo.id === targetRepositoryId) ? (
+                  <NativeSelectOption value={targetRepositoryId}>
+                    Unavailable target repository
                   </NativeSelectOption>
-                ))}
+                ) : null}
+                {applications
+                  .filter((repo) => repo.kind !== "primary_application")
+                  .map((repo) => (
+                    <NativeSelectOption key={repo.id} value={repo.id}>
+                      {repo.activeRepository?.fullName ??
+                        repo.provider?.fullName ??
+                        repo.url}
+                    </NativeSelectOption>
+                  ))}
               </NativeSelect>
               <FieldDescription>
                 {repositories.isError
                   ? "Could not load repositories. The current target is kept."
-                  : "Default repository for Workbench threads started from this story."}
+                  : pinsPrimaryApplication
+                    ? "This story stays on this repository if the workspace default changes."
+                    : "Default repository for Workbench threads started from this story."}
               </FieldDescription>
+              {pinsPrimaryApplication && repositories.isSuccess ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={() => change({ targetRepositoryId: null })}
+                >
+                  Follow workspace default
+                </Button>
+              ) : null}
             </Field>
             <Field data-invalid={errors("relationships").length > 0}>
               <FieldLabel htmlFor="story-feature">Feature, optional</FieldLabel>
