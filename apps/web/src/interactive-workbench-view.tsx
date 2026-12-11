@@ -765,6 +765,143 @@ function groupTranscriptItems(
   return groups;
 }
 
+function WorkbenchToolTrace({
+  id,
+  steps,
+}: {
+  id: string;
+  steps: PairedToolStep[];
+}) {
+  const [groupOpen, setGroupOpen] = useState(false);
+  const [openSteps, setOpenSteps] = useState(
+    () => new Map<string, "inline" | "sheet">(),
+  );
+  const grouped = steps.length > 2;
+
+  const renderTraceStep = (step: PairedToolStep) => {
+    const Icon = TOOL_META[step.toolName]?.icon ?? WrenchIcon;
+    const cleanedResult =
+      step.resultText !== undefined
+        ? cleanToolOutput(step.resultText) || "(empty output)"
+        : null;
+    const combinedOutput = [
+      step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
+      cleanedResult,
+    ]
+      .filter(Boolean)
+      .join("\n\n---\n\n");
+    const isLongOutput =
+      combinedOutput.length > 900 || combinedOutput.split("\n").length > 24;
+    const openAs = openSteps.get(step.id);
+    const presentation = openAs ?? (isLongOutput ? "sheet" : "inline");
+    const setStepOpen = (open: boolean) => {
+      if (open) setGroupOpen(true);
+      setOpenSteps((previous) => {
+        const next = new Map(previous);
+        if (open) next.set(step.id, presentation);
+        else next.delete(step.id);
+        return next;
+      });
+    };
+    if (presentation === "sheet") {
+      return (
+        <Sheet
+          key={step.id}
+          open={openAs !== undefined}
+          onOpenChange={setStepOpen}
+        >
+          <SheetTrigger>
+            <TraceLine className="text-xs">
+              <TraceIcon>
+                <Icon />
+              </TraceIcon>
+              <TraceTitle>{step.label}</TraceTitle>
+              <TraceIcon>
+                <ChevronRightIcon />
+              </TraceIcon>
+            </TraceLine>
+          </SheetTrigger>
+          <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
+            <SheetHeader>
+              <SheetTitle className="font-mono text-sm">
+                {step.label}
+              </SheetTitle>
+              <SheetDescription>
+                {combinedOutput.split("\n").length} lines · {step.toolName}
+              </SheetDescription>
+            </SheetHeader>
+            <CodeBlock size="sm" className="mx-4 mb-4 w-auto">
+              <CodeBlockActions>
+                <CodeBlockCopyButton
+                  value={cleanedResult ?? step.argsText ?? ""}
+                />
+              </CodeBlockActions>
+              <CodeBlockContent lineNumbers wrap className="max-h-[75dvh]">
+                {combinedOutput}
+              </CodeBlockContent>
+            </CodeBlock>
+          </SheetContent>
+        </Sheet>
+      );
+    }
+    return (
+      <TraceCollapsible
+        key={step.id}
+        open={openAs !== undefined}
+        onOpenChange={setStepOpen}
+      >
+        <TraceCollapsibleTrigger>
+          <TraceLine className="text-xs">
+            <TraceIcon>
+              <Icon />
+            </TraceIcon>
+            <TraceTitle>{step.label}</TraceTitle>
+          </TraceLine>
+        </TraceCollapsibleTrigger>
+        <TraceCollapsibleContent>
+          <CodeBlock size="sm">
+            <CodeBlockActions>
+              <CodeBlockCopyButton
+                value={cleanedResult ?? step.argsText ?? ""}
+              />
+            </CodeBlockActions>
+            <CodeBlockContent wrap className="max-h-64">
+              {combinedOutput || "(no details)"}
+            </CodeBlockContent>
+          </CodeBlock>
+        </TraceCollapsibleContent>
+      </TraceCollapsible>
+    );
+  };
+
+  return (
+    <MessageScrollerItem messageId={id}>
+      <Trace className="gap-1.5 pl-1">
+        <TraceCollapsible
+          open={!grouped || groupOpen}
+          onOpenChange={setGroupOpen}
+        >
+          {grouped ? (
+            <TraceCollapsibleTrigger>
+              <TraceLine className="text-xs">
+                <TraceIcon>
+                  <WrenchIcon />
+                </TraceIcon>
+                <TraceTitle>{steps.length} steps</TraceTitle>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+          ) : null}
+          <TraceCollapsibleContent
+            className={grouped ? "" : "m-0 border-0 p-0"}
+          >
+            <Trace className="gap-1.5">{steps.map(renderTraceStep)}</Trace>
+          </TraceCollapsibleContent>
+        </TraceCollapsible>
+      </Trace>
+    </MessageScrollerItem>
+  );
+}
+
 export type WorkbenchRouteSearch = {
   thread?: string;
   message?: string | undefined;
@@ -3651,140 +3788,12 @@ export function InteractiveWorkbenchPanel({
                             }
 
                             if (turn.kind === "trace") {
-                              const renderTraceStep = (
-                                step: PairedToolStep,
-                              ) => {
-                                const Icon =
-                                  TOOL_META[step.toolName]?.icon ?? WrenchIcon;
-                                const cleanedResult =
-                                  step.resultText !== undefined
-                                    ? cleanToolOutput(step.resultText) ||
-                                      "(empty output)"
-                                    : null;
-                                const combinedOutput = [
-                                  step.argsText
-                                    ? `$ ${step.toolName}\n${step.argsText}`
-                                    : null,
-                                  cleanedResult,
-                                ]
-                                  .filter(Boolean)
-                                  .join("\n\n---\n\n");
-                                const isLongOutput =
-                                  combinedOutput.length > 900 ||
-                                  combinedOutput.split("\n").length > 24;
-                                if (isLongOutput) {
-                                  return (
-                                    <Sheet key={step.id}>
-                                      <SheetTrigger>
-                                        <TraceLine className="text-xs">
-                                          <TraceIcon>
-                                            <Icon />
-                                          </TraceIcon>
-                                          <TraceTitle>{step.label}</TraceTitle>
-                                          <TraceIcon>
-                                            <ChevronRightIcon />
-                                          </TraceIcon>
-                                        </TraceLine>
-                                      </SheetTrigger>
-                                      <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
-                                        <SheetHeader>
-                                          <SheetTitle className="font-mono text-sm">
-                                            {step.label}
-                                          </SheetTitle>
-                                          <SheetDescription>
-                                            {combinedOutput.split("\n").length}{" "}
-                                            lines · {step.toolName}
-                                          </SheetDescription>
-                                        </SheetHeader>
-                                        <CodeBlock
-                                          size="sm"
-                                          className="mx-4 mb-4 w-auto"
-                                        >
-                                          <CodeBlockActions>
-                                            <CodeBlockCopyButton
-                                              value={
-                                                cleanedResult ??
-                                                step.argsText ??
-                                                ""
-                                              }
-                                            />
-                                          </CodeBlockActions>
-                                          <CodeBlockContent
-                                            lineNumbers
-                                            wrap
-                                            className="max-h-[75dvh]"
-                                          >
-                                            {combinedOutput}
-                                          </CodeBlockContent>
-                                        </CodeBlock>
-                                      </SheetContent>
-                                    </Sheet>
-                                  );
-                                }
-                                return (
-                                  <TraceCollapsible key={step.id}>
-                                    <TraceCollapsibleTrigger>
-                                      <TraceLine className="text-xs">
-                                        <TraceIcon>
-                                          <Icon />
-                                        </TraceIcon>
-                                        <TraceTitle>{step.label}</TraceTitle>
-                                      </TraceLine>
-                                    </TraceCollapsibleTrigger>
-                                    <TraceCollapsibleContent>
-                                      <CodeBlock size="sm">
-                                        <CodeBlockActions>
-                                          <CodeBlockCopyButton
-                                            value={
-                                              cleanedResult ??
-                                              step.argsText ??
-                                              ""
-                                            }
-                                          />
-                                        </CodeBlockActions>
-                                        <CodeBlockContent
-                                          wrap
-                                          className="max-h-64"
-                                        >
-                                          {combinedOutput || "(no details)"}
-                                        </CodeBlockContent>
-                                      </CodeBlock>
-                                    </TraceCollapsibleContent>
-                                  </TraceCollapsible>
-                                );
-                              };
-
                               return (
-                                <MessageScrollerItem
+                                <WorkbenchToolTrace
                                   key={turn.id}
-                                  messageId={turn.id}
-                                >
-                                  {turn.steps.length > 2 ? (
-                                    <Trace className="gap-1.5 pl-1">
-                                      <TraceCollapsible>
-                                        <TraceCollapsibleTrigger>
-                                          <TraceLine className="text-xs">
-                                            <TraceIcon>
-                                              <WrenchIcon />
-                                            </TraceIcon>
-                                            <TraceTitle>
-                                              {turn.steps.length} steps
-                                            </TraceTitle>
-                                          </TraceLine>
-                                        </TraceCollapsibleTrigger>
-                                        <TraceCollapsibleContent>
-                                          <Trace className="gap-1.5">
-                                            {turn.steps.map(renderTraceStep)}
-                                          </Trace>
-                                        </TraceCollapsibleContent>
-                                      </TraceCollapsible>
-                                    </Trace>
-                                  ) : (
-                                    <Trace className="gap-1.5 pl-1">
-                                      {turn.steps.map(renderTraceStep)}
-                                    </Trace>
-                                  )}
-                                </MessageScrollerItem>
+                                  id={turn.id}
+                                  steps={turn.steps}
+                                />
                               );
                             }
 

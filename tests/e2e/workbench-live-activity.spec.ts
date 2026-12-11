@@ -121,7 +121,7 @@ test("shows saved photos for other Workbench participants and falls back to init
   ).toBeVisible();
 });
 
-test("renders grouped nested tools and generation retry backoff cleanly on desktop and narrow viewports", async ({
+test("keeps Workbench tool details stable through live updates", async ({
   page,
 }) => {
   const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
@@ -138,7 +138,7 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
   const retryAt = Date.now() + 25_000;
   let streamRequests = 0;
 
-  const liveView = {
+  const retryView = {
     busy: true,
     items: [
       {
@@ -190,16 +190,45 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
     queuedInputs: 0,
     pendingQuestions: [],
   };
+  type LiveView = Omit<typeof retryView, "retry"> & {
+    retry?: typeof retryView.retry | undefined;
+  };
+  let liveView: LiveView = retryView;
 
-  await page.route("**/api/**", async (route) => {
+  const calls = ["one", "two", "three"].map((name) => ({
+    id: `call-${name}`,
+    kind: "tool_call",
+    toolCallId: name,
+    toolName: "read",
+    text: JSON.stringify({ path: `${name}.ts` }),
+    timestamp: thread.updatedAt,
+  }));
+
+  await page.addInitScript(() => {
+    const NativeEventSource = window.EventSource;
+    let connections = 0;
+    window.EventSource = class extends NativeEventSource {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        if (++connections > 1) {
+          this.addEventListener("error", (event) =>
+            event.stopImmediatePropagation(),
+          );
+        }
+        window.addEventListener("fixture-stream-update", (event) =>
+          this.dispatchEvent(
+            new MessageEvent("update", { data: (event as CustomEvent).detail }),
+          ),
+        );
+      }
+    };
+  });
+
+  await page.route(/^https?:\/\/[^/]+\/api\//, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/stream")) {
       streamRequests++;
-      if (streamRequests === 1) return route.fulfill({ status: 503 });
-      return route.fulfill({
-        contentType: "text/event-stream",
-        body: `event: update\ndata: ${JSON.stringify(liveView)}\n\n`,
-      });
+      return route.fulfill({ status: streamRequests === 1 ? 503 : 204 });
     }
     const fixtures: Record<string, unknown> = {
       "/api/account/theme": { themePreference: "system" },
@@ -277,4 +306,74 @@ test("renders grouped nested tools and generation retry backoff cleanly on deskt
     document.dispatchEvent(new Event("visibilitychange")),
   );
   await expect.poll(() => streamRequests).toBeGreaterThan(1);
+
+  const publishView = async (updates: Partial<LiveView>) => {
+    liveView = { ...liveView, ...updates };
+    await page.evaluate((view) => {
+      window.dispatchEvent(
+        new CustomEvent("fixture-stream-update", {
+          detail: JSON.stringify(view),
+        }),
+      );
+    }, liveView);
+  };
+  const nestedGrep = nestedGroup.getByRole("button", { name: "grep running" });
+  await nestedGrep.click();
+  await publishView({
+    nestedTools: [
+      ...liveView.nestedTools,
+      {
+        id: "call_codemode_1/3",
+        parentCallId: "call_codemode_1",
+        name: "find",
+        status: "running",
+      },
+    ],
+  });
+  await expect(parentTool).toContainText("4 nested");
+  await expect(nestedGrep).toHaveAttribute("aria-expanded", "false");
+
+  const thinkingView = { activeTools: [], nestedTools: [], retry: undefined };
+  const prompt = liveView.items[0]!;
+  await publishView({
+    ...thinkingView,
+    items: [prompt, ...calls.slice(0, 2)],
+  });
+  const firstTool = page.getByRole("button", { name: "Read one.ts" });
+  await firstTool.click();
+  await expect(firstTool).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByText("Thinking…", { exact: true })).toBeVisible();
+
+  await publishView({
+    ...thinkingView,
+    items: [prompt, ...calls],
+  });
+  await expect(page.getByRole("button", { name: "3 steps" })).toBeVisible();
+  await expect(firstTool).toHaveAttribute("aria-expanded", "true");
+  await expect(firstTool).toBeFocused();
+
+  const longResult = {
+    id: "result-one",
+    kind: "tool_result",
+    toolCallId: "one",
+    toolName: "read",
+    text: Array.from({ length: 25 }, (_, i) => `Result line ${i + 1}`).join(
+      "\n",
+    ),
+    timestamp: thread.updatedAt,
+  };
+  await publishView({
+    ...thinkingView,
+    items: [prompt, ...calls, longResult],
+    streamingText: "Here is what I found.",
+  });
+  await expect(page.getByText("Here is what I found.")).toBeVisible();
+  await expect(firstTool).toHaveAttribute("aria-expanded", "true");
+  await expect(
+    page.getByText("Result line 25", { exact: false }),
+  ).toBeVisible();
+
+  await firstTool.click();
+  await firstTool.click();
+  await expect(page.getByRole("dialog", { name: "Read one.ts" })).toBeVisible();
 });
