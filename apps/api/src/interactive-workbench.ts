@@ -183,6 +183,21 @@ export async function createSessionWorktree(input: {
   return { barePath, worktreePath, storagePath, baseRevision };
 }
 
+export async function worktreeContainsRevision(
+  worktreePath: string,
+  revision: string,
+  head = "HEAD",
+) {
+  try {
+    await runGit(["merge-base", "--is-ancestor", revision, head], {
+      cwd: worktreePath,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function readWorktreeDiff(
   worktreePath: string,
   baseBranch: string,
@@ -309,6 +324,8 @@ export async function commitAndPushWorktree(input: {
   commitMessage: string;
   username: string;
   token: string;
+  expectedBranchHead?: string | undefined;
+  beforePush?: () => Promise<void>;
 }): Promise<{ committed: boolean; headSha: string }> {
   const statusOut = await runGit(["status", "--porcelain"], {
     cwd: input.worktreePath,
@@ -321,17 +338,61 @@ export async function commitAndPushWorktree(input: {
     });
     committed = true;
   }
-  await runGit(
-    ["push", "--", input.repositoryUrl, `HEAD:refs/heads/${input.branch}`],
-    {
-      cwd: input.worktreePath,
-      auth: { username: input.username, token: input.token },
-    },
-  );
   const headSha = (
     await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })
   ).trim();
+  const destination = `refs/heads/${input.branch}`;
+  if (
+    input.expectedBranchHead &&
+    !(await worktreeContainsRevision(
+      input.worktreePath,
+      input.expectedBranchHead,
+      headSha,
+    ))
+  )
+    throw new WorkbenchReviewHeadChangedError();
+  const gitOptions = {
+    cwd: input.worktreePath,
+    auth: { username: input.username, token: input.token },
+  };
+  await input.beforePush?.();
+  try {
+    await runGit(
+      [
+        "push",
+        ...(input.expectedBranchHead
+          ? [`--force-with-lease=${destination}:${input.expectedBranchHead}`]
+          : []),
+        "--",
+        input.repositoryUrl,
+        `${headSha}:${destination}`,
+      ],
+      gitOptions,
+    );
+  } catch (error) {
+    if (input.expectedBranchHead) {
+      const current = await runGit(
+        ["ls-remote", "--refs", "--", input.repositoryUrl, destination],
+        gitOptions,
+      ).catch(() => null);
+      if (current !== null) {
+        const remoteHead = current.trim().split("\t")[0];
+        if (remoteHead === headSha) return { committed, headSha };
+        if (remoteHead !== input.expectedBranchHead)
+          throw new WorkbenchReviewHeadChangedError();
+      }
+    }
+    throw error;
+  }
   return { committed, headSha };
+}
+
+export class WorkbenchReviewHeadChangedError extends Error {
+  constructor() {
+    super(
+      "The review branch changed. Open the current review and start a thread at its latest head.",
+    );
+  }
 }
 
 export async function removeExpiredWorktrees(
@@ -566,7 +627,15 @@ function wrapManagedHandle(
       touch();
       return raw.signalCommandResult(taskId, result);
     },
-    submit(content, mode, actor, submittedImages, nextModel, submittedFiles) {
+    submit(
+      content,
+      mode,
+      actor,
+      submittedImages,
+      nextModel,
+      submittedFiles,
+      admit,
+    ) {
       touch();
       return raw.submit(
         content,
@@ -575,6 +644,7 @@ function wrapManagedHandle(
         submittedImages,
         nextModel,
         submittedFiles,
+        admit,
       );
     },
     getEntryImage(entryId, imageIndex) {

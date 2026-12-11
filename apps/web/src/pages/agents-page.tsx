@@ -105,7 +105,6 @@ const MCP_TOOLS = [
   "list_skills",
   "list_agent_profiles",
   "record_code_review",
-  "decide_code_review_finding",
   "list_penpot_designs",
   "create_penpot_mockup",
   "list_workbench_threads",

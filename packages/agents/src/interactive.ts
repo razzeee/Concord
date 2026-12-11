@@ -88,6 +88,7 @@ import {
   omitUndefined,
   actorSchema,
   commandSchema,
+  idSchema,
   isTerminalWorkbenchCommandStatus,
   matchesQuestions,
   pendingQuestionSchema,
@@ -1184,6 +1185,7 @@ function normalizeTranscriptEntries(
         if (fallback) textParts.push(fallback);
       }
       const parsedAuthor = actorSchema.safeParse(entryData?.author);
+      const findingId = idSchema.safeParse(entryData.findingId).data;
       const author = parsedAuthor.success ? parsedAuthor.data : undefined;
       const attachments: WorkbenchTranscriptAttachment[] = Array.isArray(
         entryData?.attachments,
@@ -1213,6 +1215,7 @@ function normalizeTranscriptEntries(
             ? { submittedText: entryData.submittedText }
             : {}),
           ...(author ? { author } : {}),
+          ...(findingId ? { findingId } : {}),
           ...(images.length > 0 ? { images } : {}),
           ...(attachments.length > 0 ? { attachments } : {}),
           timestamp,
@@ -2151,6 +2154,35 @@ export async function readInteractiveSubmissionReceipt(
   }
 }
 
+export async function readInteractiveSubmittedEntry(
+  storageDir: string,
+  actorId: string,
+  requestId: string,
+) {
+  return withReadableInteractiveJournal(storageDir, (db) =>
+    db.transaction(async (tx) => {
+      const row = await tx.get<JournalRow>(
+        `SELECT e.id, e.record FROM submissions s JOIN entries e
+           ON e.conversation_id = s.conversation_id
+           AND e.id = json_extract(s.record, '$.entry')
+         WHERE s.conversation_id = ? AND s.request_id = ?`,
+        ROOT_CONVERSATION_ID,
+        `${actorId}:${requestId}`,
+      );
+      if (!row) return null;
+      const [item] = await readJournalTranscript(
+        tx,
+        [row],
+        true,
+        async () => undefined,
+      );
+      return item?.kind === "user" && item.author?.id === actorId
+        ? workbenchSearchEntry(item, false)
+        : null;
+    }),
+  );
+}
+
 async function readInteractiveLiveDocument(storageDir: string) {
   const dbPath = interactiveSqlitePath(storageDir);
   if (!existsSync(dbPath)) return null;
@@ -2388,10 +2420,15 @@ export interface InteractiveSessionHandle {
   submit(
     content: string,
     mode?: "steer" | "follow-up",
-    actor?: string | Actor | { id: string; requestId: string },
+    actor?:
+      string | Actor | { id: string; requestId: string; findingId?: string },
     submittedImages?: readonly WorkbenchImageInput[],
     nextModel?: InteractiveModel,
     submittedFiles?: readonly WorkbenchSubmittedFile[],
+    admit?: (prepared: {
+      prepareModel: () => Promise<void>;
+      submit: () => Promise<{ submissionId: string }>;
+    }) => Promise<{ submissionId: string }>,
   ): Promise<{ submissionId: string }>;
   getEntryImage(
     entryId: string,
@@ -3269,10 +3306,12 @@ export async function openInteractivePiSession(
     async submit(
       content: string,
       mode: "steer" | "follow-up" = "follow-up",
-      actor?: string | Actor | { id: string; requestId: string },
+      actor?:
+        string | Actor | { id: string; requestId: string; findingId?: string },
       submittedImages?: readonly WorkbenchImageInput[],
       nextModel?: InteractiveModel,
       submittedFiles?: readonly WorkbenchSubmittedFile[],
+      admit?: Parameters<InteractiveSessionHandle["submit"]>[6],
     ) {
       if (nextModel) {
         await withModelSwitchError(() => registerInteractiveModel(nextModel));
@@ -3319,6 +3358,10 @@ export async function openInteractivePiSession(
       const author =
         typeof actor === "object" && actor !== null && "name" in actor
           ? { id: actor.id, name: actor.name, email: actor.email }
+          : undefined;
+      const findingId =
+        typeof actor === "object" && "findingId" in actor
+          ? actor.findingId
           : undefined;
 
       let submissionContent: string | (TextContent | ImageContent)[] = expanded;
@@ -3384,12 +3427,6 @@ export async function openInteractivePiSession(
         submissionContent = blocks;
       }
 
-      if (nextModel) {
-        await withModelSwitchError(() =>
-          configureActiveModel(nextModel.provider, nextModel.model),
-        );
-      }
-
       const transcriptAttachments: WorkbenchTranscriptAttachment[] = (
         submittedFiles ?? []
       ).map((file) => ({
@@ -3401,26 +3438,40 @@ export async function openInteractivePiSession(
       const entryData = {
         submittedText: trimmedContent,
         ...(author ? { author } : {}),
+        ...(findingId ? { findingId } : {}),
         ...(transcriptAttachments.length > 0
           ? { attachments: transcriptAttachments }
           : {}),
       };
 
-      const sub = await conversation.submit(
-        {
-          type: "input",
-          content: submissionContent,
-          ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
-          ...(actorId
-            ? {
-                requestId: `${actorId}:${typeof actor === "object" && "requestId" in actor ? actor.requestId : crypto.randomUUID()}`,
-              }
-            : {}),
-          entry: { kind: "concord.user", data: entryData },
-        },
-        BACKGROUND_CONTEXT,
-      );
-      return { submissionId: String(sub.id) };
+      const prepareModel = async () => {
+        if (nextModel) {
+          await withModelSwitchError(() =>
+            configureActiveModel(nextModel.provider, nextModel.model),
+          );
+        }
+      };
+      const submit = async () => {
+        const sub = await conversation.submit(
+          {
+            type: "input",
+            content: submissionContent,
+            ...(findingId ? { onAbort: "keep" as const } : {}),
+            ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
+            ...(actorId
+              ? {
+                  requestId: `${actorId}:${typeof actor === "object" && "requestId" in actor ? actor.requestId : crypto.randomUUID()}`,
+                }
+              : {}),
+            entry: { kind: "concord.user", data: entryData },
+          },
+          BACKGROUND_CONTEXT,
+        );
+        return { submissionId: String(sub.id) };
+      };
+      if (admit) return admit({ prepareModel, submit });
+      await prepareModel();
+      return submit();
     },
     async getEntryImage(entryId: string, imageIndex: number) {
       if (!Number.isInteger(imageIndex) || imageIndex < 0) return null;

@@ -84,6 +84,7 @@ export interface GitForgePullRequestDetail {
   merged: boolean;
   mergeRevision: string | null;
   headRef: string;
+  headRepositoryId?: number;
   headSha: string | null;
   baseRef: string;
   baseSha: string | null;

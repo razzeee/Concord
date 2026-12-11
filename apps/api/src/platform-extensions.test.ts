@@ -704,6 +704,31 @@ describe.skipIf(!url)(
             storyArtifactId: "story-checkout",
           },
         });
+        const [discussionProfile] = await database.db
+          .insert(workspaceAgentProfiles)
+          .values({
+            workspaceId,
+            createdByUserId: owner!.id,
+            scope: "workspace_bot",
+            name: "Review agent",
+            provider: "anthropic",
+            model: "test",
+          })
+          .returning();
+        await database.db.insert(interactiveThreads).values({
+          workspaceId,
+          createdByUserId: owner!.id,
+          agentProfileId: discussionProfile!.id,
+          applicationConnectionId: repo!.id,
+          applicationSourceGeneration: 1,
+          pullRequestNumber: 7,
+          pullRequestUrl,
+          reviewHandoff: true,
+          title: "Discuss a finding",
+          branch: "review-discussion",
+          worktreePath: join(tmpdir(), randomUUID()),
+          storagePath: join(tmpdir(), randomUUID()),
+        });
         const merge = async (expectedStatus = 200, recordHostMerge = false) => {
           const response = await app.inject({
             method: "POST",
@@ -2726,6 +2751,7 @@ describe.skipIf(!url)(
         headers: { cookie: ownerCookie },
         payload: {
           decision: "fixed",
+          expectedDecisionVersion: 0,
           note: "Added idempotency key in commit cccc",
         },
       });
@@ -2772,6 +2798,7 @@ describe.skipIf(!url)(
       >;
       const toolNames = toolList.map((t) => t.name);
       expect(toolNames).toContain("list_code_reviews");
+      expect(toolNames).not.toContain("decide_code_review_finding");
       expect(toolNames).toContain("list_agent_profiles");
       expect(toolNames).toContain("list_workbench_threads");
       expect(toolNames).toContain("get_workbench_thread");
@@ -2851,23 +2878,19 @@ describe.skipIf(!url)(
       expect(parsed.reviews).toHaveLength(1);
       expect(parsed.reviews[0].findings[0].decision).toBe("fixed");
 
-      const decideViaMcp = (decision: "open" | "fixed") =>
+      const decideFinding = (
+        decision: "open" | "fixed",
+        expectedDecisionVersion: number,
+      ) =>
         app.inject({
           method: "POST",
-          url: `/api/workspaces/${workspaceId}/mcp`,
+          url: `/api/workspaces/${workspaceId}/code-reviews/findings/${findingId}/decision`,
           headers: { cookie: engineerCookie },
-          payload: {
-            jsonrpc: "2.0",
-            id: 5,
-            method: "tools/call",
-            params: {
-              name: "decide_code_review_finding",
-              arguments: { findingId, decision },
-            },
-          },
+          payload: { decision, expectedDecisionVersion },
         });
-      const reopened = await decideViaMcp("open");
-      expect(JSON.parse(reopened.json().result.content[0].text)).toMatchObject({
+      const reopened = await decideFinding("open", 1);
+      expect(reopened.statusCode, reopened.body).toBe(200);
+      expect(reopened.json()).toMatchObject({
         decision: "open",
         decidedByUserId: null,
       });
@@ -2889,7 +2912,7 @@ describe.skipIf(!url)(
         expect.arrayContaining([
           expect.objectContaining({
             actorId: engineer!.id,
-            metadata: { decision: "open" },
+            metadata: expect.objectContaining({ decision: "open" }),
           }),
         ]),
       );
@@ -2905,7 +2928,8 @@ describe.skipIf(!url)(
           },
         })
         .where(eq(codeReviews.id, review.id));
-      const rejected = await decideViaMcp("fixed");
+      const rejected = await decideFinding("fixed", 2);
+      expect(rejected.statusCode, rejected.body).toBe(409);
       expect(rejected.json().error.message).toMatch(
         /repository connection changed/i,
       );

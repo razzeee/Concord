@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   bootstrapAdministrator,
   createSession,
+  revokeSession,
   sessionCookieName,
 } from "@concord/auth";
 import { encryptRepositoryCredential } from "@concord/git";
@@ -31,6 +32,8 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  codeReviewFindings,
+  codeReviews,
   contextIndexRuns,
   createDatabase,
   gitForgeConnections,
@@ -1386,6 +1389,522 @@ describe.skipIf(!url)(
         ).toBeNull();
       },
     );
+
+    test("hands off pinned application and context findings without resolving or publishing them", async () => {
+      const bare = join(tempRoot, "review.git");
+      const seed = join(tempRoot, "seed");
+      const { stdout } = await execFileAsync("git", [
+        "-C",
+        seed,
+        "commit-tree",
+        "HEAD^{tree}",
+        "-p",
+        baseRevision,
+        "-m",
+        "Proposed change",
+      ]);
+      const proposed = stdout.trim();
+      await execFileAsync("git", ["clone", "--bare", seed, bare]);
+      await execFileAsync("git", [
+        "-C",
+        seed,
+        "push",
+        bare,
+        `${proposed}:refs/heads/proposed`,
+      ]);
+      await execFileAsync("git", ["-C", bare, "update-server-info"]);
+      let head = proposed;
+      let headRef = "proposed";
+      let fork = false;
+      let reviewState = "open";
+      let rejectCheckout = false;
+      let duringReviewLookup: (() => Promise<unknown>) | undefined;
+      const forge = createServer(async (req, res) => {
+        const path = new URL(req.url!, "http://localhost").pathname;
+        if (/^\/api\/v1\/repos\/review\/(app|context)\/pulls\/17$/.test(path)) {
+          const beforeReply = duringReviewLookup;
+          duringReviewLookup = undefined;
+          await beforeReply?.();
+          res.setHeader("Content-Type", "application/json");
+          res.end(
+            JSON.stringify({
+              number: 17,
+              title: "Proposed change",
+              state: reviewState,
+              head: {
+                ref: headRef,
+                sha: head,
+                repo: { id: fork ? 20 : path.includes("/context/") ? 11 : 10 },
+              },
+              base: { ref: "main", sha: baseRevision },
+            }),
+          );
+          return;
+        }
+        const file =
+          /^\/review\/(?:app|context)\.git\/(HEAD|info\/refs|objects\/[a-z0-9/]+)$/.exec(
+            path,
+          )?.[1];
+        if (file && rejectCheckout) {
+          head = baseRevision;
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
+        const data = file
+          ? await readFile(join(bare, file)).catch(() => null)
+          : null;
+        res.statusCode = data ? 200 : 404;
+        res.end(data ?? "");
+      });
+      await new Promise<void>((resolve) =>
+        forge.listen(0, "127.0.0.1", resolve),
+      );
+      const address = forge.address();
+      if (!address || typeof address === "string")
+        throw new Error("Missing test forge address");
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+      const db = database.db;
+      const [space] = await db
+        .insert(workspaces)
+        .values({
+          name: "Finding handoff",
+          slug: `review-${randomUUID().slice(0, 8)}`,
+          capabilities: ["core", "product", "delivery"],
+        })
+        .returning();
+      const id = space!.id;
+      const root = `/api/workspaces/${id}`;
+      try {
+        await db.insert(workspaceMemberships).values([
+          { workspaceId: id, userId: engineerId, roles: ["engineer"] },
+          { workspaceId: id, userId: teammateId, roles: ["engineer"] },
+          { workspaceId: id, userId: viewerId, roles: ["viewer"] },
+        ]);
+        const [forgeRow] = await db
+          .select()
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.workspaceId, workspaceId));
+        const [gitHost] = await db
+          .insert(gitForgeConnections)
+          .values({
+            workspaceId: id,
+            provider: "forgejo",
+            baseUrl,
+            accountId: 1,
+            accountUsername: forgeRow!.accountUsername,
+            apiTokenEncrypted: forgeRow!.apiTokenEncrypted,
+            webhookSecretEncrypted: forgeRow!.webhookSecretEncrypted,
+          })
+          .returning();
+        const [bot] = await db
+          .select()
+          .from(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, _botProfileId));
+        const [profile] = await db
+          .insert(workspaceAgentProfiles)
+          .values({
+            workspaceId: id,
+            scope: "workspace_bot",
+            name: bot!.name,
+            provider: bot!.provider,
+            model: bot!.model,
+            baseUrl: bot!.baseUrl,
+            encryptedCredential: bot!.encryptedCredential,
+            enabled: true,
+            createdByUserId: engineerId,
+          })
+          .returning();
+        const [appRepo, contextRepo] = await db
+          .insert(repositoryConnections)
+          .values(
+            (["primary_application", "context"] as const).map((kind, index) => {
+              const fullName =
+                kind === "context" ? "review/context" : "review/app";
+              return {
+                workspaceId: id,
+                kind,
+                gitForgeConnectionId: gitHost!.id,
+                externalRepositoryId: index + 10,
+                fullName,
+                url: `${baseUrl}/${fullName}.git`,
+                defaultBranch: "main",
+                ref: "main",
+                currentRevision: baseRevision,
+              };
+            }),
+          )
+          .returning();
+        const post = (path: string, payload: object, cookie = engineerCookie) =>
+          app.inject({
+            method: "POST",
+            url: `${root}${path}`,
+            headers: { cookie, origin: "http://web.test" },
+            payload,
+          });
+        const get = (path: string, cookie = engineerCookie) =>
+          app.inject({
+            url: `${root}${path}`,
+            headers: { cookie },
+          });
+        let applicationThread: string | undefined;
+        for (const repo of [appRepo!, contextRepo!]) {
+          const [review] = await db
+            .insert(codeReviews)
+            .values({
+              workspaceId: id,
+              createdByUserId: engineerId,
+              mode: "human",
+              baseRevision,
+              headRevision: proposed,
+              pullRequestNumber: 17,
+              pullRequestUrl: `${baseUrl}/${repo.fullName}/pulls/17`,
+              repositoryPin: {
+                kind: repo.kind,
+                connectionId: repo.id,
+                forgeId: gitHost!.id,
+                externalRepositoryId: repo.externalRepositoryId,
+                sourceGeneration: repo.sourceGeneration,
+              },
+              mergeAdvice: "Discuss the finding.",
+              summary: "One finding.",
+              model: "test",
+              status: "completed",
+            })
+            .returning();
+          const [finding] = await db
+            .insert(codeReviewFindings)
+            .values({
+              workspaceId: id,
+              reviewId: review!.id,
+              severity: "low",
+              title: "Check the reviewed passage",
+              body: "Review the proposed text.",
+              filePath: "README.md",
+              startLine: 1,
+              endLine: 1,
+            })
+            .returning();
+          const findingPath = `/code-reviews/findings/${finding!.id}`;
+          const target = {
+            findingId: finding!.id,
+            expectedHeadRevision: proposed,
+            expectedDecisionVersion: 0,
+          };
+          expect((await get(findingPath)).json()).toMatchObject({
+            threads: [],
+            messages: [],
+          });
+          duringReviewLookup = async () => {
+            duringReviewLookup = async () => {
+              head = baseRevision;
+            };
+          };
+          const movedDuringCheckout = await post("/workbench/threads", {
+            finding: target,
+          });
+          expect(movedDuringCheckout.statusCode, movedDuringCheckout.body).toBe(
+            409,
+          );
+          expect(movedDuringCheckout.json().error.code).toBe(
+            "review_head_changed",
+          );
+          head = proposed;
+          rejectCheckout = true;
+          const vanishedHead = await post("/workbench/threads", {
+            finding: target,
+          });
+          expect(vanishedHead.statusCode, vanishedHead.body).toBe(409);
+          expect(vanishedHead.json().error.code).toBe("review_head_changed");
+          rejectCheckout = false;
+          head = proposed;
+          const started = await post("/workbench/threads", { finding: target });
+          expect(started.statusCode, started.body).toBe(201);
+          const threadId = started.json().id as string;
+          const threadPath = `/workbench/threads/${threadId}`;
+          expect(
+            (await get(`${findingPath}?head=${proposed}`)).json().threads,
+          ).toEqual([{ number: started.json().number, title: "New thread" }]);
+          if (repo.kind === "primary_application") applicationThread = threadId;
+          else {
+            const wrong = await post(
+              `/workbench/threads/${applicationThread}/messages`,
+              {
+                content: "Wrong repository",
+                requestId: randomUUID(),
+                finding: target,
+              },
+            );
+            expect(wrong.statusCode, wrong.body).toBe(409);
+            expect(wrong.json().error.code).toBe("finding_source_changed");
+          }
+          const requestId = randomUUID();
+          const message = {
+            content: "Can you explain the impact before changing it?",
+            requestId,
+            finding: target,
+          };
+          const denied = await post(
+            `${threadPath}/messages`,
+            message,
+            viewerCookie,
+          );
+          expect(denied.statusCode, denied.body).toBe(403);
+          head = baseRevision;
+          const stale = await post(`${threadPath}/messages`, message);
+          expect(stale.statusCode, stale.body).toBe(409);
+          expect(stale.json().error.code).toBe("review_head_changed");
+          head = "e".repeat(40);
+          expect(
+            (await get(`${findingPath}?head=${head}`)).json().threads,
+          ).toEqual([]);
+          const outdatedCheckout = await post(`${threadPath}/messages`, {
+            ...message,
+            requestId: randomUUID(),
+            finding: { ...target, expectedHeadRevision: head },
+          });
+          expect(outdatedCheckout.statusCode, outdatedCheckout.body).toBe(409);
+          expect(outdatedCheckout.json().error.code).toBe(
+            "workbench_head_outdated",
+          );
+          head = proposed;
+          const engineerMembership = and(
+            eq(workspaceMemberships.workspaceId, id),
+            eq(workspaceMemberships.userId, engineerId),
+          );
+          duringReviewLookup = () =>
+            db
+              .update(workspaceMemberships)
+              .set({ roles: ["viewer"] })
+              .where(engineerMembership);
+          try {
+            const revoked = await post(`${threadPath}/messages`, {
+              ...message,
+              requestId: randomUUID(),
+            });
+            expect(revoked.statusCode, revoked.body).toBe(403);
+          } finally {
+            duringReviewLookup = undefined;
+            await db
+              .update(workspaceMemberships)
+              .set({ roles: ["engineer"] })
+              .where(engineerMembership);
+          }
+          const push = vi
+            .spyOn(workbench, "commitAndPushWorktree")
+            .mockImplementation(async ({ beforePush }) => {
+              await beforePush?.();
+              return { committed: true, headSha: proposed };
+            });
+          try {
+            fork = true;
+            expect(
+              (await post(`${threadPath}/push-pr`, {})).json().error.code,
+            ).toBe("review_branch_unavailable");
+            fork = false;
+            headRef = "main";
+            expect(
+              (await post(`${threadPath}/push-pr`, {})).json().error.code,
+            ).toBe("review_branch_unavailable");
+            expect(push).not.toHaveBeenCalled();
+            headRef = "proposed";
+            const session = await createSession(db, engineerId);
+            duringReviewLookup = () => revokeSession(db, session.token);
+            const revokedPush = await post(
+              `${threadPath}/push-pr`,
+              {},
+              `${sessionCookieName}=${session.token}`,
+            );
+            expect(revokedPush.statusCode, revokedPush.body).toBe(401);
+            expect(push).not.toHaveBeenCalled();
+            push.mockImplementationOnce(async ({ beforePush }) => {
+              reviewState = "closed";
+              await beforePush?.();
+              throw new Error("The push must stop when the review closes");
+            });
+            const closedBeforePush = await post(`${threadPath}/push-pr`, {});
+            expect(closedBeforePush.statusCode, closedBeforePush.body).toBe(
+              409,
+            );
+            expect(closedBeforePush.json().error.code).toBe(
+              "review_head_changed",
+            );
+            reviewState = "open";
+            push.mockClear();
+            const pushed = await post(`${threadPath}/push-pr`, {});
+            expect(pushed.statusCode, pushed.body).toBe(200);
+            expect(push).toHaveBeenCalledExactlyOnceWith(
+              expect.objectContaining({
+                branch: "proposed",
+                expectedBranchHead: proposed,
+                repositoryUrl: `${baseUrl}/${repo.fullName}.git`,
+              }),
+            );
+          } finally {
+            push.mockRestore();
+          }
+
+          const constraint = `reject_${requestId.replaceAll("-", "")}`;
+          await database.pool.query(
+            `ALTER TABLE workbench_message_requests ADD CONSTRAINT ${constraint} CHECK (request_id <> '${requestId}' OR submission_id IS NULL)`,
+          );
+          try {
+            const lost = await post(`${threadPath}/messages`, message);
+            expect(lost.statusCode, lost.body).toBe(500);
+          } finally {
+            await database.pool.query(
+              `ALTER TABLE workbench_message_requests DROP CONSTRAINT ${constraint}`,
+            );
+          }
+          const openFinding = await get(findingPath);
+          expect(openFinding.json().review.findings[0].decision).toBe("open");
+          const runId = randomUUID();
+          await db
+            .update(codeReviewFindings)
+            .set({
+              rechecks: [
+                {
+                  runId,
+                  headRevision: proposed,
+                  verdict: "open",
+                  reason: "Concern remains.",
+                },
+              ],
+            })
+            .where(eq(codeReviewFindings.id, finding!.id));
+          const decide = {
+            expectedDecisionVersion: 0,
+            expectedRecheckRunId: runId,
+          };
+          for (const decision of ["fixed", "dismissed"]) {
+            const blank = await post(
+              `${findingPath}/decision`,
+              { ...decide, decision, note: " " },
+              teammateCookie,
+            );
+            expect(blank.statusCode, blank.body).toBe(400);
+          }
+          const [fixed, competing] = await Promise.all([
+            post(
+              `${findingPath}/decision`,
+              { ...decide, decision: "fixed", note: "Verified manually." },
+              teammateCookie,
+            ),
+            post(`${findingPath}/decision`, {
+              ...decide,
+              decision: "dismissed",
+              note: "Out of scope.",
+            }),
+          ]);
+          expect([fixed.statusCode, competing.statusCode].sort()).toEqual([
+            200, 409,
+          ]);
+          const winner = fixed.statusCode === 200 ? fixed : competing;
+          expect(winner.json().decisionHistory).toEqual([
+            expect.objectContaining({
+              decision: winner.json().decision,
+              note:
+                fixed.statusCode === 200
+                  ? "Verified manually."
+                  : "Out of scope.",
+              actorId: fixed.statusCode === 200 ? teammateId : engineerId,
+              actorName: expect.any(String),
+              decidedAt: expect.any(String),
+              inspectedRevision: proposed,
+              recheckRunId: runId,
+            }),
+          ]);
+          const rejected = await post(`${threadPath}/messages`, {
+            ...message,
+            requestId: randomUUID(),
+          });
+          expect(rejected.statusCode, rejected.body).toBe(409);
+          expect(rejected.json().error.code).toBe("finding_changed");
+
+          await workbench.closeInteractiveSession(threadId);
+          const retried = await post(`${threadPath}/messages`, message);
+          expect(retried.statusCode, retried.body).toBe(202);
+          expect(
+            (await post(`${threadPath}/messages`, message)).json(),
+          ).toEqual(retried.json());
+          await expect
+            .poll(
+              async () =>
+                (await get(findingPath, teammateCookie)).json().messages,
+            )
+            .toHaveLength(1);
+          const links = (await get(findingPath, teammateCookie)).json()
+            .messages;
+          const entryPath = `${threadPath}/entries/${links[0].message}`;
+          const entry = await get(entryPath, teammateCookie);
+          expect(entry.statusCode, entry.body).toBe(200);
+          expect(
+            entry
+              .json()
+              .items.filter((item: { kind: string }) => item.kind === "user"),
+          ).toEqual([
+            expect.objectContaining({
+              submittedText: message.content,
+              author: expect.objectContaining({ id: engineerId }),
+              findingId: finding!.id,
+            }),
+          ]);
+          expect((await get(findingPath)).json().review).toMatchObject({
+            id: review!.id,
+            headRevision: proposed,
+            connectionId: repo.id,
+          });
+          const reopened = await post(`${findingPath}/decision`, {
+            ...decide,
+            expectedDecisionVersion: 1,
+            decision: "open",
+          });
+          expect(reopened.statusCode, reopened.body).toBe(200);
+          expect(reopened.json().decisionHistory).toEqual([
+            winner.json().decisionHistory[0],
+            expect.objectContaining({ decision: "open", actorId: engineerId }),
+          ]);
+          const outOfDate = await post(`${threadPath}/messages`, {
+            ...message,
+            requestId: randomUUID(),
+          });
+          expect(outOfDate.statusCode, outOfDate.body).toBe(409);
+          expect(outOfDate.json().error.code).toBe("finding_changed");
+          const [unchanged] = await db
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.id, repo.id));
+          expect(unchanged?.currentRevision).toBe(baseRevision);
+
+          if (repo.kind === "context") {
+            reviewState = "closed";
+            const closed = await get(threadPath);
+            expect(closed.statusCode, closed.body).toBe(200);
+            expect(closed.json().thread).toMatchObject({
+              pullRequestClosed: true,
+              reviewPushAvailable: false,
+            });
+            await workbench.closeInteractiveSession(threadId);
+            await db
+              .update(workspaceAgentProfiles)
+              .set({ scope: "user_agent", ownerUserId: engineerId })
+              .where(eq(workspaceAgentProfiles.id, profile!.id));
+            const deniedEntry = await get(entryPath, teammateCookie);
+            expect(deniedEntry.json().error.code).toBe(
+              "agent_profile_required",
+            );
+            expect(
+              (await get(findingPath, teammateCookie)).json().messages,
+            ).toEqual([]);
+          } else {
+            await workbench.closeInteractiveSession(threadId);
+          }
+        }
+      } finally {
+        await db.delete(workspaces).where(eq(workspaces.id, id));
+        await new Promise<void>((resolve) => forge.close(() => resolve()));
+      }
+    }, 60_000);
 
     test("bearer messages update default idle title, preserve custom titles, attribute author & audit log, and enforce user_agent ownership", async () => {
       const idleRes = await app.inject({

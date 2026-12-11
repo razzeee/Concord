@@ -2479,6 +2479,10 @@ export const codeReviewFindings = pgTable(
     decisionNote: text("decision_note"),
     decidedByUserId: uuid("decided_by_user_id").references(() => users.id),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionHistory: jsonb("decision_history")
+      .$type<NonNullable<CodeReviewFinding["decisionHistory"]>>()
+      .notNull()
+      .default([]),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -2774,6 +2778,7 @@ export const interactiveThreads = pgTable(
     pullRequestUrl: text("pull_request_url"),
     mergeRevision: text("merge_revision"),
     pullRequestClosed: boolean("pull_request_closed").notNull().default(false),
+    reviewHandoff: boolean("review_handoff").notNull().default(false),
     status: text("status")
       .$type<"active" | "merged" | "archived">()
       .notNull()
@@ -2870,9 +2875,13 @@ export const workbenchMessageRequests = pgTable(
       modelOverride: string | null;
     }>(),
     submissionId: text("submission_id"),
+    findingId: uuid("finding_id").references(() => codeReviewFindings.id, {
+      onDelete: "set null",
+    }),
   },
   (table) => [
     primaryKey({ columns: [table.threadId, table.actorId, table.requestId] }),
+    index("workbench_message_finding_idx").on(table.findingId),
     index("workbench_message_pending_model_idx")
       .on(table.threadId)
       .where(

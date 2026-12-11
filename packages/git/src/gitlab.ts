@@ -432,6 +432,7 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
       "Invalid GitLab merge request number",
     );
   }
+  const headRepositoryId = readPositiveInt(value.source_project_id);
   return {
     number: fields.number,
     title: fields.title,
@@ -440,6 +441,7 @@ function parseMergeRequestDetail(value: unknown): GitForgePullRequestDetail {
     merged: fields.merged,
     mergeRevision: fields.mergeRevision,
     headRef: fields.headRef,
+    ...(headRepositoryId ? { headRepositoryId } : {}),
     headSha: fields.headSha,
     baseRef: fields.baseRef,
     baseSha: fields.baseSha,

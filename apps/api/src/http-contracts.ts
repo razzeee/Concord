@@ -114,6 +114,7 @@ export const pullRequestsQuerySchema = object({
 });
 
 export const createWorkbenchRequestSchema = object({
+  finding: c.findingRequestSchema.optional(),
   repositoryId: c.idSchema.optional(),
   sourceGeneration: z.number().int().positive().optional(),
   title: optionalString,
@@ -789,6 +790,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
     201,
     c.codeReviewSchema,
     reviewRunRequestSchema.optional(),
+  ),
+  "GET /code-reviews/findings/:findingId": read(
+    c.findingWorkbenchSchema,
+    c.findingWorkbenchQuerySchema,
   ),
   "POST /code-reviews/findings/:findingId/decision": response(
     200,

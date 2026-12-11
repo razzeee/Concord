@@ -426,6 +426,7 @@ export function createForgejoProvider(
     )
       return null;
     const head = isRecord(raw.head) ? raw.head : null;
+    const headRepository = head && isRecord(head.repo) ? head.repo : null;
     const base = isRecord(raw.base) ? raw.base : null;
     const merged = raw.merged === true;
     const state = typeof raw.state === "string" ? raw.state : "open";
@@ -444,6 +445,9 @@ export function createForgejoProvider(
       mergeRevision:
         typeof raw.merge_commit_sha === "string" ? raw.merge_commit_sha : null,
       headRef: typeof head?.ref === "string" ? head.ref : "",
+      ...(typeof headRepository?.id === "number"
+        ? { headRepositoryId: headRepository.id }
+        : {}),
       headSha: typeof head?.sha === "string" ? head.sha : null,
       baseRef: typeof base?.ref === "string" ? base.ref : "main",
       baseSha: typeof base?.sha === "string" ? base.sha : null,

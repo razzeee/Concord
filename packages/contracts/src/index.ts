@@ -255,6 +255,8 @@ export const workbenchThreadSummarySchema = workbenchThreadCreatedSchema.extend(
     pullRequestUrl: z.string().nullable(),
     mergeRevision: z.string().nullable().optional(),
     pullRequestClosed: z.boolean().nullable().optional(),
+    reviewHandoff: z.boolean().optional(),
+    reviewPushAvailable: z.boolean().optional(),
     busy: z.boolean(),
     pendingQuestionCount: z.number().int().nonnegative(),
     pendingApprovalCount: z.number().int().nonnegative(),
@@ -267,11 +269,17 @@ export const workbenchThreadNextCursorHeader = "x-concord-next-cursor";
 export const workbenchMessageRequestIdSchema = idSchema
   .toLowerCase()
   .describe("Reuse this ID when retrying the same message in this thread.");
+export const findingRequestSchema = z.object({
+  findingId: idSchema,
+  expectedHeadRevision: commitShaSchema,
+  expectedDecisionVersion: z.number().int().nonnegative(),
+});
 export const postWorkbenchMessageSchema = z.object({
   content: z.string().optional(),
   images: workbenchImagesInputSchema.optional(),
   attachmentIds: workbenchMessageAttachmentIdsSchema.optional(),
   requestId: workbenchMessageRequestIdSchema.optional(),
+  finding: findingRequestSchema.optional(),
   mode: z.enum(["steer", "follow-up"]).optional(),
   agentProfileId: z.string().optional(),
   model: z.string().optional(),
@@ -2056,6 +2064,24 @@ export const reviewRecheckVerdictSchema = z.enum([
   "open",
   "insufficient_evidence",
 ]);
+export function findingDecisionRequiresNote(
+  decision: z.infer<typeof codeReviewFindingDecisionSchema>,
+  verdict?: z.infer<typeof reviewRecheckVerdictSchema>,
+) {
+  return (
+    decision === "dismissed" ||
+    (decision === "fixed" && verdict !== undefined && verdict !== "fixed")
+  );
+}
+const findingDecisionEventSchema = z.object({
+  decision: codeReviewFindingDecisionSchema,
+  note: z.string().max(2_000).nullable(),
+  actorId: idSchema.nullable(),
+  actorName: z.string().nullable(),
+  decidedAt: z.iso.datetime().nullable(),
+  inspectedRevision: commitShaSchema.nullable(),
+  recheckRunId: idSchema.nullable(),
+});
 export const codeReviewFindingSchema = z
   .object({
     id: idSchema,
@@ -2090,6 +2116,7 @@ export const codeReviewFindingSchema = z
     decisionNote: z.string().max(2_000).nullable(),
     decidedByUserId: idSchema.nullable(),
     decidedAt: z.string().datetime().nullable(),
+    decisionHistory: z.array(findingDecisionEventSchema).optional(),
     createdAt: z.string().datetime(),
   })
   .strict();
@@ -2153,6 +2180,8 @@ export const decideCodeReviewFindingSchema = z
   .object({
     decision: codeReviewFindingDecisionSchema,
     note: z.string().trim().max(2_000).nullable().optional(),
+    expectedDecisionVersion: z.number().int().nonnegative(),
+    expectedRecheckRunId: idSchema.optional(),
   })
   .strict();
 
@@ -2846,6 +2875,7 @@ export const interactiveTranscriptItemSchema = z.object({
   text: z.string(),
   submittedText: z.string().optional(),
   author: actorSchema.optional(),
+  findingId: idSchema.optional(),
   questionAnswers: workbenchQuestionAnswersSchema.optional(),
   images: z.array(workbenchTranscriptImageSchema).optional(),
   attachments: z.array(workbenchTranscriptAttachmentSchema).optional(),
@@ -2877,6 +2907,21 @@ export const workbenchMessageLinkSchema = z
   .string()
   .regex(/^\d+\.[a-f0-9]{64}$/)
   .refine((value) => Number.isSafeInteger(Number(value.split(".")[0])));
+export const findingWorkbenchSchema = z.object({
+  review: codeReviewSchema,
+  threads: z.array(
+    workbenchThreadSummarySchema.pick({ number: true, title: true }),
+  ),
+  messages: z.array(
+    z.object({
+      threadNumber: z.number().int().positive(),
+      message: workbenchMessageLinkSchema,
+    }),
+  ),
+});
+export const findingWorkbenchQuerySchema = z.object({
+  head: commitShaSchema.optional(),
+});
 export const workbenchSearchQuerySchema = z.object({
   q: z.string().trim().min(1).max(240),
   offset: z.coerce.number().int().min(0).max(2_147_483_647).default(0),
