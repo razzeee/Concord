@@ -3,6 +3,7 @@ import {
   commandLimits,
   draftPreviewAction,
   draftPreviewInstructions,
+  isPreviewScreenshot,
   type BrowserPreviewConfig,
   type BrowserCheckProposal,
   type Capability,
@@ -44,6 +45,7 @@ export async function queueBrowserCheck(
 ) {
   const now = new Date();
   const operationId = crypto.randomUUID();
+  const screenshotOnly = isPreviewScreenshot(proposal);
   const instructions = draftPreviewInstructions(
     proposal.action,
     proposal.expected,
@@ -102,13 +104,14 @@ export async function queueBrowserCheck(
         arguments: [
           "/opt/concord/browser-qa/draft-preview-check.mjs",
           config.fixture,
-          config.requireScreenshot ? "required" : "optional",
+          config.requireScreenshot || screenshotOnly ? "required" : "optional",
           JSON.stringify({
             id,
             revision: proposal.application.revision,
             width: proposal.width,
             height: proposal.height,
             expectedListState: instructions?.listState ?? null,
+            ...(screenshotOnly ? { mode: "screenshot" } : {}),
           }),
           instructions ? draftPreviewAction : proposal.action,
           instructions?.expected ?? proposal.expected,

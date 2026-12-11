@@ -3,6 +3,8 @@ import {
   browserCheckConfirmationSchema,
   draftPreviewAction,
   draftPreviewExpectation,
+  previewScreenshotAction,
+  previewScreenshotExpectation,
   type BrowserCheck,
 } from "@concord/contracts";
 
@@ -203,8 +205,8 @@ test("review one criterion before each attempt and keep the original evidence af
     application,
     storyRevision: revision,
     criterion,
-    action: 'Submit a draft named "Release notes" and reload.',
-    expected: "The submitted draft is listed after reload.",
+    action: previewScreenshotAction,
+    expected: previewScreenshotExpectation,
     width: 412,
     height: 844,
   };
@@ -218,6 +220,9 @@ test("review one criterion before each attempt and keep the original evidence af
     linkedProposal.action,
   );
   await expect(card.getByLabel("Viewport width")).toHaveValue("412");
+  await expect(
+    card.getByText("This capture does not test the acceptance criterion."),
+  ).toBeVisible();
   await expect(
     card.getByText("Application repository: drafts/web", { exact: false }),
   ).toBeVisible();

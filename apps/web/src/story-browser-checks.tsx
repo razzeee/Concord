@@ -10,6 +10,7 @@ import {
   legacyBrowserCheckIdSchema,
   ambiguousBrowserCheckMessage,
   draftPreviewInstructions,
+  isPreviewScreenshot,
   matchesCheckApplication,
   matchesCheckCriterion,
   matchesCheckProposal,
@@ -372,29 +373,33 @@ export function StoryBrowserChecks({
                       the current criterion before confirming.
                     </p>
                   )}
-                  {data?.previewDefaults && (
-                    <div className="space-y-2">
-                      <p>
-                        This preview can submit a named draft, reload the page,
-                        and check whether the draft is listed or the list is
-                        empty. If that does not test this criterion, cancel to
-                        leave it untested.
-                      </p>
-                      <details>
-                        <summary>Supported action and outcomes</summary>
+                  {isPreviewScreenshot(proposal) ? (
+                    <p>This capture does not test the acceptance criterion.</p>
+                  ) : (
+                    data?.previewDefaults && (
+                      <div className="space-y-2">
                         <p>
-                          To choose a name, enter{" "}
-                          <code>
-                            Submit a draft named "Release notes" and reload.
-                          </code>{" "}
-                          Set the expected outcome to{" "}
-                          <code>
-                            The submitted draft is listed after reload.
-                          </code>{" "}
-                          or <code>The list is empty after reload.</code>
+                          This preview can submit a named draft, reload the
+                          page, and check whether the draft is listed or the
+                          list is empty. If that does not test this criterion,
+                          cancel to leave it untested.
                         </p>
-                      </details>
-                    </div>
+                        <details>
+                          <summary>Supported action and outcomes</summary>
+                          <p>
+                            To choose a name, enter{" "}
+                            <code>
+                              Submit a draft named "Release notes" and reload.
+                            </code>{" "}
+                            Set the expected outcome to{" "}
+                            <code>
+                              The submitted draft is listed after reload.
+                            </code>{" "}
+                            or <code>The list is empty after reload.</code>
+                          </p>
+                        </details>
+                      </div>
+                    )
                   )}
                   {(["action", "expected"] as const).map((key) => (
                     <Field key={key}>
@@ -534,7 +539,10 @@ export function StoryBrowserChecks({
                       attempt.outcome === "Failed" ? "destructive" : "secondary"
                     }
                   >
-                    {attempt.outcome}
+                    {attempt.outcome === "Passed" &&
+                    isPreviewScreenshot(attempt)
+                      ? "Screenshot captured"
+                      : attempt.outcome}
                   </Badge>
                   {attempt.observation}
                 </h3>
@@ -543,7 +551,8 @@ export function StoryBrowserChecks({
                 </blockquote>
                 {attempt.storyRevision !== revision && (
                   <p>
-                    {attempt.outcome === "Pending" ||
+                    {isPreviewScreenshot(attempt) ||
+                    attempt.outcome === "Pending" ||
                     attempt.outcome === "Blocked"
                       ? revision === data?.storyRevision
                         ? "Confirmed against an earlier story revision"

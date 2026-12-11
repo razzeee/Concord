@@ -3,6 +3,8 @@ import { expect, test, vi } from "vitest";
 import {
   draftPreviewAction,
   draftPreviewExpectation,
+  previewScreenshotAction,
+  previewScreenshotExpectation,
 } from "@concord/contracts";
 import { collectBrowserCheck } from "./browser-check.js";
 
@@ -106,5 +108,67 @@ test.each([
     if (observed.outcome === "Blocked")
       expect(result.observation).toBe(observed.observation);
     expect(store.put).not.toHaveBeenCalled();
+  },
+);
+
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzezAAAAQElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACANwOk2AABTsCd1wAAAABJRU5ErkJggg==";
+
+test.each([
+  ["screenshot", png, "Passed"],
+  ["screenshot", null, "Blocked"],
+  [undefined, png, "Blocked"],
+] as const)(
+  "capture-only receipt requires its mode and a valid PNG %#",
+  async (mode, screenshot, outcome) => {
+    const store = {
+      bucket: "local",
+      get: vi.fn().mockResolvedValue(
+        Buffer.from(
+          JSON.stringify({
+            ...record,
+            mode,
+            outcome: "Passed",
+            observation: previewScreenshotExpectation,
+            screenshot,
+          }),
+        ),
+      ),
+      put: vi.fn(),
+      close: vi.fn(),
+    };
+    const result = await collectBrowserCheck(
+      {
+        ...check,
+        proposal: {
+          ...check.proposal,
+          action: previewScreenshotAction,
+          expected: previewScreenshotExpectation,
+        },
+      },
+      {
+        state: "completed",
+        exitCode: 0,
+        cleanup: "completed",
+        reason: "process_exited",
+        stdout: {
+          head: "",
+          tail: "",
+          omittedBytes: 0,
+          artifact: {
+            bucket: "local",
+            key: "stdout",
+            bytes: 1,
+            checksum: "d".repeat(64),
+            mediaType: "application/octet-stream",
+          },
+        },
+      },
+      false,
+      store,
+    );
+    expect(result.outcome).toBe(outcome);
+    expect(Boolean(result.screenshot)).toBe(outcome === "Passed");
+    expect(store.put).toHaveBeenCalledTimes(outcome === "Passed" ? 1 : 0);
   },
 );
