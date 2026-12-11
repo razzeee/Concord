@@ -412,20 +412,22 @@ test("workbench rail keeps active sessions open at the top and collapses settled
       .locator("header")
       .getByText("Pull requests: 1 merged", { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText("AI validation", { exact: true })).toHaveCount(0);
+  const validation = page.getByRole("link", { name: "AI validation" });
+  await expect(validation).toHaveCount(0);
   await page.getByRole("link", { name: "Open current artifact" }).click();
   await expect(
     page.getByRole("heading", { name: "Current cube story" }),
   ).toBeVisible();
   await expect(page.getByText("Pull requests: 1 merged")).toHaveCount(0);
-  await expect(page.getByText("AI validation", { exact: true })).toBeVisible();
+  await expect(validation).toBeVisible();
   await page.goBack();
   await expect(
     page.getByRole("heading", { name: "Original cube story" }),
   ).toBeVisible();
-  await expect(page.getByText("AI validation", { exact: true })).toHaveCount(0);
+  await expect(validation).toHaveCount(0);
   currentRevision = "c".repeat(40);
   await page.goto(`/rubix/artifacts/${activeThread.storyPath}`);
+  await validation.click();
   const validationRequest = page.waitForRequest(
     (request) =>
       request.method() === "POST" &&
@@ -441,7 +443,9 @@ test("workbench rail keeps active sessions open at the top and collapses settled
       "Context changed. Reopen the current story before validating it.",
     ),
   ).toBeVisible();
-  await expect(page.getByText("AI validation", { exact: true })).toHaveCount(0);
+  await expect(
+    page.getByText("No validation has run for this revision."),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Continue in worktree" }),
   ).toHaveCount(0);

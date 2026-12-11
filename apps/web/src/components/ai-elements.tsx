@@ -483,7 +483,7 @@ export function AiSourcesTrace({
                   <TraceIcon>
                     <Icon />
                   </TraceIcon>
-                  <TraceTitle className="font-mono">
+                  <TraceTitle className="whitespace-normal wrap-anywhere font-mono">
                     {item.reference}
                     <span className="ml-2 text-muted-foreground">
                       ({item.revision.slice(0, 7)})

@@ -113,7 +113,9 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
                 "Specify whether saved preferences apply to email notifications.",
               uncertainty: "medium",
               evidenceCoverage: { level: "partial" },
-              evidenceReferences: [],
+              evidenceReferences: [
+                { source: "context", reference: path, revision },
+              ],
               relationships: [],
             },
           ],
@@ -124,7 +126,14 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   );
   await page.clock.install();
   await page.goto(`/atlas/artifacts/${path}`);
+  const validationTab = page.getByRole("link", { name: "AI validation" });
+  const storyText = page.getByText("Saved preferences apply immediately.");
+  await expect(storyText).toBeVisible();
   const history = page.getByLabel("Validation history");
+  await expect(history).toBeHidden();
+  await validationTab.click();
+  await expect(validationTab).toHaveAttribute("aria-current", "page");
+  await expect(storyText).toBeHidden();
   await expect(history).toHaveValue(latest.id);
   await expect(history.locator("option:checked")).toContainText("Queued");
   latest.status = "failed";
@@ -138,18 +147,33 @@ test("Product can reopen earlier findings, retry a failed validation and cancel 
   await history.selectOption(previous.id);
   const finding = page.getByText("Missing email acceptance criterion");
   await expect(finding).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 finding" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Pinned sources" }),
+  ).toBeVisible();
+  const sources = page.getByRole("button", { name: "Used 1 source" });
+  await expect(sources).toHaveAttribute("aria-expanded", "false");
+  await sources.click();
+  await expect(
+    page.getByLabel("Evidence references").getByText(path),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Continue in worktree" }),
   ).toHaveCount(0);
   await history.scrollIntoViewIfNeeded();
   await page.screenshot({
     path: testInfo.outputPath("validation-history.png"),
+    animations: "disabled",
   });
   indexedRevision = "b".repeat(40);
   await page.reload();
+  await expect(validationTab).toHaveAttribute("aria-current", "page");
   await expect(history).toHaveValue("");
   await history.selectOption(latest.id);
   await expect(history.locator("option:checked")).toContainText("at aaaaaaa");
+  await expect(
+    page.getByText("This validation covers an earlier story revision."),
+  ).toBeVisible();
   await retry.click();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(page.getByText("Cancelled", { exact: true })).toBeVisible();

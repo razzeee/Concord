@@ -35,6 +35,8 @@ On the **Published** tab, enter a search term and press Enter. Selecting a statu
 
 Open the published story and choose its edit action to revise it under the same ID and path. The form preserves content outside the description and acceptance criteria. Use **Edit full Markdown** to change notes, reference definitions, or ambiguous headings. Keep one `## Description` and one `## Acceptance criteria` heading. Check the diff before publishing.
 
+On a published story, open **AI validation** to start a validation or read past findings. **Pinned sources** lists the revisions used. Expand **Used sources** on a finding to see its evidence references. Use **Validation history** to inspect an earlier run when one is available.
+
 ## Resolve a stale draft or review
 
 Concord checks the context branch after Git rejects a publication and about every 15 minutes in active workspaces. If the branch moved, update the draft and review the changes before publishing again. If the branch still matches, the draft stays editable and shows why publication failed. If Concord cannot reach Git, select **Retry branch check** to check again without publishing.
@@ -49,7 +51,9 @@ Concord checks the context branch after Git rejects a publication and about ever
 
 ## Review a proposal with AI
 
-For unsaved edits, choose **Review inputs for AI**, then **Review with AI**. A shared draft is optional. You need an enabled agent profile with Product access. Workspace admins can change an individual contributor's **AI validation** permission under **Members**. Turning it off prevents new reviews and retries. The contributor can still edit and save drafts.
+For a saved story draft, open **AI story review** and choose **Review with AI**. The review opens with the feasibility summary. Findings appear beside their cited passages. Choose **Edit passage** to return to the quote in the editor.
+
+For unsaved edits, choose **Review inputs for AI**, then **Review with AI**. This reviews a snapshot of your edits. To reopen it, choose **View snapshot review**. You need an enabled agent profile with Product access. Workspace admins can change an individual contributor's **AI validation** permission under **Members**. Turning it off prevents new reviews and retries. The contributor can still edit and save drafts.
 
 Read **Review inputs** to see the proposal, context commit, and indexed revisions the model used. For a linked story, check the parent feature excerpt. Concord reports a parent it cannot resolve. **Evidence coverage** lists sources the profile cannot read, including application code for a Product-only profile.
 

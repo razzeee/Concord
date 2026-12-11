@@ -276,21 +276,29 @@ test("restores the AI review input and identifies edits made since the review", 
   const title = page.getByLabel("Title", { exact: true });
   await title.fill("Original input");
   await page.getByRole("button", { name: "Review inputs for AI" }).click();
+  const review = page.getByRole("dialog", { name: "AI story review" });
+  await expect(review).toBeVisible();
   await expect(
-    page.getByText("AI story review", { exact: true }),
+    review.getByRole("heading", { name: "Review this story" }),
   ).toBeVisible();
-  await expect(page.getByText(/review covers an earlier version/)).toHaveCount(
-    0,
-  );
-  await title.fill("Updated input");
   await expect(
-    page.getByText(/review covers an earlier version/),
+    page.getByText(/snapshot contains an earlier version/),
+  ).toHaveCount(0);
+  await review.getByRole("button", { name: "Close", exact: true }).click();
+  await title.fill("Updated input");
+  await page.getByRole("button", { name: "View snapshot review" }).click();
+  await expect(
+    page.getByText(/snapshot contains an earlier version/),
   ).toBeVisible();
   await page.reload();
   await expect(title).toHaveValue("Updated input");
+  await page.getByRole("button", { name: "View snapshot review" }).click();
   await expect(
-    page.getByText(/review covers an earlier version/),
+    page.getByText(/snapshot contains an earlier version/),
   ).toBeVisible();
+  await expect(
+    review.getByRole("region", { name: "Story snapshot" }),
+  ).toContainText("Original input");
   expect(requests).toEqual(["Original input"]);
 });
 

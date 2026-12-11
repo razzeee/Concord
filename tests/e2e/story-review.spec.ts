@@ -31,6 +31,14 @@ async function newStory(page: Page, workspace: string) {
   await expect(page).toHaveURL(/\/drafts\/\d+$/);
 }
 
+function storyReviewTab(page: Page) {
+  return page.getByRole("tab", { name: "AI story review" });
+}
+
+function storyEditTab(page: Page) {
+  return page.getByRole("tab", { name: "Edit story" });
+}
+
 test("revoking workspace membership denies both AI validation and a stale Product editor's save", async ({
   page,
   browser,
@@ -88,6 +96,7 @@ test("revoking workspace membership denies both AI validation and a stale Produc
     expect(initial.ok()).toBe(true);
     const draft = await initial.json();
     const draftUrl = `${api}/drafts/${draft.id}`;
+    await storyReviewTab(page).click();
     await expect(
       page.getByRole("button", { name: "Review with AI" }),
     ).toBeEnabled();
@@ -137,6 +146,7 @@ test("revoking workspace membership denies both AI validation and a stale Produc
       ),
     ).toBeVisible();
     const manual = "Show the amount and currency without AI validation.";
+    await storyEditTab(page).click();
     await criteria.fill(manual);
     expect((await save()).status()).toBe(200);
     await page.reload();
@@ -145,6 +155,11 @@ test("revoking workspace membership denies both AI validation and a stale Produc
     await expect(permission).toBeChecked();
     await admin.reload();
     await expect(permission).toBeChecked();
+    await page.reload();
+    await storyReviewTab(page).click();
+    await expect(
+      page.getByRole("button", { name: "Review with AI" }),
+    ).toBeEnabled();
     console.info("Actor AI validation revoked", {
       review: 403,
       selfGrant: 403,
@@ -165,6 +180,7 @@ test("revoking workspace membership denies both AI validation and a stale Produc
     await page.getByRole("button", { name: "Review with AI" }).click();
     const denied = await validation;
     expect(denied.status()).toBe(404);
+    await storyEditTab(page).click();
     await criteria.fill("This edit must not persist after revocation.");
     const deniedSave = await save();
     expect(deniedSave.status()).toBe(404);
@@ -300,6 +316,7 @@ for (const race of [false, true])
           return response.json();
         };
         const draft = await save();
+        await storyReviewTab(page).click();
         const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
         const retained = async () => await (await page.request.get(url)).json();
         const queued = page.waitForResponse(
@@ -370,9 +387,11 @@ for (const race of [false, true])
           .filter({ hasText: "Review cancelled" });
         await expect(cancelled).toBeVisible();
         await page.reload();
+        await storyReviewTab(page).click();
         await expect(cancelled).toBeVisible();
         const edit =
           "Display the refund amount and the original payment reference.";
+        await storyEditTab(page).click();
         await criteria.fill(edit);
         await save();
 
@@ -392,8 +411,9 @@ for (const race of [false, true])
             .writeHead(200, { "content-type": "text/event-stream" })
             .end(body);
         await page.reload();
-        await expect(cancelled).toBeVisible();
         await expect(criteria).toHaveValue(edit);
+        await storyReviewTab(page).click();
+        await expect(cancelled).toBeVisible();
         expect(await retained()).toMatchObject({
           session: { id: sessionId, status: "cancelled" },
           report: null,
@@ -439,6 +459,7 @@ for (const race of [false, true])
               )
               .toEqual([{ state: "completed" }]);
             await page.reload();
+            await storyReviewTab(page).click();
             await expect(cancelled).toBeVisible();
             const { rows } = await db.query(
               `select payload->>'status' as terminal from analysis_session_events
@@ -571,6 +592,7 @@ test("a real saved-story provider request uses the scoped endpoint and exposes n
     );
     await page.getByRole("button", { name: "Save draft", exact: true }).click();
     const draft = await (await save).json();
+    await storyReviewTab(page).click();
     const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
     const queued = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().endsWith(url),
@@ -647,6 +669,7 @@ test("administrator redrive queues one retry and refuses a stale attempt", async
   const created = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/ai-review"),
   );
+  await storyReviewTab(page).click();
   await page.getByRole("button", { name: "Review with AI" }).click();
   const { sessionId } = await (await created).json();
   await expect(
@@ -780,6 +803,7 @@ test("a provider outage survives reload and the contributor retries the original
   execFileSync("podman", ["stop", provider!]);
   try {
     expect(await healthy()).toBe(false);
+    await storyReviewTab(page).click();
     const queued = page.waitForResponse(
       (r) => r.request().method() === "POST" && r.url().endsWith(url),
     );
@@ -791,6 +815,7 @@ test("a provider outage survives reload and the contributor retries the original
       page.getByRole("status").filter({ hasText: "Review failed" }),
     ).toBeVisible({ timeout: 90_000 });
     await page.reload();
+    await storyReviewTab(page).click();
     await expect(
       page.getByRole("status").filter({ hasText: "Review failed" }),
     ).toContainText(
@@ -800,10 +825,12 @@ test("a provider outage survives reload and the contributor retries the original
       report: null,
       session: { id: sessionId, status: "failed", retryable: true },
     });
+    await storyEditTab(page).click();
     await criteria.fill(revised);
     await saveDraft();
     await page.reload();
     await expect(criteria).toHaveValue(revised);
+    await storyReviewTab(page).click();
     await expect(
       page.getByRole("button", { name: "Retry review" }),
     ).toBeEnabled();
@@ -835,8 +862,9 @@ test("a provider outage survives reload and the contributor retries the original
       .digest("hex"),
     evidence: { adapter: "pi-durable-1.8.0" },
   });
-  await expect(page.getByText(/This draft was saved again/)).toBeVisible();
   await expect(criteria).toHaveValue(revised);
+  await storyReviewTab(page).click();
+  await expect(page.getByText(/This draft was saved again/)).toBeVisible();
 });
 
 test("a saved story distinguishes a duplicate refund risk from unknown implementation safeguards", async ({
@@ -868,6 +896,7 @@ test("a saved story distinguishes a duplicate refund risk from unknown implement
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(url),
   );
+  await storyReviewTab(page).click();
   await page.getByRole("button", { name: "Review with AI" }).click();
   expect((await queued).status()).toBe(202);
   await expect
@@ -885,6 +914,7 @@ test("a saved story distinguishes a duplicate refund risk from unknown implement
     model: process.env.STORY_REVIEW_MODEL,
     evidence: { adapter: "pi-durable-1.8.0", codeFilesSupplied: 0 },
   });
+  await storyReviewTab(page).click();
   const risk = page
     .getByRole("region", { name: "Story risks" })
     .locator("div")
@@ -951,6 +981,7 @@ test("a contributor applies a story review finding and publishes only after prot
   );
   await page.getByRole("button", { name: "Edit story" }).click();
   await page.getByRole("button", { name: "Save draft" }).click();
+  await storyReviewTab(page).click();
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith("/ai-review"),
   );
@@ -975,6 +1006,7 @@ test("a contributor applies a story review finding and publishes only after prot
     model: process.env.STORY_REVIEW_MODEL,
     evidence: { adapter: "pi-durable-1.8.0" },
   });
+  await storyReviewTab(page).click();
   const gap = page
     .getByRole("region", { name: "Acceptance criteria gap" })
     .first();
@@ -987,6 +1019,7 @@ test("a contributor applies a story review finding and publishes only after prot
   await gap
     .getByRole("button", { name: "Add to acceptance criteria", exact: true })
     .click();
+  await storyEditTab(page).click();
   await expect(criteria).toHaveValue(`${prior.trimEnd()}\n\n${addition}`);
   await expect(
     page.getByRole("button", { name: "Request review" }),
@@ -1077,6 +1110,7 @@ async function reviewBalanceStory(page: Page, workspace: string) {
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(url),
   );
+  await storyReviewTab(page).click();
   await page.getByRole("button", { name: "Review with AI" }).click();
   expect((await queued).status()).toBe(202);
   await expect
@@ -1093,6 +1127,7 @@ async function reviewBalanceStory(page: Page, workspace: string) {
     model: process.env.STORY_REVIEW_MODEL,
     evidence: { adapter: "pi-durable-1.8.0" },
   });
+  await storyReviewTab(page).click();
   return { url, report };
 }
 
@@ -1190,6 +1225,7 @@ test("reindexing after story review disables stale findings but preserves histor
     ]),
   });
   await page.reload();
+  await storyReviewTab(page).click();
   await expect(
     page.getByText(/The indexed sources have changed/),
   ).toBeVisible();
@@ -1267,6 +1303,7 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(url),
   );
+  await storyReviewTab(page).click();
   await page.getByRole("button", { name: "Review with AI" }).click();
   expect((await queued).status()).toBe(202);
   await expect
@@ -1279,6 +1316,7 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   const { session, report } = await (await page.request.get(url)).json();
   expect(session.status, session.error).toBe("completed");
   expect(report.model).toBe(process.env.STORY_REVIEW_MODEL);
+  await storyReviewTab(page).click();
   const conflict = page
     .getByRole("region", { name: "Design conflict" })
     .filter({ hasText: object });
@@ -1348,6 +1386,7 @@ test("reload a story review with a cited acceptance gap and requirement conflict
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(url),
   );
+  await storyReviewTab(page).click();
   await page.getByRole("button", { name: "Review with AI" }).click();
   expect((await queued).status()).toBe(202);
   await expect
@@ -1361,6 +1400,7 @@ test("reload a story review with a cited acceptance gap and requirement conflict
   expect(session.status, JSON.stringify(session.error)).toBe("completed");
   expect(report.model).toBe(process.env.STORY_REVIEW_MODEL);
   const hash = createHash("sha256").update(draft.markdown).digest("hex");
+  await storyReviewTab(page).click();
   const gap = page
     .getByRole("region", { name: "Acceptance criteria gap" })
     .filter({ hasText: /receipt/i })
@@ -1424,9 +1464,11 @@ test("review a saved Product story against its selected parent feature", async (
   });
   const review = page.getByRole("button", { name: "Review with AI" });
   await description.fill("Unsaved alternative: issue a gift card.");
+  await storyReviewTab(page).click();
   await expect(review).toBeDisabled();
   await page.reload();
   await expect(description).toHaveValue(savedDescription);
+  await storyReviewTab(page).click();
   const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(url),
@@ -1454,6 +1496,7 @@ test("review a saved Product story against its selected parent feature", async (
     model: process.env.STORY_REVIEW_MODEL,
     evidence: { adapter: "pi-durable-1.8.0" },
   });
+  await storyReviewTab(page).click();
   await page.getByText("Review inputs", { exact: true }).click();
   const parent = page.getByRole("group", { name: "Reviewed parent feature" });
   await expect(parent).toContainText("partial-refunds");
@@ -1491,6 +1534,7 @@ test("a Product-only profile reviews without application code and the contributo
   const queued = page.waitForResponse(
     (r) => r.request().method() === "POST" && r.url().endsWith(url),
   );
+  await storyReviewTab(page).click();
   await page.getByRole("button", { name: "Review with AI" }).click();
   const response = await queued;
   expect(response.status()).toBe(202);
@@ -1553,6 +1597,7 @@ test("a Product-only profile reviews without application code and the contributo
       coverageNotes: expect.arrayContaining([reason]),
     },
   });
+  await storyReviewTab(page).click();
   await expect(
     page.getByRole("region", { name: "Story evidence coverage" }),
   ).toContainText(reason);
@@ -1561,6 +1606,7 @@ test("a Product-only profile reviews without application code and the contributo
   );
   const edit =
     "Identify the original payment and show the refund date on the receipt.";
+  await storyEditTab(page).click();
   await criteria.fill(edit);
   const edited = page.waitForResponse(
     (r) =>
@@ -1571,5 +1617,6 @@ test("a Product-only profile reviews without application code and the contributo
   expect((await edited).ok()).toBe(true);
   await page.reload();
   await expect(criteria).toHaveValue(edit);
+  await storyReviewTab(page).click();
   await expect(page.getByText(/This draft was saved again/)).toBeVisible();
 });

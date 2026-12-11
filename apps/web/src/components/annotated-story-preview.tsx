@@ -241,7 +241,7 @@ function InlineStoryFindingCard({
   disabled: boolean;
   applied: boolean;
   onSelect: (id: string) => void;
-  onApply?: (finding: StoryInlineFinding) => void;
+  onApply?: ((finding: StoryInlineFinding) => void) | undefined;
   onFocusInEditor?:
     ((section: StorySectionKey, quote: string) => void) | undefined;
 }) {
@@ -263,7 +263,7 @@ function InlineStoryFindingCard({
       data-story-finding-id={finding.id}
       onClick={() => onSelect(finding.id)}
       className={cn(
-        "relative overflow-hidden rounded-md border bg-card text-card-foreground transition-shadow",
+        "relative overflow-hidden rounded-md border bg-muted/35 text-card-foreground motion-safe:transition-colors",
         isActive
           ? "border-primary/55 ring-1 ring-primary/30 shadow-xs"
           : "border-border/85",
@@ -303,7 +303,7 @@ function InlineStoryFindingCard({
           </div>
         </div>
 
-        <p className="max-w-[70ch] text-[13px] leading-[1.55] text-foreground/90">
+        <p className="max-w-[70ch] text-sm leading-relaxed text-foreground">
           {finding.detail}
         </p>
 
@@ -352,10 +352,10 @@ function InlineStoryFindingCard({
           >
             {finding.draftQuote ? (
               <small
-                title={`Saved story · ${finding.draftContentHash}`}
+                title={`Reviewed story · ${finding.draftContentHash}`}
                 className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/65"
               >
-                Saved story · {finding.draftContentHash}
+                Reviewed story · {finding.draftContentHash}
               </small>
             ) : (
               <span className="text-[11px] text-muted-foreground">
@@ -485,9 +485,9 @@ export function AnnotatedStoryPreview({
 
   const indexById = useMemo(() => {
     const map = new Map<string, number>();
-    visibleFindings.forEach((f, idx) => map.set(f.id, idx));
+    allFindings.forEach((finding, index) => map.set(finding.id, index));
     return map;
-  }, [visibleFindings]);
+  }, [allFindings]);
 
   const counts = useMemo(() => {
     let gaps = 0;
@@ -534,7 +534,7 @@ export function AnnotatedStoryPreview({
       `[data-story-finding-id="${escaped}"]`,
     );
     if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.scrollIntoView({ block: "center" });
     }
   }, [activeFindingId]);
 
@@ -566,7 +566,7 @@ export function AnnotatedStoryPreview({
             disabled={actionsDisabled}
             applied={appliedIds.has(appliedKey(finding.id))}
             onSelect={setActiveFindingId}
-            onApply={handleApply}
+            onApply={addFinding ? handleApply : undefined}
             onFocusInEditor={onFocusInEditor}
           />
         ))}
@@ -582,7 +582,7 @@ export function AnnotatedStoryPreview({
                 disabled={actionsDisabled}
                 applied={appliedIds.has(appliedKey(finding.id))}
                 onSelect={setActiveFindingId}
-                onApply={handleApply}
+                onApply={addFinding ? handleApply : undefined}
                 onFocusInEditor={onFocusInEditor}
               />
             ))}
@@ -674,21 +674,6 @@ export function AnnotatedStoryPreview({
     );
   }
 
-  const feasibilityLabel = report?.feasibility
-    ? report.feasibility === "high_risk"
-      ? "High risk"
-      : report.feasibility === "ready"
-        ? "Ready"
-        : "Needs clarification"
-    : null;
-
-  const feasibilityDot =
-    report?.feasibility === "high_risk"
-      ? "bg-destructive"
-      : report?.feasibility === "ready"
-        ? "bg-success"
-        : "bg-warning";
-
   return (
     <div
       ref={containerRef}
@@ -697,21 +682,10 @@ export function AnnotatedStoryPreview({
       {report && allFindings.length > 0 ? (
         <div className="flex flex-col gap-2.5 border-b border-border/80 bg-muted/35 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              {feasibilityLabel ? (
-                <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                  <span
-                    className={cn("size-2 rounded-full", feasibilityDot)}
-                    aria-hidden="true"
-                  />
-                  {feasibilityLabel}
-                </span>
-              ) : null}
-              <span className="text-muted-foreground">
-                {allFindings.length} AI{" "}
-                {allFindings.length === 1 ? "finding" : "findings"} inline
-              </span>
-            </div>
+            <p className="text-sm font-medium">
+              {allFindings.length}{" "}
+              {allFindings.length === 1 ? "finding" : "findings"}
+            </p>
 
             <div className="flex items-center gap-1">
               <div className="inline-flex items-center rounded-md border border-border/80 bg-card p-0.5">
@@ -768,7 +742,11 @@ export function AnnotatedStoryPreview({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Filter story findings"
+          >
             {(
               [
                 {
@@ -803,12 +781,13 @@ export function AnnotatedStoryPreview({
                 <button
                   key={pill.key}
                   type="button"
+                  aria-pressed={effectiveFilter === pill.key}
                   onClick={() => {
                     setFilter(pill.key);
                     setActiveFindingId(null);
                   }}
                   className={cn(
-                    "rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors",
+                    "min-h-7 rounded-md border px-2 py-0.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-ring motion-safe:transition-colors",
                     effectiveFilter === pill.key
                       ? "border-foreground/20 bg-foreground text-background"
                       : "border-border/80 bg-card text-muted-foreground hover:text-foreground",
@@ -818,18 +797,6 @@ export function AnnotatedStoryPreview({
                 </button>
               ))}
           </div>
-
-          {isStale ? (
-            <p className="text-[11.5px] text-warning">
-              Draft changed after this review ran. Re-run AI review before
-              applying findings.
-            </p>
-          ) : sourcesChanged ? (
-            <p className="text-[11.5px] text-warning">
-              Indexed sources changed. Re-run AI review before applying
-              findings.
-            </p>
-          ) : null}
         </div>
       ) : null}
 

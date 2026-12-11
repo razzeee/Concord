@@ -1303,111 +1303,127 @@ for (const theme of ["light", "dark"] as const) {
       questions: [],
     };
 
-    await page.route("**/api/**", async (route) => {
-      const path = new URL(route.request().url()).pathname;
-      const method = route.request().method();
+    let sourcesChanged = false;
+    await page.route(
+      (url) => url.pathname.startsWith("/api/"),
+      async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const method = route.request().method();
 
-      if (path.endsWith("/changes/preview") && method === "POST") {
-        return route.fulfill({
-          json: {
-            contentHash: DRAFT_HASH,
-            markdown: draftMarkdown,
-            diff: SAMPLE_STORY_DIFF,
-            errors: [],
-          },
-        });
-      }
-
-      const responses: Record<string, unknown> = {
-        "/api/account/theme": { themePreference: "system" },
-        "/api/session": {
-          user: {
-            id: "u1",
-            name: "Maya Chen",
-            email: "maya@acme.test",
-            themePreference: "system",
-          },
-        },
-        "/api/workspaces": [
-          {
-            id: WORKSPACE_ID,
-            name: "Acme Billing",
-            slug: "acme-billing",
-            roles: ["admin"],
-            actions: [
-              "product.use",
-              "engineering.use",
-              "delivery.use",
-              "reviews.manage",
-            ],
-            capabilities: ["core", "product", "design", "delivery"],
-            contextPublicationMode: "direct",
-          },
-        ],
-        [`/api/workspaces/${WORKSPACE_ID}/members`]: [
-          {
-            id: "u1",
-            name: "Maya Chen",
-            email: "maya@acme.test",
-            roles: ["admin"],
-          },
-        ],
-        [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
-          artifacts: [
-            {
-              artifactId: "feat-1",
-              id: "feature-refunds",
-              path: "context/product/features/refunds.md",
-              title: "Partial refunds & receipts",
-              type: "feature",
-              status: "approved",
-              owners: ["maya@acme.test"],
-              relationships: [],
-              authoritative: true,
+        if (path.endsWith("/changes/preview") && method === "POST") {
+          return route.fulfill({
+            json: {
+              contentHash: DRAFT_HASH,
+              markdown: draftMarkdown,
+              diff: SAMPLE_STORY_DIFF,
               errors: [],
             },
-          ],
-          indexedRevision: CONTEXT_REV,
-          sourceRevision: CONTEXT_REV,
-          indexStatus: "current",
-          sourceStatus: "current",
-          sourceErrorCode: null,
-        },
-        [`/api/workspaces/${WORKSPACE_ID}/drafts/12`]: draft,
-        [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`]: draft,
-        [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}/ai-review`]: {
-          report,
-          sourcesChanged: false,
-          session: {
-            id: SESSION_ID,
-            status: "completed",
-            error: null,
-            retryable: false,
-          },
-        },
-        [`/api/workspaces/${WORKSPACE_ID}/agents`]: [
-          {
-            id: "agent-1",
-            name: "Product Analyst",
-            enabled: true,
-            allowedCapabilities: ["product"],
-          },
-        ],
-        [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
-          {
-            agentId: "agent-1",
-            name: "Product Analyst",
-            provider: "anthropic",
-            defaultModel: "claude-sonnet-4.5",
-            models: [{ id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }],
-          },
-        ],
-      };
+          });
+        }
 
-      await route.fulfill({ json: responses[path] ?? [] });
-    });
+        const responses: Record<string, unknown> = {
+          "/api/account/theme": { themePreference: "system" },
+          "/api/session": {
+            user: {
+              id: "u1",
+              name: "Maya Chen",
+              email: "maya@acme.test",
+              themePreference: "system",
+            },
+          },
+          "/api/workspaces": [
+            {
+              id: WORKSPACE_ID,
+              name: "Acme Billing",
+              slug: "acme-billing",
+              roles: ["admin"],
+              actions: [
+                "product.use",
+                "engineering.use",
+                "delivery.use",
+                "reviews.manage",
+              ],
+              capabilities: ["core", "product", "design", "delivery"],
+              contextPublicationMode: "direct",
+              aiValidationEnabled: true,
+            },
+          ],
+          [`/api/workspaces/${WORKSPACE_ID}/members`]: [
+            {
+              id: "u1",
+              name: "Maya Chen",
+              email: "maya@acme.test",
+              roles: ["admin"],
+            },
+          ],
+          [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
+            artifacts: [
+              {
+                artifactId: "feat-1",
+                id: "feature-refunds",
+                path: "context/product/features/refunds.md",
+                title: "Partial refunds & receipts",
+                type: "feature",
+                status: "approved",
+                owners: ["maya@acme.test"],
+                relationships: [],
+                authoritative: true,
+                errors: [],
+              },
+            ],
+            indexedRevision: CONTEXT_REV,
+            sourceRevision: CONTEXT_REV,
+            indexStatus: "current",
+            sourceStatus: "current",
+            sourceErrorCode: null,
+          },
+          [`/api/workspaces/${WORKSPACE_ID}/drafts/12`]: draft,
+          [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`]: draft,
+          [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}/ai-review`]: {
+            report,
+            sourcesChanged,
+            session: {
+              id: SESSION_ID,
+              status: "completed",
+              error: null,
+              retryable: false,
+            },
+          },
+          [`/api/workspaces/${WORKSPACE_ID}/agents`]: [
+            {
+              id: "agent-1",
+              name: "Product Analyst",
+              enabled: true,
+              allowedCapabilities: ["product"],
+            },
+          ],
+          [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
+            {
+              agentId: "agent-1",
+              name: "Product Analyst",
+              provider: "anthropic",
+              defaultModel: "claude-sonnet-4.5",
+              models: [{ id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }],
+            },
+          ],
+        };
+
+        await route.fulfill({ json: responses[path] ?? [] });
+      },
+    );
 
     await page.goto("/acme-billing/drafts/12");
+    const editTab = page.getByRole("tab", { name: "Edit story" });
+    const reviewTab = page.getByRole("tab", { name: "AI story review" });
+    await expect(editTab).toHaveAttribute("aria-selected", "true");
+    await editTab.press("ArrowRight");
+    await expect(reviewTab).toHaveAttribute("aria-selected", "true");
+    await expect(
+      page.getByRole("heading", { name: "Needs clarification" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "Review evidence" }),
+    ).toBeVisible();
 
     // Verify inline highlighted marks and regions inside the annotated story preview
     const gap = page
@@ -1436,10 +1452,10 @@ for (const theme of ["light", "dark"] as const) {
     // Hiding marks then clicking a section finding pill in StoryForm reveals & selects that finding
     await page.getByRole("button", { name: "Hide marks" }).click();
     await expect(conflict).toBeHidden();
+    await editTab.click();
     const conflictPill = page.getByRole("button", { name: /2 Conflict/ });
     await conflictPill.click();
     await expect(conflict).toBeVisible();
-    await expect(conflictPill).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByText("2 / 5")).toBeVisible();
 
     // Clicking "Edit passage" focuses and selects the exact quote in the editor
@@ -1463,9 +1479,27 @@ for (const theme of ["light", "dark"] as const) {
 
     // Adding acceptance gap updates the acceptance criteria textarea
     const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+    await reviewTab.click();
     await gap
       .getByRole("button", { name: "Add to acceptance criteria", exact: true })
       .click();
-    await expect(criteria).toContainText("verifying that an email receipt");
+    await expect(
+      page.getByText(/Your unsaved changes are not included/),
+    ).toBeVisible();
+    await editTab.click();
+    await expect(criteria).toHaveValue(/verifying that an email receipt/);
+    sourcesChanged = true;
+    await page.reload();
+    await reviewTab.click();
+    await expect(
+      page.getByText(/The indexed sources have changed/),
+    ).toBeVisible();
+    await expect(
+      gap.getByRole("button", { name: "Add to acceptance criteria" }),
+    ).toBeDisabled();
+    await expect(design.getByRole("link")).toHaveAttribute(
+      "href",
+      /snapshot=22222222-2222-4222-8222-222222222201&object=board-refund-confirm/,
+    );
   });
 }
