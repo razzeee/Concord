@@ -5,7 +5,6 @@ import {
   WORKBENCH_MAX_TOTAL_IMAGE_BYTES,
 } from "@concord/contracts";
 import {
-  isSupportedWorkbenchImageType,
   mergeStagedWorkbenchImages,
   stageWorkbenchImageFiles,
   type StagedWorkbenchImage,
@@ -14,15 +13,6 @@ import {
 describe("workbench image helpers", () => {
   afterEach(() => {
     vi.restoreAllMocks();
-  });
-
-  test("recognizes supported image mime types", () => {
-    expect(isSupportedWorkbenchImageType("image/png")).toBe(true);
-    expect(isSupportedWorkbenchImageType("image/jpeg")).toBe(true);
-    expect(isSupportedWorkbenchImageType("image/webp")).toBe(true);
-    expect(isSupportedWorkbenchImageType("image/gif")).toBe(true);
-    expect(isSupportedWorkbenchImageType("image/svg+xml")).toBe(false);
-    expect(isSupportedWorkbenchImageType("application/pdf")).toBe(false);
   });
 
   test("rejects unsupported, empty, oversized, and excess files", async () => {

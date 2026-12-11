@@ -197,23 +197,6 @@ test("host checks reject non-Linux and unprivileged invocations before any exter
   }
 });
 
-test("systemd and Podman checks accept a lingering, delegated rootless v2 socket", () => {
-  const f = fixture();
-  const result = doctor.checkRunnerHost(options, f.deps);
-  for (const name of [
-    "Linger",
-    "Cgroup delegation",
-    "User Podman socket",
-    "Rootless Podman",
-  ]) {
-    assert.equal(
-      result.checks.find((check) => check.name === name)?.ok,
-      true,
-      JSON.stringify(result),
-    );
-  }
-});
-
 test("systemd prerequisites fail closed", () => {
   for (const [key, value, name] of [
     ["loginctl show-user 1001 --property=Linger --value", "no", "Linger"],
@@ -395,17 +378,12 @@ test("subordinate ID ranges must be large enough, valid and non-overlapping", ()
   }
 });
 
-test("unrelated subordinate ID overlaps do not block the runner account", () => {
-  const f = fixture();
-  for (const file of ["/etc/subuid", "/etc/subgid"]) {
-    f.files[file] += "another:200000:65536\n";
-  }
-  assert.equal(doctor.checkRunnerHost(options, f.deps).ok, true);
-});
-
 test("complete host fixtures pass with either XFS project-quota mount option", () => {
   for (const option of ["prjquota", "pquota"]) {
     const f = fixture();
+    for (const file of ["/etc/subuid", "/etc/subgid"]) {
+      f.files[file] += "another:200000:65536\n";
+    }
     f.responses[mountCommand] = JSON.stringify({
       filesystems: [
         { target: "/pool", fstype: "xfs", options: `rw,${option}` },
@@ -414,6 +392,15 @@ test("complete host fixtures pass with either XFS project-quota mount option", (
     const result = doctor.checkRunnerHost(options, f.deps);
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.ok(result.checks.every((check) => check.ok));
+    const names = result.checks.map((check) => check.name);
+    for (const required of [
+      "Linger",
+      "Cgroup delegation",
+      "User Podman socket",
+      "Rootless Podman",
+    ]) {
+      assert.ok(names.includes(required), required);
+    }
     assert.equal(result.checks.at(-1).name, "Project quota state");
     assert.ok(
       f.calls.some(

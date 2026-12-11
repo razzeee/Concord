@@ -13,7 +13,7 @@ import {
 describe("extractCodeMentions", () => {
   test("extracts file, file:line, and symbol (path:line) mentions without duplicates", () => {
     const text =
-      "Check @src/app.ts, @searchIndex (packages/index/src/search.ts:42), @src/util.ts:15, and again @src/app.ts.";
+      "Email dev@example.com about @/etc/passwd @../secret.env @src/../../etc/hosts @.git/config. Check @./src/app.ts, @searchIndex (packages/index/src/search.ts:42), @src/util.ts:15, and again @src/app.ts.";
     expect(extractCodeMentions(text)).toEqual([
       {
         kind: "symbol",
@@ -23,14 +23,6 @@ describe("extractCodeMentions", () => {
       },
       { kind: "file", path: "src/app.ts" },
       { kind: "file", path: "src/util.ts", line: 15 },
-    ]);
-  });
-
-  test("ignores emails, absolute paths, traversal paths, and .git internals", () => {
-    const text =
-      "Email dev@example.com about @/etc/passwd @../secret.env @src/../../etc/hosts @.git/config and @./src/safe.ts";
-    expect(extractCodeMentions(text)).toEqual([
-      { kind: "file", path: "src/safe.ts" },
     ]);
   });
 });

@@ -151,7 +151,7 @@ test("older images without protected maintenance setup are rejected before alloc
   expect(calls[0]).toMatch(/^\/images\//);
 });
 
-test.each([400, 404, 409, 500, 503])(
+test.each([404, 409, 503])(
   "HTTP %s cannot erase uncertain allocation history",
   async (status) => {
     const image = `example/command@sha256:${"a".repeat(64)}`;

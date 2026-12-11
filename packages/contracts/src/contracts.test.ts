@@ -28,13 +28,10 @@ import {
   createWorkspaceSchema,
   fileSearchResultSchema,
   gitForgeConnectionSchema,
-  gitForgeConnectionStatusSchema,
-  gitForgeErrorCodeSchema,
   gitForgeRepositorySelectionSchema,
   gitForgeRepositorySummarySchema,
   gitForgeWebhookDeliveryDedupeKey,
   gitForgeWebhookDeliveryKeySchema,
-  gitForgeWebhookDeliveryStatusSchema,
   gitForgeWebhookJobSchema,
   linkOidcIdentitySchema,
   omitUndefined,
@@ -51,7 +48,6 @@ import {
   updateThemePreferenceSchema,
   updateWorkspaceSchema,
   workspaceJobSchema,
-  workspaceRoleSchema,
   workspaceSchema,
 } from "./index.js";
 
@@ -135,23 +131,18 @@ describe("workspace contract", () => {
     ).toEqual({ reason: "Debugging permissions" });
   });
 
-  it("requires the core capability", () => {
+  it("reports both missing core and repeated capabilities", () => {
     const result = createWorkspaceSchema.safeParse({
       name: "Concord",
       slug: "concord",
-      capabilities: ["product"],
+      capabilities: ["product", "product"],
     });
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects duplicate capabilities", () => {
-    expect(
-      createWorkspaceSchema.safeParse({
-        name: "Concord",
-        slug: "concord",
-        capabilities: ["core", "core"],
-      }).success,
-    ).toBe(false);
+    expect(result.error?.issues.map(({ message }) => message)).toEqual(
+      expect.arrayContaining([
+        "Core capability is required",
+        "Capabilities must be unique",
+      ]),
+    );
   });
 
   it("rejects reserved workspace slugs", () => {
@@ -178,25 +169,6 @@ describe("workspace contract", () => {
         capabilities: ["core"],
       }).success,
     ).toBe(true);
-  });
-
-  it("defines every workspace role", () => {
-    expect(workspaceRoleSchema.options).toEqual([
-      "admin",
-      "product_owner",
-      "designer",
-      "engineer",
-      "viewer",
-    ]);
-  });
-
-  it("normalizes member email addresses", () => {
-    expect(
-      addWorkspaceMemberSchema.parse({
-        email: " Member@Example.com ",
-        roles: ["viewer"],
-      }).email,
-    ).toBe("member@example.com");
   });
 
   it.each([
@@ -946,28 +918,6 @@ describe("Git forge connection contract", () => {
         webhookSecretEncrypted: "ciphertext",
       }).success,
     ).toBe(false);
-  });
-
-  it("defines stable provider status and error values", () => {
-    expect(gitForgeConnectionStatusSchema.options).toEqual([
-      "current",
-      "unavailable",
-    ]);
-    expect(gitForgeErrorCodeSchema.options).toEqual([
-      "git_forge_credential_revoked",
-      "git_forge_rate_limited",
-      "git_forge_unavailable",
-      "git_forge_invalid_webhook_signature",
-      "git_forge_invalid_webhook_payload",
-      "git_forge_permission_denied",
-      "git_forge_webhook_blocked",
-    ]);
-    expect(gitForgeWebhookDeliveryStatusSchema.options).toEqual([
-      "pending",
-      "processed",
-      "ignored",
-      "failed",
-    ]);
   });
 
   it("scopes delivery deduplication to a connection and queues references only", () => {

@@ -4,24 +4,11 @@ import {
   computeNextRunTimes,
   evaluateDowntimeRecovery,
   formatCadenceSummary,
-  isValidIanaTimezone,
   parseCronExpression,
   validateScheduleTiming,
 } from "./schedule-timing.js";
 
 describe("schedule timing", () => {
-  test("validates IANA timezones", () => {
-    expect(isValidIanaTimezone("UTC")).toBe(true);
-    expect(isValidIanaTimezone("America/New_York")).toBe(true);
-    expect(isValidIanaTimezone("Europe/Berlin")).toBe(true);
-    expect(isValidIanaTimezone("Asia/Tokyo")).toBe(true);
-
-    expect(isValidIanaTimezone("")).toBe(false);
-    expect(isValidIanaTimezone("Mars/Olympus")).toBe(false);
-    expect(isValidIanaTimezone("UTC+2")).toBe(false);
-    expect(isValidIanaTimezone("Not/A_Zone")).toBe(false);
-  });
-
   test("parses valid 5-field cron expressions and rejects invalid ones", () => {
     expect(parseCronExpression("0 * * * *").ok).toBe(true);
     expect(parseCronExpression("0 2 * * *").ok).toBe(true);
@@ -251,6 +238,14 @@ describe("schedule timing", () => {
 
   test("validates schedule timing inputs cleanly", () => {
     const now = new Date("2026-12-04T12:00:00.000Z");
+    for (const timezone of ["", "Mars/Olympus", "UTC+2"]) {
+      expect(
+        validateScheduleTiming(
+          { triggerKind: "once", runAt: now, timezone },
+          now,
+        ),
+      ).toEqual({ ok: false, error: `Invalid IANA timezone "${timezone}".` });
+    }
     expect(
       validateScheduleTiming(
         {

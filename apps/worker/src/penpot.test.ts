@@ -129,39 +129,6 @@ describe.skipIf(!url)("Penpot worker durability", () => {
     };
   }
 
-  test("imports immutable documents outside PostgreSQL and repeated jobs retain one snapshot and audit", async () => {
-    const input = job();
-    await processPenpotSynchronization(database.db, input, "first", options);
-    await processPenpotSynchronization(
-      database.db,
-      input,
-      "duplicate",
-      options,
-    );
-    const [source] = await database.db.select().from(penpotSources);
-    const snapshots = await database.db.select().from(penpotSnapshots);
-    expect(source).toMatchObject({
-      name: "Checkout",
-      status: "current",
-      errorCode: null,
-      currentSnapshotId: snapshots[0]!.id,
-    });
-    expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]).toMatchObject({
-      checksum: "a".repeat(64),
-      externalSnapshotId: null,
-      objects: snapshot.objects,
-    });
-    expect(snapshots[0]).not.toHaveProperty("document");
-    const stored = documents.get(snapshots[0]!.documentKey)!;
-    expect(JSON.parse(stored)).toEqual(snapshot.document);
-    expect(createHash("sha256").update(stored).digest("hex")).toBe(
-      snapshots[0]!.documentChecksum,
-    );
-    expect(provider.readFile).toHaveBeenCalledTimes(1);
-    expect(await database.db.select().from(auditEvents)).toHaveLength(1);
-  });
-
   test("reconciliation retains history, reuses identical revisions, and rejects conflicting checksums", async () => {
     const historicalId = "33333333-3333-4333-8333-333333333333";
     provider.listSnapshots = vi.fn(async () => [
@@ -281,13 +248,35 @@ describe.skipIf(!url)("Penpot worker durability", () => {
       "slow-import",
       options,
     );
+    await processPenpotSynchronization(
+      database.db,
+      input,
+      "redelivery",
+      options,
+    );
+    const snapshots = await database.db.select().from(penpotSnapshots);
+    expect(snapshots).toHaveLength(1);
+    const saved = snapshots[0]!;
+    expect(saved).toMatchObject({
+      checksum: snapshot.checksum,
+      externalSnapshotId: null,
+      objects: snapshot.objects,
+    });
+    expect(saved).not.toHaveProperty("document");
+    const stored = documents.get(saved.documentKey)!;
+    expect(JSON.parse(stored)).toEqual(snapshot.document);
+    expect(createHash("sha256").update(stored).digest("hex")).toBe(
+      saved.documentChecksum,
+    );
     expect((await database.db.select().from(penpotSources))[0]).toMatchObject({
+      name: "Checkout",
+      errorCode: null,
+      currentSnapshotId: saved.id,
       generation: 1,
       synchronizedGeneration: 1,
       status: "current",
     });
     expect(provider.readFile).toHaveBeenCalledTimes(1);
-    expect(await database.db.select().from(penpotSnapshots)).toHaveLength(1);
     expect(
       await database.db
         .select()

@@ -207,16 +207,25 @@ describe("parseBridgeConfig", () => {
 });
 
 describe("ACP stdio framing and initialize", () => {
-  test("rejects JSON-RPC batch requests with -32600 and id: null", async () => {
+  test("recovers from invalid frames and negotiates capabilities on the same stream", async () => {
     const h = createStdioHarness();
     try {
+      h.sendRaw("{not valid json");
+      const malformed = await h.waitForMessage((m) => "error" in m);
+      expect(malformed).toEqual({
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: expect.any(String) },
+      });
       h.send([
         { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
         { jsonrpc: "2.0", id: 2, method: "session/list", params: {} },
       ]);
 
-      const res = await h.waitForMessage((m) => "error" in m);
-      expect(res).toEqual({
+      const batch = await h.waitForMessage(
+        (m) => m !== malformed && "error" in m,
+      );
+      expect(batch).toEqual({
         jsonrpc: "2.0",
         id: null,
         error: {
@@ -224,32 +233,6 @@ describe("ACP stdio framing and initialize", () => {
           message: expect.stringContaining("batch"),
         },
       });
-    } finally {
-      await h.close();
-    }
-  });
-
-  test("rejects malformed JSON with -32700 and id: null", async () => {
-    const h = createStdioHarness();
-    try {
-      h.sendRaw("{not valid json");
-      const res = await h.waitForMessage((m) => "error" in m);
-      expect(res).toEqual({
-        jsonrpc: "2.0",
-        id: null,
-        error: {
-          code: -32700,
-          message: expect.any(String),
-        },
-      });
-    } finally {
-      await h.close();
-    }
-  });
-
-  test("handles initialize advertising ACP v1 session/list and session/load capabilities", async () => {
-    const h = createStdioHarness();
-    try {
       h.send({
         jsonrpc: "2.0",
         id: 1,
@@ -625,67 +608,48 @@ describe("ACP session/list", () => {
     }
   });
 
-  test("returns an empty session list without a continuation for an empty workspace", async () => {
-    const fake = await startFakeConcordServer({ threads: [] });
-    servers.push(fake);
-    const h = createStdioHarness({
-      url: fake.url,
-      workspaceId: workspaceOneId,
-      token: "concord_pat_list_token",
-    });
-    try {
-      h.send({ jsonrpc: "2.0", id: 1, method: "session/list", params: {} });
-      expect(await h.waitForMessage((m) => m.id === 1)).toEqual({
-        jsonrpc: "2.0",
-        id: 1,
-        result: { sessions: [] },
-      });
-    } finally {
-      await h.close();
-    }
-  });
-
   test("lists collaborative threads and scheduled Runs with bearer auth and ignores client cwd", async () => {
+    const threads = [
+      {
+        ...threadDefaults,
+        id: collaborativeThreadId,
+        number: 7,
+        url: "/workspace-one/workbench/7",
+        workspaceId: workspaceOneId,
+        title: "Fix checkout race condition",
+        status: "active",
+        branch: "workbench/fix-checkout",
+        baseBranch: "main",
+        busy: false,
+        scheduleId: null,
+        scheduleName: null,
+        scheduleRunId: null,
+        createdBy: { id: "u-1", name: "Alice", email: "alice@example.test" },
+        createdAt: "2026-12-01T10:00:00.000Z",
+        updatedAt: "2026-12-01T12:00:00.000Z",
+      },
+      {
+        ...threadDefaults,
+        id: scheduledThreadId,
+        number: 8,
+        url: "/workspace-one/workbench/8",
+        workspaceId: workspaceOneId,
+        title: "Nightly Spec Drift Check",
+        status: "active",
+        branch: "workbench/nightly-drift",
+        baseBranch: "main",
+        busy: true,
+        scheduleId: scheduleId,
+        scheduleName: "Nightly Drift",
+        scheduleRunId: scheduleRunId,
+        createdBy: { id: "u-2", name: "Bob", email: "bob@example.test" },
+        createdAt: "2026-12-01T02:00:00.000Z",
+        updatedAt: "2026-12-01T02:15:00.000Z",
+      },
+    ];
     const fake = await startFakeConcordServer({
       basePath: "/concord",
-      threads: [
-        {
-          ...threadDefaults,
-          id: collaborativeThreadId,
-          number: 7,
-          url: "/workspace-one/workbench/7",
-          workspaceId: workspaceOneId,
-          title: "Fix checkout race condition",
-          status: "active",
-          branch: "workbench/fix-checkout",
-          baseBranch: "main",
-          busy: false,
-          scheduleId: null,
-          scheduleName: null,
-          scheduleRunId: null,
-          createdBy: { id: "u-1", name: "Alice", email: "alice@example.test" },
-          createdAt: "2026-12-01T10:00:00.000Z",
-          updatedAt: "2026-12-01T12:00:00.000Z",
-        },
-        {
-          ...threadDefaults,
-          id: scheduledThreadId,
-          number: 8,
-          url: "/workspace-one/workbench/8",
-          workspaceId: workspaceOneId,
-          title: "Nightly Spec Drift Check",
-          status: "active",
-          branch: "workbench/nightly-drift",
-          baseBranch: "main",
-          busy: true,
-          scheduleId: scheduleId,
-          scheduleName: "Nightly Drift",
-          scheduleRunId: scheduleRunId,
-          createdBy: { id: "u-2", name: "Bob", email: "bob@example.test" },
-          createdAt: "2026-12-01T02:00:00.000Z",
-          updatedAt: "2026-12-01T02:15:00.000Z",
-        },
-      ],
+      threads,
     });
     servers.push(fake);
 
@@ -737,6 +701,13 @@ describe("ACP session/list", () => {
           authorization: "Bearer concord_pat_list_token",
         },
       ]);
+      threads.length = 0;
+      h.send({ jsonrpc: "2.0", id: 11, method: "session/list", params: {} });
+      expect(await h.waitForMessage((m) => m.id === 11)).toEqual({
+        jsonrpc: "2.0",
+        id: 11,
+        result: { sessions: [] },
+      });
     } finally {
       await h.close();
     }

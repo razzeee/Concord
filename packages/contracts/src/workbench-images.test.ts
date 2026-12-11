@@ -9,22 +9,6 @@ const VALID_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 describe("workbench image contracts", () => {
-  test("accepts valid PNG/JPEG/WebP/GIF payloads", () => {
-    for (const mimeType of [
-      "image/png",
-      "image/jpeg",
-      "image/webp",
-      "image/gif",
-    ] as const) {
-      const parsed = workbenchImageInputSchema.parse({
-        mimeType,
-        data: VALID_PNG_BASE64,
-        name: "screenshot.png",
-      });
-      expect(parsed.mimeType).toBe(mimeType);
-    }
-  });
-
   test("rejects unsupported mime types and invalid base64", () => {
     expect(() =>
       workbenchImageInputSchema.parse({
@@ -56,22 +40,18 @@ describe("workbench image contracts", () => {
   });
 
   test("enforces max images per message", () => {
+    const formats = ["image/png", "image/jpeg", "image/webp", "image/gif"];
     const valid = Array.from(
       { length: WORKBENCH_MAX_IMAGES_PER_MESSAGE },
-      () => ({
-        mimeType: "image/png" as const,
+      (_, index) => ({
+        mimeType: formats[index % formats.length]!,
         data: VALID_PNG_BASE64,
       }),
     );
-    expect(workbenchImagesInputSchema.parse(valid)).toHaveLength(
-      WORKBENCH_MAX_IMAGES_PER_MESSAGE,
-    );
+    expect(workbenchImagesInputSchema.parse(valid)).toEqual(valid);
 
     expect(() =>
-      workbenchImagesInputSchema.parse([
-        ...valid,
-        { mimeType: "image/png" as const, data: VALID_PNG_BASE64 },
-      ]),
+      workbenchImagesInputSchema.parse([...valid, valid[0]]),
     ).toThrow();
   });
 

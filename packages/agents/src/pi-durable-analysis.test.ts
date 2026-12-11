@@ -82,12 +82,29 @@ function adapter(
   return { agent, driver, retainForReconciliation };
 }
 
-test("real-adapter report mapping retains exact evidence and never claims full coverage", async () => {
-  const { agent, driver } = adapter([finding]);
+test("reports partial coverage for cited findings and no coverage for uncited findings in fenced JSON", async () => {
+  const { agent, driver } = adapter([]);
+  const uncited = {
+    ...finding,
+    title: "Unknown impact",
+    evidenceReferences: [],
+    uncertainty: "low",
+  };
+  driver.advance.mockResolvedValue({
+    phase: "completed",
+    output: {
+      text:
+        "```json\n" +
+        JSON.stringify({ findings: [finding, uncited] }) +
+        "\n```",
+    },
+  } as PiDurableTurn);
   const events = await collect(
     agent.analyze(input, new AbortController().signal),
   );
-  expect(events.find((event) => event.type === "finding")).toMatchObject({
+  const findings = events.filter((event) => event.type === "finding");
+  expect(findings).toHaveLength(2);
+  expect(findings[0]).toMatchObject({
     finding: {
       evidenceReferences: finding.evidenceReferences,
       evidenceCoverage: {
@@ -105,21 +122,12 @@ test("real-adapter report mapping retains exact evidence and never claims full c
   expect(driver.prepare.mock.calls[0]?.[0]).toMatchObject({
     sessionId: input.sessionId,
   });
-});
-
-test("accepts a single fenced JSON report from the provider", async () => {
-  const { agent, driver } = adapter([]);
-  driver.advance.mockResolvedValue({
-    phase: "completed",
-    output: {
-      text: "```json\n" + JSON.stringify({ findings: [finding] }) + "\n```",
+  expect(findings[1]).toMatchObject({
+    finding: {
+      title: uncited.title,
+      uncertainty: "high",
+      evidenceCoverage: { level: "none" },
     },
-  } as PiDurableTurn);
-  const events = await collect(
-    agent.analyze(input, new AbortController().signal),
-  );
-  expect(events.find((event) => event.type === "finding")).toMatchObject({
-    finding: { evidenceReferences: finding.evidenceReferences },
   });
 });
 
@@ -140,18 +148,6 @@ test("rejects the entire report if a finding cites invented evidence", async () 
   expect(events.at(-1)).toMatchObject({
     type: "failure",
     code: "pi_durable_unsupported_evidence",
-  });
-});
-
-test("uncited observations have high uncertainty", async () => {
-  const { agent } = adapter([
-    { ...finding, evidenceReferences: [], uncertainty: "low" },
-  ]);
-  const events = await collect(
-    agent.analyze(input, new AbortController().signal),
-  );
-  expect(events.find((event) => event.type === "finding")).toMatchObject({
-    finding: { uncertainty: "high", evidenceCoverage: { level: "none" } },
   });
 });
 

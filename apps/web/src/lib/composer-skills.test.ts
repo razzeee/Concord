@@ -4,7 +4,6 @@ import {
   detectComposerTrigger,
   parseCompactCommand,
   parseInvokedSkillBlocks,
-  rankComposerSkills,
   replaceComposerTrigger,
   type ComposerSkill,
 } from "./composer-skills";
@@ -34,34 +33,7 @@ const SKILLS: ComposerSkill[] = [
 ];
 
 describe("detectComposerTrigger", () => {
-  test("detects $ skill trigger at start or mid-sentence", () => {
-    expect(detectComposerTrigger("$rev", 4)).toEqual({
-      kind: "skill",
-      query: "rev",
-      rangeStart: 0,
-      rangeEnd: 4,
-    });
-    expect(detectComposerTrigger("Please run $code-review now", 16)).toEqual({
-      kind: "skill",
-      query: "code",
-      rangeStart: 11,
-      rangeEnd: 23,
-    });
-  });
-
-  test("detects / trigger at start of any word and ignores file paths with a second slash", () => {
-    expect(detectComposerTrigger("/tdd", 4)).toEqual({
-      kind: "slash",
-      query: "tdd",
-      rangeStart: 0,
-      rangeEnd: 4,
-    });
-    expect(detectComposerTrigger("Use /tdd for this", 8)).toEqual({
-      kind: "slash",
-      query: "tdd",
-      rangeStart: 4,
-      rangeEnd: 8,
-    });
+  test("ignores file paths and cursors before a trigger", () => {
     expect(detectComposerTrigger("Check /etc/hosts", 9)).toBeNull();
     expect(detectComposerTrigger("/tmp/build.sh", 4)).toBeNull();
     expect(detectComposerTrigger("$tdd", 0)).toBeNull();
@@ -69,34 +41,46 @@ describe("detectComposerTrigger", () => {
   });
 });
 
-describe("buildComposerMenuItems & rankComposerSkills", () => {
-  test("ranks exact, prefix, word-boundary, and description matches", () => {
-    expect(rankComposerSkills(SKILLS, "review").map((s) => s.id)).toEqual([
-      "code-review",
+describe("composer skill menu", () => {
+  test("ranks matching skills and replaces the whole token with the selected label", () => {
+    const text = "Please run $review-later now";
+    const trigger = detectComposerTrigger(text, 18)!;
+    expect(trigger).toEqual({
+      kind: "skill",
+      query: "review",
+      rangeStart: 11,
+      rangeEnd: 24,
+    });
+    const descriptionMatch: ComposerSkill = {
+      id: "ship",
+      name: "Ship",
+      description: "Start with a review",
+      source: "workspace",
+      path: null,
+    };
+    const items = buildComposerMenuItems(trigger, [
+      ...SKILLS,
+      descriptionMatch,
+      { ...SKILLS[0]!, id: "review-plan", name: "Review plan" },
+      { ...SKILLS[0]!, id: "review", name: "Review" },
     ]);
-    expect(rankComposerSkills(SKILLS, "tdd").map((s) => s.id)).toEqual(["tdd"]);
-    expect(rankComposerSkills(SKILLS, "bug").map((s) => s.id)).toEqual([
-      "diagnosing-bugs",
+    expect(items.map((item) => item.label)).toEqual([
+      "$review",
+      "$review-plan",
+      "$code-review",
+      "$ship",
     ]);
-  });
-
-  test("prefixes labels with $ or / matching the trigger", () => {
-    const dollarItems = buildComposerMenuItems(
-      { kind: "skill", query: "tdd", rangeStart: 0, rangeEnd: 4 },
-      SKILLS,
-    );
-    expect(dollarItems.map((i) => i.label)).toEqual(["$tdd"]);
-
-    const slashItems = buildComposerMenuItems(
-      { kind: "slash", query: "tdd", rangeStart: 4, rangeEnd: 8 },
-      SKILLS,
-    );
-    expect(slashItems.map((i) => i.label)).toEqual(["/tdd"]);
+    expect(
+      replaceComposerTrigger(text, trigger, `${items[0]!.label} `),
+    ).toEqual({
+      text: "Please run $review now",
+      cursor: 19,
+    });
   });
 
   test("includes /compact in slash menu only at start of message when enabled", () => {
     const startSlash = buildComposerMenuItems(
-      { kind: "slash", query: "com", rangeStart: 0, rangeEnd: 4 },
+      detectComposerTrigger("/com", 4)!,
       SKILLS,
     );
     expect(startSlash).toEqual([
@@ -108,10 +92,13 @@ describe("buildComposerMenuItems & rankComposerSkills", () => {
     ]);
 
     const midSlash = buildComposerMenuItems(
-      { kind: "slash", query: "com", rangeStart: 5, rangeEnd: 9 },
+      detectComposerTrigger("Use /tdd", 8)!,
       SKILLS,
     );
-    expect(midSlash).toEqual([]);
+    expect(midSlash.map((item) => item.label)).toEqual(["/tdd"]);
+    expect(
+      buildComposerMenuItems(detectComposerTrigger("Use /com", 8)!, SKILLS),
+    ).toEqual([]);
 
     const dollarTrigger = buildComposerMenuItems(
       { kind: "skill", query: "com", rangeStart: 0, rangeEnd: 4 },
@@ -137,18 +124,6 @@ describe("parseCompactCommand", () => {
     });
     expect(parseCompactCommand("/compacting")).toBeNull();
     expect(parseCompactCommand("please /compact")).toBeNull();
-  });
-});
-
-describe("replaceComposerTrigger", () => {
-  test("replaces full token and avoids double trailing space", () => {
-    const trigger = detectComposerTrigger("Use /code-rev now", 9)!;
-    expect(
-      replaceComposerTrigger("Use /code-rev now", trigger, "$code-review "),
-    ).toEqual({
-      text: "Use $code-review now",
-      cursor: 17,
-    });
   });
 });
 

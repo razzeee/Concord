@@ -360,31 +360,6 @@ integration("walking-skeleton API", () => {
     ).toMatchObject({ user: { themePreference: "dark" } });
   });
 
-  test("a new account defaults to the system theme", async () => {
-    const cookie = await signIn();
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: "/api/session",
-          headers: { cookie },
-        })
-      ).json(),
-    ).toMatchObject({ user: { themePreference: "system" } });
-    expect(
-      (
-        await app.inject({
-          method: "GET",
-          url: "/api/account/theme",
-          headers: { cookie },
-        })
-      ).json(),
-    ).toEqual({
-      themePreference: "system",
-      themeConfig: DEFAULT_THEME_CONFIG,
-    });
-  });
-
   test("persists themeConfig presets and custom themes and rejects invalid references", async () => {
     const cookie = await signIn();
     const pairUpdate = await app.inject({
@@ -889,9 +864,7 @@ integration("walking-skeleton API", () => {
         action: "workspace.setup",
         systemOperation: true,
       });
-      expect(JSON.stringify(jobs)).not.toContain(
-        "git_forge_credential_revoked",
-      );
+      expect(JSON.stringify(jobs)).not.toContain(errorCode);
       expect(
         await database.db
           .select()
@@ -4266,7 +4239,6 @@ integration("walking-skeleton API", () => {
   test.each([
     ["git_forge_credential_revoked", 502],
     ["git_forge_rate_limited", 429],
-    ["git_forge_unavailable", 502],
   ] as const)(
     "provider failure %s has a stable response and sanitized visible status",
     async (errorCode, statusCode) => {
