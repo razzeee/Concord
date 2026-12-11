@@ -956,6 +956,18 @@ export const workspaceContracts: Record<string, HttpContract> = {
       }),
     ),
   ),
+  "GET /avatars/:identity": {
+    response: {
+      200: {
+        content: {
+          "image/png": { schema: string },
+          "image/jpeg": { schema: string },
+          "image/webp": { schema: string },
+        },
+        description: "Workspace profile photo",
+      },
+    },
+  },
   "GET /workbench/threads": read(
     c.workbenchThreadListSchema.meta({
       headers: {

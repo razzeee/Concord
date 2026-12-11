@@ -6355,6 +6355,108 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       return useMutation(getPostApiWorkspacesWorkspaceIdWorkbenchThreadsMutationOptions(options), queryClient);
     }
 
+export const getGetApiWorkspacesWorkspaceIdAvatarsIdentityUrl = (workspaceId: string,
+    identity: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/avatars/${identity}`
+}
+
+export const getApiWorkspacesWorkspaceIdAvatarsIdentity = async (workspaceId: string,
+    identity: string, options?: Parameters<typeof concordFetch>[1]): Promise<Blob> => {
+
+  return concordFetch<Blob>(getGetApiWorkspacesWorkspaceIdAvatarsIdentityUrl(workspaceId,identity),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdAvatarsIdentityQueryKey = (workspaceId: string,
+    identity: string,) => {
+    return [
+    'api','workspaces',workspaceId,'avatars',identity
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdAvatarsIdentityQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    identity: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdAvatarsIdentityQueryKey(workspaceId,identity);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>> = ({ signal }) => getApiWorkspacesWorkspaceIdAvatarsIdentity(workspaceId,identity, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && identity !== null && identity !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdAvatarsIdentityQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>>
+export type GetApiWorkspacesWorkspaceIdAvatarsIdentityQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdAvatarsIdentity<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    identity: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdAvatarsIdentity<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    identity: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdAvatarsIdentity<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    identity: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdAvatarsIdentity<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    identity: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdAvatarsIdentity>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdAvatarsIdentityQueryOptions(workspaceId,identity,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getGetApiWorkspacesWorkspaceIdActivityUrl = (workspaceId: string,) => {
 
 

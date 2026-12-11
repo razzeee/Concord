@@ -155,6 +155,53 @@ describe.skipIf(!url)(
       await database.pool.end();
     });
 
+    test("serves current avatar images within the workspace", async () => {
+      const [owner] = await database.db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const ownerId = owner!.id;
+      const png = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS+kAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const updateAvatar = (avatarDataUrl: string | null) =>
+        app.inject({
+          method: "PATCH",
+          url: "/api/account/avatar",
+          headers: { cookie: ownerCookie },
+          payload: { avatarDataUrl },
+        });
+      const readAvatar = (workspace: string, identity: string) =>
+        app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspace}/avatars/${encodeURIComponent(identity)}`,
+          headers: { cookie: engineerCookie },
+        });
+
+      expect(
+        (await updateAvatar(`data:image/png;base64,${png.toString("base64")}`))
+          .statusCode,
+      ).toBe(200);
+      try {
+        for (const identity of [ownerId, ownerEmail.toUpperCase()]) {
+          const response = await readAvatar(workspaceId, identity);
+          expect(response.statusCode).toBe(200);
+          expect(response.headers["content-type"]).toBe("image/png");
+          expect(response.rawPayload).toEqual(png);
+        }
+        expect((await readAvatar(otherWorkspaceId, ownerId)).statusCode).toBe(
+          404,
+        );
+        expect((await readAvatar(workspaceId, engineerEmail)).statusCode).toBe(
+          404,
+        );
+      } finally {
+        expect((await updateAvatar(null)).statusCode).toBe(200);
+      }
+      expect((await readAvatar(workspaceId, ownerId)).statusCode).toBe(404);
+    });
+
     test("repository descriptions are available on demand in agent context", async () => {
       const url = "https://git.example.test/team/context.git";
       const revision = "a".repeat(40);

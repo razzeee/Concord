@@ -1,5 +1,126 @@
 import { expect, test } from "@playwright/test";
 
+test("shows saved photos for other Workbench participants and falls back to initials", async ({
+  page,
+}) => {
+  const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
+  const base = `/api/workspaces/${workspaceId}`;
+  const threadId = "04fbd4a1-9fd9-46e1-a763-9199692081d7";
+  const me = { id: "engineer", name: "Engineer", email: "eng@example.com" };
+  const creator = { id: "ada", name: "Ada Lovelace", email: "ada@example.com" };
+  const viewer = {
+    id: "grace",
+    name: "Grace Hopper",
+    email: "grace@example.com",
+  };
+  const author = { id: "alan", name: "Alan Turing", email: "alan@example.com" };
+  const updatedAt = new Date().toISOString();
+  const thread = {
+    id: threadId,
+    number: 1,
+    title: "Review the transcript",
+    status: "active",
+    branch: "avatar-check",
+    baseBranch: "main",
+    createdBy: creator,
+    updatedAt,
+  };
+  const view = {
+    busy: false,
+    queuedInputs: 0,
+    streamingText: "",
+    pendingQuestions: [],
+    activeTools: [],
+    items: [
+      {
+        id: "u1",
+        kind: "user",
+        text: "Check the saved photos",
+        author: creator,
+      },
+      { id: "u2", kind: "user", text: "Check the fallback too", author },
+    ],
+  };
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (
+      path === `${base}/avatars/${creator.id}` ||
+      path === `${base}/avatars/${viewer.id}`
+    ) {
+      return route.fulfill({
+        contentType: "image/png",
+        body: Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS+kAAAAASUVORK5CYII=",
+          "base64",
+        ),
+      });
+    }
+    if (path === `${base}/avatars/${author.id}`)
+      return route.fulfill({ status: 404 });
+    if (path === `${base}/workbench/threads/${threadId}/stream`) {
+      const presence = {
+        threadId,
+        viewers: [me, viewer].map((user) => ({
+          ...user,
+          connectedAt: updatedAt,
+        })),
+      };
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: presence\ndata: ${JSON.stringify(presence)}\n\n`,
+      });
+    }
+    const responses: Record<string, unknown> = {
+      "/api/session": { user: me },
+      "/api/account/theme": { themePreference: "system" },
+      "/api/workspaces": [
+        {
+          id: workspaceId,
+          slug: "billing",
+          name: "Billing",
+          roles: ["engineer"],
+          actions: ["workspace.view", "engineering.use"],
+          capabilities: ["core"],
+        },
+      ],
+      [`${base}/artifacts`]: { artifacts: [] },
+      [`${base}/workbench/threads`]: [thread],
+      [`${base}/workbench/threads/${threadId}`]: {
+        thread,
+        view,
+        viewers: [],
+        commands: [],
+        diff: { changedFiles: [], diff: "" },
+      },
+    };
+    return route.fulfill({ json: responses[path] ?? [] });
+  });
+
+  await page.goto("/billing/workbench/1");
+  await expect(
+    page.locator(
+      `[data-slot="avatar"][data-loading-status="loaded"] img[src$="/avatars/${creator.id}"]`,
+    ),
+  ).toHaveCount(2);
+  const presence = page.getByRole("button", {
+    name: "Grace Hopper is also viewing this thread",
+  });
+  await expect(
+    presence.locator('[data-slot="avatar"][data-loading-status="loaded"] img'),
+  ).toBeVisible();
+  await presence.click();
+  await expect(
+    page
+      .getByRole("dialog")
+      .locator('[data-slot="avatar"][data-loading-status="loaded"] img'),
+  ).toBeVisible();
+  await expect(
+    page
+      .locator('[data-slot="avatar-fallback"]')
+      .getByText("AT", { exact: true }),
+  ).toBeVisible();
+});
+
 test("renders grouped nested tools and generation retry backoff cleanly on desktop and narrow viewports", async ({
   page,
 }) => {

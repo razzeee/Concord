@@ -94,8 +94,8 @@ import {
   AvatarFallback,
   AvatarGroup,
   AvatarGroupCount,
-  AvatarImage,
 } from "@/components/ui/avatar";
+import { WorkspaceAvatarImage } from "@/components/workspace-avatar-image";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -286,19 +286,21 @@ function initialsFor(name: string, email?: string): string {
 }
 
 function UserAvatar({
+  workspaceId,
   user,
-  currentUserId,
-  currentAvatarUrl,
+  avatarUrl,
 }: {
+  workspaceId: string;
   user: { id: string; name: string; email?: string };
-  currentUserId: string;
-  currentAvatarUrl?: string | null | undefined;
+  avatarUrl?: string | null | undefined;
 }) {
   return (
     <Avatar size="sm" className="size-4">
-      {user.id === currentUserId && currentAvatarUrl ? (
-        <AvatarImage src={currentAvatarUrl} alt={user.name} />
-      ) : null}
+      <WorkspaceAvatarImage
+        workspaceId={workspaceId}
+        identity={user.id}
+        avatarUrl={avatarUrl}
+      />
       <AvatarFallback className="bg-primary/10 text-[9px] font-semibold text-primary">
         {initialsFor(user.name, user.email)}
       </AvatarFallback>
@@ -307,10 +309,12 @@ function UserAvatar({
 }
 
 function CoViewerPresenceStack({
+  workspaceId,
   viewers,
   currentUserId,
   currentAvatarUrl,
 }: {
+  workspaceId: string;
   viewers: readonly WorkbenchThreadViewer[];
   currentUserId: string;
   currentAvatarUrl?: string | null | undefined;
@@ -350,6 +354,10 @@ function CoViewerPresenceStack({
           <AvatarGroup>
             {visible.map((viewer) => (
               <Avatar key={viewer.id} size="sm">
+                <WorkspaceAvatarImage
+                  workspaceId={workspaceId}
+                  identity={viewer.id}
+                />
                 <AvatarFallback>
                   {initialsFor(viewer.name, viewer.email)}
                 </AvatarFallback>
@@ -374,6 +382,10 @@ function CoViewerPresenceStack({
             <Item key={viewer.id} size="xs">
               <ItemMedia>
                 <Avatar size="sm">
+                  <WorkspaceAvatarImage
+                    workspaceId={workspaceId}
+                    identity={viewer.id}
+                  />
                   <AvatarFallback>
                     {initialsFor(viewer.name, viewer.email)}
                   </AvatarFallback>
@@ -399,9 +411,9 @@ function CoViewerPresenceStack({
               <Item size="xs" variant="muted">
                 <ItemMedia>
                   <UserAvatar
+                    workspaceId={workspaceId}
                     user={selfViewer}
-                    currentUserId={currentUserId}
-                    currentAvatarUrl={currentAvatarUrl}
+                    avatarUrl={currentAvatarUrl}
                   />
                 </ItemMedia>
                 <ItemContent className="min-w-0">
@@ -2845,9 +2857,13 @@ export function InteractiveWorkbenchPanel({
                     >
                       <span aria-hidden="true">·</span>
                       <UserAvatar
+                        workspaceId={workspaceId}
                         user={thread.createdBy}
-                        currentUserId={currentUserId}
-                        currentAvatarUrl={account.data?.user.avatarUrl}
+                        avatarUrl={
+                          thread.createdBy.id === currentUserId
+                            ? (account.data?.user.avatarUrl ?? null)
+                            : undefined
+                        }
                       />
                       <span className="truncate">{thread.createdBy.name}</span>
                     </span>
@@ -2869,9 +2885,10 @@ export function InteractiveWorkbenchPanel({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <CoViewerPresenceStack
+                  workspaceId={workspaceId}
                   viewers={threadViewers}
                   currentUserId={currentUserId}
-                  currentAvatarUrl={account.data?.user.avatarUrl}
+                  currentAvatarUrl={account.data?.user.avatarUrl ?? null}
                 />
                 <Button
                   size="sm"
@@ -3497,10 +3514,13 @@ export function InteractiveWorkbenchPanel({
                                       {author ? (
                                         <MessageHeader className="gap-1.5 px-1">
                                           <UserAvatar
+                                            workspaceId={workspaceId}
                                             user={author}
-                                            currentUserId={currentUserId}
-                                            currentAvatarUrl={
-                                              account.data?.user.avatarUrl
+                                            avatarUrl={
+                                              author.id === currentUserId
+                                                ? (account.data?.user
+                                                    .avatarUrl ?? null)
+                                                : undefined
                                             }
                                           />
                                           <span className="truncate">
