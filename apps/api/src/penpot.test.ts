@@ -124,7 +124,7 @@ describe.skipIf(!url)("Penpot API", () => {
     },
   );
 
-  test("only an owner can test/save credentials and ordinary reads never expose secrets", async () => {
+  test("an admin can verify and save a Penpot token without exposing it in the connection response", async () => {
     const path = `/api/workspaces/${workspaceId}/penpot`;
     const payload = { baseUrl: "https://penpot.test", token: "secret-pat" };
     expect(

@@ -12,13 +12,16 @@ import {
 
 describe("workbench-files web helpers", () => {
   it("partitions supported images from generic files", () => {
-    const png = new File(["png"], "shot.png", { type: "image/png" });
+    const images = ["png", "jpeg", "webp", "gif"].map(
+      (format) =>
+        new File([format], `shot.${format}`, { type: `image/${format}` }),
+    );
     const pdf = new File(["pdf"], "spec.pdf", { type: "application/pdf" });
     const csv = new File(["a,b"], "data.csv", { type: "text/csv" });
     const svg = new File(["<svg/>"], "icon.svg", { type: "image/svg+xml" });
 
-    const result = partitionWorkbenchFiles([png, pdf, csv, svg]);
-    expect(result.images).toEqual([png]);
+    const result = partitionWorkbenchFiles([...images, pdf, csv, svg]);
+    expect(result.images).toEqual(images);
     expect(result.files).toEqual([pdf, csv, svg]);
   });
 

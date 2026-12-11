@@ -30,7 +30,7 @@ function artifact(
 }
 
 describe("deriveApplicationIndex", () => {
-  test("derives a searchable file and its TypeScript function symbol", () => {
+  test("indexes mixed-language content but only extracts supported symbols", () => {
     const result = deriveApplicationIndex([
       {
         path: "src/greet.ts",
@@ -39,9 +39,19 @@ describe("deriveApplicationIndex", () => {
         byteCount: 67,
         language: "typescript",
       },
+      {
+        path: "scripts/deploy.py",
+        content: "def deploy_release():\n    return 'searchable-marker'\n",
+        byteCount: 54,
+        language: "python",
+      },
     ]);
 
     expect(result.files).toEqual([
+      expect.objectContaining({
+        path: "scripts/deploy.py",
+        searchDocument: expect.stringContaining("searchable-marker"),
+      }),
       expect.objectContaining({
         key: "file:src/greet.ts",
         path: "src/greet.ts",
@@ -62,20 +72,6 @@ describe("deriveApplicationIndex", () => {
         searchDocument: expect.stringContaining("greet"),
       }),
     ]);
-  });
-
-  test("keeps unsupported text searchable without inventing symbols", () => {
-    const result = deriveApplicationIndex([
-      {
-        path: "scripts/deploy.py",
-        content: "def deploy_release():\n    return 'searchable-marker'\n",
-        byteCount: 54,
-        language: "python",
-      },
-    ]);
-
-    expect(result.files[0]?.searchDocument).toContain("searchable-marker");
-    expect(result.symbols).toEqual([]);
   });
 
   test("extracts supported declarations and orders files and symbols deterministically", () => {

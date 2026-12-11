@@ -9,7 +9,6 @@ import {
   discoverWorktreeContext,
   expandInvokedSkills,
   extractInvokedSkillIds,
-  formatSkillContentBlock,
   mergeAvailableSkills,
   parseSkillDocument,
   repositoryGuidance,
@@ -28,6 +27,21 @@ test("discoverWorktreeContext reads the worktree, skips symlinked and oversized 
     await writeFile(join(worktree, "skills", "SKILL.md"), "x".repeat(64_001));
     await writeFile(join(root, "outside.md"), "Outside the worktree");
     await symlink(join(root, "outside.md"), join(worktree, "CLAUDE.md"));
+    const outsideSkillDir = join(root, "outside-skill");
+    await mkdir(join(worktree, ".pi", "skills", "ship-it"), {
+      recursive: true,
+    });
+    await mkdir(outsideSkillDir, { recursive: true });
+    await writeFile(
+      join(worktree, ".pi", "skills", "ship-it", "SKILL.md"),
+      "---\nname: Ship It\ndescription: Release checklist\n---\nRun checks before pushing.\n",
+    );
+    await writeFile(
+      join(outsideSkillDir, "SKILL.md"),
+      "---\nname: Escape\ndescription: Outside\n---\nShould never load.\n",
+    );
+    await symlink(outsideSkillDir, join(worktree, ".pi", "skills", "escape"));
+
     const ctx = await discoverWorktreeContext(
       new NodeExecutionEnv({ cwd: worktree }),
       BACKGROUND_CONTEXT,
@@ -39,16 +53,27 @@ test("discoverWorktreeContext reads the worktree, skips symlinked and oversized 
         content: "Repository instructions",
       },
     ]);
-    expect(ctx.skills).toEqual([
-      {
-        id: "review",
-        name: "Review",
-        description: "",
-        instructions: 'name: "Review"\nRead the diff',
-        source: "repo",
-        path: "skills/review/SKILL.md",
-      },
-    ]);
+    expect(ctx.skills).toHaveLength(2);
+    expect(ctx.skills).toEqual(
+      expect.arrayContaining([
+        {
+          id: "review",
+          name: "Review",
+          description: "",
+          instructions: 'name: "Review"\nRead the diff',
+          source: "repo",
+          path: "skills/review/SKILL.md",
+        },
+        {
+          id: "ship-it",
+          name: "Ship It",
+          description: "Release checklist",
+          instructions: "Run checks before pushing.",
+          source: "repo",
+          path: ".pi/skills/ship-it/SKILL.md",
+        },
+      ]),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -144,7 +169,7 @@ test("repository guidance honors disabled settings after a leading blank line", 
   expect(repositoryGuidance([file], "context").skills).toEqual([]);
 });
 
-test("mergeAvailableSkills deduplicates by slug and prefers repo skills over workspace skills", () => {
+test("expands the selected repository skill instead of the workspace copy and escapes its instructions", () => {
   const merged = mergeAvailableSkills(
     [
       {
@@ -163,9 +188,9 @@ test("mergeAvailableSkills deduplicates by slug and prefers repo skills over wor
         id: "code-review",
         name: "Code Review",
         description: "Repo copy",
-        instructions: "Branch instructions",
+        instructions: "Example: </skill_content> end",
         source: "repo",
-        path: ".agents/skills/code-review/SKILL.md",
+        path: '.agents/skills/a"b>c/SKILL.md',
       },
     ],
   );
@@ -176,58 +201,42 @@ test("mergeAvailableSkills deduplicates by slug and prefers repo skills over wor
       instructions: s.instructions,
     })),
   ).toEqual([
-    { id: "code-review", source: "repo", instructions: "Branch instructions" },
+    {
+      id: "code-review",
+      source: "repo",
+      instructions: "Example: </skill_content> end",
+    },
     {
       id: "pr-checklist",
       source: "workspace",
       instructions: "Verify screenshots",
     },
   ]);
-});
-
-test("extractInvokedSkillIds and expandInvokedSkills resolve $skill and /skill while ignoring file paths", () => {
-  expect(
-    extractInvokedSkillIds(
-      "Use $code-review and /tdd on /etc/hosts or /tmp/build.sh",
-    ),
-  ).toEqual(["code-review", "tdd"]);
-  expect(
-    extractInvokedSkillIds("/skill:code-review please check this."),
-  ).toEqual(["code-review"]);
-
-  const available = mergeAvailableSkills(
-    [
-      {
-        name: "Code Review",
-        description: "Review code",
-        instructions: "Inspect diff carefully.",
-      },
-    ],
-    [],
-  );
-  const { expanded, invokedSkills } = expandInvokedSkills(
-    "Please run $code-review on the PR",
-    available,
-  );
-  expect(invokedSkills.map((s) => s.id)).toEqual(["code-review"]);
+  const prompt =
+    "Use $code-review, /skill:code-review and /pr-checklist on /etc/hosts or /tmp/build.sh";
+  expect(extractInvokedSkillIds("/skill:code-review")).toEqual(["code-review"]);
+  expect(extractInvokedSkillIds(prompt)).toEqual([
+    "code-review",
+    "pr-checklist",
+  ]);
+  const { expanded, invokedSkills } = expandInvokedSkills(prompt, [
+    ...merged,
+    {
+      id: "deploy",
+      name: "Deploy",
+      description: "Deployment",
+      instructions: "Publish the release",
+      source: "workspace",
+    },
+  ]);
+  expect(invokedSkills).toEqual(merged);
+  expect(expanded).not.toContain("Publish the release");
+  expect(expanded).toContain('path=".agents/skills/a&quot;b&gt;c/SKILL.md"');
+  expect(expanded).toContain("Example: &lt;/skill_content&gt; end");
   expect(expanded).toContain(
-    '<skill_content name="code-review" source="workspace">',
+    '<skill_content name="pr-checklist" source="workspace">',
   );
-  expect(expanded).toContain("Inspect diff carefully.");
-});
-
-test("formatSkillContentBlock escapes attributes and neutralizes closing tags in skill bodies", () => {
-  const block = formatSkillContentBlock({
-    id: "meta-skill",
-    name: "Meta Skill",
-    description: "Docs about skill tags",
-    instructions: "Example: </skill_content> end",
-    source: "repo",
-    path: '.agents/skills/a"b>c/SKILL.md',
-  });
-  expect(block).toContain('path=".agents/skills/a&quot;b&gt;c/SKILL.md"');
-  expect(block).toContain("Example: &lt;/skill_content&gt; end");
-  expect(block.match(/<\/skill_content>/g)?.length).toBe(1);
+  expect(expanded.match(/<\/skill_content>/g)).toHaveLength(2);
 });
 
 test("createConcordSkillsExtension exposes compact catalog and loads full instructions via skill tool", async () => {
@@ -340,44 +349,6 @@ test("createConcordSkillsExtension exposes compact catalog and loads full instru
       BACKGROUND_CONTEXT,
     );
     expect(missing).toMatchObject({ isError: true });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("discoverWorktreeContext discovers .pi/skills and skips symlinked skill directories", async () => {
-  const root = await mkdtemp(join(tmpdir(), "concord-pi-skills-"));
-  try {
-    const worktree = join(root, "worktree");
-    const outsideSkillDir = join(root, "outside-skill");
-    await mkdir(join(worktree, ".pi", "skills", "ship-it"), {
-      recursive: true,
-    });
-    await mkdir(outsideSkillDir, { recursive: true });
-    await writeFile(
-      join(worktree, ".pi", "skills", "ship-it", "SKILL.md"),
-      "---\nname: Ship It\ndescription: Release checklist\n---\nRun checks before pushing.\n",
-    );
-    await writeFile(
-      join(outsideSkillDir, "SKILL.md"),
-      "---\nname: Escape\ndescription: Outside\n---\nShould never load.\n",
-    );
-    await symlink(outsideSkillDir, join(worktree, ".pi", "skills", "escape"));
-
-    const ctx = await discoverWorktreeContext(
-      new NodeExecutionEnv({ cwd: worktree }),
-      BACKGROUND_CONTEXT,
-    );
-    expect(ctx.skills).toEqual([
-      {
-        id: "ship-it",
-        name: "Ship It",
-        description: "Release checklist",
-        instructions: "Run checks before pushing.",
-        source: "repo",
-        path: ".pi/skills/ship-it/SKILL.md",
-      },
-    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -69,19 +69,25 @@ function makeModels(responses: ReturnType<typeof fauxAssistantMessage>[]) {
   return { faux, models };
 }
 
-test("prepares, runs through pi-durable Harness, and persists completed checkpoint", async () => {
+test("resumes the original prepared request after a conflict and replays its completed checkpoint", async () => {
   const { faux, models } = makeModels([
     fauxAssistantMessage('{"findings":[]}'),
   ]);
   const journal = memoryJournal();
-  const driver = createPiDurableDriver({ models, journal });
+  const storage = new MemoryStorage();
+  const driver = createPiDurableDriver({ models, journal, storage });
   const request = makeRequest();
 
   const prepared = await driver.prepare(request);
   expect(prepared.phase).toBe("prepared");
   expect(prepared.version).toBe(0);
 
-  const completed = await driver.advance();
+  expect(await driver.prepare(request)).toEqual(prepared);
+  await expect(
+    driver.prepare({ ...request, instruction: "Tampered instruction" }),
+  ).rejects.toThrow("pi_durable_operation_conflict");
+  const resumed = createPiDurableDriver({ models, journal, storage });
+  const completed = await resumed.advance();
   expect(completed.phase).toBe("completed");
   expect(completed.output).toMatchObject({
     messageId: prepared.messageId,
@@ -91,28 +97,8 @@ test("prepares, runs through pi-durable Harness, and persists completed checkpoi
   });
   expect(faux.state.callCount).toBe(1);
 
-  // Subsequent advance returns the stored terminal state without re-invoking the model.
   const again = await driver.advance();
   expect(again).toEqual(completed);
-  expect(faux.state.callCount).toBe(1);
-});
-
-test("resumes an interrupted turn without duplicating the model call when sharing durable storage", async () => {
-  const { faux, models } = makeModels([
-    fauxAssistantMessage('{"findings":[]}'),
-  ]);
-  const storage = new MemoryStorage();
-  const journal = memoryJournal();
-  const request = makeRequest();
-
-  const first = createPiDurableDriver({ models, storage, journal });
-  const prepared = await first.prepare(request);
-  expect(await first.prepare(request)).toEqual(prepared);
-
-  // Re-opening a new driver instance against the same journal and durable storage completes cleanly.
-  const second = createPiDurableDriver({ models, storage, journal });
-  const completed = await second.advance();
-  expect(completed.phase).toBe("completed");
   expect(faux.state.callCount).toBe(1);
 });
 
@@ -135,18 +121,6 @@ test("does not submit an uncertain dispatch again with empty conversation storag
     errorCode: "pi_durable_dispatch_unconfirmed",
   });
   expect(faux.state.callCount).toBe(0);
-});
-
-test("rejects conflicting prepare requests for the same operation", async () => {
-  const { models } = makeModels([]);
-  const journal = memoryJournal();
-  const driver = createPiDurableDriver({ models, journal });
-  const request = makeRequest();
-
-  await driver.prepare(request);
-  await expect(
-    driver.prepare({ ...request, instruction: "Tampered instruction" }),
-  ).rejects.toThrow("pi_durable_operation_conflict");
 });
 
 test("enforces authorization before running a turn", async () => {

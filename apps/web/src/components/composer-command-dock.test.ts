@@ -98,56 +98,41 @@ describe("composer-command-dock helpers", () => {
       expiresAt: null,
     });
 
-    const result = partitionThreadCommands(
-      [active, locallyExpired, queued, expired, done],
-      NOW,
-    );
+    const commands = [
+      active,
+      locallyExpired,
+      queued,
+      expired,
+      done,
+      makeCommand({ id: "failed", status: "failed" }),
+      makeCommand({ id: "retry", status: "execution_queued" }),
+    ];
+    const result = partitionThreadCommands(commands, NOW);
     expect(result.pendingApprovals.map((c) => c.id)).toEqual(["active"]);
     expect(result.backgroundCommands.map((c) => c.id)).toEqual([
       "locally-expired",
       "queued",
       "expired",
       "done",
+      "failed",
+      "retry",
     ]);
     expect(effectiveCommandStatus(locallyExpired, NOW)).toBe("review_expired");
-  });
-
-  it("moves pending approvals out of the actionable queue when the session is stale or cancelled", () => {
-    const active = makeCommand({
-      id: "active",
-      status: "waiting_for_approval",
-    });
-    expect(
-      partitionThreadCommands([active], NOW, { stale: true }).pendingApprovals,
-    ).toHaveLength(0);
-    expect(
-      partitionThreadCommands([active], NOW, { cancelled: true })
-        .pendingApprovals,
-    ).toHaveLength(0);
-  });
-
-  it("summarizes background commands in priority order", () => {
-    const commands = [
-      makeCommand({ status: "execution_queued", expiresAt: null }),
-      makeCommand({ status: "execution_queued", expiresAt: null }),
-      makeCommand({
-        status: "review_expired",
-        expiresAt: "2026-12-03T17:00:00.000Z",
-      }),
-      makeCommand({
-        status: "waiting_for_approval",
-        expiresAt: "2026-12-03T17:55:00.000Z",
-      }),
-      makeCommand({ status: "failed", expiresAt: null }),
-    ];
-
-    const summary = summarizeBackgroundCommands(commands, NOW);
+    const summary = summarizeBackgroundCommands(result.backgroundCommands, NOW);
     expect(summary).toEqual({
-      label: "2 queued · 1 failed · 2 expired",
+      label: "2 queued · 1 failed · 2 expired · 1 completed",
       hasRunning: false,
       hasActive: true,
       hasFailure: true,
     });
+    expect(summarizeBackgroundCommands([queued], NOW).label).toBe("1 queued");
+    expect(
+      partitionThreadCommands(commands, NOW, { stale: true }).pendingApprovals,
+    ).toHaveLength(0);
+    expect(
+      partitionThreadCommands(commands, NOW, { cancelled: true })
+        .pendingApprovals,
+    ).toHaveLength(0);
   });
 
   it("enforces review permissions including cross-user review for scoped access", () => {

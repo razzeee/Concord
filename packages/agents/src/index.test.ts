@@ -60,6 +60,18 @@ test("streams the successful session lifecycle in deterministic order", async ()
       .filter((event) => event.type === "progress")
       .map(({ state }) => state),
   ).toEqual(["queued", "running", "completed"]);
+  expect(
+    firstRun.find((event) => event.type === "finding")?.finding,
+  ).toMatchObject({
+    evidenceReferences: [],
+    evidenceCoverage: {
+      level: "none",
+      availableSources: ["context", "code"],
+      unavailableSources: [],
+      evidenceCount: 0,
+    },
+    executionProvenance: defaultExecutionProvenance,
+  });
 });
 
 test("grounds its finding in deterministically ordered pinned evidence", async () => {
@@ -134,25 +146,6 @@ test("grounds its finding in deterministically ordered pinned evidence", async (
       relationships: [],
       executionProvenance: defaultExecutionProvenance,
     },
-  });
-});
-
-test("reports no evidence coverage when both sources are available but empty", async () => {
-  const result = await collect(
-    createDeterministicFakeAnalysisAdapter().analyze(input, activeSignal),
-  );
-
-  expect(
-    result.find((event) => event.type === "finding")?.finding,
-  ).toMatchObject({
-    evidenceReferences: [],
-    evidenceCoverage: {
-      level: "none",
-      availableSources: ["context", "code"],
-      unavailableSources: [],
-      evidenceCount: 0,
-    },
-    executionProvenance: defaultExecutionProvenance,
   });
 });
 

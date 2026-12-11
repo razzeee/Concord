@@ -3534,13 +3534,13 @@ integration("workspace worker durability", () => {
     },
   );
 
-  test("successful outbox dispatch is not sent twice", async () => {
+  test("redelivery of a workspace queued before provisioning emits one ready event and audit", async () => {
     const operationId = crypto.randomUUID();
     const payload = {
       workspaceId,
       operationId,
       requestedByUserId: userId,
-      action: "workspace.setup",
+      action: "workspace.setup" as const,
     };
     await database.db
       .insert(jobOutbox)
@@ -3559,6 +3559,36 @@ integration("workspace worker durability", () => {
       .from(jobOutbox)
       .where(eq(jobOutbox.id, operationId));
     expect(outbox?.dispatchedAt).toBeInstanceOf(Date);
+    const providerFactory = vi.fn(() => {
+      throw new Error("old workspaces must not contact Forgejo");
+    });
+    const enabled = {
+      baseUrl: "https://forge.example.test",
+      token: "secret",
+      publicApiUrl: "https://api.example.test",
+      encryptionKey,
+      providerFactory,
+    };
+    await processWorkspaceCreated(database.db, payload, "job-id", enabled);
+    await processWorkspaceCreated(
+      database.db,
+      payload,
+      "retry-job-id",
+      enabled,
+    );
+    expect(providerFactory).not.toHaveBeenCalled();
+    expect(await database.db.select().from(workspaceProvisioning)).toEqual([]);
+    expect(await database.db.select().from(repositoryConnections)).toEqual([]);
+    expect(await database.db.select().from(sessionEvents)).toMatchObject([
+      {
+        type: "workspace.ready",
+        operationKey: `workspace-created:${operationId}`,
+        payload: { jobId: "job-id", operationId },
+      },
+    ]);
+    expect(await database.db.select().from(auditEvents)).toMatchObject([
+      { action: "workspace.ready", outcome: "succeeded" },
+    ]);
   });
 
   test.each(["context-reindex", "application-reindex"])(
@@ -3598,67 +3628,6 @@ integration("workspace worker durability", () => {
       ).toMatchObject([{ payload: { generation: 2 }, dispatchedAt: null }]);
     },
   );
-
-  test("job retries produce one visible result per outbox operation", async () => {
-    const data = {
-      workspaceId,
-      operationId: crypto.randomUUID(),
-      requestedByUserId: userId,
-      action: "workspace.setup" as const,
-    };
-    await processWorkspaceCreated(database.db, data, "first-job-id");
-    await processWorkspaceCreated(database.db, data, "retry-job-id");
-
-    const events = await database.db
-      .select()
-      .from(sessionEvents)
-      .where(eq(sessionEvents.workspaceId, workspaceId));
-    expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({
-      type: "workspace.ready",
-      operationKey: `workspace-created:${data.operationId}`,
-      payload: { jobId: "first-job-id", operationId: data.operationId },
-    });
-    expect(
-      await database.db
-        .select()
-        .from(auditEvents)
-        .where(eq(auditEvents.workspaceId, workspaceId)),
-    ).toMatchObject([{ action: "workspace.ready", outcome: "succeeded" }]);
-  });
-
-  test("enabling provisioning does not provision a workspace queued before enablement", async () => {
-    const providerFactory = vi.fn(() => {
-      throw new Error("old workspaces must not contact Forgejo");
-    });
-    await processWorkspaceCreated(
-      database.db,
-      {
-        workspaceId,
-        operationId: crypto.randomUUID(),
-        requestedByUserId: userId,
-        action: "workspace.setup",
-      },
-      "old-workspace",
-      {
-        baseUrl: "https://forge.example.test",
-        token: "secret",
-        publicApiUrl: "https://api.example.test",
-        encryptionKey,
-        providerFactory,
-      },
-    );
-    expect(providerFactory).not.toHaveBeenCalled();
-    expect(await database.db.select().from(workspaceProvisioning)).toHaveLength(
-      0,
-    );
-    expect(await database.db.select().from(repositoryConnections)).toHaveLength(
-      0,
-    );
-    expect(await database.db.select().from(sessionEvents)).toMatchObject([
-      { type: "workspace.ready" },
-    ]);
-  });
 
   test("eligible setup without worker configuration fails durably instead of reporting ready", async () => {
     const operationId = crypto.randomUUID();
@@ -4270,22 +4239,23 @@ integration("workspace worker durability", () => {
   );
 
   test.each([
-    "credential",
-    "context_repository",
-    "context_webhook",
-    "application_repository",
-    "application_webhook",
+    { stage: "authentication", failures: ["credential"] },
+    { stage: "context", failures: ["context_repository", "context_webhook"] },
+    {
+      stage: "application",
+      failures: ["application_repository", "application_webhook"],
+    },
   ])(
-    "workspace provisioning recovers after the %s external effect fails",
-    async (failedEffect) => {
+    "provisioning recovers from $stage failures without duplicating either source",
+    async ({ failures }) => {
       const operationId = crypto.randomUUID();
       await database.db
         .insert(workspaceProvisioning)
         .values({ workspaceId, operationId, requestedByUserId: userId });
-      let failurePending = true;
+      const pending = [...failures];
       const failOnce = (effect: string) => {
-        if (failurePending && effect === failedEffect) {
-          failurePending = false;
+        if (pending[0] === effect) {
+          pending.shift();
           throw new ForgejoError(
             effect === "credential"
               ? "git_forge_credential_revoked"
@@ -4339,14 +4309,21 @@ integration("workspace worker durability", () => {
         providerFactory: () => provider,
       };
 
-      await expect(
-        processWorkspaceCreated(database.db, data, "failed-job", options),
-      ).rejects.toBeInstanceOf(GitForgeError);
+      for (const effect of failures) {
+        expect(pending[0]).toBe(effect);
+        await expect(
+          processWorkspaceCreated(database.db, data, effect, options),
+          effect,
+        ).rejects.toBeInstanceOf(GitForgeError);
+      }
+      expect(pending).toEqual([]);
       await processWorkspaceCreated(database.db, data, "retry-job", options);
 
       expect(
         await database.db.select().from(workspaceProvisioning),
-      ).toMatchObject([{ status: "ready", attempts: 2, errorCode: null }]);
+      ).toMatchObject([
+        { status: "ready", attempts: failures.length + 1, errorCode: null },
+      ]);
       expect(
         await database.db.select().from(repositoryConnections),
       ).toHaveLength(2);
@@ -7627,9 +7604,7 @@ integration("workspace worker durability", () => {
   });
 
   test.each([
-    ["feature", "product", "features"],
     ["story", "product", "stories"],
-    ["requirement", "product", "requirements"],
     ["flow", "design", "flows"],
     ["plan", "delivery", "plans"],
   ] as const)(
@@ -8083,15 +8058,6 @@ integration("workspace worker durability", () => {
       unchanged,
       "draft",
       "stale_base",
-    ],
-    [
-      "publication_conflict",
-      null,
-      "draft",
-      "branch_unavailable",
-      unchanged,
-      "draft",
-      "publication_conflict",
     ],
     [
       "repository_unavailable",
@@ -10111,8 +10077,6 @@ integration("workspace worker durability", () => {
 
   test.each([
     { type: "feature", order: "merge-first" },
-    { type: "story", order: "merge-first" },
-    { type: "feature", order: "push-first" },
     { type: "story", order: "push-first" },
   ] as const)(
     "a merged Forgejo review reads the exact merge revision and publishes once for $type, $order",

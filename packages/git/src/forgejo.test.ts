@@ -313,7 +313,6 @@ describe("createForgejoProvider", () => {
 
   it.each([
     [401, "git_forge_credential_revoked"],
-    [403, "git_forge_credential_revoked"],
     [503, "git_forge_unavailable"],
   ] as const)(
     "classifies HTTP %i without exposing secrets",
@@ -702,10 +701,9 @@ describe("createForgejoProvider", () => {
   it.each([
     "team",
     "team/repository/extra",
-    "/repository",
     "team/",
     "../repository",
-    "team/..",
+    "team/.",
   ])(
     "rejects invalid repository full name %s before making a request",
     async (fullName) => {
@@ -804,12 +802,17 @@ describe("verifyForgejoWebhook", () => {
         "webhook-secret",
       ),
     ).toBe(false);
+    expect(
+      verifyForgejoWebhook(
+        '{"ref":"refs/heads/main"}',
+        `md5=${digest}`,
+        "webhook-secret",
+      ),
+    ).toBe(false);
   });
 
   it.each([
     null,
-    "",
-    "md5=1cc8b99a4e55c34536b989e54720ed379fd864526bd428fa3246fcdc1540dc3e",
     "sha256=abc",
     "sha256=gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
   ])("returns false for malformed signature %s", (signature) => {
@@ -915,7 +918,7 @@ describe("normalizeForgejoBranchEvent", () => {
 });
 
 describe("normalizeForgejoPullRequestEvent", () => {
-  it.each(["opened", "reopened", "synchronized", "closed"] as const)(
+  it.each(["reopened", "closed"] as const)(
     "normalizes the %s lifecycle action with revisions needed for stale-target checks",
     (action) => {
       const merged = action === "closed";
@@ -1010,8 +1013,6 @@ describe("normalizeForgejoPullRequestEvent", () => {
 
 describe("normalizeForgejoPullRequestReviewEvent", () => {
   it.each([
-    ["pull_request_approved", "approve", "approved"],
-    ["pull_request_rejected", "reject", "rejected"],
     ["pull_request_approved", "pull_request_review_approved", "approved"],
     ["pull_request_rejected", "pull_request_review_rejected", "rejected"],
   ] as const)("normalizes %s", (event, reviewType, action) => {

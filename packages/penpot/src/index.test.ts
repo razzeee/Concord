@@ -8,22 +8,6 @@ import {
 import { fileFixture, historyFixture, ids } from "./fixtures.js";
 
 describe("Penpot provider", () => {
-  it("preserves arbitrary design properties without coercing shape objects while sorting", async () => {
-    const file = fileFixture();
-    Object.assign(file.data.pagesIndex[ids.page]!.objects[ids.board]!, {
-      toString: "plugin-owned property",
-    });
-    const snapshot = await createPenpotProvider(
-      "https://design.example",
-      "secret",
-      async () => Response.json(file),
-    ).readFile(ids.file);
-    expect(snapshot.document).toEqual(file);
-    expect(snapshot.objects.some((object) => object.id === ids.board)).toBe(
-      true,
-    );
-  });
-
   it("decodes UTF-8 split across network chunks", async () => {
     const bytes = new TextEncoder().encode(
       JSON.stringify({ id: ids.file, fullname: "\u00c9lodie" }),
@@ -177,8 +161,8 @@ describe("Penpot provider", () => {
 
   it.each(
     [
-      {},
       { snapshots: historyFixture },
+      {},
       [null],
       [{ ...historyFixture[0], revn: "12" }],
       [{ ...historyFixture[0], label: null }],
@@ -191,17 +175,23 @@ describe("Penpot provider", () => {
     ).rejects.toMatchObject({ code: "penpot_invalid_response" });
   });
 
-  it("keeps historical checksums stable after a current-file rename and project move", async () => {
-    const first = { ...fileFixture(), revn: 12 };
+  it("hashes the stored snapshot version independently of current file metadata", async () => {
+    const first = { ...fileFixture(), revn: 12, vern: 124 };
     const second = {
       ...first,
       name: "Renamed checkout",
       projectId: ids.library,
+      vern: 7654,
+      modifiedAt: "2026-09-06T12:00:00Z",
+      permissions: { canRead: true },
+      data: Object.fromEntries(Object.entries(first.data).reverse()),
     };
+    const upgraded = { ...second, version: first.version + 1 };
     const transport = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json(first))
-      .mockResolvedValueOnce(Response.json(second));
+      .mockResolvedValueOnce(Response.json(second))
+      .mockResolvedValueOnce(Response.json(upgraded));
     const provider = createPenpotProvider(
       "https://design.example",
       "secret",
@@ -219,70 +209,10 @@ describe("Penpot provider", () => {
     expect(b.objects[0]?.name).toBe(second.name);
     expect(b.sourceUrl).toContain(`project-id=${second.projectId}`);
     expect(a.document).toEqual(first);
-  });
-
-  it("counts a current-file rename as a checksum change", async () => {
-    const first = fileFixture();
-    const transport = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(first))
-      .mockResolvedValueOnce(
-        Response.json({ ...first, name: "Renamed checkout" }),
-      );
-    const provider = createPenpotProvider(
-      "https://design.example",
-      "secret",
-      transport,
-    );
-    const a = await provider.readFile(ids.file);
-    const b = await provider.readFile(ids.file);
-    expect(b.checksum).not.toBe(a.checksum);
-  });
-
-  it("includes the snapshot's stored file-format version in its historical checksum", async () => {
-    const first = { ...fileFixture(), revn: 12 };
-    const transport = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(first))
-      .mockResolvedValueOnce(
-        Response.json({ ...first, version: first.version + 1 }),
-      );
-    const provider = createPenpotProvider(
-      "https://design.example",
-      "secret",
-      transport,
-    );
-    const a = await provider.readSnapshot(ids.file, ids.snapshot);
-    const b = await provider.readSnapshot(ids.file, ids.snapshot);
-    expect(b.checksum).not.toBe(a.checksum);
-    expect(b.version).toBe(0);
-    expect(b.document.version).toBe(first.version + 1);
-  });
-
-  it("keeps historical checksums stable despite generated vern, permission changes and object key order", async () => {
-    const first = { ...fileFixture(), revn: 12, vern: 124 };
-    const second = {
-      ...first,
-      vern: 7654,
-      modifiedAt: "2026-09-06T12:00:00Z",
-      permissions: { canRead: true },
-      data: Object.fromEntries(Object.entries(first.data).reverse()),
-    };
-    const transport = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(first))
-      .mockResolvedValueOnce(Response.json(second));
-    const provider = createPenpotProvider(
-      "https://design.example",
-      "secret",
-      transport,
-    );
-    const a = await provider.readSnapshot(ids.file, ids.snapshot);
-    const b = await provider.readSnapshot(ids.file, ids.snapshot);
-    expect(b.checksum).toBe(a.checksum);
-    expect(b.version).toBe(0);
-    expect(b.document.vern).toBe(7654);
-    expect(a.document.vern).toBe(124);
+    const c = await provider.readSnapshot(ids.file, ids.snapshot);
+    expect(c.checksum).not.toBe(b.checksum);
+    expect(c.version).toBe(0);
+    expect(c.document.version).toBe(upgraded.version);
   });
 
   it("hashes nested design metadata and array order, while tracking revn and current vern separately", async () => {
@@ -302,7 +232,8 @@ describe("Penpot provider", () => {
       ids.zero,
     ];
     const transport = vi.fn<typeof fetch>();
-    for (const file of [first, metadata, changed, arrayChanged])
+    const renamed = { ...first, name: "Renamed checkout" };
+    for (const file of [first, metadata, changed, arrayChanged, renamed])
       transport.mockResolvedValueOnce(Response.json(file));
     const provider = createPenpotProvider(
       "https://design.example",
@@ -314,9 +245,15 @@ describe("Penpot provider", () => {
     expect(b).toMatchObject({ checksum: a.checksum, revision: 43, version: 9 });
     expect((await provider.readFile(ids.file)).checksum).not.toBe(a.checksum);
     expect((await provider.readFile(ids.file)).checksum).not.toBe(a.checksum);
+    const current = await provider.readFile(ids.file);
+    expect(current.name).toBe(renamed.name);
+    expect(current.checksum).not.toBe(a.checksum);
   });
   it("normalizes file, non-root boards, page flows and main-instance components without losing design data", async () => {
     const file = fileFixture();
+    Object.assign(file.data.pagesIndex[ids.page]!.objects[ids.board]!, {
+      toString: "plugin-owned property",
+    });
     const transport = vi
       .fn<typeof fetch>()
       .mockResolvedValue(Response.json(file));

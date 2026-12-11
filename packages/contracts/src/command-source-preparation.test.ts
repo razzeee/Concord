@@ -95,20 +95,29 @@ test("descriptor hashing binds historical URL and rejects unknown authority and 
 });
 
 test.each([
-  "https://secret@git.example.test/app",
-  "https://git.example.test/app?token=secret",
-  "https://git.example.test/app#secret",
-  "ssh://git.example.test/app",
-  "/tmp/app",
-  "https://git.example.test/app\n",
-])("rejects credential channels and unsupported repository URL %s", (url) => {
-  expect(
-    commandSourceDescriptorSchema.safeParse({
+  [
+    "https://secret@git.example.test/docs",
+    "https://git.example.test/app?token=secret",
+  ],
+  ["https://git.example.test/docs#secret", "ssh://git.example.test/app"],
+  ["/tmp/docs", "https://git.example.test/app\n"],
+])(
+  "reports invalid URLs on both available sources: %s and %s",
+  (contextUrl, codeUrl) => {
+    const pin = descriptor.sources[1]!;
+    const result = commandSourceDescriptorSchema.safeParse({
       ...descriptor,
-      sources: [descriptor.sources[0], { ...descriptor.sources[1], url }],
-    }).success,
-  ).toBe(false);
-});
+      sources: [
+        { ...pin, kind: "context", url: contextUrl },
+        { ...pin, url: codeUrl },
+      ],
+    });
+    expect(result.error?.issues.map((issue) => issue.path)).toEqual([
+      ["sources", 0, "url"],
+      ["sources", 1, "url"],
+    ]);
+  },
+);
 
 test("transient credentials bind to an available source and a separate delivery identity", async () => {
   const input = {

@@ -14,32 +14,21 @@ interface FakeItem {
 const item = (id: string, text = `Message ${id}`): FakeItem => ({ id, text });
 
 describe("workbench transcript paging helpers", () => {
-  test("uses the live window items and cursor before any earlier page is loaded", () => {
-    const merged = mergeTranscriptWindow<FakeItem>(null, "thread-1", {
-      items: [item("51"), item("52")],
-      beforeEntryId: "50",
-      hasEarlier: true,
-    });
-    expect(merged).toEqual({
-      items: [item("51"), item("52")],
-      beforeEntryId: "50",
-      hasEarlier: true,
-    });
-  });
-
   test("prepends multiple older pages in chronological order and deduplicates overlapping live SSE items", () => {
+    const live = {
+      items: [item("51"), item("52"), item("53")],
+      beforeEntryId: "50",
+      hasEarlier: true,
+    };
     let earlier: TranscriptPaginationState<FakeItem> | null = null;
+    expect(mergeTranscriptWindow(earlier, "thread-1", live)).toEqual(live);
     earlier = prependEarlierTranscriptPage(earlier, "thread-1", {
       items: [item("31"), item("32"), item("51")],
       beforeEntryId: "30",
       hasEarlier: true,
     });
 
-    const afterFirstPage = mergeTranscriptWindow(earlier, "thread-1", {
-      items: [item("51"), item("52"), item("53")],
-      beforeEntryId: "50",
-      hasEarlier: true,
-    });
+    const afterFirstPage = mergeTranscriptWindow(earlier, "thread-1", live);
     expect(afterFirstPage).toEqual({
       items: [item("31"), item("32"), item("51"), item("52"), item("53")],
       beforeEntryId: "30",

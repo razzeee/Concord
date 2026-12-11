@@ -3,7 +3,6 @@ import {
   BUILTIN_THEME_IDS,
   DEFAULT_THEME_CONFIG,
   customThemeSchema,
-  hexColorSchema,
   normalizeThemeConfig,
   themeColorsSchema,
   themeConfigSchema,
@@ -46,23 +45,20 @@ const sampleColors: ThemeColors = {
 };
 
 describe("theme contracts", () => {
-  it("validates only canonical lowercase 6-digit hex colors", () => {
-    expect(hexColorSchema.safeParse("#0f172a").success).toBe(true);
-    expect(hexColorSchema.safeParse("#0F172A").success).toBe(false);
-    expect(hexColorSchema.safeParse("#fff").success).toBe(false);
-    expect(hexColorSchema.safeParse("red").success).toBe(false);
-    expect(
-      hexColorSchema.safeParse("#000000; background: url(x)").success,
-    ).toBe(false);
-  });
-
-  it("enforces all 30 canonical color roles strictly", () => {
+  it("requires the canonical palette and identifies invalid colors by role", () => {
     expect(Object.keys(sampleColors)).toHaveLength(30);
     expect(themeColorsSchema.safeParse(sampleColors).success).toBe(true);
-    expect(
-      themeColorsSchema.safeParse({ ...sampleColors, extra: "#ffffff" })
-        .success,
-    ).toBe(false);
+    const invalid = themeColorsSchema.safeParse({
+      ...sampleColors,
+      ring: "#0F172A",
+      card: "#fff",
+      border: "red",
+      primary: "#000000; background: url(x)",
+      extra: "#ffffff",
+    });
+    expect(invalid.error?.issues.map(({ path }) => path)).toEqual(
+      expect.arrayContaining([["ring"], ["card"], ["border"], ["primary"], []]),
+    );
   });
 
   it("rejects custom themes using built-in IDs or same-polarity variants", () => {
@@ -105,13 +101,23 @@ describe("theme contracts", () => {
       appearance: "dark" as const,
       colors: sampleColors,
     };
-    expect(
-      themeConfigSchema.safeParse({
-        lightThemeId: "default",
-        darkThemeId: "custom-a",
-        customThemes: [theme, { ...theme, name: "Duplicate" }],
-      }).success,
-    ).toBe(false);
+    const customThemes = Array.from({ length: 24 }, (_, index) => ({
+      ...theme,
+      id: `custom-${index}`,
+    }));
+    const config = {
+      lightThemeId: "default",
+      darkThemeId: "custom-0",
+      customThemes,
+    };
+    expect(themeConfigSchema.safeParse(config).success).toBe(true);
+    const invalid = themeConfigSchema.safeParse({
+      ...config,
+      customThemes: [...customThemes, customThemes[0]],
+    });
+    expect(invalid.error?.issues.map(({ path }) => path)).toEqual(
+      expect.arrayContaining([["customThemes"], ["customThemes", 24, "id"]]),
+    );
   });
 
   it("requires at least one field in updateThemePreferenceSchema and keeps backward compatibility", () => {

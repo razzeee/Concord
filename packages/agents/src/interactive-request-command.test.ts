@@ -396,75 +396,6 @@ test("aborting a Workbench thread while request_command is parked invokes cancel
   }
 });
 
-test("aborting a multiplayer Workbench thread attributes cancelCommand to the aborting user", async () => {
-  const storageDir = await mkdtemp(
-    join(tmpdir(), "concord-req-cmd-abort-actor-"),
-  );
-  const config = { storageDir, model: "fixture", provider: "fixture" };
-  const command = {
-    executable: "pnpm",
-    arguments: ["test"],
-    workingDirectory: ".",
-  };
-  const commandId = crypto.randomUUID();
-  const userA = crypto.randomUUID();
-  const userB = crypto.randomUUID();
-
-  const models = await pi.createConfiguredModelsWithStore(config);
-  const faux = fauxProvider({
-    provider: config.provider,
-    models: [{ id: config.model }],
-  });
-  faux.setResponses([
-    fauxAssistantMessage(fauxToolCall("request_command", command), {
-      stopReason: "toolUse",
-    }),
-  ]);
-  models.models.setProvider(faux.provider);
-  const provider = vi
-    .spyOn(pi, "createConfiguredModelsWithStore")
-    .mockResolvedValue(models);
-
-  const env = new NodeExecutionEnv({ cwd: storageDir });
-  const requestCommand = vi.fn().mockResolvedValue({
-    id: commandId,
-    status: "waiting_for_approval",
-  });
-  const cancelCommand = vi.fn().mockResolvedValue(undefined);
-
-  let session: Awaited<ReturnType<typeof openInteractivePiSession>> | undefined;
-  try {
-    session = await openInteractivePiSession({
-      ...config,
-      env,
-      requestCommand,
-      cancelCommand,
-    });
-    await session.submit("Run tests", undefined, {
-      id: userA,
-      name: "User A",
-      email: "a@example.com",
-    });
-
-    await waitUntil(async () => {
-      const view = await session!.snapshot();
-      return view.activeTools.some(
-        (tool) => tool.name === "request_command" && tool.status === "sleeping",
-      );
-    });
-
-    await session.abort(userB);
-    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
-
-    expect(cancelCommand).toHaveBeenCalledWith(commandId, userB);
-    expect((await session.snapshot()).busy).toBe(false);
-  } finally {
-    await session?.close();
-    provider.mockRestore();
-    await rm(storageDir, { recursive: true, force: true });
-  }
-});
-
 test("concurrent reset or submit after abort(userB) does not wipe userB's cancelCommand attribution", async () => {
   const storageDir = await mkdtemp(
     join(tmpdir(), "concord-req-cmd-abort-race-"),
@@ -537,6 +468,7 @@ test("concurrent reset or submit after abort(userB) does not wipe userB's cancel
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
 
     expect(cancelCommand).toHaveBeenCalledWith(commandId, userB);
+    expect((await session.snapshot()).busy).toBe(false);
   } finally {
     await session?.close();
     provider.mockRestore();

@@ -153,21 +153,9 @@ describe("createWorkspaceContextLookup", () => {
     });
   });
 
-  test("returns a clear message when no canonical context index exists", async () => {
-    const lookup = createWorkspaceContextLookup(
-      createSelectStub([productWorkspace]) as never,
-      {
-        workspaceId: "ws-1",
-        latestContextRun: async () => null,
-      },
-    );
-    const res = await lookup({ action: "list" });
-    expect(res.isError).toBeUndefined();
-    expect(res.text).toContain("No indexed canonical context repository");
-  });
-
-  test("lists and searches artifacts with SQL-level type filtering", async () => {
+  test("lists and searches artifacts by type once a context index is available", async () => {
     const db = createSelectStub([
+      productWorkspace,
       productWorkspace,
       [
         {
@@ -192,9 +180,15 @@ describe("createWorkspaceContextLookup", () => {
     ]);
     const lookup = createWorkspaceContextLookup(db as never, {
       workspaceId: "ws-1",
-      latestContextRun: async () => run,
+      latestContextRun: vi
+        .fn()
+        .mockResolvedValueOnce(null)
+        .mockResolvedValue(run),
     });
 
+    const empty = await lookup({ action: "list" });
+    expect(empty.isError).toBeUndefined();
+    expect(empty.text).toContain("No indexed canonical context repository");
     const searched = await lookup({
       action: "search",
       query: "billing",

@@ -62,20 +62,20 @@ function themeHarness(initialDark = false) {
 
 describe("account theme controller", () => {
   test("system follows operating-system changes until an explicit preference is selected", () => {
-    const harness = themeHarness(false);
+    const harness = themeHarness(true);
     const controller = createThemeController(
       harness.root,
       () => harness.media,
       harness.themeColor,
-      harness.storage,
     );
 
+    expect(harness.hasListener()).toBe(true);
     controller.apply("system");
-    expect(harness.isDark()).toBe(false);
+    expect(harness.isDark()).toBe(true);
     expect(harness.root.dataset.themePreference).toBe("system");
     expect(harness.root.dataset.themeId).toBe("default");
-    harness.changeSystem(true);
-    expect(harness.isDark()).toBe(true);
+    harness.changeSystem(false);
+    expect(harness.isDark()).toBe(false);
 
     controller.apply("light");
     harness.changeSystem(true);
@@ -87,14 +87,6 @@ describe("account theme controller", () => {
     expect(harness.isDark()).toBe(true);
     expect(harness.root.style.colorScheme).toBe("dark");
     expect(harness.themeColor.content).toBe("#141415");
-  });
-
-  test("applies the operating-system theme immediately", () => {
-    const harness = themeHarness(true);
-    const controller = createThemeController(harness.root, () => harness.media);
-    expect(harness.hasListener()).toBe(true);
-    controller.apply("system");
-    expect(harness.isDark()).toBe(true);
   });
 
   test("applies paired light/dark presets, clears inline vars on default, and writes boot cache", () => {
@@ -152,7 +144,7 @@ describe("account theme controller", () => {
     const controller = createThemeController(
       harness.root,
       () => harness.media,
-      harness.themeColor,
+      undefined,
       harness.storage,
     );
 
@@ -164,6 +156,8 @@ describe("account theme controller", () => {
         customThemes: [],
       },
     });
+    const savedTheme = harness.storage.getItem(THEME_BOOT_STORAGE_KEY);
+    expect(savedTheme).not.toBeNull();
     expect(harness.props.get("--background")).toBe("#2e3440");
 
     const previewColors = deriveThemeColors("light", "#fff8ee", "#e11d48");
@@ -175,6 +169,7 @@ describe("account theme controller", () => {
     expect(harness.isDark()).toBe(false);
     expect(harness.root.dataset.themeId).toBe("preview-custom");
     expect(harness.props.get("--background")).toBe("#fff8ee");
+    expect(harness.storage.getItem(THEME_BOOT_STORAGE_KEY)).toBe(savedTheme);
 
     controller.setPreview(null);
     expect(harness.isDark()).toBe(true);
@@ -186,12 +181,7 @@ describe("account theme controller", () => {
     const harness = themeHarness(true);
     harness.root.dataset.themeId = "catppuccin";
     harness.props.set("--background", "#1e1e2e");
-    const controller = createThemeController(
-      harness.root,
-      () => harness.media,
-      harness.themeColor,
-      harness.storage,
-    );
+    const controller = createThemeController(harness.root, () => harness.media);
 
     controller.apply("dark", {
       persistBootCache: false,

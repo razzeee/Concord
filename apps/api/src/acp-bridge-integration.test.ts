@@ -746,6 +746,12 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         [...first.sessions, ...second.sessions].map((s) => s.sessionId).sort(),
       ).toEqual([threadId, ...fixtures.map((f) => f.id)].sort());
 
+      const invalidCursor = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/workbench/threads?cursor=0000-01-01T00:00:00.000000Z~${threadId}`,
+        headers: { authorization: `Bearer ${secret}` },
+      });
+      expect(invalidCursor.statusCode).toBe(400);
       const revoked = await app.inject({
         method: "DELETE",
         url: `${tokenUrl}/${token.id}`,
@@ -753,7 +759,10 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       });
       expect(revoked.statusCode).toBe(204);
       const denied = await listSessions(3, first.nextCursor);
-      expect(denied.error).toMatchObject({ data: { status: 401 } });
+      expect(denied.error).toMatchObject({
+        code: -32000,
+        data: { status: 401 },
+      });
       expect(denied).not.toHaveProperty("result");
     } finally {
       await driver.close();
@@ -764,25 +773,6 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         ),
       );
     }
-  });
-
-  test("rejects a thread list cursor with a year outside PostgreSQL's date format", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/workbench/threads?cursor=0000-01-01T00:00:00.000000Z~${threadId}`,
-      headers: { authorization: `Bearer ${patSecret}` },
-    });
-    expect(response.statusCode).toBe(400);
-  });
-
-  test("read tokens can page the thread transcript", async () => {
-    const response = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/entries?limit=1`,
-      headers: { authorization: `Bearer ${patSecret}` },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(response.json().items).toBeInstanceOf(Array);
   });
 
   test("accepts a binary attachment with its declared file type", async () => {
@@ -897,6 +887,13 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       expect(options).toContain(ownerPersonalProfileId);
       expect(options).not.toContain(teammatePersonalProfileId);
       expect(driver.bridge.getSession(threadId)?.subscription).not.toBeNull();
+      const entries = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/entries?limit=1`,
+        headers: { authorization: `Bearer ${patSecret}` },
+      });
+      expect(entries.statusCode).toBe(200);
+      expect(entries.json().items).toBeInstanceOf(Array);
     } finally {
       await driver.close();
     }
@@ -1864,34 +1861,6 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       );
     } finally {
       transport.mockRestore();
-      await driver.close();
-    }
-  });
-
-  test("rejects invalid bearer token with ACP auth error -32000", async () => {
-    const driver = createBridgeDriver({
-      url: serverUrl,
-      workspaceId,
-      token: "concord_pat_invalid_secret_value",
-    });
-
-    try {
-      driver.send({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "session/list",
-        params: {},
-      });
-      const errRes = await driver.waitForMessage((m) => m.id === 1);
-      expect(errRes).toMatchObject({
-        jsonrpc: "2.0",
-        id: 1,
-        error: {
-          code: -32000,
-          data: { status: 401 },
-        },
-      });
-    } finally {
       await driver.close();
     }
   });

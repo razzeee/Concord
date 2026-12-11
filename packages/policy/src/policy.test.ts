@@ -43,6 +43,7 @@ const profiles: [Capability[]][] = [
   [["core", "product"]],
   [["core", "design"]],
   [["core", "delivery"]],
+  [["core", "product", "design", "delivery"]],
 ];
 
 const requiredCapabilities: Partial<Record<WorkspaceAction, Capability>> = {
@@ -52,18 +53,6 @@ const requiredCapabilities: Partial<Record<WorkspaceAction, Capability>> = {
 };
 
 describe("workspace policy", () => {
-  test.each(
-    Object.entries(expectedActions) as [WorkspaceRole, WorkspaceAction[]][],
-  )("grants the documented actions to %s", (role, actions) => {
-    const capabilities: Capability[] = [
-      "core",
-      "product",
-      "design",
-      "delivery",
-    ];
-    expect(getWorkspaceActions([role], capabilities)).toEqual(actions);
-  });
-
   test("combines role grants without duplicating actions or enabling disabled capabilities", () => {
     expect(
       getWorkspaceActions(
