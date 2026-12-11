@@ -44,6 +44,8 @@ jobs:
         run: pnpm format:check
       - name: Lint with Oxlint
         run: pnpm lint "$CHECK_BASE"
+      - name: Lint web design system
+        run: pnpm lint:ui
       - run: pnpm build
       - run: pnpm check
       - name: Check generated API spec and client

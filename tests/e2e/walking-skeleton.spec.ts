@@ -218,10 +218,10 @@ test("administrator creates a workspace and replays its durable activity", async
     ),
   ).toBeVisible();
   const contextSource = page
-    .locator(".repository-card")
+    .getByRole("article")
     .filter({ hasText: "Context repository" });
   const applicationSource = page
-    .locator(".repository-card")
+    .getByRole("article")
     .filter({ hasText: "Primary application" });
   await expect(
     contextSource.getByText("Current", { exact: true }),
@@ -473,9 +473,7 @@ test("administrator creates a workspace and replays its durable activity", async
     .click();
   await page.getByLabel("Email").fill(memberEmail);
   await page.getByRole("button", { name: "Add member" }).click();
-  const memberRow = page
-    .locator(".member-list article")
-    .filter({ hasText: memberEmail });
+  const memberRow = page.getByRole("article").filter({ hasText: memberEmail });
   await expect(memberRow).toBeVisible();
   const productOwner = memberRow.getByRole("checkbox", {
     name: "Product owner",
@@ -518,7 +516,7 @@ test("administrator creates a workspace and replays its durable activity", async
     .getByRole("link", { name: "Members" })
     .click();
   await page
-    .locator(".member-list article")
+    .getByRole("article")
     .filter({ hasText: memberEmail })
     .getByRole("button", { name: "Remove" })
     .click();
@@ -527,7 +525,7 @@ test("administrator creates a workspace and replays its durable activity", async
     .getByRole("button", { name: "Remove member" })
     .click();
   await expect(
-    page.locator(".member-list article").filter({ hasText: memberEmail }),
+    page.getByRole("article").filter({ hasText: memberEmail }),
   ).toHaveCount(0);
 
   const hasHorizontalOverflow = await page.evaluate(
@@ -592,10 +590,10 @@ test("owner publishes a context draft through Forgejo review", async ({
     .getByRole("link", { name: "Sources", exact: true })
     .click();
   const contextSource = page
-    .locator(".repository-card")
+    .getByRole("article")
     .filter({ hasText: "Context repository" });
   const applicationSource = page
-    .locator(".repository-card")
+    .getByRole("article")
     .filter({ hasText: "Primary application" });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible(
     { timeout: 20_000 },

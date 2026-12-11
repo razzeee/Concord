@@ -88,7 +88,7 @@ To resume a pending Workbench question after a restore, recover its journal and 
 
 ## Checks and tests
 
-Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, and `pnpm lint` before submitting changes. Use `pnpm format` to fix formatting. Oxlint checks tracked files changed since the branch diverged from `origin/main`. Stage new files to include them. To lint staged files before each commit, run `git config core.hooksPath .githooks`.
+Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, and `pnpm lint:ui` before submitting changes. Use `pnpm format` to fix formatting. `pnpm lint` checks tracked files changed since the branch diverged from `origin/main`. Stage new files to include them. `pnpm lint:ui` checks web source against the Tailwind theme, including when a theme change affects unmodified components. To lint staged files before each commit, run `git config core.hooksPath .githooks`.
 
 | When                                      | Command                                                                                                                                                                                    |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
