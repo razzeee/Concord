@@ -415,6 +415,89 @@ const savedDocument = {
   },
 };
 
+test("lists the workspace default repository once and preserves an existing pin until cleared", async ({
+  page,
+}) => {
+  const primaryId = "2ec2e12b-826b-4eb8-a51b-49912c035be3";
+  const secondaryId = "2ec2e12b-826b-4eb8-a51b-49912c035be4";
+  const draft = {
+    ...savedDocument,
+    path: "context/product/stories/refund-receipt.md",
+    artifact: {
+      ...savedDocument.artifact,
+      id: "story-refund-receipt",
+      type: "story",
+      title: "Send a refund receipt",
+      markdown:
+        "## Description\nSend a receipt.\n\n## Acceptance criteria\nThe receipt shows the refund.\n",
+      targetRepositoryId: primaryId,
+    },
+  };
+  await page.route(`**${base}/repositories`, (route) =>
+    route.fulfill({
+      json: [
+        {
+          id: primaryId,
+          kind: "primary_application",
+          provider: { fullName: "shop/web" },
+        },
+        {
+          id: secondaryId,
+          kind: "application",
+          provider: { fullName: "shop/api" },
+        },
+      ],
+    }),
+  );
+  for (const id of [draftId, draftNumber])
+    await page.route(`**${base}/drafts/${id}`, (route) => {
+      if (route.request().method() === "PATCH") {
+        draft.artifact = {
+          ...draft.artifact,
+          ...route.request().postDataJSON(),
+        };
+        draft.updatedAt = new Date(
+          Date.parse(draft.updatedAt) + 1000,
+        ).toISOString();
+      }
+      return route.fulfill({ json: draft });
+    });
+
+  await page.goto(`/product-workspace/drafts/${draftNumber}`);
+  const target = page.getByLabel("Target repository");
+  await expect(target.locator("option")).toHaveText([
+    "shop/web, workspace default",
+    "shop/api",
+  ]);
+  await expect(target).toHaveValue(primaryId);
+  await page
+    .getByLabel("Title", { exact: true })
+    .fill("Email a refund receipt");
+  const save = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (res) =>
+          res.request().method() === "PATCH" &&
+          res.url().endsWith(`/drafts/${draftId}`),
+      ),
+      page.getByRole("button", { name: "Save draft", exact: true }).click(),
+    ]);
+    expect(response.ok()).toBe(true);
+    await expect(
+      page.getByRole("main").getByText("Draft saved", { exact: true }),
+    ).toBeVisible();
+    return response.request().postDataJSON().targetRepositoryId;
+  };
+  expect(await save()).toBe(primaryId);
+
+  await page.getByRole("button", { name: "Follow workspace default" }).click();
+  await expect(target).toHaveValue("");
+  await target.selectOption(secondaryId);
+  await expect(target).toHaveValue(secondaryId);
+  await target.selectOption("");
+  expect(await save()).toBeNull();
+});
+
 test("shows the receipt when a recovered shared draft was already submitted", async ({
   page,
 }) => {
