@@ -1751,10 +1751,15 @@ describe.skipIf(!url)(
             );
             reviewState = "open";
             push.mockClear();
-            const pushed = await post(`${threadPath}/push-pr`, {});
+            const pushed = await post(
+              `${threadPath}/push-pr`,
+              {},
+              teammateCookie,
+            );
             expect(pushed.statusCode, pushed.body).toBe(200);
             expect(push).toHaveBeenCalledExactlyOnceWith(
               expect.objectContaining({
+                author: { name: "PAT Teammate", email: teammateEmail },
                 branch: "proposed",
                 expectedBranchHead: proposed,
                 repositoryUrl: `${baseUrl}/${repo.fullName}.git`,

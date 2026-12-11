@@ -60,6 +60,7 @@ async function runGit(
   opts: {
     cwd?: string;
     auth?: { username: string; token: string };
+    author?: { name: string; email: string };
     timeoutMs?: number;
   } = {},
 ): Promise<string> {
@@ -73,6 +74,14 @@ async function runGit(
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
+      ...(opts.author
+        ? {
+            GIT_AUTHOR_NAME: opts.author.name,
+            GIT_AUTHOR_EMAIL: opts.author.email,
+            GIT_COMMITTER_NAME: opts.author.name,
+            GIT_COMMITTER_EMAIL: opts.author.email,
+          }
+        : {}),
       ...(opts.auth
         ? {
             CONCORD_GIT_AUTH_HEADER: authHeader(
@@ -322,6 +331,7 @@ export async function commitAndPushWorktree(input: {
   repositoryUrl: string;
   branch: string;
   commitMessage: string;
+  author: { name: string; email: string };
   username: string;
   token: string;
   expectedBranchHead?: string | undefined;
@@ -335,6 +345,7 @@ export async function commitAndPushWorktree(input: {
     await runGit(["add", "-A"], { cwd: input.worktreePath });
     await runGit(["commit", "-m", input.commitMessage], {
       cwd: input.worktreePath,
+      author: input.author,
     });
     committed = true;
   }
