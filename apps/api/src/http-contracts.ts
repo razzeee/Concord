@@ -913,6 +913,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.createStoryImportRequestSchema,
   ),
   "POST /imports/:importId/cancel": response(200, c.workspaceImportRunSchema),
+  "POST /imports/:importId/recover-review": noContent,
   "GET /pull-requests/:number/diff": read(
     object({
       pullRequestNumber: number,

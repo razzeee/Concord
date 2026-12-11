@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdImports200ImportsItemApplicationIndexStatus } from './getApiWorkspacesWorkspaceIdImports200ImportsItemApplicationIndexStatus';
+import type { GetApiWorkspacesWorkspaceIdImports200ImportsItemContextIndexStatus } from './getApiWorkspacesWorkspaceIdImports200ImportsItemContextIndexStatus';
 import type { GetApiWorkspacesWorkspaceIdImports200ImportsItemKind } from './getApiWorkspacesWorkspaceIdImports200ImportsItemKind';
 import type { GetApiWorkspacesWorkspaceIdImports200ImportsItemProgress } from './getApiWorkspacesWorkspaceIdImports200ImportsItemProgress';
 import type { GetApiWorkspacesWorkspaceIdImports200ImportsItemProvider } from './getApiWorkspacesWorkspaceIdImports200ImportsItemProvider';
@@ -35,8 +36,11 @@ export type GetApiWorkspacesWorkspaceIdImports200ImportsItem = {
   startedAt: string | null;
   finishedAt: string | null;
   cancelRequestedAt: string | null;
+  canCancel: boolean;
+  canRecoverReview: boolean;
   applicationIndexStatus: GetApiWorkspacesWorkspaceIdImports200ImportsItemApplicationIndexStatus;
   applicationIndexErrorCode: string | null;
   currentIndexErrorCode: string | null;
   browsableRevision: string | null;
+  contextIndexStatus: GetApiWorkspacesWorkspaceIdImports200ImportsItemContextIndexStatus;
 };

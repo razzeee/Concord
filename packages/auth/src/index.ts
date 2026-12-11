@@ -205,9 +205,14 @@ export async function loadWorkspaceAccess(
   executor: SqlExecutor,
   userId: string,
   workspaceId: string,
-  options: { forUpdate?: boolean } = {},
+  options: { forUpdate?: boolean | "no key" } = {},
 ) {
-  const lock = options.forUpdate ? sql` for update` : sql``;
+  const lock =
+    options.forUpdate === "no key"
+      ? sql` for no key update`
+      : options.forUpdate
+        ? sql` for update`
+        : sql``;
   const workspace = await executor.execute<{
     capabilities: Capability[];
     archivedAt: Date | null;

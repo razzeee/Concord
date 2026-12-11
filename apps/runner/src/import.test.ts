@@ -522,29 +522,37 @@ describe("runner workspace import endpoints", () => {
       ).stdout,
     ).toBe("Check the change.");
 
-    const staleRes = await app.inject({
-      method: "POST",
-      url: "/repositories/publish-batch",
-      headers,
-      payload: {
-        url: target.bare,
-        ref: "main",
-        baseRevision: target.seedRevision,
-        operationId: crypto.randomUUID(),
-        branch: `concord/imports/${crypto.randomUUID()}`,
-        advanceSource: true,
-        message: "Stale direct import",
-        authorName: "Concord Bot",
-        authorEmail: "bot@concord.invalid",
-        files: [
-          {
-            path: "context/product/stories/gh-4-stale.md",
-            content: "# Stale\n",
-          },
-        ],
-      },
-    });
+    const runner = app;
+    const publish = (ref: string) =>
+      runner.inject({
+        method: "POST",
+        url: "/repositories/publish-batch",
+        headers,
+        payload: {
+          url: target.bare,
+          ref,
+          baseRevision: target.seedRevision,
+          operationId: crypto.randomUUID(),
+          branch: `concord/imports/${crypto.randomUUID()}`,
+          advanceSource: true,
+          message: "Stale direct import",
+          authorName: "Concord Bot",
+          authorEmail: "bot@concord.invalid",
+          files: [
+            {
+              path: "context/product/stories/gh-4-stale.md",
+              content: "# Stale\n",
+            },
+          ],
+        },
+      });
+    const staleRes = await publish("main");
     expect(staleRes.statusCode).toBe(409);
     expect(staleRes.json().error.code).toBe("stale_base");
+    const missingBranch = await publish("missing-branch");
+    expect(missingBranch.statusCode).toBe(422);
+    expect(missingBranch.json().error.code).toBe(
+      "publication_preparation_failed",
+    );
   });
 });

@@ -1,7 +1,18 @@
-import { createHash } from "node:crypto";
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
-import { recordAudit } from "@concord/audit";
 import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { recordAudit } from "@concord/audit";
+import { loadWorkspaceAccess } from "@concord/auth";
+import {
+  cancellableWorkspaceImportStages,
   omitUndefined,
   type Capability,
   type WorkspaceImportSourceConfig,
@@ -9,8 +20,8 @@ import {
 } from "@concord/contracts";
 import {
   createDatabase,
+  enqueueRepositoryReindex,
   gitForgeConnections,
-  jobOutbox,
   repositoryConnections,
   repositoryRevisions,
   users,
@@ -21,15 +32,19 @@ import {
 import {
   decryptRepositoryCredential,
   gitForgeCommitUrl,
+  GitForgeError,
+  GitForgePullRequestRejectedError,
   parseGitForgeType,
   RepositoryImportError,
   RepositoryPublicationError,
   type ForgejoProvider,
+  type GitForgePullRequest,
   type RepositoryBatchPublisher,
   type RepositoryImporter,
   type RepositoryRefsInspector,
   type RepositorySnapshotReader,
 } from "@concord/git";
+import { decideWorkspaceAction } from "@concord/policy";
 import { fetchGitHubIssues } from "./imports/github.js";
 import { fetchJiraIssues } from "./imports/jira.js";
 import { fetchGitLabIssues } from "./imports/gitlab.js";
@@ -40,6 +55,19 @@ import {
 } from "./imports/types.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type ImportRow = typeof workspaceImports.$inferSelect;
+type ImportJob = Pick<ImportRow, "workspaceId"> & { importId: string };
+const preparationStages: ImportRow["stage"][] = [
+  ...cancellableWorkspaceImportStages,
+];
+
+function ownedImport(row: ImportRow) {
+  return and(
+    eq(workspaceImports.id, row.id),
+    sql`${workspaceImports.progress}->>'attemptId' is not distinct from ${row.progress.attemptId ?? null}`,
+  );
+}
 
 export interface WorkspaceImportWorkerDeps {
   encryptionKey: string;
@@ -57,18 +85,8 @@ export interface WorkspaceImportWorkerDeps {
     "isCancelled" | "onProgress"
   >;
   canRetryTransient?: boolean;
-}
-
-function deterministicOperationId(
-  queue: string,
-  connectionId: string,
-  revision: string,
-): string {
-  const hash = createHash("sha256")
-    .update(`${queue}:${connectionId}:${revision}`)
-    .digest("hex");
-  const variant = ((Number.parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
-  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  canResumePublication?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function sweepExpiredImportCredentials(
@@ -91,6 +109,8 @@ export async function sweepExpiredImportCredentials(
       .where(
         and(
           inArray(workspaceImports.status, ["queued", "running"]),
+          inArray(workspaceImports.stage, cancellableWorkspaceImportStages),
+          isNull(workspaceImports.cancelRequestedAt),
           isNotNull(workspaceImports.credentialEncrypted),
           lt(workspaceImports.credentialExpiresAt, now),
         ),
@@ -172,48 +192,72 @@ async function isCancelRequested(
 
 async function failImport(
   db: Database,
-  row: typeof workspaceImports.$inferSelect,
+  row: ImportRow,
+  errorCode: string,
+  errorMessage: string,
+  summaryOverride?: WorkspaceImportSummary | null,
+) {
+  const failed = await db.transaction((tx) =>
+    writeImportFailure(tx, row, errorCode, errorMessage, summaryOverride),
+  );
+  if (!failed) await cancelImport(db, row);
+}
+
+async function writeImportFailure(
+  tx: Transaction,
+  row: ImportRow,
   errorCode: string,
   errorMessage: string,
   summaryOverride?: WorkspaceImportSummary | null,
 ) {
   const now = new Date();
-  await db.transaction(async (tx) => {
-    await tx
-      .update(workspaceImports)
-      .set({
-        status: "failed",
-        stage: "failed",
-        errorCode,
-        errorMessage,
-        ...(summaryOverride !== undefined ? { summary: summaryOverride } : {}),
-        credentialEncrypted: null,
-        finishedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(workspaceImports.id, row.id));
+  const [failed] = await tx
+    .update(workspaceImports)
+    .set({
+      status: "failed",
+      stage: "failed",
+      errorCode,
+      errorMessage,
+      ...(summaryOverride !== undefined ? { summary: summaryOverride } : {}),
+      progress: sql`${workspaceImports.progress} - 'attemptId'`,
+      credentialEncrypted: null,
+      finishedAt: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        ownedImport(row),
+        inArray(workspaceImports.status, ["queued", "running"]),
+        or(
+          isNull(workspaceImports.cancelRequestedAt),
+          notInArray(workspaceImports.stage, preparationStages),
+        ),
+      ),
+    )
+    .returning({ id: workspaceImports.id });
+  if (!failed) return false;
 
-    await recordAudit(tx, {
-      workspaceId: row.workspaceId,
-      actorId: row.createdByUserId,
-      action: `workspace_import.${row.kind}.failed`,
-      targetType: "workspace_import",
-      targetId: row.id,
-      requestId: row.id,
-      outcome: "failed",
-      metadata: {
-        kind: row.kind,
-        provider: row.provider,
-        errorCode,
-        ...(row.sourceConfig.sourceUrl
-          ? { sourceUrl: row.sourceConfig.sourceUrl }
-          : {}),
-        ...(row.sourceConfig.replaceExisting !== undefined
-          ? { replaceExisting: row.sourceConfig.replaceExisting }
-          : {}),
-      },
-    });
+  await recordAudit(tx, {
+    workspaceId: row.workspaceId,
+    actorId: row.createdByUserId,
+    action: `workspace_import.${row.kind}.failed`,
+    targetType: "workspace_import",
+    targetId: row.id,
+    requestId: row.id,
+    outcome: "failed",
+    metadata: {
+      kind: row.kind,
+      provider: row.provider,
+      errorCode,
+      ...(row.sourceConfig.sourceUrl
+        ? { sourceUrl: row.sourceConfig.sourceUrl }
+        : {}),
+      ...(row.sourceConfig.replaceExisting !== undefined
+        ? { replaceExisting: row.sourceConfig.replaceExisting }
+        : {}),
+    },
   });
+  return true;
 }
 
 async function cancelImport(
@@ -222,7 +266,7 @@ async function cancelImport(
 ) {
   const now = new Date();
   await db.transaction(async (tx) => {
-    await tx
+    const [cancelled] = await tx
       .update(workspaceImports)
       .set({
         status: "cancelled",
@@ -231,7 +275,16 @@ async function cancelImport(
         finishedAt: now,
         updatedAt: now,
       })
-      .where(eq(workspaceImports.id, row.id));
+      .where(
+        and(
+          eq(workspaceImports.id, row.id),
+          inArray(workspaceImports.status, ["queued", "running"]),
+          inArray(workspaceImports.stage, cancellableWorkspaceImportStages),
+          isNotNull(workspaceImports.cancelRequestedAt),
+        ),
+      )
+      .returning({ id: workspaceImports.id });
+    if (!cancelled) return;
 
     await recordAudit(tx, {
       workspaceId: row.workspaceId,
@@ -246,6 +299,54 @@ async function cancelImport(
         provider: row.provider,
       },
     });
+  });
+}
+
+async function beginPublication(
+  db: Database,
+  row: ImportRow,
+  stage: "pushing" | "publishing",
+  changes: Partial<Pick<ImportRow, "summary" | "credentialEncrypted">>,
+) {
+  const [started] = await db
+    .update(workspaceImports)
+    .set({ ...changes, stage, updatedAt: new Date() })
+    .where(
+      and(
+        ownedImport(row),
+        eq(workspaceImports.status, "running"),
+        inArray(workspaceImports.stage, cancellableWorkspaceImportStages),
+        isNull(workspaceImports.cancelRequestedAt),
+      ),
+    )
+    .returning({ id: workspaceImports.id });
+  return Boolean(started);
+}
+
+function preparingImport(row: ImportRow) {
+  return and(
+    ownedImport(row),
+    inArray(workspaceImports.status, ["queued", "running"]),
+    inArray(workspaceImports.stage, cancellableWorkspaceImportStages),
+    isNull(workspaceImports.cancelRequestedAt),
+  );
+}
+
+async function mutateCodeImportRepository(
+  db: Database,
+  row: ImportRow,
+  signal: AbortSignal | undefined,
+  mutate: () => Promise<void>,
+) {
+  return db.transaction(async (tx) => {
+    const [active] = await tx
+      .select({ id: workspaceImports.id })
+      .from(workspaceImports)
+      .where(and(ownedImport(row), eq(workspaceImports.status, "running")))
+      .for("update");
+    if (!active || signal?.aborted) return false;
+    await mutate();
+    return true;
   });
 }
 
@@ -404,7 +505,7 @@ async function runCodeImport(
       stage: "fetching",
       updatedAt: new Date(),
     })
-    .where(eq(workspaceImports.id, row.id));
+    .where(preparingImport(row));
 
   if (await isCancelRequested(db, row.id)) {
     await cancelImport(db, row);
@@ -418,14 +519,12 @@ async function runCodeImport(
     previousRevision,
     pushStarted: false,
   };
-  await db
-    .update(workspaceImports)
-    .set({
-      stage: "pushing",
-      summary: prePushSummary,
-      updatedAt: new Date(),
-    })
-    .where(eq(workspaceImports.id, row.id));
+  if (
+    !(await beginPublication(db, row, "pushing", { summary: prePushSummary }))
+  ) {
+    await cancelImport(db, row);
+    return;
+  }
 
   let imported;
   try {
@@ -439,51 +538,75 @@ async function runCodeImport(
       seedRevision,
     });
   } catch (error) {
-    const pushFailed =
+    const pushUnconfirmed =
       !(error instanceof RepositoryImportError) ||
-      error.code === "repository_push_failed";
-    if (pushFailed) {
+      ![
+        "blocked_source_host",
+        "empty_source_repository",
+        "invalid_request",
+        "invalid_source_url",
+        "repository_not_empty",
+        "repository_unavailable",
+        "source_capacity_exhausted",
+        "unauthorized",
+      ].includes(error.code);
+    if (pushUnconfirmed) {
       await db
         .update(workspaceImports)
         .set({
           summary: { ...prePushSummary, pushStarted: true },
           updatedAt: new Date(),
         })
-        .where(eq(workspaceImports.id, row.id));
+        .where(ownedImport(row));
     }
     throw error;
   }
 
-  await db
+  const [updating] = await db
     .update(workspaceImports)
     .set({
       stage: "updating_repository",
       summary: { ...prePushSummary, pushStarted: true },
       progress: {
+        ...row.progress,
         branchCount: imported.branchCount,
         tagCount: imported.tagCount,
       },
       updatedAt: new Date(),
     })
-    .where(eq(workspaceImports.id, row.id));
+    .where(and(ownedImport(row), eq(workspaceImports.status, "running")))
+    .returning({ id: workspaceImports.id });
+  if (!updating) return;
 
   if (
     forgejoProvider?.updateRepositoryDefaultBranch &&
     repo.fullName &&
     imported.defaultBranch !== previousDefaultBranch
   ) {
-    await forgejoProvider.updateRepositoryDefaultBranch(
-      repo.fullName,
-      imported.defaultBranch,
-    );
+    const fullName = repo.fullName;
+    if (
+      !(await mutateCodeImportRepository(db, row, deps.signal, async () => {
+        await forgejoProvider?.updateRepositoryDefaultBranch?.(
+          fullName,
+          imported.defaultBranch,
+        );
+      }))
+    )
+      return;
   }
 
   const now = new Date();
   let nextSourceGeneration = repo.sourceGeneration + 1;
-  await db.transaction(async (tx) => {
+  const updatedRepository = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`repository:${repo.id}`}))`,
     );
+    const [active] = await tx
+      .select({ id: workspaceImports.id })
+      .from(workspaceImports)
+      .where(and(ownedImport(row), eq(workspaceImports.status, "running")))
+      .for("update");
+    if (!active) return false;
     const [current] = await tx
       .select()
       .from(repositoryConnections)
@@ -534,36 +657,17 @@ async function runCodeImport(
       })
       .onConflictDoNothing();
 
-    const reindexOpId = deterministicOperationId(
-      "application-reindex",
-      current.id,
+    await enqueueRepositoryReindex(
+      tx,
+      { ...current, generation: nextGeneration },
       imported.revision,
     );
-    const reindexPayload = {
-      workspaceId: current.workspaceId,
-      connectionId: current.id,
-      generation: nextGeneration,
-      revision: imported.revision,
-      operationId: reindexOpId,
-    };
-    await tx
-      .insert(jobOutbox)
-      .values({
-        id: reindexOpId,
-        queue: "application-reindex",
-        payload: reindexPayload,
-      })
-      .onConflictDoUpdate({
-        target: jobOutbox.id,
-        set: {
-          queue: "application-reindex",
-          payload: reindexPayload,
-          dispatchedAt: null,
-        },
-      });
+    return true;
   });
+  if (!updatedRepository) return;
 
   if (repo.fullName && forgejoProvider) {
+    const fullName = repo.fullName;
     const importedBranchSet = new Set(imported.branches);
     const importedTagSet = new Set(imported.tags);
 
@@ -572,10 +676,15 @@ async function runCodeImport(
       previousDefaultBranch &&
       !importedBranchSet.has(previousDefaultBranch)
     ) {
-      await forgejoProvider.deleteRepositoryBranch(
-        repo.fullName,
-        previousDefaultBranch,
-      );
+      if (
+        !(await mutateCodeImportRepository(db, row, deps.signal, async () => {
+          await forgejoProvider?.deleteRepositoryBranch?.(
+            fullName,
+            previousDefaultBranch,
+          );
+        }))
+      )
+        return;
     }
 
     if (replaceExisting) {
@@ -585,14 +694,40 @@ async function runCodeImport(
             !importedBranchSet.has(b.name) &&
             b.name !== previousDefaultBranch
           ) {
-            await forgejoProvider.deleteRepositoryBranch(repo.fullName, b.name);
+            if (
+              !(await mutateCodeImportRepository(
+                db,
+                row,
+                deps.signal,
+                async () => {
+                  await forgejoProvider?.deleteRepositoryBranch?.(
+                    fullName,
+                    b.name,
+                  );
+                },
+              ))
+            )
+              return;
           }
         }
       }
       if (forgejoProvider.deleteRepositoryTag) {
         for (const t of existingTags) {
           if (!importedTagSet.has(t.name)) {
-            await forgejoProvider.deleteRepositoryTag(repo.fullName, t.name);
+            if (
+              !(await mutateCodeImportRepository(
+                db,
+                row,
+                deps.signal,
+                async () => {
+                  await forgejoProvider?.deleteRepositoryTag?.(
+                    fullName,
+                    t.name,
+                  );
+                },
+              ))
+            )
+              return;
           }
         }
       }
@@ -613,13 +748,14 @@ async function runCodeImport(
   };
 
   await db.transaction(async (tx) => {
-    await tx
+    const [finished] = await tx
       .update(workspaceImports)
       .set({
         status: "succeeded",
         stage: "completed",
         summary: finalSummary,
         progress: {
+          ...row.progress,
           branchCount: imported.branchCount,
           tagCount: imported.tagCount,
         },
@@ -627,7 +763,10 @@ async function runCodeImport(
         finishedAt: now,
         updatedAt: now,
       })
-      .where(eq(workspaceImports.id, row.id));
+      .where(and(ownedImport(row), eq(workspaceImports.status, "running")))
+      .returning({ id: workspaceImports.id });
+    if (!finished) return;
+    deps.signal?.throwIfAborted();
 
     await recordAudit(tx, {
       workspaceId: row.workspaceId,
@@ -649,6 +788,7 @@ async function runCodeImport(
         tagCount: imported.tagCount,
       },
     });
+    deps.signal?.throwIfAborted();
   });
 }
 
@@ -762,7 +902,7 @@ async function runStoryImport(
   await db
     .update(workspaceImports)
     .set({ stage: "fetching_issues", updatedAt: new Date() })
-    .where(eq(workspaceImports.id, row.id));
+    .where(preparingImport(row));
 
   const fetchOpts: ProviderFetchOptions = {
     ...deps.providerFetchOptions,
@@ -771,10 +911,10 @@ async function runStoryImport(
       await db
         .update(workspaceImports)
         .set({
-          progress: { fetchedCount },
+          progress: { ...row.progress, fetchedCount },
           updatedAt: new Date(),
         })
-        .where(eq(workspaceImports.id, row.id));
+        .where(preparingImport(row));
     },
   };
 
@@ -823,7 +963,7 @@ async function runStoryImport(
   await db
     .update(workspaceImports)
     .set({ stage: "mapping", updatedAt: new Date() })
-    .where(eq(workspaceImports.id, row.id));
+    .where(preparingImport(row));
 
   const contextCred = contextRepo.credentialEncrypted
     ? decryptRepositoryCredential(
@@ -849,6 +989,7 @@ async function runStoryImport(
     .update(workspaceImports)
     .set({
       progress: {
+        ...row.progress,
         fetchedCount: records.length,
         mappedCount: batch.files.length,
         importedCount: batch.files.length,
@@ -858,7 +999,7 @@ async function runStoryImport(
       warnings: batch.warnings,
       updatedAt: new Date(),
     })
-    .where(eq(workspaceImports.id, row.id));
+    .where(preparingImport(row));
 
   if (batch.files.length === 0) {
     if (batch.skippedExistingCount === 0) {
@@ -880,91 +1021,263 @@ async function runStoryImport(
       skippedExistingCount: batch.skippedExistingCount,
       warningCount: batch.warnings.length,
     };
-    await db.transaction(async (tx) => {
-      await tx
-        .update(workspaceImports)
-        .set({
-          status: "succeeded",
-          stage: "completed",
-          summary,
-          credentialEncrypted: null,
-          finishedAt: now,
-          updatedAt: now,
-        })
-        .where(eq(workspaceImports.id, row.id));
-
-      await recordAudit(tx, {
-        workspaceId: row.workspaceId,
-        actorId: row.createdByUserId,
-        action: "workspace_import.stories.succeeded",
-        targetType: "workspace_import",
-        targetId: row.id,
-        requestId: row.id,
-        outcome: "succeeded",
-        metadata: {
-          provider: row.provider,
-          publicationMode: workspace.contextPublicationMode,
-          importedFeatureCount: 0,
-          importedStoryCount: 0,
-          skippedExistingCount: batch.skippedExistingCount,
-          warningCount: batch.warnings.length,
-        },
-      });
-    });
+    await finishStoryImport(db, row, summary, now);
     return;
   }
-
-  if (await isCancelRequested(db, row.id)) {
-    await cancelImport(db, row);
-    return;
-  }
-
-  await db
-    .update(workspaceImports)
-    .set({ stage: "publishing", updatedAt: new Date() })
-    .where(eq(workspaceImports.id, row.id));
 
   const reviewBranch = `concord/imports/${row.id}`;
   const isDirect = workspace.contextPublicationMode === "direct";
   const contextRef = contextRepo.ref ?? contextRepo.defaultBranch ?? "main";
-  const published = await deps.batchPublisher({
-    url: contextRepo.url,
-    ref: contextRef,
-    baseRevision: contextRepo.currentRevision,
-    operationId: row.id,
-    branch: reviewBranch,
-    advanceSource: isDirect,
-    message: `Import ${batch.importedFeatureCount} features and ${batch.importedStoryCount} stories from ${row.provider}`,
-    authorName,
-    authorEmail,
-    files: batch.files.map((f) => ({ path: f.path, content: f.content })),
-    credential: contextCred,
-  });
-
-  const now = new Date();
-  let pullRequestNumber: number | undefined;
-  let pullRequestUrl: string | null = null;
-  let commitUrl: string | null = null;
-
-  if (isDirect) {
-    if (forgejoConnection && contextRepo.fullName) {
-      commitUrl = gitForgeCommitUrl(
-        parseGitForgeType(forgejoConnection.provider),
-        forgejoConnection.baseUrl,
-        contextRepo.fullName,
-        published.revision,
+  const title = `Import ${batch.importedFeatureCount} features and ${batch.importedStoryCount} stories from ${row.provider}`;
+  const provider =
+    !isDirect && forgejoConnection
+      ? storyImportForge(forgejoConnection, deps)
+      : null;
+  const summary: WorkspaceImportSummary = {
+    provider: row.provider,
+    baseUrl: config.baseUrl,
+    repository: config.repository,
+    projectKey: config.projectKey,
+    project: config.project,
+    publicationMode: workspace.contextPublicationMode,
+    importedFeatureCount: batch.importedFeatureCount,
+    importedStoryCount: batch.importedStoryCount,
+    skippedExistingCount: batch.skippedExistingCount,
+    warningCount: batch.warnings.length,
+  };
+  const published = await db.transaction(async (tx) => {
+    const access = row.createdByUserId
+      ? await loadWorkspaceAccess(tx, row.createdByUserId, row.workspaceId, {
+          forUpdate: "no key",
+        })
+      : null;
+    const decision = decideWorkspaceAction(
+      access?.roles ?? null,
+      access?.capabilities ?? [],
+      "product.use",
+      access?.archived,
+    );
+    const [policy] = await tx
+      .select({ mode: workspaces.contextPublicationMode })
+      .from(workspaces)
+      .where(eq(workspaces.id, row.workspaceId))
+      .limit(1);
+    if (
+      decision.outcome !== "allow" ||
+      policy?.mode !== workspace.contextPublicationMode
+    ) {
+      throw new ImportProcessingError(
+        "import_publication_changed",
+        "Workspace access or publication settings changed. Retry the import.",
       );
     }
+
+    const [forge] = forgejoConnection
+      ? await tx
+          .select()
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, forgejoConnection.id))
+          .limit(1)
+          .for("update")
+      : [];
+    const [source] = await tx
+      .select()
+      .from(repositoryConnections)
+      .where(eq(repositoryConnections.id, contextRepo.id))
+      .limit(1)
+      .for("update");
+    if (
+      !source ||
+      source.deletedAt ||
+      source.pendingUrl ||
+      source.sourceGeneration !== contextRepo.sourceGeneration ||
+      source.currentRevision !== contextRepo.currentRevision ||
+      source.gitForgeConnectionId !== contextRepo.gitForgeConnectionId ||
+      source.credentialEncrypted !== contextRepo.credentialEncrypted ||
+      (!isDirect &&
+        (forge?.status !== "current" ||
+          forge.generation !== forgejoConnection?.generation))
+    ) {
+      throw new ImportProcessingError(
+        "context_repository_changed",
+        "The context source changed. Retry the import.",
+      );
+    }
+    if (
+      !(await beginPublication(db, row, "publishing", {
+        credentialEncrypted: null,
+      }))
+    )
+      return null;
+
+    const result = await deps.batchPublisher({
+      url: contextRepo.url!,
+      ref: contextRef,
+      baseRevision: contextRepo.currentRevision!,
+      operationId: row.id,
+      branch: reviewBranch,
+      advanceSource: isDirect,
+      message: title,
+      authorName,
+      authorEmail,
+      files: batch.files.map((f) => ({ path: f.path, content: f.content })),
+      credential: contextCred,
+    });
+    if (!isDirect && forgejoConnection && provider && contextRepo.fullName) {
+      const reviewSummary = {
+        ...summary,
+        commitSha: result.revision,
+        reviewBranch,
+        reviewCreateStarted: false,
+        ...(row.provider === "gitlab" && {
+          projectReferences: [
+            ...new Set(
+              records.flatMap((record) => record.projectReferences ?? []),
+            ),
+          ],
+        }),
+        reviewSource: {
+          connectionId: forgejoConnection.id,
+          forgeUrl: forgejoConnection.baseUrl,
+          provider: forgejoConnection.provider,
+          fullName: contextRepo.fullName,
+          ref: contextRef,
+        },
+      };
+      const [checkpoint] = await db
+        .update(workspaceImports)
+        .set({ summary: reviewSummary, updatedAt: new Date() })
+        .where(and(ownedImport(row), eq(workspaceImports.status, "running")))
+        .returning({ id: workspaceImports.id });
+      if (!checkpoint) return null;
+
+      const pr = await provider
+        .ensurePullRequest({
+          fullName: contextRepo.fullName,
+          title,
+          body: [
+            `Automated one-time Story import from **${row.provider}**.`,
+            "",
+            `- Features imported: ${batch.importedFeatureCount}`,
+            `- Stories imported: ${batch.importedStoryCount}`,
+            `- Already-imported items skipped: ${batch.skippedExistingCount}`,
+            `- Warnings: ${batch.warnings.length}`,
+          ].join("\n"),
+          head: reviewBranch,
+          base: contextRef,
+          operationId: row.id,
+          matchOperationOnly: true,
+          beforeCreate: async () => {
+            const [sending] = await db
+              .update(workspaceImports)
+              .set({
+                summary: { ...reviewSummary, reviewCreateStarted: true },
+                updatedAt: new Date(),
+              })
+              .where(
+                and(ownedImport(row), eq(workspaceImports.status, "running")),
+              )
+              .returning({ id: workspaceImports.id });
+            if (!sending)
+              throw new ImportProcessingError(
+                "import_interrupted",
+                "The import stopped before creating the pull request.",
+              );
+          },
+        })
+        .catch((error: unknown) => {
+          if (
+            error instanceof GitForgePullRequestRejectedError ||
+            (error instanceof GitForgeError &&
+              (error.code === "git_forge_permission_denied" ||
+                error.code === "git_forge_credential_revoked"))
+          ) {
+            throw new ImportProcessingError(
+              "review_rejected",
+              "The Git forge rejected the pull request. Check the Git host and branch settings before retrying.",
+            );
+          }
+          throw error;
+        });
+      await writeStoryImportReceipt(
+        tx,
+        row,
+        reviewReceipt(reviewSummary, pr),
+        new Date(),
+      );
+    }
+    return result;
+  });
+  if (!published) {
+    await cancelImport(db, row);
+    return;
+  }
+
+  const now = new Date();
+  summary.commitSha = published.revision;
+
+  if (isDirect) {
+    const commitUrl =
+      forgejoConnection && contextRepo.fullName
+        ? gitForgeCommitUrl(
+            parseGitForgeType(forgejoConnection.provider),
+            forgejoConnection.baseUrl,
+            contextRepo.fullName,
+            published.revision,
+          )
+        : null;
     await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${`repository:${contextRepo.id}`}))`,
       );
+      const finished = await writeStoryImportReceipt(
+        tx,
+        row,
+        {
+          ...summary,
+          commitUrl,
+          contextArtifacts: batch.files.map(
+            ({ stableId, externalId, externalUrl, kind }) => ({
+              stableId,
+              externalId,
+              externalUrl,
+              kind,
+            }),
+          ),
+        },
+        now,
+      );
+      if (!finished) return;
       const [current] = await tx
         .select()
         .from(repositoryConnections)
         .where(eq(repositoryConnections.id, contextRepo.id))
-        .limit(1);
+        .limit(1)
+        .for("update");
       if (!current) return;
+
+      await tx
+        .insert(repositoryRevisions)
+        .values({
+          connectionId: current.id,
+          operationId: row.id,
+          revision: published.revision,
+          url: contextRepo.url!,
+          ref: contextRef,
+          sourceGeneration: contextRepo.sourceGeneration,
+          sourceTimestamp: now,
+          synchronizedAt: now,
+        })
+        .onConflictDoNothing();
+
+      if (
+        current.deletedAt ||
+        current.pendingUrl ||
+        current.sourceGeneration !== contextRepo.sourceGeneration ||
+        (current.currentRevision !== contextRepo.currentRevision &&
+          current.currentRevision !== published.revision)
+      )
+        return;
       const nextGeneration = current.generation + 1;
       await tx
         .update(repositoryConnections)
@@ -978,190 +1291,318 @@ async function runStoryImport(
           updatedAt: now,
         })
         .where(eq(repositoryConnections.id, current.id));
-
-      await tx
-        .insert(repositoryRevisions)
-        .values({
-          connectionId: current.id,
-          operationId: row.id,
-          revision: published.revision,
-          url: current.url!,
-          ref: current.ref ?? contextRef,
-          sourceGeneration: current.sourceGeneration,
-          sourceTimestamp: now,
-          synchronizedAt: now,
-        })
-        .onConflictDoNothing();
-
-      const reindexOpId = deterministicOperationId(
-        "context-reindex",
-        current.id,
+      await enqueueRepositoryReindex(
+        tx,
+        { ...current, generation: nextGeneration },
         published.revision,
       );
-      const reindexPayload = {
-        workspaceId: current.workspaceId,
-        connectionId: current.id,
-        generation: nextGeneration,
-        revision: published.revision,
-        operationId: reindexOpId,
-      };
-      await tx
-        .insert(jobOutbox)
-        .values({
-          id: reindexOpId,
-          queue: "context-reindex",
-          payload: reindexPayload,
-        })
-        .onConflictDoUpdate({
-          target: jobOutbox.id,
-          set: {
-            queue: "context-reindex",
-            payload: reindexPayload,
-            dispatchedAt: null,
-          },
-        });
     });
-  } else if (forgejoConnection && contextRepo.fullName) {
-    const fjToken = decryptRepositoryCredential(
-      forgejoConnection.apiTokenEncrypted,
-      deps.encryptionKey,
-    ).token;
-    const provider = deps.gitForgeProviderFactory(
-      forgejoConnection.provider === "gitlab" ? "gitlab" : "forgejo",
-      forgejoConnection.baseUrl,
-      fjToken,
-    );
-    const pr = await provider.ensurePullRequest({
-      fullName: contextRepo.fullName,
-      title: `Import ${batch.importedFeatureCount} features and ${batch.importedStoryCount} stories from ${row.provider}`,
-      body: [
-        `Automated one-time Story import from **${row.provider}**.`,
-        "",
-        `- Features imported: ${batch.importedFeatureCount}`,
-        `- Stories imported: ${batch.importedStoryCount}`,
-        `- Already-imported items skipped: ${batch.skippedExistingCount}`,
-        `- Warnings: ${batch.warnings.length}`,
-      ].join("\n"),
-      head: reviewBranch,
-      base: contextRef,
-      operationId: row.id,
-    });
-    pullRequestNumber = pr.number;
-    pullRequestUrl = pr.url;
   }
-
-  const finalSummary: WorkspaceImportSummary = {
-    provider: row.provider,
-    baseUrl: config.baseUrl,
-    repository: config.repository,
-    projectKey: config.projectKey,
-    project: config.project,
-    publicationMode: workspace.contextPublicationMode,
-    importedFeatureCount: batch.importedFeatureCount,
-    importedStoryCount: batch.importedStoryCount,
-    skippedExistingCount: batch.skippedExistingCount,
-    warningCount: batch.warnings.length,
-    commitSha: published.revision,
-    commitUrl,
-    ...(isDirect ? {} : { reviewBranch, pullRequestNumber, pullRequestUrl }),
-  };
-
-  await db.transaction(async (tx) => {
-    await tx
-      .update(workspaceImports)
-      .set({
-        status: "succeeded",
-        stage: "completed",
-        summary: finalSummary,
-        credentialEncrypted: null,
-        finishedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(workspaceImports.id, row.id));
-
-    await recordAudit(tx, {
-      workspaceId: row.workspaceId,
-      actorId: row.createdByUserId,
-      action: "workspace_import.stories.succeeded",
-      targetType: "workspace_import",
-      targetId: row.id,
-      requestId: row.id,
-      outcome: "succeeded",
-      metadata: {
-        provider: row.provider,
-        publicationMode: workspace.contextPublicationMode,
-        importedFeatureCount: batch.importedFeatureCount,
-        importedStoryCount: batch.importedStoryCount,
-        skippedExistingCount: batch.skippedExistingCount,
-        warningCount: batch.warnings.length,
-        commitSha: published.revision,
-        ...(pullRequestNumber ? { pullRequestNumber } : {}),
-      },
-    });
-  });
 }
 
-export async function processWorkspaceImport(
-  db: Database,
-  payload: { workspaceId: string; importId: string },
+function storyImportForge(
+  connection: typeof gitForgeConnections.$inferSelect,
   deps: WorkspaceImportWorkerDeps,
-): Promise<void> {
-  const [row] = await db
+) {
+  return deps.gitForgeProviderFactory(
+    parseGitForgeType(connection.provider),
+    connection.baseUrl,
+    decryptRepositoryCredential(
+      connection.apiTokenEncrypted,
+      deps.encryptionKey,
+    ).token,
+  );
+}
+
+async function recoverStoryReview(
+  db: Database,
+  row: ImportRow,
+  deps: WorkspaceImportWorkerDeps,
+) {
+  const summary = row.summary;
+  if (!summary?.reviewSource || !summary.reviewBranch) {
+    throw new ImportProcessingError(
+      "review_result_uncertain",
+      "The original review source is unavailable.",
+    );
+  }
+  const source = summary.reviewSource;
+  const [connection] = await db
+    .select()
+    .from(gitForgeConnections)
+    .where(
+      and(
+        eq(gitForgeConnections.id, source.connectionId),
+        eq(gitForgeConnections.workspaceId, row.workspaceId),
+        eq(gitForgeConnections.baseUrl, source.forgeUrl),
+        eq(gitForgeConnections.status, "current"),
+      ),
+    )
+    .limit(1);
+  const pr =
+    connection?.provider === source.provider
+      ? await storyImportForge(connection, deps).findOperationPullRequest?.({
+          fullName: source.fullName,
+          base: source.ref,
+          head: summary.reviewBranch,
+          operationId: row.id,
+        })
+      : null;
+  if (!pr)
+    throw new ImportProcessingError(
+      "review_result_uncertain",
+      "The original review could not be confirmed.",
+    );
+  await finishStoryImport(db, row, reviewReceipt(summary, pr), new Date());
+}
+
+function reviewReceipt(
+  summary: NonNullable<ImportRow["summary"]>,
+  pr: GitForgePullRequest,
+) {
+  const {
+    reviewRecoveryJobId: _reviewRecoveryJobId,
+    reviewCreateStarted: _reviewCreateStarted,
+    ...receipt
+  } = summary;
+  return { ...receipt, pullRequestNumber: pr.number, pullRequestUrl: pr.url };
+}
+
+async function finishStoryImport(
+  db: Database,
+  row: ImportRow,
+  summary: NonNullable<ImportRow["summary"]>,
+  now: Date,
+) {
+  const finished = await db.transaction((tx) =>
+    writeStoryImportReceipt(tx, row, summary, now),
+  );
+  if (!finished) await cancelImport(db, row);
+}
+
+async function writeStoryImportReceipt(
+  tx: Transaction,
+  row: ImportRow,
+  summary: NonNullable<ImportRow["summary"]>,
+  now: Date,
+) {
+  const [finished] = await tx
+    .update(workspaceImports)
+    .set({
+      status: "succeeded",
+      stage: "completed",
+      summary,
+      errorCode: null,
+      errorMessage: null,
+      credentialEncrypted: null,
+      finishedAt: now,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        ownedImport(row),
+        eq(workspaceImports.status, "running"),
+        isNull(workspaceImports.cancelRequestedAt),
+      ),
+    )
+    .returning({ id: workspaceImports.id });
+  if (!finished) return false;
+
+  await recordAudit(tx, {
+    workspaceId: row.workspaceId,
+    actorId: row.createdByUserId,
+    action: "workspace_import.stories.succeeded",
+    targetType: "workspace_import",
+    targetId: row.id,
+    requestId: row.id,
+    outcome: "succeeded",
+    metadata: omitUndefined({
+      provider: row.provider,
+      publicationMode: summary.publicationMode,
+      importedFeatureCount: summary.importedFeatureCount,
+      importedStoryCount: summary.importedStoryCount,
+      skippedExistingCount: summary.skippedExistingCount,
+      warningCount: summary.warningCount,
+      commitSha: summary.commitSha,
+      pullRequestNumber: summary.pullRequestNumber,
+    }),
+  });
+  return true;
+}
+
+function activeImportJob(db: Pick<Database, "select">, payload: ImportJob) {
+  return db
     .select()
     .from(workspaceImports)
     .where(
       and(
         eq(workspaceImports.id, payload.importId),
         eq(workspaceImports.workspaceId, payload.workspaceId),
+        inArray(workspaceImports.status, ["queued", "running"]),
       ),
     )
     .limit(1);
+}
 
+function interruptedPublication(
+  row: ImportRow,
+): [
+  errorCode: string,
+  errorMessage: string,
+  summaryOverride?: WorkspaceImportSummary | undefined,
+] {
+  if (row.summary?.reviewSource) {
+    if (row.summary.reviewCreateStarted === false) {
+      const { reviewSource: _reviewSource, ...receipt } = row.summary;
+      return [
+        "review_not_submitted",
+        "The pull request was not submitted. Retry the import.",
+        receipt,
+      ];
+    }
+    return [
+      "review_result_uncertain",
+      "The forge may have opened a review. Check for the original pull request.",
+    ];
+  }
+  return [
+    "publication_result_uncertain",
+    "The import stopped during publication. Check the destination repository before importing again.",
+    row.kind === "code" ? { ...row.summary, pushStarted: true } : undefined,
+  ];
+}
+
+export async function failExhaustedWorkspaceImport(
+  db: Database,
+  payload: ImportJob,
+  jobKey: string,
+) {
+  const cancelled = await db.transaction(async (tx) => {
+    const [row] = await activeImportJob(tx, payload).for("update");
+    if (!row || (row.summary?.reviewRecoveryJobId ?? row.id) !== jobKey)
+      return null;
+    const failed = preparationStages.includes(row.stage)
+      ? await writeImportFailure(
+          tx,
+          row,
+          "import_interrupted",
+          "The import stopped before publication. Retry the import.",
+        )
+      : await writeImportFailure(tx, row, ...interruptedPublication(row));
+    return failed ? null : row;
+  });
+  if (cancelled) await cancelImport(db, cancelled);
+}
+
+export async function processWorkspaceImport(
+  db: Database,
+  payload: ImportJob,
+  deps: WorkspaceImportWorkerDeps,
+  jobKey?: string,
+): Promise<void> {
+  const [queued] = await activeImportJob(db, payload);
   if (
-    !row ||
-    row.status === "succeeded" ||
-    row.status === "failed" ||
-    row.status === "cancelled"
-  ) {
+    !queued ||
+    (jobKey && (queued.summary?.reviewRecoveryJobId ?? queued.id) !== jobKey)
+  )
+    return;
+
+  const preparing = preparationStages.includes(queued.stage);
+  if (preparing && queued.cancelRequestedAt) {
+    await cancelImport(db, queued);
     return;
   }
-
-  if (row.cancelRequestedAt) {
-    await cancelImport(db, row);
-    return;
-  }
-
   if (
-    row.credentialEncrypted &&
-    row.credentialExpiresAt &&
-    row.credentialExpiresAt < new Date()
-  ) {
-    await failImport(
-      db,
-      row,
-      "credential_expired",
-      "One-time import credentials expired before execution",
-    );
+    !preparing &&
+    !queued.summary?.reviewRecoveryJobId &&
+    deps.canResumePublication === false
+  )
     return;
-  }
 
-  await db
+  const [row] = await db
     .update(workspaceImports)
     .set({
       status: "running",
-      stage: "validating",
-      startedAt: row.startedAt ?? new Date(),
+      stage: preparing ? "validating" : queued.stage,
+      progress: { ...queued.progress, attemptId: crypto.randomUUID() },
+      startedAt: queued.startedAt ?? new Date(),
       updatedAt: new Date(),
     })
-    .where(eq(workspaceImports.id, row.id));
+    .where(
+      preparing
+        ? preparingImport(queued)
+        : and(
+            ownedImport(queued),
+            eq(workspaceImports.status, "running"),
+            eq(workspaceImports.stage, queued.stage),
+          ),
+    )
+    .returning();
+  if (!row) {
+    await cancelImport(db, queued);
+    return;
+  }
 
   try {
+    if (!preparing) {
+      if (
+        row.summary?.reviewSource &&
+        row.summary.reviewCreateStarted !== false
+      ) {
+        await recoverStoryReview(db, row, deps);
+      } else {
+        await failImport(db, row, ...interruptedPublication(row));
+      }
+      return;
+    }
+
+    if (
+      row.credentialEncrypted &&
+      row.credentialExpiresAt &&
+      row.credentialExpiresAt < new Date()
+    ) {
+      throw new ImportProcessingError(
+        "credential_expired",
+        "One-time import credentials expired before execution",
+      );
+    }
     if (row.kind === "code") {
       await runCodeImport(db, row, deps);
     } else {
       await runStoryImport(db, row, deps);
     }
   } catch (error) {
+    const [current] = await db
+      .select()
+      .from(workspaceImports)
+      .where(ownedImport(row))
+      .limit(1);
+    if (current?.status !== "running") return;
+    if (
+      row.kind === "code" &&
+      deps.signal?.aborted &&
+      current.summary?.pushStarted
+    ) {
+      await failImport(db, current, ...interruptedPublication(current));
+      return;
+    }
+    if (current.summary?.reviewSource) {
+      if (
+        error instanceof ImportProcessingError &&
+        error.code === "review_rejected"
+      ) {
+        const { reviewSource: _reviewSource, ...summary } = current.summary;
+        await failImport(db, current, error.code, error.message, summary);
+        return;
+      }
+      if (preparing && current.summary.reviewCreateStarted === false) {
+        await failImport(db, current, ...interruptedPublication(current));
+        return;
+      }
+      if (deps.canRetryTransient) throw error;
+      await failImport(db, current, ...interruptedPublication(current));
+      return;
+    }
     if (
       error instanceof StoryImportProviderError &&
       error.code === "import_cancelled"
@@ -1178,8 +1619,33 @@ export async function processWorkspaceImport(
         : "import_failed";
     const isTransient =
       code === "provider_unavailable" || code === "repository_unavailable";
-    if (deps.canRetryTransient && isTransient) {
+    if (
+      deps.canRetryTransient &&
+      isTransient &&
+      current &&
+      preparationStages.includes(current.stage) &&
+      !current.cancelRequestedAt
+    ) {
       throw error;
+    }
+    if (
+      row.kind === "stories" &&
+      current?.stage === "publishing" &&
+      ![
+        "invalid_request",
+        "invalid_snapshot",
+        "publication_preparation_failed",
+        "stale_base",
+        "unauthorized",
+      ].includes(code)
+    ) {
+      await failImport(
+        db,
+        row,
+        "publication_result_uncertain",
+        "The publication could not be confirmed. Check the destination repository before importing again.",
+      );
+      return;
     }
     const safeMessage =
       error instanceof ImportProcessingError ||
@@ -1193,7 +1659,7 @@ export async function processWorkspaceImport(
       .set({ credentialEncrypted: null, updatedAt: new Date() })
       .where(
         and(
-          eq(workspaceImports.id, row.id),
+          ownedImport(row),
           isNotNull(workspaceImports.credentialEncrypted),
           inArray(workspaceImports.status, [
             "succeeded",

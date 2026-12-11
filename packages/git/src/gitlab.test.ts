@@ -233,6 +233,98 @@ describe("createGitLabProvider", () => {
     ).rejects.toMatchObject({ code: "git_forge_webhook_blocked" });
   });
 
+  it("looks up the marked merge request without creating one or accepting a different operation", async () => {
+    const identity = {
+      fullName: "org/context",
+      head: "concord/imports/42",
+      base: "docs",
+      operationId: "import-42",
+    };
+    const sameBranches = {
+      id: 9001,
+      iid: 10,
+      web_url: "https://gitlab.example/org/context/-/merge_requests/10",
+      state: "opened",
+      source_branch: identity.head,
+      target_branch: identity.base,
+    };
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json(
+          [
+            {
+              ...sameBranches,
+              description: "<!-- concord-operation: other -->",
+            },
+          ],
+          { headers: { "x-next-page": "2" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json([
+          {
+            ...sameBranches,
+            id: 9002,
+            iid: 12,
+            state: "merged",
+            description: "<!-- concord-operation: import-42 -->",
+          },
+        ]),
+      )
+      .mockResolvedValueOnce(Response.json([sameBranches]))
+      .mockResolvedValueOnce(Response.json([sameBranches]))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...sameBranches,
+          id: 9003,
+          iid: 13,
+          description: "<!-- concord-operation: import-42 -->",
+        }),
+      )
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(new Response(null, { status: 422 }));
+    const provider = createGitLabProvider(
+      "https://gitlab.example",
+      "token",
+      fetchMock,
+    );
+    await expect(
+      provider.findOperationPullRequest(identity),
+    ).resolves.toMatchObject({
+      number: 12,
+      merged: true,
+    });
+    await expect(
+      provider.findOperationPullRequest(identity),
+    ).resolves.toBeNull();
+    await expect(
+      provider.ensurePullRequest({
+        ...identity,
+        matchOperationOnly: true,
+        title: "Import Stories",
+        body: "",
+      }),
+    ).resolves.toMatchObject({ number: 13 });
+    await expect(
+      provider.ensurePullRequest({
+        ...identity,
+        matchOperationOnly: true,
+        title: "Import Stories",
+        body: "",
+      }),
+    ).rejects.toMatchObject({ name: "GitForgePullRequestRejectedError" });
+    expect(fetchMock.mock.calls.map(([, request]) => request?.method)).toEqual([
+      "GET",
+      "GET",
+      "GET",
+      "GET",
+      "POST",
+      "GET",
+      "POST",
+    ]);
+  });
+
   it("registers and deduplicates project webhooks, creates MRs idempotently, and reads diffs & CI status", async () => {
     const sha = "a".repeat(40);
     const baseSha = "b".repeat(40);

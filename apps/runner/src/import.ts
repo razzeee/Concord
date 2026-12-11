@@ -48,6 +48,7 @@ export type ImportRunnerErrorCode =
   | "source_capacity_exhausted"
   | "import_timeout"
   | "stale_base"
+  | "publication_preparation_failed"
   | "publication_conflict"
   | "invalid_snapshot";
 
@@ -633,47 +634,49 @@ export async function publishContextBatch(
   input: RunnerPublishBatchRequest,
   allowLocalRepositories: boolean,
 ): Promise<RunnerPublishBatchResponse> {
-  const allowProtocols = targetProtocols(input.url, allowLocalRepositories);
-  const targetRef = input.ref.startsWith("refs/heads/")
-    ? input.ref
-    : `refs/heads/${input.ref}`;
-  const mirrorRoot = join(checkoutRoot, "repositories");
-  await mkdir(mirrorRoot, { recursive: true });
-  const mirror = join(
-    mirrorRoot,
-    createHash("sha256").update(input.url).digest("hex"),
-  );
+  let workDir: string | undefined;
+  let pushing = false;
   try {
-    await lstat(mirror);
-  } catch {
-    const init = await runHardenedGit(["init", "--bare", mirror], {
-      allowProtocols: "file",
-    });
-    if (init.exitCode !== 0)
-      throw new ImportRunnerError("repository_unavailable");
-  }
+    const allowProtocols = targetProtocols(input.url, allowLocalRepositories);
+    const targetRef = input.ref.startsWith("refs/heads/")
+      ? input.ref
+      : `refs/heads/${input.ref}`;
+    const mirrorRoot = join(checkoutRoot, "repositories");
+    await mkdir(mirrorRoot, { recursive: true });
+    const mirror = join(
+      mirrorRoot,
+      createHash("sha256").update(input.url).digest("hex"),
+    );
+    try {
+      await lstat(mirror);
+    } catch {
+      const init = await runHardenedGit(["init", "--bare", mirror], {
+        allowProtocols: "file",
+      });
+      if (init.exitCode !== 0)
+        throw new ImportRunnerError("publication_preparation_failed");
+    }
 
-  const fetchBase = await runHardenedGit(
-    ["--git-dir", mirror, "fetch", "--force", input.url, targetRef],
-    {
-      allowProtocols,
-      scopedAuth: { url: input.url, credential: input.credential },
-    },
-  );
-  if (fetchBase.exitCode !== 0) {
-    throw new ImportRunnerError("repository_unavailable");
-  }
-  const currentHead = (
-    await runHardenedGit(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"], {
-      allowProtocols: "file",
-    })
-  ).stdout.trim();
-  if (currentHead !== input.baseRevision) {
-    throw new ImportRunnerError("stale_base");
-  }
+    const fetchBase = await runHardenedGit(
+      ["--git-dir", mirror, "fetch", "--force", input.url, targetRef],
+      {
+        allowProtocols,
+        scopedAuth: { url: input.url, credential: input.credential },
+      },
+    );
+    if (fetchBase.exitCode !== 0) {
+      throw new ImportRunnerError("publication_preparation_failed");
+    }
+    const currentHead = (
+      await runHardenedGit(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"], {
+        allowProtocols: "file",
+      })
+    ).stdout.trim();
+    if (currentHead !== input.baseRevision) {
+      throw new ImportRunnerError("stale_base");
+    }
 
-  const workDir = await mkdtemp(join(tmpdir(), "concord-batch-publish-"));
-  try {
+    workDir = await mkdtemp(join(tmpdir(), "concord-batch-publish-"));
     const clone = await runHardenedGit(
       ["clone", "--no-checkout", mirror, workDir],
       {
@@ -681,7 +684,7 @@ export async function publishContextBatch(
       },
     );
     if (clone.exitCode !== 0)
-      throw new ImportRunnerError("repository_unavailable");
+      throw new ImportRunnerError("publication_preparation_failed");
 
     const checkout = await runHardenedGit(
       ["checkout", "--detach", input.baseRevision],
@@ -701,7 +704,7 @@ export async function publishContextBatch(
         { cwd: workDir, allowProtocols: "file" },
       );
       if (removed.exitCode !== 0)
-        throw new ImportRunnerError("publication_conflict");
+        throw new ImportRunnerError("publication_preparation_failed");
     }
 
     const add = await runHardenedGit(
@@ -730,7 +733,7 @@ export async function publishContextBatch(
       },
     );
     if (commit.exitCode !== 0) {
-      throw new ImportRunnerError("publication_conflict");
+      throw new ImportRunnerError("publication_preparation_failed");
     }
 
     const revision = (
@@ -740,6 +743,7 @@ export async function publishContextBatch(
       })
     ).stdout.trim();
 
+    pushing = true;
     if (input.advanceSource) {
       const pushDirect = await runHardenedGit(
         [
@@ -788,8 +792,14 @@ export async function publishContextBatch(
       revision,
       filesWritten: input.files.length + (input.removeSkills?.length ?? 0),
     };
+  } catch (error) {
+    if (pushing || error instanceof ImportRunnerError) throw error;
+    throw new ImportRunnerError("publication_preparation_failed");
   } finally {
-    await rm(workDir, { recursive: true, force: true });
+    if (workDir)
+      await rm(workDir, { recursive: true, force: true }).catch(
+        () => undefined,
+      );
   }
 }
 

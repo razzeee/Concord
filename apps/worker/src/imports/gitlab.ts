@@ -22,6 +22,8 @@ interface RawGitLabIssue {
   description?: string | null;
   state?: string;
   web_url?: string;
+  project_id?: number;
+  references?: { full?: string };
   labels?: string[];
   milestone?: { title?: string } | null;
   epic?: { id?: number; iid?: number; title?: string; url?: string } | null;
@@ -116,6 +118,12 @@ export async function fetchGitLabIssues(
         assignees,
         reporter: raw.author?.username ?? raw.author?.name ?? null,
         parentExternalId: parentEpicId,
+        projectReferences: [
+          ...(typeof raw.project_id === "number"
+            ? [String(raw.project_id)]
+            : []),
+          ...(raw.references?.full?.match(/^(.+)#\d+$/)?.slice(1) ?? []),
+        ],
       });
 
       if (issues.length > maxIssues) {

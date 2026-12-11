@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { commitShaSchema, type CommitStatus } from "@concord/contracts";
 import {
   GitForgeError,
+  GitForgePullRequestRejectedError,
   GitForgeRequestError,
   type GitForgeConnection,
   type GitForgeCoreProvider,
@@ -11,6 +12,7 @@ import {
   type GitForgePullRequestDetail,
   type GitForgePullRequestEvent,
   type GitForgePullRequestFile,
+  type GitForgePullRequestIdentity,
   type GitForgePullRequestInput,
   type GitForgePullRequestReviewEvent,
   type GitForgePushEvent,
@@ -498,6 +500,45 @@ export function createForgejoProvider(
     return files;
   };
 
+  const pullRequestsPath = (fullName: string) => {
+    const [owner, repository] = repositoryParts(fullName);
+    return `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/pulls`;
+  };
+  const operationMarker = (operationId: string) => {
+    if (!operationId || /[\r\n]|-->/.test(operationId)) {
+      throw new Error("Invalid Forgejo pull request operation ID");
+    }
+    return `<!-- concord-operation:${operationId} -->`;
+  };
+  const findOperationPullRequest = async (
+    input: GitForgePullRequestIdentity,
+  ) => {
+    const marker = operationMarker(input.operationId);
+    const pullsPath = pullRequestsPath(input.fullName);
+    for (let page = 1; ; page += 1) {
+      const response = await request(
+        "GET",
+        `${pullsPath}?state=all&limit=50&page=${page}`,
+      );
+      const body: unknown = await readJson(response);
+      if (!Array.isArray(body)) throw new ForgejoError("git_forge_unavailable");
+      for (const value of body) {
+        const { pullRequest, pullRequestWithBody } = parsePullRequest(value);
+        if (
+          pullRequest.head.ref === input.head &&
+          pullRequest.base.ref === input.base &&
+          pullRequestWithBody.body.includes(marker)
+        )
+          return pullRequest;
+      }
+      if (
+        body.length < 50 &&
+        !response.headers.get("link")?.includes('rel="next"')
+      )
+        return null;
+    }
+  };
+
   return {
     type: "forgejo",
     testConnection: loadAccount,
@@ -647,44 +688,26 @@ export function createForgejoProvider(
       }
       return parseWebhook(await readJson(response));
     },
+    findOperationPullRequest,
     async ensurePullRequest(input) {
-      const [owner, repository] = repositoryParts(input.fullName);
-      if (!input.operationId || /[\r\n]|-->/.test(input.operationId)) {
-        throw new Error("Invalid Forgejo pull request operation ID");
-      }
-      const marker = `<!-- concord-operation:${input.operationId} -->`;
-      const pullsPath = `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/pulls`;
-      for (let page = 1; ; page += 1) {
-        const response = await request(
-          "GET",
-          `${pullsPath}?state=all&limit=50&page=${page}`,
-        );
-        const body: unknown = await readJson(response);
-        if (!Array.isArray(body))
-          throw new ForgejoError("git_forge_unavailable");
-        const pullRequests = body.map(
-          (value) => parsePullRequest(value).pullRequestWithBody,
-        );
-        const existing = pullRequests.find(
-          (pullRequest) =>
-            pullRequest.head.ref === input.head &&
-            pullRequest.base.ref === input.base &&
-            pullRequest.body.includes(marker),
-        );
-        if (existing) {
-          const { body: _body, ...pullRequest } = existing;
-          return pullRequest;
-        }
-        if (body.length < 50) break;
-      }
-
+      const existing = await findOperationPullRequest(input);
+      if (existing) return existing;
+      const marker = operationMarker(input.operationId);
       const body = input.body ? `${input.body}\n\n${marker}` : marker;
-      const response = await request("POST", pullsPath, {
-        title: input.title,
-        body,
-        head: input.head,
-        base: input.base,
-      });
+      await input.beforeCreate?.();
+      const response = await request(
+        "POST",
+        pullRequestsPath(input.fullName),
+        { title: input.title, body, head: input.head, base: input.base },
+        input.matchOperationOnly ? [400, 404, 409, 422] : [],
+      );
+      if (!response.ok) {
+        if (response.status === 409) {
+          const raced = await findOperationPullRequest(input);
+          if (raced) return raced;
+        }
+        throw new GitForgePullRequestRejectedError();
+      }
       return parsePullRequest(await readJson(response)).pullRequest;
     },
     async listPullRequests(fullName, options) {

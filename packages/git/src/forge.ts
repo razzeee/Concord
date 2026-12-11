@@ -49,6 +49,20 @@ export interface GitForgePullRequestInput {
   head: string;
   base: string;
   operationId: string;
+  matchOperationOnly?: boolean;
+  beforeCreate?: () => Promise<void>;
+}
+
+export type GitForgePullRequestIdentity = Pick<
+  GitForgePullRequestInput,
+  "fullName" | "head" | "base" | "operationId"
+>;
+
+export class GitForgePullRequestRejectedError extends Error {
+  constructor() {
+    super("The Git forge rejected pull request creation");
+    this.name = "GitForgePullRequestRejectedError";
+  }
 }
 
 export interface GitForgePullRequest {
@@ -155,6 +169,13 @@ export interface GitForgeCoreProvider {
   ensurePullRequest(
     input: GitForgePullRequestInput,
   ): Promise<GitForgePullRequest>;
+  findOperationPullRequest?(
+    input: GitForgePullRequestIdentity,
+  ): Promise<GitForgePullRequest | null>;
+  getPullRequest?(
+    fullName: string,
+    number: number,
+  ): Promise<GitForgePullRequestDetail | null>;
   updateRepositoryDefaultBranch?(
     fullName: string,
     defaultBranch: string,
@@ -171,6 +192,9 @@ export interface GitForgeCoreProvider {
 
 export interface GitForgeProvider extends GitForgeCoreProvider {
   readonly type: GitForgeProviderType;
+  findOperationPullRequest(
+    input: GitForgePullRequestIdentity,
+  ): Promise<GitForgePullRequest | null>;
   listPullRequests(
     fullName: string,
     options?: { state?: "open" | "closed" | "all"; limit?: number },

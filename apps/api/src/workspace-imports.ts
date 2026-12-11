@@ -11,6 +11,7 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import {
+  cancellableWorkspaceImportStages,
   createCodeImportRequestSchema,
   createStoryImportRequestSchema,
   idSchema,
@@ -20,8 +21,10 @@ import {
 } from "@concord/contracts";
 import {
   applicationIndexRuns,
+  contextIndexRuns,
   createDatabase,
   gitForgeConnections,
+  indexedContextArtifacts,
   jobOutbox,
   repositoryConnections,
   repositoryRevisions,
@@ -32,6 +35,7 @@ import {
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
+  parseGitForgeType,
   type RepositoryRefsInspector,
 } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -39,6 +43,37 @@ import { decideWorkspaceAction } from "@concord/policy";
 type Database = ReturnType<typeof createDatabase>["db"];
 
 const CREDENTIAL_TTL_MS = 30 * 60 * 1_000;
+const preparationStages: readonly WorkspaceImportRun["stage"][] =
+  cancellableWorkspaceImportStages;
+const hasReviewSource = sql`${workspaceImports.summary}->'reviewSource' is not null`;
+const hasReviewReceipt = sql`${workspaceImports.summary}->>'pullRequestUrl' is not null`;
+const hasUnconfirmedReview = and(
+  hasReviewSource,
+  sql`${workspaceImports.summary}->>'pullRequestUrl' is null`,
+);
+
+function storyImportSource(
+  provider: string,
+  config: WorkspaceImportSourceConfig,
+) {
+  const rawUrl = config.baseUrl ?? "";
+  const base = URL.canParse(rawUrl)
+    ? new URL(rawUrl).href.replace(/\/+$/, "")
+    : rawUrl;
+  switch (provider) {
+    case "github":
+      return [
+        base === "https://github.com"
+          ? "https://api.github.com"
+          : base.replace(/\/api\/v3$/, ""),
+        config.repository?.toLowerCase(),
+      ];
+    case "gitlab":
+      return [base.replace(/\/api\/v4$/, ""), config.project?.toLowerCase()];
+    default:
+      return [base, config.projectKey?.toUpperCase()];
+  }
+}
 
 export interface WorkspaceImportApiOptions {
   provisioningEnabled?: boolean;
@@ -145,6 +180,15 @@ function serializeImportRow(
     errorCode: string | null;
   } | null,
 ): WorkspaceImportRun {
+  const {
+    reviewSource: _reviewSource,
+    contextArtifacts: _contextArtifacts,
+    reviewRecoveryJobId: _reviewRecoveryJobId,
+    reviewCreateStarted: _reviewCreateStarted,
+    projectReferences: _projectReferences,
+    ...summary
+  } = row.summary ?? {};
+  const { attemptId: _attemptId, ...progress } = row.progress;
   return {
     id: row.id,
     workspaceId: row.workspaceId,
@@ -153,8 +197,8 @@ function serializeImportRow(
     status: row.status,
     stage: row.stage,
     sourceConfig: row.sourceConfig,
-    progress: row.progress,
-    summary: row.summary ?? null,
+    progress,
+    summary: row.summary ? summary : null,
     warnings: row.warnings,
     errorCode: row.errorCode ?? null,
     errorMessage: row.errorMessage ?? null,
@@ -163,9 +207,140 @@ function serializeImportRow(
     startedAt: row.startedAt?.toISOString() ?? null,
     finishedAt: row.finishedAt?.toISOString() ?? null,
     cancelRequestedAt: row.cancelRequestedAt?.toISOString() ?? null,
+    canCancel:
+      (row.status === "queued" || row.status === "running") &&
+      !row.cancelRequestedAt &&
+      preparationStages.includes(row.stage),
+    canRecoverReview:
+      row.status === "failed" && Boolean(row.summary?.reviewSource),
     applicationIndexStatus: indexInfo?.status ?? null,
     applicationIndexErrorCode: indexInfo?.errorCode ?? null,
   };
+}
+
+async function requireStoryImportDestination(
+  db: Pick<Database, "select">,
+  workspaceId: string,
+) {
+  const [workspace] = await db
+    .select({ contextPublicationMode: workspaces.contextPublicationMode })
+    .from(workspaces)
+    .where(eq(workspaces.id, workspaceId))
+    .limit(1);
+  if (!workspace)
+    throw new ImportHttpError(
+      404,
+      "workspace_not_found",
+      "Workspace not found",
+    );
+
+  const [contextRepo] = await db
+    .select()
+    .from(repositoryConnections)
+    .where(
+      and(
+        eq(repositoryConnections.workspaceId, workspaceId),
+        eq(repositoryConnections.kind, "context"),
+        isNull(repositoryConnections.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (contextRepo?.status !== "current" || !contextRepo.currentRevision) {
+    throw new ImportHttpError(
+      409,
+      "context_repository_not_ready",
+      "Context repository must be synchronized before importing stories",
+    );
+  }
+  if (workspace.contextPublicationMode !== "forge_review") return;
+  if (!contextRepo.gitForgeConnectionId || !contextRepo.fullName) {
+    throw new ImportHttpError(
+      409,
+      "forge_review_unavailable",
+      "Git forge review publication requires an active Git forge connection for the context repository",
+    );
+  }
+  const [forge] = await db
+    .select({ status: gitForgeConnections.status })
+    .from(gitForgeConnections)
+    .where(eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId))
+    .limit(1);
+  if (forge?.status !== "current") {
+    throw new ImportHttpError(
+      409,
+      "forge_review_unavailable",
+      "Git forge connection is not active",
+    );
+  }
+}
+
+async function reviewStillOpen(
+  db: Pick<Database, "select">,
+  row: typeof workspaceImports.$inferSelect,
+  options: WorkspaceImportApiOptions,
+) {
+  const number = row.summary?.pullRequestNumber;
+  if (!number) return true;
+  const pinned = row.summary?.reviewSource;
+  const source = pinned ?? (await legacyReviewSource(db, row.workspaceId));
+  if (!source) return true;
+  const [forge] = await db
+    .select()
+    .from(gitForgeConnections)
+    .where(
+      and(
+        eq(gitForgeConnections.id, source.connectionId),
+        eq(gitForgeConnections.workspaceId, row.workspaceId),
+        eq(gitForgeConnections.baseUrl, source.forgeUrl),
+        eq(gitForgeConnections.provider, parseGitForgeType(source.provider)),
+        eq(gitForgeConnections.status, "current"),
+      ),
+    )
+    .limit(1);
+  if (!forge) return true;
+  try {
+    const provider = options.gitForgeProviderFactory(
+      parseGitForgeType(forge.provider),
+      forge.baseUrl,
+      decryptRepositoryCredential(
+        forge.apiTokenEncrypted,
+        options.encryptionKey,
+      ).token,
+    );
+    const review = await provider.getPullRequest?.(source.fullName, number);
+    if (!pinned && review?.url !== row.summary?.pullRequestUrl) return true;
+    return review?.state !== "closed";
+  } catch {
+    return true;
+  }
+}
+
+async function legacyReviewSource(
+  db: Pick<Database, "select">,
+  workspaceId: string,
+) {
+  const [source] = await db
+    .select({
+      connectionId: gitForgeConnections.id,
+      forgeUrl: gitForgeConnections.baseUrl,
+      provider: gitForgeConnections.provider,
+      fullName: repositoryConnections.fullName,
+    })
+    .from(repositoryConnections)
+    .innerJoin(
+      gitForgeConnections,
+      eq(repositoryConnections.gitForgeConnectionId, gitForgeConnections.id),
+    )
+    .where(
+      and(
+        eq(repositoryConnections.workspaceId, workspaceId),
+        eq(repositoryConnections.kind, "context"),
+        isNull(repositoryConnections.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!source?.fullName) return null;
+  return { ...source, fullName: source.fullName };
 }
 
 export function registerWorkspaceImportRoutes(
@@ -217,11 +392,14 @@ export function registerWorkspaceImportRoutes(
         eq(workspaceImports.workspaceId, workspaceId),
         inArray(workspaceImports.kind, allowedKinds),
       );
+      const recentActivity = desc(
+        sql`greatest(${workspaceImports.createdAt}, ${workspaceImports.finishedAt}, ${workspaceImports.updatedAt})`,
+      );
       const recentIds = db
         .select({ id: workspaceImports.id })
         .from(workspaceImports)
         .where(visibleImports)
-        .orderBy(desc(workspaceImports.createdAt), desc(workspaceImports.id))
+        .orderBy(recentActivity, desc(workspaceImports.id))
         .limit(50);
       const rows = await db
         .select()
@@ -232,10 +410,11 @@ export function registerWorkspaceImportRoutes(
             or(
               inArray(workspaceImports.id, recentIds),
               inArray(workspaceImports.status, ["queued", "running"]),
+              hasUnconfirmedReview,
             ),
           ),
         )
-        .orderBy(desc(workspaceImports.createdAt), desc(workspaceImports.id));
+        .orderBy(recentActivity, desc(workspaceImports.id));
 
       const browsable = browsablePrimaryIndex(db, workspaceId).as("browsable");
       const latest = latestSourceIndex(db, workspaceId);
@@ -306,6 +485,104 @@ export function registerWorkspaceImportRoutes(
         }
       }
 
+      const directStories = rows.filter(
+        (row) =>
+          row.kind === "stories" &&
+          row.status === "succeeded" &&
+          row.summary?.publicationMode === "direct" &&
+          row.summary.commitSha,
+      );
+      const storyIds = directStories.map((row) => row.id);
+      const contextAttempt = db
+        .select({ status: contextIndexRuns.status })
+        .from(contextIndexRuns)
+        .where(
+          and(
+            eq(contextIndexRuns.workspaceId, workspaceId),
+            eq(contextIndexRuns.connectionId, repositoryRevisions.connectionId),
+            eq(
+              contextIndexRuns.revision,
+              repositoryConnections.currentRevision,
+            ),
+          ),
+        )
+        .orderBy(desc(contextIndexRuns.attempts), desc(contextIndexRuns.id))
+        .limit(1)
+        .as("context_attempt");
+      const contextStatuses = new Map(
+        storyIds.length
+          ? (
+              await db
+                .select({
+                  importId: repositoryRevisions.operationId,
+                  status: sql<
+                    "pending" | "completed" | "failed" | "unavailable"
+                  >`
+                  case
+                    when ${repositoryConnections.id} is null then 'unavailable'
+                    when (
+                        ${contextIndexRuns.revision} = ${repositoryRevisions.revision}
+                        and ${workspaceImports.summary}->'contextArtifacts' is null
+                      ) or (
+                        ${contextIndexRuns.id} is not null
+                        and ${workspaceImports.summary}->'contextArtifacts' is not null
+                        and not exists (
+                          select 1
+                          from jsonb_to_recordset(${workspaceImports.summary}->'contextArtifacts')
+                            as imported("stableId" text, "externalId" text, "externalUrl" text, kind text)
+                          where not exists (
+                            select 1 from ${indexedContextArtifacts}
+                            where ${indexedContextArtifacts.runId} = ${contextIndexRuns.id}
+                              and ${indexedContextArtifacts.stableId} = imported."stableId"
+                              and ${indexedContextArtifacts.type} = imported.kind
+                              and ${indexedContextArtifacts.properties}->>'external_source' = ${workspaceImports.provider}::text
+                              and ${indexedContextArtifacts.properties}->>'external_id' = imported."externalId"
+                              and ${indexedContextArtifacts.properties}->>'external_url' = imported."externalUrl"
+                              and ${indexedContextArtifacts.authoritative}
+                          )
+                        )
+                      ) then 'completed'
+                    when ${contextAttempt.status} = 'completed' then 'unavailable'
+                    else coalesce(${contextAttempt.status}::text, 'pending')
+                  end
+                `,
+                })
+                .from(repositoryRevisions)
+                .innerJoin(
+                  workspaceImports,
+                  eq(workspaceImports.id, repositoryRevisions.operationId),
+                )
+                .leftJoin(
+                  repositoryConnections,
+                  and(
+                    eq(repositoryConnections.workspaceId, workspaceId),
+                    eq(
+                      repositoryConnections.id,
+                      repositoryRevisions.connectionId,
+                    ),
+                    eq(repositoryConnections.kind, "context"),
+                    eq(
+                      repositoryConnections.sourceGeneration,
+                      repositoryRevisions.sourceGeneration,
+                    ),
+                    isNull(repositoryConnections.deletedAt),
+                  ),
+                )
+                .leftJoin(
+                  contextIndexRuns,
+                  and(
+                    eq(contextIndexRuns.workspaceId, workspaceId),
+                    eq(contextIndexRuns.connectionId, repositoryConnections.id),
+                    eq(contextIndexRuns.current, true),
+                    eq(contextIndexRuns.status, "completed"),
+                  ),
+                )
+                .leftJoinLateral(contextAttempt, sql`true`)
+                .where(inArray(repositoryRevisions.operationId, storyIds))
+            ).map((run) => [run.importId, run.status] as const)
+          : [],
+      );
+
       return {
         imports: rows.map((row) => {
           const indexInfo =
@@ -321,6 +598,9 @@ export function registerWorkspaceImportRoutes(
                 ? (indexInfo.latestErrorCode ?? "application_index_failed")
                 : null,
             browsableRevision: indexInfo?.browsableRevision ?? null,
+            contextIndexStatus:
+              contextStatuses.get(row.id) ??
+              (storyIds.includes(row.id) ? "unavailable" : null),
           };
         }),
       };
@@ -594,76 +874,6 @@ export function registerWorkspaceImportRoutes(
         );
         await authorize(db, user.id, workspaceId, "product.use");
         const input = createStoryImportRequestSchema.parse(request.body);
-
-        const [workspace] = await db
-          .select({ contextPublicationMode: workspaces.contextPublicationMode })
-          .from(workspaces)
-          .where(eq(workspaces.id, workspaceId))
-          .limit(1);
-        if (!workspace)
-          throw new ImportHttpError(
-            404,
-            "workspace_not_found",
-            "Workspace not found",
-          );
-
-        const [contextRepo] = await db
-          .select()
-          .from(repositoryConnections)
-          .where(
-            and(
-              eq(repositoryConnections.workspaceId, workspaceId),
-              eq(repositoryConnections.kind, "context"),
-              isNull(repositoryConnections.deletedAt),
-            ),
-          )
-          .limit(1);
-
-        if (
-          !contextRepo ||
-          contextRepo.status !== "current" ||
-          !contextRepo.currentRevision
-        ) {
-          throw new ImportHttpError(
-            409,
-            "context_repository_not_ready",
-            "Context repository must be synchronized before importing stories",
-          );
-        }
-
-        if (workspace.contextPublicationMode === "forge_review") {
-          if (!contextRepo.gitForgeConnectionId || !contextRepo.fullName) {
-            throw new ImportHttpError(
-              409,
-              "forge_review_unavailable",
-              "Git forge review publication requires an active Git forge connection for the context repository",
-            );
-          }
-          const [fj] = await db
-            .select({ status: gitForgeConnections.status })
-            .from(gitForgeConnections)
-            .where(eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId))
-            .limit(1);
-          if (!fj || fj.status !== "current") {
-            throw new ImportHttpError(
-              409,
-              "forge_review_unavailable",
-              "Git forge connection is not active",
-            );
-          }
-        }
-
-        const credentialEncrypted = encryptRepositoryCredential(
-          {
-            ...(input.provider === "jira" && input.email
-              ? { username: input.email }
-              : {}),
-            token: input.token,
-          },
-          options.encryptionKey,
-        );
-        const credentialExpiresAt = new Date(Date.now() + CREDENTIAL_TTL_MS);
-
         const sourceConfig: WorkspaceImportSourceConfig =
           input.provider === "github"
             ? {
@@ -683,6 +893,66 @@ export function registerWorkspaceImportRoutes(
                 };
 
         const created = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`story-import:${workspaceId}`}))`,
+          );
+          const existing = await tx
+            .select()
+            .from(workspaceImports)
+            .where(
+              and(
+                eq(workspaceImports.workspaceId, workspaceId),
+                eq(workspaceImports.kind, "stories"),
+                or(
+                  inArray(workspaceImports.status, ["queued", "running"]),
+                  hasReviewSource,
+                  hasReviewReceipt,
+                ),
+              ),
+            )
+            .orderBy(workspaceImports.id)
+            .for("update");
+          const [baseUrl, project] = storyImportSource(
+            input.provider,
+            sourceConfig,
+          );
+          for (const row of existing) {
+            if (row.provider !== input.provider) continue;
+            const [existingUrl, existingProject] = storyImportSource(
+              row.provider,
+              row.sourceConfig,
+            );
+            if (
+              existingUrl !== baseUrl ||
+              (existingProject !== project &&
+                !row.summary?.projectReferences?.some(
+                  (alias) => alias.toLowerCase() === project,
+                ))
+            )
+              continue;
+            if (
+              row.status !== "succeeded" ||
+              (await reviewStillOpen(tx, row, options))
+            ) {
+              await tx
+                .update(workspaceImports)
+                .set({ updatedAt: new Date() })
+                .where(eq(workspaceImports.id, row.id));
+              return row;
+            }
+          }
+
+          await requireStoryImportDestination(tx, workspaceId);
+          const credentialEncrypted = encryptRepositoryCredential(
+            {
+              ...(input.provider === "jira" && input.email
+                ? { username: input.email }
+                : {}),
+              token: input.token,
+            },
+            options.encryptionKey,
+          );
+          const credentialExpiresAt = new Date(Date.now() + CREDENTIAL_TTL_MS);
           const [inserted] = await tx
             .insert(workspaceImports)
             .values({
@@ -716,9 +986,8 @@ export function registerWorkspaceImportRoutes(
     },
   );
 
-  app.post(
-    "/api/workspaces/:workspaceId/imports/:importId/cancel",
-    async (request, reply) => {
+  function importAction(action: "cancel" | "recover-review") {
+    return async (request: FastifyRequest, reply: FastifyReply) => {
       try {
         const user = await requireUser(db, request);
         const params = request.params as {
@@ -753,105 +1022,156 @@ export function registerWorkspaceImportRoutes(
           throw new ImportHttpError(
             403,
             "role_forbidden",
-            "You do not have permission to cancel workspace imports",
+            "You do not have permission to manage workspace imports",
           );
         }
 
-        const [existing] = await db
-          .select()
-          .from(workspaceImports)
-          .where(
-            and(
-              eq(workspaceImports.workspaceId, workspaceId),
-              eq(workspaceImports.id, importId),
-            ),
-          )
-          .limit(1);
-        if (!existing)
-          throw new ImportHttpError(
-            404,
-            "import_not_found",
-            "Import run not found",
-          );
+        const updated = await db.transaction(async (tx) => {
+          const [existing] = await tx
+            .select()
+            .from(workspaceImports)
+            .where(
+              and(
+                eq(workspaceImports.workspaceId, workspaceId),
+                eq(workspaceImports.id, importId),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          if (!existing)
+            throw new ImportHttpError(
+              404,
+              "import_not_found",
+              "Import run not found",
+            );
 
-        if (
-          (existing.kind === "code" && !canCode) ||
-          (existing.kind === "stories" && !canStories)
-        ) {
-          throw new ImportHttpError(
-            403,
-            "role_forbidden",
-            "You do not have permission to cancel this import",
-          );
-        }
+          if (
+            (existing.kind === "code" && !canCode) ||
+            (existing.kind === "stories" && !canStories)
+          ) {
+            throw new ImportHttpError(
+              403,
+              "role_forbidden",
+              "You do not have permission to manage this import",
+            );
+          }
 
-        if (
-          existing.status === "succeeded" ||
-          existing.status === "failed" ||
-          existing.status === "cancelled"
-        ) {
-          return serializeImportRow(existing);
-        }
-
-        const now = new Date();
-        if (existing.status === "queued") {
-          const updated = await db.transaction(async (tx) => {
-            const [row] = await tx
+          const now = new Date();
+          if (action === "recover-review") {
+            if (
+              existing.summary?.pullRequestUrl ||
+              (existing.summary?.reviewSource && existing.status === "running")
+            ) {
+              return existing;
+            }
+            if (
+              existing.status !== "failed" ||
+              !existing.summary?.reviewSource
+            ) {
+              throw new ImportHttpError(
+                409,
+                "review_recovery_unavailable",
+                "This import has no review to recover",
+              );
+            }
+            const recoveryJobId = crypto.randomUUID();
+            await tx
               .update(workspaceImports)
               .set({
-                status: "cancelled",
-                stage: "cancelled",
-                cancelRequestedAt: now,
-                finishedAt: now,
+                status: "running",
+                stage: "publishing",
                 credentialEncrypted: null,
+                errorCode: null,
+                errorMessage: null,
+                finishedAt: null,
                 updatedAt: now,
-              })
-              .where(
-                and(
-                  eq(workspaceImports.id, importId),
-                  eq(workspaceImports.status, "queued"),
-                ),
-              )
-              .returning();
-            if (row) {
-              await recordAudit(tx, {
-                workspaceId,
-                actorId: user.id,
-                action: `workspace_import.${row.kind}.cancelled`,
-                targetType: "workspace_import",
-                targetId: row.id,
-                requestId: request.id,
-                outcome: "cancelled",
-                metadata: {
-                  kind: row.kind,
-                  provider: row.provider,
-                  stage: "queued",
+                summary: {
+                  ...existing.summary,
+                  reviewRecoveryJobId: recoveryJobId,
                 },
-              });
-              return row;
-            }
-            const [current] = await tx
-              .select()
-              .from(workspaceImports)
-              .where(eq(workspaceImports.id, importId))
-              .limit(1);
-            return current!;
-          });
-          return serializeImportRow(updated);
-        }
+              })
+              .where(eq(workspaceImports.id, importId));
+            await tx.insert(jobOutbox).values({
+              id: recoveryJobId,
+              queue: "workspace-import",
+              payload: { workspaceId, importId },
+            });
+            await recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "workspace_import.stories.review_recovery_requested",
+              targetType: "workspace_import",
+              targetId: importId,
+              requestId: request.id,
+              outcome: "requested",
+            });
+            return existing;
+          }
 
-        const [updated] = await db
-          .update(workspaceImports)
-          .set({
-            cancelRequestedAt: now,
-            updatedAt: now,
-          })
-          .where(eq(workspaceImports.id, importId))
-          .returning();
-        return serializeImportRow(updated ?? existing);
+          if (existing.status === "cancelled") return existing;
+          if (existing.status !== "queued" && existing.status !== "running") {
+            throw new ImportHttpError(
+              409,
+              "import_not_active",
+              "This import has already finished",
+            );
+          }
+          if (!preparationStages.includes(existing.stage)) {
+            throw new ImportHttpError(
+              409,
+              "import_publication_started",
+              "Publication has started. This import can no longer be cancelled",
+            );
+          }
+          if (existing.cancelRequestedAt) return existing;
+
+          const queued = existing.status === "queued";
+          const [cancelled] = await tx
+            .update(workspaceImports)
+            .set({
+              cancelRequestedAt: now,
+              updatedAt: now,
+              credentialEncrypted: null,
+              ...(queued
+                ? {
+                    status: "cancelled" as const,
+                    stage: "cancelled" as const,
+                    finishedAt: now,
+                  }
+                : {}),
+            })
+            .where(eq(workspaceImports.id, importId))
+            .returning();
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: `workspace_import.${existing.kind}.${queued ? "cancelled" : "cancellation_requested"}`,
+            targetType: "workspace_import",
+            targetId: importId,
+            requestId: request.id,
+            outcome: queued ? "cancelled" : "requested",
+            metadata: {
+              kind: existing.kind,
+              provider: existing.provider,
+              stage: existing.stage,
+            },
+          });
+          return cancelled!;
+        });
+        return action === "recover-review"
+          ? reply.code(204).send()
+          : serializeImportRow(updated);
       } catch (error) {
         return sendError(reply, request, error);
       }
-    },
+    };
+  }
+  app.post(
+    "/api/workspaces/:workspaceId/imports/:importId/cancel",
+    importAction("cancel"),
+  );
+  app.post(
+    "/api/workspaces/:workspaceId/imports/:importId/recover-review",
+    importAction("recover-review"),
   );
 }

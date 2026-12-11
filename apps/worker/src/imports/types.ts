@@ -21,6 +21,7 @@ export interface ExternalIssueRecord {
   reporter: string | null;
   parentExternalId: string | null;
   epicExternalId?: string | null;
+  projectReferences?: string[];
 }
 
 export interface ProviderFetchOptions {

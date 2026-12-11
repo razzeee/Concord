@@ -46,6 +46,7 @@ import { commandReviewExpiryJobSchema } from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import {
+  failExhaustedWorkspaceImport,
   processWorkspaceImport,
   sweepExpiredImportCredentials,
 } from "./workspace-imports.js";
@@ -60,6 +61,7 @@ import {
   workspaceProvisioningRetryLimit,
   contextIndexRetryDelaySeconds,
   repositorySynchronizationFailureQueue,
+  workspaceImportFailureQueue,
 } from "./queue-bootstrap.js";
 import { createHash, randomBytes } from "node:crypto";
 import {
@@ -69,6 +71,7 @@ import {
   eq,
   inArray,
   isNull,
+  isNotNull,
   ne,
   notExists,
   or,
@@ -145,6 +148,7 @@ import {
   users,
   workspaceAgentSkills,
   workspaceProvisioning,
+  workspaceImports,
   workspaces,
 } from "@concord/database";
 import {
@@ -186,7 +190,7 @@ type JobSender = {
   send(
     name: string,
     data: object,
-    options: { singletonKey: string; heartbeatSeconds?: number },
+    options: { id?: string; singletonKey: string; heartbeatSeconds?: number },
   ): Promise<string | null>;
 };
 type GitForgeProviderFactory = (
@@ -5624,12 +5628,72 @@ export async function processContextReviewOpening(
   });
 }
 
+export async function recordUnstartedContextIndexFailure(
+  db: Database,
+  data: ContextReindexJob,
+  jobId: string,
+) {
+  const lock = `context-index:${data.connectionId}:${data.revision}`;
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${lock}))`);
+    const [active] = await tx
+      .select({ id: repositoryConnections.id })
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.id, data.connectionId),
+          eq(repositoryConnections.workspaceId, data.workspaceId),
+          eq(repositoryConnections.kind, "context"),
+          eq(repositoryConnections.currentRevision, data.revision),
+          eq(repositoryConnections.generation, data.generation),
+          isNull(repositoryConnections.deletedAt),
+          notExists(
+            tx
+              .select({ id: contextIndexRuns.id })
+              .from(contextIndexRuns)
+              .where(
+                and(
+                  eq(contextIndexRuns.connectionId, data.connectionId),
+                  eq(contextIndexRuns.revision, data.revision),
+                ),
+              ),
+          ),
+        ),
+      )
+      .for("update");
+    if (!active) return;
+    const errorCode = "context_index_interrupted";
+    const [run] = await tx
+      .insert(contextIndexRuns)
+      .values({
+        workspaceId: data.workspaceId,
+        connectionId: data.connectionId,
+        revision: data.revision,
+        jobId,
+        status: "failed",
+        errorCode,
+      })
+      .returning({ id: contextIndexRuns.id });
+    await recordAudit(tx, {
+      workspaceId: data.workspaceId,
+      actorId: null,
+      action: "context.index_failed",
+      targetType: "context_index_run",
+      targetId: run!.id,
+      requestId: jobId,
+      outcome: "failed",
+      metadata: { revision: data.revision, errorCode },
+    });
+  });
+}
+
 export async function processContextIndex(
   db: Database,
   input: ContextReindexJob,
   jobId: string,
   reader: RepositorySnapshotReader,
   encryptionKey: string,
+  isJobAbandoned?: (previousJobId: string) => Promise<boolean>,
 ) {
   const data = contextReindexJobSchema.parse(input);
   const runLock = `context-index:${data.connectionId}:${data.revision}`;
@@ -5661,7 +5725,11 @@ export async function processContextIndex(
       .orderBy(desc(contextIndexRuns.attempts))
       .limit(1)
       .for("update");
-    if (latestRun?.status === "pending" && latestRun.jobId !== jobId)
+    if (
+      latestRun?.status === "pending" &&
+      latestRun.jobId !== jobId &&
+      !(await isJobAbandoned?.(latestRun.jobId))
+    )
       return null;
     const [workspace] = await tx
       .select()
@@ -6541,6 +6609,7 @@ export async function dispatchOutbox(
         ? item.payload.generation
         : null;
     await sender.send(item.queue, item.payload, {
+      ...(item.queue === "workspace-import" && { id: item.id }),
       singletonKey: generation === null ? item.id : `${item.id}:${generation}`,
       ...(item.queue === "analysis-session" && item.payload.agentProfileId
         ? { heartbeatSeconds: 30 }
@@ -6668,14 +6737,124 @@ export async function startWorker(
     `);
     });
     await boss.schedule("workspace-event-cleanup", "45 * * * *");
-    await sweepExpiredImportCredentials(db).catch((error) => {
+    const contextIndexJobAbandoned = async (id: string) => {
+      const [job] = await boss.findJobs("context-reindex", { id });
+      return !job || job.state === "failed" || job.state === "cancelled";
+    };
+    const sweepImports = async () => {
+      await sweepExpiredImportCredentials(db);
+      const imports = await db
+        .select({
+          id: workspaceImports.id,
+          workspaceId: workspaceImports.workspaceId,
+          summary: workspaceImports.summary,
+          dispatchedAt: jobOutbox.dispatchedAt,
+        })
+        .from(workspaceImports)
+        .leftJoin(
+          jobOutbox,
+          sql`${jobOutbox.id}::text = coalesce(${workspaceImports.summary}->>'reviewRecoveryJobId', ${workspaceImports.id}::text)`,
+        )
+        .where(inArray(workspaceImports.status, ["queued", "running"]));
+      for (const { id, workspaceId, summary, dispatchedAt } of imports) {
+        const key = summary?.reviewRecoveryJobId ?? id;
+        const jobs = await boss.findJobs("workspace-import", { key });
+        if (
+          jobs.length
+            ? jobs.every(
+                ({ state }) =>
+                  state === "failed" ||
+                  state === "cancelled" ||
+                  state === "completed",
+              )
+            : dispatchedAt
+        )
+          await failExhaustedWorkspaceImport(
+            db,
+            { workspaceId, importId: id },
+            key,
+          );
+      }
+      const pendingIndexes = await db
+        .select({
+          id: contextIndexRuns.id,
+          jobId: contextIndexRuns.jobId,
+        })
+        .from(contextIndexRuns)
+        .where(eq(contextIndexRuns.status, "pending"));
+      for (const { id, jobId } of pendingIndexes) {
+        if (await contextIndexJobAbandoned(jobId)) {
+          await db
+            .update(contextIndexRuns)
+            .set({
+              status: "failed",
+              errorCode: "context_index_interrupted",
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(contextIndexRuns.id, id),
+                eq(contextIndexRuns.status, "pending"),
+              ),
+            );
+        }
+      }
+      const unstartedIndexes = await db
+        .select({ id: jobOutbox.id, payload: jobOutbox.payload })
+        .from(jobOutbox)
+        .innerJoin(
+          repositoryConnections,
+          and(
+            sql`${jobOutbox.payload}->>'connectionId' = ${repositoryConnections.id}::text`,
+            sql`${jobOutbox.payload}->>'revision' = ${repositoryConnections.currentRevision}`,
+            sql`${jobOutbox.payload}->>'generation' = ${repositoryConnections.generation}::text`,
+          ),
+        )
+        .where(
+          and(
+            eq(jobOutbox.queue, "context-reindex"),
+            isNotNull(jobOutbox.dispatchedAt),
+            isNull(repositoryConnections.deletedAt),
+            notExists(
+              db
+                .select({ id: contextIndexRuns.id })
+                .from(contextIndexRuns)
+                .where(
+                  and(
+                    eq(contextIndexRuns.connectionId, repositoryConnections.id),
+                    eq(
+                      contextIndexRuns.revision,
+                      repositoryConnections.currentRevision,
+                    ),
+                  ),
+                ),
+            ),
+          ),
+        );
+      for (const item of unstartedIndexes) {
+        const data = contextReindexJobSchema.parse(item.payload);
+        const jobs = await boss.findJobs("context-reindex", {
+          key: `${item.id}:${data.generation}`,
+        });
+        if (
+          jobs.every(({ state }) => state === "failed" || state === "cancelled")
+        ) {
+          await recordUnstartedContextIndexFailure(
+            db,
+            data,
+            jobs[0]?.id ?? item.id,
+          );
+        }
+      }
+    };
+    await sweepImports().catch((error) => {
       reportException(error, { queue: "import-credential-sweep" });
     });
     await work(boss, "import-credential-sweep", async () => {
-      await sweepExpiredImportCredentials(db);
+      await sweepImports();
     });
-    await boss.schedule("import-credential-sweep", "*/10 * * * *");
-    await work<{ workspaceId: string; importId: string }>(
+    await boss.schedule("import-credential-sweep", "*/5 * * * *");
+    await workWithMetadata<{ workspaceId: string; importId: string }>(
       boss,
       "workspace-import",
       async (jobs) => {
@@ -6688,20 +6867,36 @@ export async function startWorker(
           throw new Error("workspace_import_dependencies_unavailable");
         }
         for (const job of jobs) {
-          const retryCount =
-            "retryCount" in job && typeof job.retryCount === "number"
-              ? job.retryCount
-              : 0;
-          await processWorkspaceImport(db, job.data, {
-            encryptionKey: repositoryOptions.encryptionKey,
-            gitForgeProviderFactory: repositoryOptions.gitForgeProviderFactory,
-            repositoryImporter: repositoryOptions.repositoryImporter,
-            refsInspector: repositoryOptions.refsInspector,
-            snapshotReader: repositoryOptions.snapshotReader,
-            batchPublisher: repositoryOptions.batchPublisher,
-            canRetryTransient: retryCount < 1,
-          });
+          await processWorkspaceImport(
+            db,
+            job.data,
+            {
+              encryptionKey: repositoryOptions.encryptionKey,
+              gitForgeProviderFactory:
+                repositoryOptions.gitForgeProviderFactory,
+              repositoryImporter: repositoryOptions.repositoryImporter,
+              refsInspector: repositoryOptions.refsInspector,
+              snapshotReader: repositoryOptions.snapshotReader,
+              batchPublisher: repositoryOptions.batchPublisher,
+              canRetryTransient: job.retryCount < job.retryLimit,
+              canResumePublication: job.retryCount > 0,
+              signal: job.signal,
+            },
+            job.singletonKey ?? job.data.importId,
+          );
         }
+      },
+    );
+    await workWithMetadata<{ workspaceId: string; importId: string }>(
+      boss,
+      workspaceImportFailureQueue,
+      async ([job]) => {
+        if (job?.sourceName === "workspace-import")
+          await failExhaustedWorkspaceImport(
+            db,
+            job.data,
+            job.singletonKey ?? job.data.importId,
+          );
       },
     );
     await work(boss, "schedule-sweep", async () => {
@@ -6914,6 +7109,7 @@ export async function startWorker(
           job.id,
           repositoryOptions.snapshotReader,
           repositoryOptions.encryptionKey,
+          contextIndexJobAbandoned,
         );
       }
     });

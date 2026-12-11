@@ -6,6 +6,7 @@ export const workspaceProvisioningRetryLimit = 2;
 export const contextIndexRetryDelaySeconds = 60;
 export const repositorySynchronizationFailureQueue =
   "repository-synchronization-failed";
+export const workspaceImportFailureQueue = "workspace-import-failed";
 
 export async function createWorkerQueues(
   boss: QueueClient & Pick<PgBoss, "updateQueue">,
@@ -64,10 +65,15 @@ export async function createWorkerQueues(
     retryLimit: 2,
     retryDelay: 10,
   });
+  await boss.createQueue(workspaceImportFailureQueue);
   await boss.createQueue("workspace-import", {
     retryLimit: 1,
     expireInSeconds: 720,
     heartbeatSeconds: 30,
+    deadLetter: workspaceImportFailureQueue,
+  });
+  await boss.updateQueue("workspace-import", {
+    deadLetter: workspaceImportFailureQueue,
   });
   await boss.createQueue("import-credential-sweep", {
     retryLimit: 1,
