@@ -8,6 +8,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "node scripts/check-changed-files.mjs lint",
+    "lint:ui": "oxlint --deny-warnings --config .oxlintrc.ui.json apps/web/src",
     "api:generate": "pnpm --filter @concord/api openapi:export && pnpm --filter @concord/web api:generate",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
     "test": "pnpm test:runner-host && pnpm test:scripts && pnpm -r test",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.62.1",
+    "@shadcn/lint": "0.2.5",
     "@types/node": "^26.6.11",
     "oxlint": "1.96.0",
     "prettier": "3.10.2",

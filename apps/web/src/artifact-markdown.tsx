@@ -123,7 +123,7 @@ export function ArtifactMarkdown({
             ) : (
               <span>{children}</span>
             )}
-            <code className="overflow-wrap-anywhere font-mono text-[.65rem] text-muted-foreground">
+            <code className="wrap-anywhere font-mono text-[.65rem] text-muted-foreground">
               {link.resolvedTargetArtifactId
                 ? link.targetPath
                 : `Unresolved: ${link.target}`}
@@ -145,7 +145,7 @@ export function ArtifactMarkdown({
         return (
           <span className="inline-flex max-w-full flex-col gap-1">
             <span>{children}</span>
-            <code className="overflow-wrap-anywhere font-mono text-[.65rem] text-destructive">
+            <code className="wrap-anywhere font-mono text-[.65rem] text-destructive">
               Unresolved: {link.target}
             </code>
           </span>

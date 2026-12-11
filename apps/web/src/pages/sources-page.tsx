@@ -456,7 +456,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
               return (
                 <article
                   id={kind}
-                  className="repository-card flex min-w-0 scroll-mt-16 flex-col overflow-hidden rounded-lg border border-border bg-card"
+                  className="flex min-w-0 scroll-mt-16 flex-col overflow-hidden rounded-lg border border-border bg-card"
                   key={kind}
                 >
                   {/* Card Header */}

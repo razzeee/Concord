@@ -445,7 +445,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                 </div>
               ) : null}
 
-              <div className="member-list overflow-hidden rounded-lg border border-border bg-card">
+              <div className="overflow-hidden rounded-lg border border-border bg-card">
                 {/* Column Header */}
                 <div
                   className={`hidden items-center gap-4 border-b border-border/80 bg-muted/25 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid ${memberGridColumns}`}
