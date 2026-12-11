@@ -265,16 +265,30 @@ test("opens the pinned application commit, preserves existing threads and includ
       branch: "thread-replacement",
       repoCloneUrl: replacement,
     });
+    const previousHead = git(thread.worktreePath, "rev-parse", "HEAD");
+    await writeFile(join(thread.worktreePath, "story"), "updated proposal\n");
+    const author = { name: "Review Author", email: "author@example.test" };
     const pushed = await commitAndPushWorktree({
       worktreePath: thread.worktreePath,
       repositoryUrl: repo,
       branch: input.branch,
-      commitMessage: "Implement reviewed story",
+      commitMessage: "Update proposed change",
+      author,
       username: input.username,
       token: input.token,
     });
+    expect(pushed.committed).toBe(true);
     expect(git(repo, "rev-parse", `refs/heads/${input.branch}`)).toBe(
       pushed.headSha,
+    );
+    expect(git(repo, "rev-parse", `${pushed.headSha}^`)).toBe(previousHead);
+    expect(
+      git(repo, "show", "-s", "--format=%an <%ae>%n%cn <%ce>", pushed.headSha),
+    ).toBe(
+      `${author.name} <${author.email}>\n${author.name} <${author.email}>`,
+    );
+    expect(git(thread.barePath, "config", "user.email")).toBe(
+      "agent@concord.local",
     );
     expect(git(replacement, "branch", "--list", input.branch)).toBe("");
 
@@ -285,13 +299,16 @@ test("opens the pinned application commit, preserves existing threads and includ
       repositoryUrl: repo,
       branch: "proposed",
       commitMessage: "Update proposed change",
+      author: { name: "Teammate", email: "teammate@example.test" },
       username: input.username,
       token: input.token,
     };
-    await commitAndPushWorktree({
-      ...reviewPush,
-      expectedBranchHead: pinnedRevision,
-    });
+    expect(
+      await commitAndPushWorktree({
+        ...reviewPush,
+        expectedBranchHead: pinnedRevision,
+      }),
+    ).toEqual({ committed: false, headSha: pushed.headSha });
     expect(git(repo, "rev-parse", reviewBranch)).toBe(pushed.headSha);
     git(repo, "update-ref", reviewBranch, pinnedRevision);
     await expect(

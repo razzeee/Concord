@@ -11933,6 +11933,7 @@ export function registerPlatformExtensionRoutes(
               }
             : {}),
           commitMessage,
+          author: { name: ctx.user.name, email: ctx.user.email },
           username: gitHttpUsername(
             parseGitForgeType(forgejo.provider),
             forgejo.accountUsername || "concord-provider",
