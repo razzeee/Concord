@@ -178,6 +178,8 @@ import {
   decideWorkspaceAction,
 } from "@concord/policy";
 
+import { recordPublishedContextDraft } from "./context-publication.js";
+
 type Database = NodePgDatabase<typeof databaseSchema>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type JobSender = {
@@ -3770,16 +3772,6 @@ async function processForgejoReviewWebhookDelivery(
       (file) => file.path === draft.path,
     )!.content;
     await tx
-      .update(contextDrafts)
-      .set({
-        status: "published",
-        branch: review.headBranch,
-        publishedRevision: mergeRevision,
-        publishedMarkdown: content,
-        updatedAt: mergedAt,
-      })
-      .where(eq(contextDrafts.id, draft.id));
-    await tx
       .update(contextReviews)
       .set({
         state: "merged",
@@ -3793,7 +3785,13 @@ async function processForgejoReviewWebhookDelivery(
         updatedAt: mergedAt,
       })
       .where(eq(contextReviews.id, review.id));
-    await enqueueRepositoryReindex(tx, repository, mergeRevision);
+    await recordPublishedContextDraft(tx, repository, {
+      draftId: draft.id,
+      branch: review.headBranch,
+      revision: mergeRevision,
+      markdown: content,
+      publishedAt: mergedAt,
+    });
     await tx
       .update(gitForgeWebhookDeliveries)
       .set({
@@ -5064,7 +5062,6 @@ export async function processContextDraftPublication(
             updatedAt: new Date(),
           })
           .where(eq(repositoryConnections.id, prepared.connection.id));
-        await enqueueRepositoryReindex(tx, connection!, result.revision);
         await tx
           .insert(repositoryRevisions)
           .values({
@@ -5078,16 +5075,13 @@ export async function processContextDraftPublication(
             synchronizedAt: new Date(),
           })
           .onConflictDoNothing({ target: repositoryRevisions.operationId });
-        await tx
-          .update(contextDrafts)
-          .set({
-            status: "published",
-            branch: result.branch,
-            publishedRevision: result.revision,
-            publishedMarkdown: result.content,
-            updatedAt: new Date(),
-          })
-          .where(eq(contextDrafts.id, data.draftId));
+        await recordPublishedContextDraft(tx, connection!, {
+          draftId: data.draftId,
+          branch: result.branch,
+          revision: result.revision,
+          markdown: result.content,
+          publishedAt: new Date(),
+        });
         await tx.insert(sessionEvents).values({
           workspaceId: data.workspaceId,
           type: "context_draft.published",

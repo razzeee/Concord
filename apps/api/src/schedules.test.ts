@@ -910,12 +910,27 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     });
     expect(viewerAnswer.statusCode).toBe(403);
 
-    const poAnswer = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/questions/${taskId}/respond`,
-      headers: { cookie: poCookie },
-      payload: { kind: "answered", answers: [{ id: "q1", values: ["Yes"] }] },
-    });
+    const answerAsProductOwner = () =>
+      app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/questions/${taskId}/respond`,
+        headers: { cookie: poCookie },
+        payload: { kind: "answered", answers: [{ id: "q1", values: ["Yes"] }] },
+      });
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "cancelled" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+    const inactiveRunAnswer = await answerAsProductOwner();
+    expect(inactiveRunAnswer.statusCode).toBe(409);
+    expect(inactiveRunAnswer.json().error.code).toBe("run_not_active");
+    expect((await fakeSession.snapshot()).pendingQuestions).toHaveLength(1);
+    await database.db
+      .update(workspaceScheduleRuns)
+      .set({ status: "waiting_for_attention" })
+      .where(eq(workspaceScheduleRuns.id, run.id));
+
+    const poAnswer = await answerAsProductOwner();
     expect(poAnswer.statusCode).toBe(200);
     expect(poAnswer.json()).toEqual({ responded: true });
 

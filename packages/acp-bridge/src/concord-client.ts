@@ -7,11 +7,13 @@ import {
   workbenchThreadListSchema,
   workbenchThreadNextCursorHeader,
   workbenchThreadSchema,
+  workbenchThreadStreamErrorSchema,
   workbenchThreadSummarySchema,
   type Actor,
   type InteractiveTranscriptItem,
   type WorkbenchTranscriptAttachment,
   type WorkbenchThreadEntriesPage,
+  type WorkbenchThreadStreamError,
   type WorkbenchSnapshotCursor,
   type WorkbenchThread,
   type WorkbenchThreadCreated as CreateWorkbenchThreadResponse,
@@ -589,10 +591,7 @@ export class ConcordClient {
         signal: AbortSignal,
       ) => void | Promise<void>;
       onThreadUpdated?: (payload: { threadId: string }) => void;
-      onStreamError?: (payload: {
-        message: string;
-        recoverable: boolean;
-      }) => void;
+      onStreamError?: (payload: WorkbenchThreadStreamError) => void;
       onError?: (error: Error) => void;
     },
     setupSignal?: AbortSignal,
@@ -649,10 +648,9 @@ export class ConcordClient {
           }
         } else if (sse.event === "stream_error") {
           try {
-            const payload = JSON.parse(sse.data) as {
-              message: string;
-              recoverable: boolean;
-            };
+            const payload = workbenchThreadStreamErrorSchema.parse(
+              JSON.parse(sse.data),
+            );
             handlers.onStreamError?.(payload);
           } catch {
             handlers.onStreamError?.({

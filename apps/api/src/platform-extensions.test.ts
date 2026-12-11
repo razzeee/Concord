@@ -2851,6 +2851,71 @@ describe.skipIf(!url)(
       expect(parsed.reviews).toHaveLength(1);
       expect(parsed.reviews[0].findings[0].decision).toBe("fixed");
 
+      const decideViaMcp = (decision: "open" | "fixed") =>
+        app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/mcp`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            jsonrpc: "2.0",
+            id: 5,
+            method: "tools/call",
+            params: {
+              name: "decide_code_review_finding",
+              arguments: { findingId, decision },
+            },
+          },
+        });
+      const reopened = await decideViaMcp("open");
+      expect(JSON.parse(reopened.json().result.content[0].text)).toMatchObject({
+        decision: "open",
+        decidedByUserId: null,
+      });
+      const [engineer] = await database.db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, engineerEmail));
+      const decisionEvents = () =>
+        database.db
+          .select()
+          .from(auditEvents)
+          .where(
+            and(
+              eq(auditEvents.targetId, findingId),
+              eq(auditEvents.action, "code_review.finding_decided"),
+            ),
+          );
+      expect(await decisionEvents()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            actorId: engineer!.id,
+            metadata: { decision: "open" },
+          }),
+        ]),
+      );
+      await database.db
+        .update(codeReviews)
+        .set({
+          repositoryPin: {
+            kind: "application",
+            connectionId: randomUUID(),
+            sourceGeneration: 1,
+            forgeId: randomUUID(),
+            externalRepositoryId: 1,
+          },
+        })
+        .where(eq(codeReviews.id, review.id));
+      const rejected = await decideViaMcp("fixed");
+      expect(rejected.json().error.message).toMatch(
+        /repository connection changed/i,
+      );
+      const [unchanged] = await database.db
+        .select({ decision: codeReviewFindings.decision })
+        .from(codeReviewFindings)
+        .where(eq(codeReviewFindings.id, findingId));
+      expect(unchanged?.decision).toBe("open");
+      expect(await decisionEvents()).toHaveLength(2);
+
       // Cross-workspace MCP access denied for non-member engineer
       const mcpCross = await app.inject({
         method: "POST",

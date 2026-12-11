@@ -80,6 +80,7 @@ import {
   agentSkillUseCaseSchema,
   codeReviewFindingSchema,
   workbenchThreadPresenceEventSchema,
+  workbenchThreadStreamErrorSchema,
   workbenchThreadNextCursorHeader,
   codeReviewSchema,
   reviewHistoryQuerySchema,
@@ -221,11 +222,10 @@ import {
   isWorkspaceAccessTokenBearer,
 } from "./workspace-access-token-auth.js";
 import {
-  attachRunMonitor,
   type ScheduleRouteDependencies,
   syncScheduledRunStatusForThread,
-  withActiveScheduleRun,
 } from "./schedules.js";
+import { workbenchSignals } from "./workbench-signals.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -827,6 +827,11 @@ export function registerPlatformExtensionRoutes(
   options: PlatformExtensionOptions,
 ) {
   startWorkbenchSearchIndex(app, db);
+  const signals = workbenchSignals({
+    db,
+    resolveInteractiveContext,
+    countPendingWorkbenchApprovals,
+  });
 
   async function requireWorkspaceMember(
     request: FastifyRequest,
@@ -3105,77 +3110,86 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const canDecide =
-        decideWorkspaceAction(
-          ctx.access.roles,
-          ctx.access.capabilities,
-          "reviews.manage",
-          ctx.access.archived,
-        ).outcome === "allow" ||
-        decideWorkspaceAction(
-          ctx.access.roles,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome === "allow";
-      if (!canDecide)
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Your workspace role cannot decide code review findings",
-        );
-      const findingId = idSchema.parse(
+      return decideFinding(
+        ctx,
         (request.params as { findingId: string }).findingId,
+        request.body,
+        request.id,
       );
-      const input = decideCodeReviewFindingSchema.parse(request.body);
-      const [existing] = await db
-        .select()
-        .from(codeReviewFindings)
-        .where(
-          and(
-            eq(codeReviewFindings.id, findingId),
-            eq(codeReviewFindings.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!existing)
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Code review finding was not found",
-        );
-      const updated = await db.transaction(async (tx) => {
-        const [review] = await tx
-          .select({ pin: codeReviews.repositoryPin })
-          .from(codeReviews)
-          .where(eq(codeReviews.id, existing.reviewId));
-        if (review?.pin)
-          await lockReviewSource(tx, ctx.workspaceId, review.pin);
-        const [row] = await tx
-          .update(codeReviewFindings)
-          .set({
-            decision: input.decision,
-            decisionNote: input.note ?? null,
-            decidedByUserId: input.decision === "open" ? null : ctx.user.id,
-            decidedAt: input.decision === "open" ? null : new Date(),
-          })
-          .where(eq(codeReviewFindings.id, existing.id))
-          .returning();
-        await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: "code_review.finding_decided",
-          targetType: "code_review_finding",
-          targetId: row!.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: { decision: row!.decision },
-        });
-        return row!;
-      });
-      return publicCodeReviewFinding(updated);
     },
   );
+
+  async function decideFinding(
+    ctx: WorkspaceActorContext,
+    rawFindingId: unknown,
+    rawDecision: unknown,
+    requestId: string,
+  ) {
+    const { roles, capabilities, archived } = ctx.access;
+    const canDecide =
+      decideWorkspaceAction(roles, capabilities, "reviews.manage", archived)
+        .outcome === "allow" ||
+      decideWorkspaceAction(roles, capabilities, "engineering.use", archived)
+        .outcome === "allow";
+    if (!canDecide)
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot decide code review findings",
+      );
+    const findingId = idSchema.parse(rawFindingId);
+    const input = decideCodeReviewFindingSchema.parse(rawDecision);
+    const findingScope = and(
+      eq(codeReviewFindings.id, findingId),
+      eq(codeReviewFindings.workspaceId, ctx.workspaceId),
+    );
+    const updated = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select({ pin: codeReviews.repositoryPin })
+        .from(codeReviewFindings)
+        .innerJoin(
+          codeReviews,
+          and(
+            eq(codeReviews.id, codeReviewFindings.reviewId),
+            eq(codeReviews.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .where(findingScope)
+        .limit(1);
+      if (!existing) return null;
+      if (existing.pin)
+        await lockReviewSource(tx, ctx.workspaceId, existing.pin);
+      const [row] = await tx
+        .update(codeReviewFindings)
+        .set({
+          decision: input.decision,
+          decisionNote: input.note ?? null,
+          decidedByUserId: input.decision === "open" ? null : ctx.user.id,
+          decidedAt: input.decision === "open" ? null : new Date(),
+        })
+        .where(findingScope)
+        .returning();
+      if (!row) return null;
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "code_review.finding_decided",
+        targetType: "code_review_finding",
+        targetId: row.id,
+        requestId,
+        outcome: "succeeded",
+        metadata: { decision: row.decision },
+      });
+      return row;
+    });
+    if (!updated)
+      throw new ExtensionHttpError(
+        404,
+        "not_found",
+        "Code review finding was not found",
+      );
+    return publicCodeReviewFinding(updated);
+  }
 
   app.post(
     "/api/workspaces/:workspaceId/code-reviews/run",
@@ -9359,8 +9373,14 @@ export function registerPlatformExtensionRoutes(
       };
       listeners.add(onThreadUpdated);
 
+      const sendStreamError = (message: string, recoverable: boolean) =>
+        sendEvent(
+          "stream_error",
+          workbenchThreadStreamErrorSchema.parse({ message, recoverable }),
+        );
+
       const endWithStreamError = (message: string, recoverable: boolean) => {
-        sendEvent("stream_error", { message, recoverable });
+        sendStreamError(message, recoverable);
         cleanup();
         if (!reply.raw.writableEnded && !reply.raw.destroyed) {
           reply.raw.end();
@@ -9379,13 +9399,12 @@ export function registerPlatformExtensionRoutes(
           },
           {
             onError: (error) => {
-              sendEvent("stream_error", {
-                message:
-                  error instanceof Error
-                    ? error.message
-                    : "Live update stream encountered an error",
-                recoverable: true,
-              });
+              sendStreamError(
+                error instanceof Error
+                  ? error.message
+                  : "Live update stream encountered an error",
+                true,
+              );
             },
             onEnd: (end) => {
               const message =
@@ -10241,22 +10260,17 @@ export function registerPlatformExtensionRoutes(
         );
       const response = questionResponseSchema.parse(request.body);
       const taskId = (request.params as { taskId: string }).taskId;
-      const delivered = await withActiveScheduleRun(
-        db,
-        thread.scheduleRunId,
-        () =>
-          getOrOpenInteractiveSession(thread.id, () =>
-            resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
-          ),
-        (handle) => handle.respond(taskId, response, actorFromUser(ctx.user)),
-      );
-      if (!delivered)
+      const outcome = await signals.respondToQuestion(thread, taskId, {
+        response,
+        actor: actorFromUser(ctx.user),
+        requestId: request.id,
+      });
+      if (outcome === "run_not_active")
         throw new ExtensionHttpError(
           409,
           "run_not_active",
           "The scheduled run is no longer active.",
         );
-      const { handle, result: outcome } = delivered;
       if (outcome === "not_found")
         throw new ExtensionHttpError(
           404,
@@ -10275,39 +10289,6 @@ export function registerPlatformExtensionRoutes(
           "question_closed",
           "Question no longer awaits a response",
         );
-      await db.transaction(async (tx) => {
-        await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: "workbench.question_responded",
-          targetType: "interactive_thread",
-          targetId: thread.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            taskId,
-            kind: response.kind,
-          },
-        });
-      });
-      if (isScheduledThread) {
-        if (thread.scheduleRunId)
-          await attachRunMonitor(
-            db,
-            countPendingWorkbenchApprovals,
-            thread.scheduleRunId,
-            thread.id,
-            handle,
-            true,
-          );
-        const snapshot = await handle.snapshot();
-        await syncScheduledRunStatusForThread(
-          db,
-          thread.id,
-          countPendingWorkbenchApprovals,
-          snapshot,
-        );
-      }
       return { responded: true };
     }),
   );
@@ -12935,51 +12916,27 @@ export function registerPlatformExtensionRoutes(
       }
 
       if (toolName === "decide_code_review_finding") {
-        const canDecide =
-          decideWorkspaceAction(
-            ctx.access.roles,
-            ctx.access.capabilities,
-            "reviews.manage",
-            ctx.access.archived,
-          ).outcome === "allow" ||
-          decideWorkspaceAction(
-            ctx.access.roles,
-            ctx.access.capabilities,
-            "engineering.use",
-            ctx.access.archived,
-          ).outcome === "allow";
-        if (!canDecide)
-          return fail(
-            -32001,
-            "Insufficient role to decide code review findings",
-          );
-        const findingId = idSchema.parse(args.findingId);
-        const input = decideCodeReviewFindingSchema.parse({
-          decision: args.decision,
-          note: args.note,
-        });
-        const [existing] = await db
-          .select()
-          .from(codeReviewFindings)
-          .where(
-            and(
-              eq(codeReviewFindings.id, findingId),
-              eq(codeReviewFindings.workspaceId, ctx.workspaceId),
+        try {
+          return respond(
+            await decideFinding(
+              ctx,
+              args.findingId,
+              { decision: args.decision, note: args.note },
+              requestId,
             ),
-          )
-          .limit(1);
-        if (!existing) return fail(-32004, "Code review finding not found");
-        const [updated] = await db
-          .update(codeReviewFindings)
-          .set({
-            decision: input.decision,
-            decisionNote: input.note ?? null,
-            decidedByUserId: input.decision === "open" ? null : ctx.user.id,
-            decidedAt: input.decision === "open" ? null : new Date(),
-          })
-          .where(eq(codeReviewFindings.id, existing.id))
-          .returning();
-        return respond(publicCodeReviewFinding(updated!));
+          );
+        } catch (error) {
+          if (error instanceof ExtensionHttpError) {
+            if (error.statusCode === 403)
+              return fail(
+                -32001,
+                "Insufficient role to decide code review findings",
+              );
+            if (error.statusCode === 404)
+              return fail(-32004, "Code review finding not found");
+          }
+          throw error;
+        }
       }
 
       if (toolName === "list_penpot_designs") {
@@ -13562,45 +13519,11 @@ export function registerPlatformExtensionRoutes(
     if (!thread) {
       return { delivered: false, status: "thread_not_found" };
     }
-    const delivered = await withActiveScheduleRun(
-      db,
-      thread.scheduleRunId,
-      () =>
-        getOrOpenInteractiveSession(thread.id, () =>
-          resolveInteractiveContext(
-            thread.workspaceId,
-            command?.requestedByUserId ?? thread.createdByUserId,
-            thread,
-          ),
-        ),
-      async (handle) =>
-        terminalResult
-          ? handle.signalCommandResult(link.taskId, terminalResult)
-          : ("not_terminal" as const),
-    );
-    if (!delivered) return { delivered: false, status: "run_not_active" };
-    const { handle, result: signalResult } = delivered;
-    if (
-      thread.scheduleRunId &&
-      (expected ||
-        signalResult === "delivered" ||
-        signalResult === "duplicate" ||
-        signalResult === "not_terminal")
-    ) {
-      await attachRunMonitor(
-        db,
-        countPendingWorkbenchApprovals,
-        thread.scheduleRunId,
-        thread.id,
-        handle,
-        true,
-      );
-      await syncScheduledRunStatusForThread(
-        db,
-        thread.id,
-        countPendingWorkbenchApprovals,
-      );
-    }
+    const signalResult = await signals.completeCommand(thread, link.taskId, {
+      result: terminalResult,
+      requestedByUserId: command?.requestedByUserId ?? thread.createdByUserId,
+      reconcileRegardlessOfResult: Boolean(expected),
+    });
     return {
       delivered: signalResult === "delivered",
       status: signalResult,

@@ -2,11 +2,8 @@ import { formatExactTime } from "@/lib/time";
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  omitUndefined,
-  workbenchThreadPresenceEventSchema,
-} from "@concord/contracts";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { omitUndefined } from "@concord/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   useWorkbenchReadiness,
@@ -228,12 +225,7 @@ import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
 import { formatWorkbenchAttachmentSize } from "@/lib/workbench-files";
 import { useWorkbenchAttachments } from "@/lib/use-workbench-attachments";
 import { hasDraggedFiles } from "@/lib/workbench-images";
-import {
-  mergeTranscriptWindow,
-  prependEarlierTranscriptPage,
-  retainLiveTranscriptItems,
-  type TranscriptPaginationState,
-} from "@/lib/workbench-transcript";
+import { useWorkbenchTranscript } from "@/lib/use-workbench-transcript";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import { ReviewMergeButton } from "./merge-receipt";
 import {
@@ -812,22 +804,6 @@ export function InteractiveWorkbenchPanel({
     index: number;
   } | null>(null);
   const threadDragDepthRef = useRef(0);
-  const [liveView, setLiveView] = useState<{
-    threadId: string;
-    view: InteractiveThreadView;
-    receivedAt: number;
-  } | null>(null);
-  const [livePresence, setLivePresence] = useState<{
-    threadId: string;
-    viewers: WorkbenchThreadViewer[];
-  } | null>(null);
-  const [earlierTranscript, setEarlierTranscript] =
-    useState<TranscriptPaginationState<NormalizedTranscriptItem> | null>(null);
-  const [streamState, setStreamState] = useState<
-    "connecting" | "connected" | "reconnecting" | "error"
-  >("connecting");
-  const [streamError, setStreamError] = useState<string | null>(null);
-  const [streamNonce, setStreamNonce] = useState(0);
   const [retryingMode, setRetryingMode] = useState<"retry" | "compact" | null>(
     null,
   );
@@ -901,11 +877,14 @@ export function InteractiveWorkbenchPanel({
 
   const detailTargetId = matchedThread?.id ?? rawActiveId ?? "";
   const profileRestriction = matchedThread?.profileRestriction;
-  const detailKey =
-    concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
-      workspaceId,
-      detailTargetId,
-    );
+  const detailKey = useMemo(
+    () =>
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
+        workspaceId,
+        detailTargetId,
+      ),
+    [workspaceId, detailTargetId],
+  );
   const detailQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
       workspaceId,
@@ -1086,155 +1065,31 @@ export function InteractiveWorkbenchPanel({
     await refreshThreadDetail();
   }
 
-  const { refetch: refetchThread } = detailQuery;
-  useEffect(() => {
-    setLiveView(null);
-    setLivePresence(null);
-    setStreamError(null);
-    setStreamState(activeId ? "connecting" : "connected");
-    if (!activeId || profileUnavailable) return;
-    let disconnected = false;
-    let closedForError = false;
-    const source = new EventSource(
-      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(
-        workspaceId,
-        activeId,
-      ),
-      { withCredentials: true },
-    );
-    const handleUpdate = (event: MessageEvent<string>) => {
-      try {
-        const parsed = JSON.parse(event.data) as InteractiveThreadView;
-        disconnected = false;
-        setStreamState("connected");
-        setStreamError(null);
-        setLiveView({
-          threadId: activeId,
-          view: parsed,
-          receivedAt: Date.now(),
-        });
-        if (!linkedMessageId) {
-          setEarlierTranscript((prev) =>
-            retainLiveTranscriptItems(prev, activeId, parsed.items),
-          );
-        }
-        if (!parsed.busy && !parsed.compacting) {
-          void client.invalidateQueries({ queryKey: detailKey });
-        }
-      } catch {
-        setStreamError("Received malformed live update payload.");
-        void refetchThread();
-      }
-    };
-    const handleThreadUpdated = () => {
-      void Promise.all([
-        client.invalidateQueries({ queryKey: detailKey }),
-        client.invalidateQueries({ queryKey: threadsKey }),
-      ]);
-    };
-    const handlePresence = (event: MessageEvent<string>) => {
-      try {
-        const parsed = workbenchThreadPresenceEventSchema.safeParse(
-          JSON.parse(event.data),
-        );
-        if (parsed.success && parsed.data.threadId === activeId) {
-          setLivePresence({
-            threadId: activeId,
-            viewers: parsed.data.viewers,
-          });
-        }
-      } catch {}
-    };
-    const handleStreamError = (event: MessageEvent<string>) => {
-      try {
-        const parsed = JSON.parse(event.data) as {
-          message?: string;
-          recoverable?: boolean;
-        };
-        const message =
-          typeof parsed.message === "string" && parsed.message.trim()
-            ? parsed.message.trim()
-            : "Live update stream error";
-        setStreamError(message);
-        disconnected = true;
-        if (parsed.recoverable === false) {
-          closedForError = true;
-          setStreamState("error");
-          source.close();
-        } else {
-          setStreamState("reconnecting");
-        }
-      } catch {
-        setStreamError("Live update stream error");
-        disconnected = true;
-        setStreamState("reconnecting");
-      }
-      void refetchThread();
-    };
-    source.onopen = () => {
-      const recovering = disconnected;
-      disconnected = false;
-      setStreamState("connected");
-      setStreamError(null);
-      if (recovering) {
-        void refetchThread();
-      }
-    };
-    source.addEventListener("update", handleUpdate as EventListener);
-    source.addEventListener("thread_updated", handleThreadUpdated);
-    source.addEventListener("presence", handlePresence as EventListener);
-    source.addEventListener("stream_error", handleStreamError as EventListener);
-    source.onerror = () => {
-      if (closedForError) return;
-      disconnected = true;
-      if (source.readyState === EventSource.CLOSED) {
-        setStreamState("error");
-        setStreamError((prev) => prev ?? "Live update stream closed.");
-      } else {
-        setStreamState("reconnecting");
-      }
-      void refetchThread();
-    };
-    const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible" || closedForError) return;
-      if (source.readyState === EventSource.CLOSED) {
-        setStreamNonce((nonce) => nonce + 1);
-      }
-    };
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-      source.removeEventListener("update", handleUpdate as EventListener);
-      source.removeEventListener("thread_updated", handleThreadUpdated);
-      source.removeEventListener("presence", handlePresence as EventListener);
-      source.removeEventListener(
-        "stream_error",
-        handleStreamError as EventListener,
-      );
-      source.close();
-    };
-  }, [
+  const {
+    view,
+    viewers: threadViewers,
+    transcript: mergedTranscript,
+    liveActivity: liveTranscriptActivity,
+    streamState,
+    streamError,
+    reconnect,
+    loadingEarlier,
+    loadEarlierError: activeLoadEarlierError,
+    loadEarlier: handleLoadEarlier,
+  } = useWorkbenchTranscript({
     workspaceId,
-    activeId,
-    streamNonce,
-    refetchThread,
+    threadId: activeId,
     profileUnavailable,
-    linkedMessageId,
-  ]);
-
-  const currentLiveView =
-    !profileUnavailable && liveView && liveView.threadId === activeId
-      ? liveView
-      : null;
-  const view =
-    currentLiveView && currentLiveView.receivedAt >= detailQuery.dataUpdatedAt
-      ? currentLiveView.view
-      : (accessibleDetail?.view ?? currentLiveView?.view ?? null);
+    detail: accessibleDetail,
+    detailUpdatedAt: detailQuery.dataUpdatedAt,
+    detailKey,
+    threadsKey,
+    linkedMessage:
+      linkedMessageId && search.message
+        ? { key: search.message, page: linkedMessagePage }
+        : undefined,
+  });
   const thread = accessibleDetail?.thread ?? matchedThread ?? null;
-  const transcriptView = linkedMessageId ? (linkedMessagePage ?? null) : view;
-  const transcriptWindowId =
-    activeId && search.message ? `${activeId}:${search.message}` : activeId;
-  const liveTranscriptActivity = linkedMessageId ? null : view;
   const canAccessProfile = Boolean(accessibleDetail);
   const canManageRun =
     canEdit && (canAccessProfile || profileRestriction === "disabled");
@@ -1246,10 +1101,6 @@ export function InteractiveWorkbenchPanel({
     !thread.pullRequestClosed &&
     (!thread.pullRequestNumber ||
       (detailQuery.isSuccess && detailQuery.isFetchedAfterMount));
-  const threadViewers =
-    !profileUnavailable && livePresence && livePresence.threadId === activeId
-      ? livePresence.viewers
-      : (accessibleDetail?.viewers ?? []);
   const diff = accessibleDetail?.diff ?? null;
   const threadCommands = accessibleDetail?.commands ?? [];
   const approvalNow = useCommandExpiryClock(threadCommands);
@@ -1259,86 +1110,10 @@ export function InteractiveWorkbenchPanel({
         .length,
     [threadCommands, approvalNow],
   );
-  const mergedTranscript = useMemo(
-    () =>
-      mergeTranscriptWindow(
-        profileUnavailable ? null : earlierTranscript,
-        transcriptWindowId,
-        transcriptView,
-      ),
-    [profileUnavailable, earlierTranscript, transcriptWindowId, transcriptView],
-  );
   const groupedTurns = useMemo(
     () => groupTranscriptItems(mergedTranscript.items),
     [mergedTranscript.items],
   );
-  const currentViewItemsRef = useRef<{
-    windowId: string | null;
-    items: readonly NormalizedTranscriptItem[];
-  }>({ windowId: transcriptWindowId, items: transcriptView?.items ?? [] });
-  currentViewItemsRef.current = {
-    windowId: transcriptWindowId,
-    items: transcriptView?.items ?? [],
-  };
-
-  const loadEarlierMutation = useMutation({
-    mutationFn: (vars: {
-      threadId: string;
-      windowId: string;
-      before: string;
-    }) =>
-      client.fetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesQueryOptions(
-          workspaceId,
-          vars.threadId,
-          { before: vars.before, limit: 50 },
-        ),
-      ),
-    onSuccess: (page, vars) => {
-      if (currentViewItemsRef.current.windowId !== vars.windowId) return;
-      setEarlierTranscript((prev) =>
-        prependEarlierTranscriptPage(
-          prev,
-          vars.windowId,
-          page,
-          currentViewItemsRef.current.items,
-        ),
-      );
-    },
-  });
-
-  const loadingEarlier = Boolean(
-    activeId &&
-    loadEarlierMutation.isPending &&
-    loadEarlierMutation.variables?.windowId === transcriptWindowId,
-  );
-  const activeLoadEarlierError =
-    activeId &&
-    loadEarlierMutation.isError &&
-    loadEarlierMutation.variables?.windowId === transcriptWindowId
-      ? loadEarlierMutation.error instanceof Error
-        ? loadEarlierMutation.error.message
-        : "Failed to load earlier messages."
-      : null;
-
-  function handleLoadEarlier() {
-    const targetThreadId = activeId;
-    const cursor = mergedTranscript.beforeEntryId;
-    if (
-      !targetThreadId ||
-      !transcriptWindowId ||
-      !cursor ||
-      (loadEarlierMutation.isPending &&
-        loadEarlierMutation.variables?.windowId === transcriptWindowId)
-    ) {
-      return;
-    }
-    loadEarlierMutation.mutate({
-      threadId: targetThreadId,
-      windowId: transcriptWindowId,
-      before: cursor,
-    });
-  }
 
   const seenKey = currentUserId ? `${currentUserId}:${workspaceId}` : "";
   const [seenStore, setSeenStore] = useState<{
@@ -3203,11 +2978,7 @@ export function InteractiveWorkbenchPanel({
                     size="xs"
                     variant="ghost"
                     className="shrink-0"
-                    onClick={() => {
-                      setStreamError(null);
-                      setStreamNonce((n) => n + 1);
-                      void detailQuery.refetch();
-                    }}
+                    onClick={reconnect}
                   >
                     <RefreshCwIcon data-icon="inline-start" />
                     {streamState === "error" ? "Reconnect" : "Refresh"}

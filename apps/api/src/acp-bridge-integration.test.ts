@@ -51,6 +51,10 @@ import {
 } from "@concord/database";
 import { encryptRepositoryCredential } from "@concord/git";
 import { createApp } from "./app.js";
+import {
+  closeInteractiveSession,
+  getCachedInteractiveSession,
+} from "./interactive-workbench.js";
 
 const execFileAsync = promisify(execFile);
 const providerMessageSchema = z.object({
@@ -1632,6 +1636,62 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
       await driver.close();
     }
   });
+
+  test("answers a parked question through HTTP after reopening the thread journal", async () => {
+    llmMode = "question";
+    const threads = `/api/workspaces/${workspaceId}/workbench/threads`;
+    const headers = { authorization: `Bearer ${writePatSecret}` };
+    const created = await app.inject({
+      method: "POST",
+      url: threads,
+      headers,
+      payload: {},
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const { id: createdId } = created.json<{ id: string }>();
+    const thread = `${threads}/${createdId}`;
+    try {
+      const posted = await app.inject({
+        method: "POST",
+        url: `${thread}/messages`,
+        headers,
+        payload: { content: "Ask me which test runner to use" },
+      });
+      expect(posted.statusCode, posted.body).toBe(202);
+      const snapshot = async () =>
+        (await getCachedInteractiveSession(createdId))?.snapshot();
+      await expect
+        .poll(async () => (await snapshot())?.pendingQuestions.length)
+        .toBe(1);
+      const taskId = (await snapshot())!.pendingQuestions[0]!.taskId;
+      await closeInteractiveSession(createdId);
+      expect(await getCachedInteractiveSession(createdId)).toBeUndefined();
+
+      const response = await app.inject({
+        method: "POST",
+        url: `${thread}/questions/${taskId}/respond`,
+        headers,
+        payload: {
+          kind: "answered",
+          answers: [{ id: "framework", values: ["vitest"] }],
+        },
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      await expect
+        .poll(async () => (await snapshot())?.items)
+        .toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              kind: "assistant",
+              text: expect.stringMatching(/Question resolved:.*vitest/s),
+            }),
+          ]),
+        );
+    } finally {
+      await closeInteractiveSession(createdId);
+      llmMode = "fast";
+    }
+  }, 15_000);
 
   async function loadExistingThread(
     driver: ReturnType<typeof createBridgeDriver>,
