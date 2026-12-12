@@ -11,8 +11,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import {
+  cp,
   lstat,
   mkdir,
+  mkdtemp,
   open,
   readdir,
   readFile,
@@ -22,7 +24,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { idSchema, type WorkbenchThreadViewer } from "@concord/contracts";
+import {
+  commandLimits,
+  idSchema,
+  type WorkbenchThreadViewer,
+} from "@concord/contracts";
 import { promisify } from "node:util";
 import {
   openInteractivePiSession,
@@ -608,45 +614,98 @@ async function removeExpiredRepositoryWorktrees(
 
 export async function captureWorktreeArchive(
   worktreePath: string,
-  baseBranch: string,
   baseRevision: string,
 ) {
   return withWorkbenchFiles(worktreePath, () =>
-    captureStableArchive({ worktreePath, baseBranch, baseRevision }),
+    captureStableArchive(worktreePath, baseRevision),
   );
 }
 
 async function captureStableArchive(
-  revision: WorktreeRevision & { baseRevision: string },
-): Promise<{
-  base: Buffer;
-  worktree: Buffer;
-  reviewDiff: string;
-}> {
-  const { worktreePath, baseRevision } = revision;
-  const [baseRes, worktreeRes, diffRes] = await Promise.all([
-    execFileAsync("git", ["archive", "--format=tar.gz", baseRevision], {
-      cwd: worktreePath,
-      encoding: "buffer",
-      maxBuffer: 32 * 1024 * 1024,
-      timeout: 60_000,
-    }),
-    execFileAsync(
-      "tar",
-      ["--exclude=.git", "-czf", "-", "-C", worktreePath, "."],
-      {
-        encoding: "buffer",
-        maxBuffer: 32 * 1024 * 1024,
-        timeout: 60_000,
-      },
-    ),
-    readStableDiff(revision),
-  ]);
-  return {
-    base: Buffer.from(baseRes.stdout),
-    worktree: Buffer.from(worktreeRes.stdout),
-    reviewDiff: diffRes.diff || "(no diff)",
+  worktreePath: string,
+  baseRevision: string,
+) {
+  if (!/^[a-f0-9]{40}$/.test(baseRevision))
+    throw Error("Invalid base revision");
+  const dir = await mkdtemp(join(dirname(worktreePath), ".capture-"));
+  const base = join(dir, "base");
+  const files = join(dir, "files");
+  const options = {
+    cwd: worktreePath,
+    env: {
+      PATH: process.env.PATH,
+      GIT_INDEX_FILE: join(dir, "index"),
+      GIT_NO_REPLACE_OBJECTS: "1",
+    },
+    encoding: "buffer" as const,
+    maxBuffer: commandLimits.diffBytes,
+    timeout: 60_000,
   };
+  const archive = async (path: string) =>
+    (
+      await execFileAsync(
+        "tar",
+        ["--exclude=.git", "-czf", "-", "-C", path, "."],
+        options,
+      )
+    ).stdout;
+  try {
+    await mkdir(base);
+    await execFileAsync("git", ["read-tree", baseRevision], options);
+    await execFileAsync(
+      "git",
+      ["checkout-index", "-a", `--prefix=${base}/`],
+      options,
+    );
+    await cp(worktreePath, files, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (path) => basename(path) !== ".git",
+    });
+    const repository = join(dir, "review.git");
+    const git = async (cwd: string, ...args: string[]) =>
+      (
+        await execFileAsync(
+          "git",
+          [`--git-dir=${repository}`, `--work-tree=${cwd}`, ...args],
+          {
+            ...options,
+            cwd,
+            env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: "1" },
+            maxBuffer: 256 * 1024,
+          },
+        )
+      ).stdout;
+    await git(base, "init", "-q", "--template=");
+    await mkdir(join(repository, "info"), { recursive: true });
+    await writeFile(
+      join(repository, "info", "attributes"),
+      "* -filter -text -ident -working-tree-encoding !diff\n",
+    );
+    await git(base, "add", "-f", "-A", "--", ".");
+    const tree = (await git(base, "write-tree")).toString().trim();
+    await git(files, "read-tree", "--empty");
+    await git(files, "add", "-f", "-A", "--", ".");
+    const stdout = await git(
+      files,
+      "diff",
+      "--cached",
+      "--binary",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      tree,
+      "--",
+    );
+    const reviewDiff = new TextDecoder("utf-8", { fatal: true }).decode(stdout);
+    return {
+      base: await archive(base),
+      worktree: await archive(files),
+      reviewDiff: reviewDiff || "(no diff)",
+    };
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function removeSessionWorktree(

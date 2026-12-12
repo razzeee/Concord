@@ -1,11 +1,22 @@
 import { expect, test } from "vitest";
 import {
   commandSigningKeys,
+  signWorkbenchReceipt,
+  verifyWorkbenchReceipt,
   signCommandRequest,
   verifyCommandSignature,
 } from "./protocol.js";
 
 const key = Buffer.alloc(32, 7).toString("base64");
+test("Workbench receipt authenticates the result bytes and signed dispatch", () => {
+  const mac = signWorkbenchReceipt(key, "dispatch", "result");
+  verifyWorkbenchReceipt(key, "dispatch", "result", mac);
+  for (const [request, result] of [
+    ["other", "result"],
+    ["dispatch", "modified"],
+  ] as const)
+    expect(() => verifyWorkbenchReceipt(key, request, result, mac)).toThrow();
+});
 const identity = {
   requestOperationId: "11111111-1111-4111-8111-111111111111",
   executionOperationId: "11111111-1111-4111-8111-111111111111",

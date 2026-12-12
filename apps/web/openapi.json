@@ -22720,7 +22720,8 @@
                                               "kind": {
                                                 "type": "string",
                                                 "enum": [
-                                                  "rootless-podman"
+                                                  "rootless-podman",
+                                                  "qemu-kvm"
                                                 ]
                                               },
                                               "imageDigest": {
@@ -66841,7 +66842,8 @@
                                               "kind": {
                                                 "type": "string",
                                                 "enum": [
-                                                  "rootless-podman"
+                                                  "rootless-podman",
+                                                  "qemu-kvm"
                                                 ]
                                               },
                                               "imageDigest": {

@@ -21,6 +21,7 @@ import {
 } from "@concord/commands/execution";
 import {
   signCommandRequest,
+  verifyWorkbenchReceipt,
   readRunnerCapabilities,
   type CommandSigningKey,
 } from "@concord/commands/protocol";
@@ -114,7 +115,15 @@ export function createCommandRunnerClient(
         throw new Error("command_result_too_large");
       chunks.push(chunk);
     }
-    return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    const text = Buffer.concat(chunks).toString("utf8");
+    if (input.version === "workbench-execution-v1")
+      verifyWorkbenchReceipt(
+        key.key,
+        commandBodyDigest(body),
+        text,
+        response.headers.get("x-concord-receipt"),
+      );
+    return JSON.parse(text) as unknown;
   }
   return {
     workbenchAvailable: async () => {

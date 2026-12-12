@@ -10,6 +10,7 @@ import {
 export async function recordedRequestDigest(
   request: NormalizedCommandRequest,
   capture: WorkbenchCapture | null,
+  requestedByUserId?: string,
 ) {
   if (!capture) return digestCommandRequest(request);
   const parsed = workbenchCaptureSchema.safeParse(capture);
@@ -23,6 +24,7 @@ export async function recordedRequestDigest(
     parsed.data;
   return digestWorkbenchCommandRequest({
     version: "workbench-command-request-v1",
+    requestedByUserId,
     request,
     threadId,
     baseChecksum,

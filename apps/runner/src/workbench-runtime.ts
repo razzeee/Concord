@@ -1,0 +1,147 @@
+import { createHash } from "node:crypto";
+import { access, constants } from "node:fs/promises";
+import { openCommandGuest } from "@concord/agents/command-guest";
+import {
+  createCommandArtifactStore,
+  readWorkbenchCapture,
+} from "@concord/commands/artifact-store";
+import {
+  commandLimits,
+  commandResultSchema,
+  type CommandResult,
+} from "@concord/contracts";
+import { retainCommandOutput } from "./artifacts.js";
+import type { WorkbenchRuntime } from "./commands.js";
+
+export function createWorkbenchRuntime(
+  root: string,
+): WorkbenchRuntime | undefined {
+  const directory = process.env.CONCORD_WORKBENCH_GUEST_DIR;
+  const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
+  const store = createCommandArtifactStore();
+  if (!directory || !digest || !/^[a-f0-9]{128}$/.test(digest) || !store)
+    return;
+  const imageDigest = `sha256:${createHash("sha256").update(Buffer.from(digest, "hex")).digest("hex")}`;
+  const running = new Map<string, AbortController>();
+  return {
+    async available() {
+      return (
+        process.getuid?.() !== 0 &&
+        (await access("/dev/kvm", constants.R_OK | constants.W_OK).then(
+          () => true,
+          () => false,
+        ))
+      );
+    },
+    async cancel({ executionOperationId }) {
+      const current = running.get(executionOperationId);
+      if (!current) return { state: "unknown" };
+      current.abort();
+      return { state: "started" };
+    },
+    async execute(body, claim) {
+      const { executionOperationId, commandDigest, objectPrefix } = body;
+      const capture = await readWorkbenchCapture(store, body);
+      const controller = new AbortController();
+      const guest = await openCommandGuest(
+        root,
+        { directory, digest },
+        capture,
+        body.capture.reviewDiffChecksum,
+        controller.signal,
+      );
+      running.set(executionOperationId, controller);
+      const empty = { head: "", tail: "", omittedBytes: 0, artifact: null };
+      let timeout: NodeJS.Timeout | undefined;
+      let timedOut = false;
+      let cleanup: CommandResult["cleanup"] = "completed";
+      let result: CommandResult;
+      try {
+        const verificationDigest = await claim();
+        result = {
+          version: "command-result-v1",
+          executionOperationId,
+          commandDigest,
+          verificationDigest,
+          state: "failed",
+          reason: "collection_failed",
+          exitCode: null,
+          signal: null,
+          limits: commandLimits,
+          runtime: { kind: "qemu-kvm", imageDigest },
+          stdout: empty,
+          stderr: empty,
+          diff: null,
+          changedFiles: { complete: false, files: [] },
+          cleanup,
+          startedAt: new Date().toISOString(),
+          completedAt: "",
+        };
+        timeout = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, commandLimits.wallTimeMs);
+        try {
+          controller.signal.throwIfAborted();
+          const output = await guest.execute(body.command.command);
+          result.exitCode = output.exitCode;
+          const { files, diff } = await guest.changes();
+          result.reason = "object_upload_failed";
+          const retain = async (name: string, bytes: Buffer, limit: number) => {
+            const retained = await retainCommandOutput(
+              bytes,
+              `${objectPrefix}/${name}`,
+              limit,
+              store,
+            );
+            await store.get(retained.artifact);
+            return retained;
+          };
+          result.stdout = await retain(
+            "stdout",
+            output.stdout,
+            commandLimits.stdoutBytes,
+          );
+          result.stderr = await retain(
+            "stderr",
+            output.stderr,
+            commandLimits.stderrBytes,
+          );
+          result.diff = (
+            await retain("diff", diff, commandLimits.diffBytes)
+          ).artifact;
+          if (files.length > commandLimits.changedFiles) {
+            result.reason = "changed_file_limit";
+            result.changedFiles.files = files.slice(
+              0,
+              commandLimits.changedFiles,
+            );
+          } else {
+            result.changedFiles = { complete: true, files };
+            result.reason = "process_exited";
+            result.state = "completed";
+          }
+        } catch {
+          if (controller.signal.aborted) {
+            result.state = timedOut ? "timed_out" : "cancelled";
+            result.reason = timedOut ? "wall_time_limit" : "cancelled";
+          }
+        }
+      } finally {
+        clearTimeout(timeout);
+        running.delete(executionOperationId);
+        await guest.close().catch(() => {
+          cleanup = "failed";
+        });
+      }
+      return commandResultSchema.parse({
+        ...result,
+        completedAt: new Date().toISOString(),
+        cleanup,
+        ...(cleanup === "completed"
+          ? {}
+          : { state: "failed", reason: "cleanup_failed" }),
+      });
+    },
+  };
+}

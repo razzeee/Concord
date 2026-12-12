@@ -51,6 +51,7 @@ const request = {
 test("Workbench review binds the thread, command, frozen workspace, base and displayed diff", async () => {
   const frozen = workbenchCommandRequestSchema.parse({
     version: "workbench-command-request-v1",
+    requestedByUserId: id,
     threadId: id,
     request,
     baseChecksum: "a".repeat(64),
@@ -58,6 +59,12 @@ test("Workbench review binds the thread, command, frozen workspace, base and dis
     reviewDiffChecksum: "c".repeat(64),
   });
   const digest = await digestWorkbenchCommandRequest(frozen);
+  expect(
+    await digestWorkbenchCommandRequest({
+      ...frozen,
+      requestedByUserId: crypto.randomUUID(),
+    }),
+  ).not.toBe(digest);
   for (const key of [
     "baseChecksum",
     "worktreeChecksum",

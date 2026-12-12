@@ -113,8 +113,11 @@ async function authority(
     parsed.data.attemptId !== command.attemptId ||
     parsed.data.generation !== command.generation ||
     command.requestedByUserId !== session.requestedByUserId ||
-    (await recordedRequestDigest(parsed.data, command.workbenchCapture)) !==
-      command.digest ||
+    (await recordedRequestDigest(
+      parsed.data,
+      command.workbenchCapture,
+      command.requestedByUserId,
+    )) !== command.digest ||
     execution.commandDigest !== command.digest ||
     decision.commandDigest !== command.digest ||
     (checkAttempt && attempt.attemptNumber !== session.attemptCount)
@@ -220,6 +223,7 @@ async function authority(
     const { reviewDiff: _diff, ...capture } = command.workbenchCapture;
     return workbenchExecutionRequestSchema.parse({
       version: "workbench-execution-v1",
+      requestedByUserId: command.requestedByUserId,
       ...fields,
       capture,
     });

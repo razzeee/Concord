@@ -1,5 +1,6 @@
 import { initReporting, reportException } from "@concord/reporting/node";
 import { createRunnerApp } from "./app.js";
+import { createWorkbenchRuntime } from "./workbench-runtime.js";
 import { commandSigningKeys } from "@concord/commands/protocol";
 import { commandVerificationOutcomeSchema } from "@concord/contracts";
 import { join } from "node:path";
@@ -61,6 +62,7 @@ async function verifyCommand(
   return response.json();
 }
 
+const workbench = createWorkbenchRuntime(checkoutRoot);
 const app = await createRunnerApp({
   token,
   checkoutRoot,
@@ -70,6 +72,7 @@ const app = await createRunnerApp({
     trustedHttpOrigins,
     sources,
     runtime: hostRuntime,
+    ...(workbench ? { workbench } : {}),
     signingKeys: commandSigningKeys(
       process.env.RUNNER_SIGNING_KEY
         ? {

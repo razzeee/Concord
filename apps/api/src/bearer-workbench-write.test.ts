@@ -25,6 +25,7 @@ import {
 import { encryptRepositoryCredential } from "@concord/git";
 import * as piDurable from "@concord/agents/pi-durable";
 import { recordCommandRequest } from "@concord/commands";
+import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { commandLimits, commandRequestSchema } from "@concord/contracts";
 import {
   analysisContinuations,
@@ -73,6 +74,8 @@ describe.skipIf(!url)(
     let fakeLlmServer: Server | null = null;
     let fakeLlmUrl = "";
     let guestWrite = false;
+    const guestCalls: { name: string; arguments: object }[] = [];
+    const verificationToken = randomUUID();
 
     const ownerEmail = `wb-pat-owner-${randomUUID()}@example.test`;
     const engineerEmail = `wb-pat-eng-${randomUUID()}@example.test`;
@@ -185,7 +188,19 @@ describe.skipIf(!url)(
           body += chunk;
         });
         req.on("end", () => {
-          const edit = guestWrite;
+          const messages = guestCalls.length ? JSON.parse(body).messages : [];
+          const edit = guestWrite
+            ? {
+                name: "write",
+                arguments: {
+                  path: "notes/guest file.txt",
+                  content: "shared guest edit\n",
+                },
+              }
+            : messages.at(-1)?.role === "user" ||
+                messages.at(-2)?.tool_calls?.[0]?.function.name === "write"
+              ? guestCalls.shift()
+              : undefined;
           guestWrite = false;
           const chunk1 = {
             id: "chatcmpl-test",
@@ -201,14 +216,11 @@ describe.skipIf(!url)(
                       tool_calls: [
                         {
                           index: 0,
-                          id: "guest-edit",
+                          id: randomUUID(),
                           type: "function",
                           function: {
-                            name: "write",
-                            arguments: JSON.stringify({
-                              path: "notes/guest file.txt",
-                              content: "shared guest edit\n",
-                            }),
+                            name: edit.name,
+                            arguments: JSON.stringify(edit.arguments),
                           },
                         },
                       ],
@@ -412,6 +424,14 @@ describe.skipIf(!url)(
       engineerPersonalProfileId = engPersonal!.id;
 
       app = await createApp({
+        ...(process.env.TEST_WORKBENCH_GUEST
+          ? {
+              runnerVerificationToken: verificationToken,
+              commandArtifacts: createCommandArtifactStore({
+                CONCORD_ARTIFACT_DIR: join(tempRoot, "artifacts"),
+              }),
+            }
+          : {}),
         rateLimitEnabled: false,
         databaseUrl: url!,
         webOrigin: "http://web.test",
@@ -586,6 +606,77 @@ describe.skipIf(!url)(
       }
       expect((await start(randomUUID())).statusCode).toBe(400);
     });
+
+    test.runIf(process.env.TEST_WORKBENCH_GUEST)(
+      "runs the reviewed guest capture",
+      async () => {
+        await database.db
+          .update(repositoryConnections)
+          .set({ status: "current" })
+          .where(eq(repositoryConnections.id, repoId));
+        await database.db
+          .update(applicationIndexRuns)
+          .set({
+            status: "completed",
+            current: true,
+            coverage: {
+              totalFileCount: 1,
+              indexedFileCount: 1,
+              excludedFileCount: 0,
+              exclusionCounts: {
+                binary: 0,
+                generated: 0,
+                oversized: 0,
+                ignored: 0,
+                policyDenied: 0,
+                symlink: 0,
+              },
+            },
+          })
+          .where(eq(applicationIndexRuns.id, indexRunId));
+        const request = (executable: string, args: string[]) => ({
+          name: "request_command",
+          arguments: { executable, arguments: args, workingDirectory: "." },
+        });
+        guestCalls.push(
+          {
+            name: "write",
+            arguments: { path: "story", content: "approved\n" },
+          },
+          request("node", [
+            "-e",
+            `const fs=require("fs");console.log(fs.readFileSync("story","utf8").trim(),JSON.stringify(process.argv.slice(1)));fs.writeFileSync("output","result\\n")`,
+            "two words",
+            "$(id); *",
+          ]),
+          request("node", ["--version"]),
+          request("bash", ["-c", "exit 1"]),
+          request("git", ["ls-files"]),
+        );
+        const address = await app.listen({ host: "127.0.0.1", port: 0 });
+        const { stdout } = await execFileAsync(
+          "bash",
+          ["../../tests/guest/review.sh"],
+          {
+            timeout: 90000,
+            env: {
+              ...process.env,
+              API: address,
+              WORKSPACE: workspaceId,
+              PROFILE: _botProfileId,
+              AUTHOR: engineerCookie,
+              REVIEWER: teammateCookie,
+              ACTOR: engineerId,
+              REVIEWER_ID: teammateId,
+              ROOT: tempRoot,
+              RUNNER_VERIFICATION_TOKEN: verificationToken,
+            },
+          },
+        );
+        expect(stdout).toContain("Reviewed capture passed");
+      },
+      100000,
+    );
 
     test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       "publishes the shared guest edit after a collaborator reloads the thread",

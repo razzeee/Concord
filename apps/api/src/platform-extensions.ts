@@ -7962,7 +7962,6 @@ export function registerPlatformExtensionRoutes(
             await guest?.checkGuest();
             const { base, worktree, reviewDiff } = await captureWorktreeArchive(
               thread.worktreePath,
-              thread.baseBranch,
               baseRevision,
             );
             const sessionInfo = await db.transaction(async (tx) => {
@@ -8063,6 +8062,7 @@ export function registerPlatformExtensionRoutes(
                 commandArtifacts,
                 normalizedRequest,
                 thread.id,
+                requesterId,
                 base,
                 worktree,
                 reviewDiff,

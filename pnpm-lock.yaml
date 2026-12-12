@@ -129,6 +129,9 @@ importers:
 
   apps/runner:
     dependencies:
+      '@concord/agents':
+        specifier: workspace:*
+        version: link:../../packages/agents
       '@concord/commands':
         specifier: workspace:*
         version: link:../../packages/commands
