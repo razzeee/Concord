@@ -12,3 +12,22 @@
 - [ ] Verify live forge results, pinned KVM guest isolation, preallocated disk limits and signed-command acceptance on the release revision.
 - [ ] Attach the independent security review and successful staging restore evidence. Confirm that both apply to the release candidate.
 - [ ] Identify missing infrastructure, skipped required checks and unresolved findings as release blockers. Record the release decision separately from the evidence.
+
+## Comments
+
+### Local evidence for `2976ead00cdb62cf185db4729d2c17a7d987b8bc`
+
+On 2026-12-12, the following checks ran on Linux x86-64 with Node 24.22.0 and pnpm 10.33.2:
+
+- `pnpm check`, `pnpm build`, `pnpm format:check` and `pnpm lint` passed.
+- `pnpm test` passed 715 tests and skipped 512.
+- `pnpm test:integration` against disposable PostgreSQL 17.11 passed 360 API tests and 233 worker tests. Three API tests skipped. These suites overlap with `pnpm test`.
+- `pnpm test:e2e workbench-navigation workbench-waits workbench-repositories` passed 24 desktop and narrow tests against the built web app with simulated API responses. Navigation covered light and dark modes.
+
+### Release blockers
+
+`pnpm test:isolation` and `pnpm test:acceptance` stopped before boot. The runner needs a trusted guest directory and an independently supplied image digest. Disk preallocation, isolation and signed commands still need verification on this revision.
+
+The [live check results](11-live-pull-request-checks.md) and [write recovery counts](12-uncertain-forge-writes.md) predate the final retry and authorization fixes. Repeat both on the candidate. The disposable hosts have been removed. Their links identify test records and no longer open.
+
+The release owner still needs the independent security assessment, a successful staging restore with the candidate images and the remaining browser and runner results. No production decision has been recorded.
