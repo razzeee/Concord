@@ -133,7 +133,10 @@ export function forgejoOperations(
         statuses.push(...next.statuses);
       }
       const partial = status.total_count > statuses.length;
-
+      for (const item of statuses) {
+        if (item.target_url?.startsWith("/"))
+          item.target_url = new URL(host).origin + item.target_url;
+      }
       return { statuses, partial };
     },
     async *reviews(number) {
