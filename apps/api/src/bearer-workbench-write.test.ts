@@ -651,8 +651,9 @@ describe.skipIf(!url)(
           new URL("../../runner/dist/app.js", import.meta.url).href
         );
         const token = randomUUID();
+        const previewRoot = join(tempRoot, "preview-runner");
         const runner = await createRunnerApp({
-          checkoutRoot: join(tempRoot, "runner"),
+          checkoutRoot: previewRoot,
           token,
           logger: false,
         });
@@ -954,7 +955,7 @@ describe.skipIf(!url)(
               .poll(async () => (await step(engineerCookie)).status)
               .toBe(410);
             await expect
-              .poll(() => readdir(join(tempRoot, "runner", "preview-slot")), {
+              .poll(() => readdir(join(previewRoot, "preview-slot")), {
                 timeout: 10000,
               })
               .toEqual([]);
