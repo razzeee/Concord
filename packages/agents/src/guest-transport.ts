@@ -1,4 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { Connection } from "@earendil-works/pi-env";
 
 export function guestConnection(
@@ -16,6 +18,7 @@ export function guestConnection(
     async transport(token, events) {
       if (started) throw Error("Cannot replace a lost guest");
       started = true;
+      const initramfs = await stat(join(directory, "boot.cpio"));
       const child = spawn(
         "setpriv",
         [
@@ -34,7 +37,7 @@ export function guestConnection(
           "-smp",
           "2",
           "-m",
-          "896",
+          initramfs.size > 160 * 1024 ** 2 ? "1344" : "896",
           "-nodefaults",
           "-display",
           "none",

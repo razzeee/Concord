@@ -6,6 +6,12 @@ mount -t sysfs sys /sys
 mount -t proc proc /proc
 mount -t ext4 -o nosuid,nodev /dev/vda /workspace
 mount -t ext4 -o ro,nosuid,nodev /dev/vdb /base
+if [[ -x /bin/ip ]]; then
+  ip link set lo up
+  mount --bind /base /inputs/code
+  mkdir -p /dev/shm
+  mount -t tmpfs -o size=64m tmpfs /dev/shm
+fi
 chown -Rh 1000:1000 /workspace
 mkdir /tmp/attachments
 chown 1000:1000 /tmp/attachments

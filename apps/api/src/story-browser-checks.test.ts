@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq, sql } from "drizzle-orm";
@@ -38,15 +39,50 @@ import {
 } from "@concord/database";
 import { createApp } from "./app.js";
 
-test.skipIf(!process.env.TEST_DATABASE_URL)(
-  "confirmations preserve both pins and passage; a copied screenshot requires current access",
-  async () => {
+const guests = process.env.TEST_GUEST_INTEGRATIONS;
+test.skipIf(!process.env.TEST_DATABASE_URL).each(
+  guests
+    ? [
+        ["persistent", "Passed", "The submitted draft is listed after reload."],
+        ["transient", "Failed", "The list is empty after reload."],
+        ["missing", "Blocked", "The contributor fixture is missing."],
+      ]
+    : [["persistent", "Passed", draftPreviewExpectation]],
+)(
+  "confirmations preserve both pins and passage; a copied screenshot requires current access (%s)",
+  async (fixture, outcome, observation) => {
     const url = process.env.TEST_DATABASE_URL!;
     await migrateDatabase(url);
     const { db, pool } = createDatabase(url);
     const dir = await mkdtemp(join(tmpdir(), "story-checks-"));
     const store = createCommandArtifactStore({ CONCORD_ARTIFACT_DIR: dir })!;
-    const applicationRevision = "b".repeat(40);
+    const manifest = JSON.stringify({ fixture, requireScreenshot: true });
+    let applicationRevision = "b".repeat(40);
+    if (guests) {
+      const cwd = join(dir, "preview");
+      await mkdir(cwd);
+      for (const file of ["draft-preview.html", "draft-preview.mjs"])
+        await copyFile(
+          join(import.meta.dirname, "../../../tests/isolation", file),
+          join(cwd, file),
+        );
+      await writeFile(join(cwd, "concord-draft-preview.json"), manifest);
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+      git("init", "-q", "--template=");
+      git("add", ".");
+      git(
+        "-c",
+        "user.name=Concord",
+        "-c",
+        "user.email=guest@concord.invalid",
+        "commit",
+        "-qm",
+        "Preview",
+        "--no-gpg-sign",
+      );
+      applicationRevision = git("rev-parse", "HEAD");
+    }
     let ready = false;
     const app = await createApp({
       databaseUrl: url,
@@ -262,7 +298,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           "This application revision has no indexed concord-draft-preview.json.",
         hasScreenshot: false,
       });
-      const png = Buffer.from(
+      let png = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAYYAAANMAQAAAABwFzezAAAAQElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACANwOk2AABTsCd1wAAAABJRU5ErkJggg==",
         "base64",
       );
@@ -346,7 +382,6 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           ),
         );
       expect((await post(linked, reviewer)).statusCode).toBe(403);
-      const manifest = '{"fixture":"persistent","requireScreenshot":true}';
       await db
         .update(indexedApplicationFiles)
         .set(previewFile(applicationRun!.id, manifest))
@@ -450,57 +485,98 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
           connectionId: code!.id,
         }),
       );
-      const output = Buffer.from(
-        JSON.stringify({
-          id: captured.id,
+      const fixtureResult = async () => {
+        const output = Buffer.from(
+          JSON.stringify({
+            id: captured.id,
+            revision: applicationRevision,
+            viewport: { width: 390, height: 844 },
+            outcome: "Passed",
+            observation: draftPreviewExpectation,
+            draftName: "Release notes",
+            screenshot: png.toString("base64"),
+          }),
+        );
+        const artifact = (name: string, bytes: Buffer) => ({
+          bucket: store.bucket,
+          key: `${body.objectPrefix}/${name}`,
+          bytes: bytes.length,
+          mediaType: "application/octet-stream",
+          checksum: createHash("sha256").update(bytes).digest("hex"),
+        });
+        const stdout = artifact("stdout", output);
+        await store.put(stdout.key, output, stdout.checksum);
+        const now = new Date().toISOString();
+        return commandResultSchema.parse({
+          version: "command-result-v1",
+          executionOperationId: job.operationId,
+          commandDigest: body.commandDigest,
+          verificationDigest: commandBodyDigest(
+            `command-verification-v1\n${job.policyDecisionId}\n${job.operationId}\n${commandBodyDigest(JSON.stringify(body))}`,
+          ),
+          state: "completed",
+          reason: "process_exited",
+          exitCode: 0,
+          signal: null,
+          limits: body.command.limits,
+          runtime: {
+            kind: "rootless-podman",
+            imageDigest: `sha256:${"a".repeat(64)}`,
+          },
+          stdout: { head: "", tail: "", omittedBytes: 0, artifact: stdout },
+          stderr: {
+            head: "",
+            tail: "",
+            omittedBytes: 0,
+            artifact: artifact("stderr", Buffer.alloc(0)),
+          },
+          diff: artifact("diff", Buffer.alloc(0)),
+          changedFiles: { complete: true, files: [] },
+          cleanup: "completed",
+          sourceCleanup: "completed",
+          startedAt: now,
+          completedAt: now,
+        });
+      };
+      const result = guests
+        ? commandResultSchema.parse(
+            JSON.parse(
+              execFileSync(process.execPath, ["../../tests/guest/signed.mjs"], {
+                env: { ...process.env, CONCORD_ARTIFACT_DIR: dir },
+                input: JSON.stringify(body),
+                encoding: "utf8",
+                timeout: 90000,
+              }),
+            ),
+          )
+        : await fixtureResult();
+      if (guests) {
+        expect(result).toMatchObject({
+          exitCode: 0,
+          cleanup: "completed",
+          runtime: { kind: "qemu-kvm" },
+        });
+        const record = JSON.parse(
+          (await store.get(result.stdout.artifact!)).toString(),
+        );
+        expect(record).toMatchObject({
+          outcome,
+          observation,
           revision: applicationRevision,
+          id: captured.id,
           viewport: { width: 390, height: 844 },
-          outcome: "Passed",
-          observation: draftPreviewExpectation,
           draftName: "Release notes",
-          screenshot: png.toString("base64"),
-        }),
-      );
-      const artifact = (name: string, bytes: Buffer) => ({
-        bucket: store.bucket,
-        key: `${body.objectPrefix}/${name}`,
-        bytes: bytes.length,
-        mediaType: "application/octet-stream",
-        checksum: createHash("sha256").update(bytes).digest("hex"),
-      });
-      const stdout = artifact("stdout", output);
-      await store.put(stdout.key, output, stdout.checksum);
-      const now = new Date().toISOString();
-      const result = commandResultSchema.parse({
-        version: "command-result-v1",
-        executionOperationId: job.operationId,
-        commandDigest: body.commandDigest,
-        verificationDigest: commandBodyDigest(
-          `command-verification-v1\n${job.policyDecisionId}\n${job.operationId}\n${commandBodyDigest(JSON.stringify(body))}`,
-        ),
-        state: "completed",
-        reason: "process_exited",
-        exitCode: 0,
-        signal: null,
-        limits: body.command.limits,
-        runtime: {
-          kind: "rootless-podman",
-          imageDigest: `sha256:${"a".repeat(64)}`,
-        },
-        stdout: { head: "", tail: "", omittedBytes: 0, artifact: stdout },
-        stderr: {
-          head: "",
-          tail: "",
-          omittedBytes: 0,
-          artifact: artifact("stderr", Buffer.alloc(0)),
-        },
-        diff: artifact("diff", Buffer.alloc(0)),
-        changedFiles: { complete: true, files: [] },
-        cleanup: "completed",
-        sourceCleanup: "completed",
-        startedAt: now,
-        completedAt: now,
-      });
+        });
+        png = Buffer.from(record.screenshot, "base64");
+        expect(png.readUInt32BE(16)).toBe(390);
+        expect(png.readUInt32BE(20)).toBe(844);
+        console.log(
+          applicationRevision,
+          result.runtime.imageDigest,
+          outcome,
+          observation,
+        );
+      }
       expect(await finishCommandExecution(db, job, result, store)).toBe(true);
       expect(await finishCommandExecution(db, job, result, store)).toBe(false);
       expect(
@@ -519,13 +595,13 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       expect(evidence.attempts).toContainEqual(
         expect.objectContaining({
           id: captured.id,
-          outcome: "Passed",
+          outcome,
           screenshotUrl: `http://web.test${imagePath}`,
         }),
       );
       const resultPath = `${path}/${captured!.id}`;
       expect((await get(resultPath, reviewer)).json()).toMatchObject({
-        outcome: "Passed",
+        outcome,
         hasScreenshot: true,
       });
       const image = await get(imagePath, reviewer);
@@ -635,7 +711,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       );
       expect(dispatched.command.command.arguments.slice(0, 3)).toEqual([
         "/opt/concord/browser-qa/draft-preview-check.mjs",
-        "persistent",
+        fixture,
         "required",
       ]);
       const [otherSource] = await db
@@ -784,5 +860,5 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       await rm(dir, { recursive: true });
     }
   },
-  30000,
+  guests ? 120000 : 30000,
 );

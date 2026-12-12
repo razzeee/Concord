@@ -18,6 +18,15 @@ import {
 } from "./command-source-preparation.js";
 
 export const commandDigestSchema = z.string().regex(/^[0-9a-f]{64}(?![\s\S])/);
+export const commandDestinationResponseSchema = z
+  .object({
+    status: z.number().int().min(100).max(999),
+    bytes: z.array(z.number().int().min(0).max(255)).max(32768).optional(),
+  })
+  .strict();
+export type CommandDestinationResponse = z.infer<
+  typeof commandDestinationResponseSchema
+>;
 export const commandStatusSchema = z.enum([
   "policy_denied",
   "waiting_for_approval",

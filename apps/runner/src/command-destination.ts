@@ -1,6 +1,9 @@
 import { get } from "node:https";
 import { DatabaseSync } from "node:sqlite";
-import type { CommandExecutionRequest } from "@concord/contracts";
+import type {
+  CommandDestinationResponse,
+  CommandExecutionRequest,
+} from "@concord/contracts";
 
 // The workload has no IP interface. Its supervisor relays URLs, never socket
 // options, DNS settings, proxy headers or credentials, over the control link.
@@ -40,7 +43,7 @@ export function createDestinationReader(db: DatabaseSync) {
       return { status: 403 };
     // Commit consumption before DNS or TLS. A crash or ambiguous response
     // cannot repeat an external request. Native HTTPS never follows redirects.
-    return new Promise<{ status: number; bytes?: number[] }>((resolve) => {
+    return new Promise<CommandDestinationResponse>((resolve) => {
       const outbound = get(
         url,
         {

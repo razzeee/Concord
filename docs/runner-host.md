@@ -39,6 +39,14 @@ After `pnpm build`, run `pnpm test:guest` on a [compatible development host](res
 
 To build a development initramfs, run [build.sh](../tests/guest/build.sh) in an empty directory. Pass the path to the pinned `pi-env` daemon followed by `--image-only`. The test image uses the local kernel and tools. It has not passed production isolation acceptance.
 
+### Qualify command guests
+
+After `pnpm build`, set `TEST_DATABASE_URL` to a disposable PostgreSQL database and run `pnpm test:guest:integrations`. The approval tests reset the test database. This suite runs the isolation and review checks above, signed commands with one-use grants, and browser checks with authorized screenshot retrieval. The test runner substitutes pool admission and prepared sources. It verifies both grant and browser decisions against PostgreSQL. It needs no XFS pool.
+
+With neither guest variable set, the suite builds a local image with the [pinned browser driver](../apps/runner/browser-qa/package-lock.json). The builder needs npm, `ip`, `fc-match`, a sans font and the libraries for Chromium headless shell. Grant tests need OpenSSL. To keep the image for repeat runs, use `--image-only --browser` with the builder. Pin the kernel and compressed `boot.cpio` as described above. The guest needs 1344 MiB of RAM to unpack Chromium and run Pi. The command still has a 512 MiB limit.
+
+With both guest variables set, the suite checks that image against the supplied digests. It needs the [sealed file launcher](../tests/guest/secret.c), [HTTPS relay](../tests/guest/destination.mjs), and browser runtime. The [guest init](../tests/guest/init) enables loopback for the disposable preview and mounts the pinned base at `/inputs/code`. QEMU has no external network interface.
+
 | Operator task                           | Start here                                                                                                                     |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | Set up a host for the first time        | Run [guided setup](#guided-setup), then [configure the runtime and pool](#concrete-runtime-setup).                             |
