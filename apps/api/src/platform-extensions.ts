@@ -13903,7 +13903,10 @@ export function registerPlatformExtensionRoutes(
       return respond(created);
     }
     if (!delivery) return fail(-32001, "Delivery permission required");
-    const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+    const thread = await checkJournalProfiles(
+      ctx,
+      await findWorkspaceThread(ctx.workspaceId, threadId),
+    );
     const issues = issueStore(
       db,
       threadId,
@@ -13916,12 +13919,12 @@ export function registerPlatformExtensionRoutes(
         storyArtifactId: thread.storyArtifactId,
         issues: await issues.list(),
       });
+    assertThreadActive(thread);
     const link = followupSchemas.link_forge_issue.parse(args);
-    if (toolName === "unlink_forge_issue") {
-      await issues.remove(link);
-    } else {
-      const repository = await deliveryRepository(ctx.workspaceId, link);
-      if (!repository) return fail(-32004, "Choose a connected repository.");
+    const linked = toolName === "link_forge_issue";
+    const repository = await deliveryRepository(ctx.workspaceId, link);
+    if (!repository) return fail(-32004, "Choose a connected repository.");
+    if (linked) {
       await forgeClient(repository)("get_forge_issue", link).catch(() => {
         throw new ExtensionHttpError(
           404,
@@ -13929,13 +13932,12 @@ export function registerPlatformExtensionRoutes(
           "Issue unavailable",
         );
       });
-      await issues.add(link);
     }
-    notifyThreadUpdated(threadId);
+    if (await issues.setLinked(link, linked)) notifyThreadUpdated(threadId);
     return respond({
       threadId,
       ...link,
-      linked: toolName === "link_forge_issue",
+      linked,
       storyArtifactId: thread.storyArtifactId,
     });
   }

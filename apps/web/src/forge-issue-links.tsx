@@ -1,4 +1,8 @@
-import { useGetApiWorkspacesWorkspaceIdForgeIssues } from "@/api/generated/concord";
+import {
+  getGetApiWorkspacesWorkspaceIdEventsUrl,
+  useGetApiWorkspacesWorkspaceIdForgeIssues,
+} from "@/api/generated/concord";
+import { useEffect } from "react";
 import { browserForgeUrl } from "@/lib/git-forge";
 import type { ForgeIssueSelection } from "@concord/contracts";
 
@@ -9,12 +13,34 @@ export function ForgeIssueLinks({
   workspaceId: string;
   selection: ForgeIssueSelection;
 }) {
-  const { data } = useGetApiWorkspacesWorkspaceIdForgeIssues(
+  const { data, isError, refetch } = useGetApiWorkspacesWorkspaceIdForgeIssues(
     workspaceId,
     selection,
-    { query: { refetchInterval: selection.kind === "story" ? 15000 : false } },
+    { query: { retry: false } },
   );
-  if (!data?.issues?.length) return null;
+  useEffect(() => {
+    if (selection.kind !== "story") return;
+    const source = new EventSource(
+      getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
+      { withCredentials: true },
+    );
+    let pending: number | undefined;
+    const refresh = () => {
+      if (pending !== undefined) return;
+      pending = window.setTimeout(() => {
+        pending = undefined;
+        void refetch();
+      }, 50);
+    };
+    source.addEventListener("workbench.issues_changed", refresh);
+    source.onopen = refresh;
+    source.onerror = refresh;
+    return () => {
+      source.close();
+      window.clearTimeout(pending);
+    };
+  }, [workspaceId, selection.kind, selection.id, refetch]);
+  if (isError || !data?.issues?.length) return null;
   return (
     <nav
       aria-label="Linked issues"

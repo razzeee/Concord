@@ -109,14 +109,17 @@ export function useWorkbenchTranscript({
         void refetchDetail();
       }
     };
-    const handleThreadUpdated = () => {
-      if (!isCurrent()) return;
+    const refreshIssues = () => {
       void client.invalidateQueries({
         queryKey: concord.getGetApiWorkspacesWorkspaceIdForgeIssuesQueryKey(
           workspaceId,
           { kind: "thread", id: threadId },
         ),
       });
+    };
+    const handleThreadUpdated = () => {
+      if (!isCurrent()) return;
+      refreshIssues();
       void client.invalidateQueries({ queryKey: detailKey });
       void invalidateThreadList();
     };
@@ -133,6 +136,7 @@ export function useWorkbenchTranscript({
     };
     const handleStreamError = (event: MessageEvent<string>) => {
       if (!isCurrent()) return;
+      refreshIssues();
       try {
         const { message, recoverable } = workbenchThreadStreamErrorSchema.parse(
           JSON.parse(event.data),
@@ -156,6 +160,7 @@ export function useWorkbenchTranscript({
     source.onopen = () => {
       if (!isCurrent()) return;
       const recovering = disconnected;
+      refreshIssues();
       disconnected = false;
       setStreamState("connected");
       setStreamError(null);
@@ -167,6 +172,7 @@ export function useWorkbenchTranscript({
     source.addEventListener("stream_error", handleStreamError as EventListener);
     source.onerror = () => {
       if (!isCurrent() || closedForError) return;
+      refreshIssues();
       disconnected = true;
       if (source.readyState === EventSource.CLOSED) {
         setStreamState("error");
