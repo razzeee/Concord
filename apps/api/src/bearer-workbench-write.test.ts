@@ -721,7 +721,7 @@ describe.skipIf(!url)(
           method: "POST",
           url: threads,
           headers: { authorization: `Bearer ${writeToken}` },
-          payload: { repositoryId },
+          payload: { repositoryId, agentProfileId: _botProfileId },
         });
         expect(result.statusCode, result.body).toBe(201);
         const [row] = await database.db

@@ -1185,7 +1185,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
               id: "model",
               category: "model",
               type: "select",
-              currentValue: botProfileId,
+              currentValue: ownerPersonalProfileId,
             },
           ],
         },
@@ -1198,7 +1198,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         params: {
           sessionId: newSessionId,
           configId: "model",
-          value: ownerPersonalProfileId,
+          value: botProfileId,
         },
       });
       const setRes = await driver.waitForMessage((m) => m.id === 11);
@@ -1209,7 +1209,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
           configOptions: [
             {
               id: "model",
-              currentValue: ownerPersonalProfileId,
+              currentValue: botProfileId,
             },
           ],
         },
@@ -1244,7 +1244,7 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
               .content?.text ?? "",
         )
         .join("");
-      expect(assistantChunks).toContain("Reply from gpt-4.1-mini.");
+      expect(assistantChunks).toContain("Reply from gpt-4o-mini.");
 
       const [dbThread] = await database.db
         .select()
