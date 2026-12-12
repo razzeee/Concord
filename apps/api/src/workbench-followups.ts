@@ -1,6 +1,16 @@
 import { recordAudit } from "@concord/audit";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
-import { and, asc, desc, eq, isNull, isNotNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  isNull,
+  isNotNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import {
   type createDatabase,
   workbenchWatches as watches,
@@ -9,6 +19,7 @@ import {
   analysisSessions,
   workspaceAgentProfiles,
   repositoryConnections,
+  sessionEvents,
   gitForgeConnections,
 } from "@concord/database";
 import { z } from "zod";
@@ -297,6 +308,23 @@ export function childWaitStore(
   };
 }
 
+function currentIssueRepository(workspaceId: string) {
+  return and(
+    eq(repositoryConnections.id, links.connectionId),
+    eq(repositoryConnections.sourceGeneration, links.sourceGeneration),
+    eq(repositoryConnections.workspaceId, workspaceId),
+    isNull(repositoryConnections.deletedAt),
+    isNotNull(repositoryConnections.fullName),
+  );
+}
+
+function currentIssueForge(workspaceId: string) {
+  return and(
+    eq(gitForgeConnections.id, repositoryConnections.gitForgeConnectionId),
+    eq(gitForgeConnections.workspaceId, workspaceId),
+  );
+}
+
 export async function visibleIssueLinks(
   db: Database,
   workspaceId: string,
@@ -321,23 +349,11 @@ export async function visibleIssueLinks(
         eq(workspaceAgentProfiles.workspaceId, workspaceId),
       ),
     )
-    .innerJoin(
-      repositoryConnections,
-      and(
-        eq(repositoryConnections.id, links.connectionId),
-        eq(repositoryConnections.sourceGeneration, links.sourceGeneration),
-      ),
-    )
-    .innerJoin(
-      gitForgeConnections,
-      eq(gitForgeConnections.id, repositoryConnections.gitForgeConnectionId),
-    )
+    .innerJoin(repositoryConnections, currentIssueRepository(workspaceId))
+    .innerJoin(gitForgeConnections, currentIssueForge(workspaceId))
     .where(
       and(
         eq(interactiveThreads.workspaceId, workspaceId),
-        eq(repositoryConnections.workspaceId, workspaceId),
-        eq(gitForgeConnections.workspaceId, workspaceId),
-        isNull(repositoryConnections.deletedAt),
         readableProfile(actorId),
         selection.kind === "thread"
           ? eq(links.threadId, selection.id)
@@ -443,36 +459,49 @@ export function issueStore(
   requestId: string,
 ) {
   return {
-    list: () => db.select().from(links).where(eq(links.threadId, threadId)),
-    add: (link: z.infer<typeof issue>) =>
+    list: () =>
       db
-        .insert(links)
-        .values({ ...link, threadId, linkedBy })
-        .onConflictDoNothing(),
-    remove: (link: z.infer<typeof issue>) =>
+        .select(getTableColumns(links))
+        .from(links)
+        .innerJoin(repositoryConnections, currentIssueRepository(workspaceId))
+        .innerJoin(gitForgeConnections, currentIssueForge(workspaceId))
+        .where(eq(links.threadId, threadId)),
+    setLinked: (link: z.infer<typeof issue>, linked: boolean) =>
       db.transaction(async (tx) => {
-        const [removed] = await tx
-          .delete(links)
-          .where(
-            and(
-              eq(links.threadId, threadId),
-              eq(links.number, link.number),
-              eq(links.connectionId, link.connectionId),
-              eq(links.sourceGeneration, link.sourceGeneration),
-            ),
-          )
-          .returning();
-        if (removed)
-          await recordAudit(tx, {
-            workspaceId,
-            actorId: linkedBy,
-            action: "workbench.issue_unlinked",
-            targetType: "workbench_thread",
-            targetId: threadId,
-            requestId,
-            outcome: "succeeded",
-            metadata: link,
-          });
+        const [changed] = linked
+          ? await tx
+              .insert(links)
+              .values({ ...link, threadId, linkedBy })
+              .onConflictDoNothing()
+              .returning()
+          : await tx
+              .delete(links)
+              .where(
+                and(
+                  eq(links.threadId, threadId),
+                  eq(links.number, link.number),
+                  eq(links.connectionId, link.connectionId),
+                  eq(links.sourceGeneration, link.sourceGeneration),
+                ),
+              )
+              .returning();
+        if (!changed) return false;
+        await recordAudit(tx, {
+          workspaceId,
+          actorId: linkedBy,
+          action: linked
+            ? "workbench.issue_linked"
+            : "workbench.issue_unlinked",
+          targetType: "workbench_thread",
+          targetId: threadId,
+          requestId,
+          outcome: "succeeded",
+          metadata: link,
+        });
+        await tx
+          .insert(sessionEvents)
+          .values({ workspaceId, type: "workbench.issues_changed" });
+        return true;
       }),
   };
 }
