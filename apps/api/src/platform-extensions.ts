@@ -13869,18 +13869,18 @@ export function registerPlatformExtensionRoutes(
       ctx.workspaceId,
       requestId,
     );
-    if (toolName === "list_thread_issues")
+    if (toolName === "list_thread_forge_issues")
       return respond({
         storyArtifactId: thread.storyArtifactId,
         issues: await issues.list(),
       });
-    const link = followupSchemas.link_issue.parse(args);
-    if (toolName === "unlink_issue") {
+    const link = followupSchemas.link_forge_issue.parse(args);
+    if (toolName === "unlink_forge_issue") {
       await issues.remove(link);
     } else {
       const repository = await deliveryRepository(ctx.workspaceId, link);
       if (!repository) return fail(-32004, "Choose a connected repository.");
-      await forgeClient(repository)("get_issue", link).catch(() => {
+      await forgeClient(repository)("get_forge_issue", link).catch(() => {
         throw new ExtensionHttpError(
           404,
           "issue_unavailable",
@@ -13893,7 +13893,7 @@ export function registerPlatformExtensionRoutes(
     return respond({
       threadId,
       ...link,
-      linked: toolName === "link_issue",
+      linked: toolName === "link_forge_issue",
       storyArtifactId: thread.storyArtifactId,
     });
   }

@@ -59,9 +59,9 @@ const schemas = {
   watch_workbench_task: watch,
   cancel_workbench_watch: z.strictObject({ watchId: idSchema }),
   list_workbench_watches: z.strictObject({}),
-  link_issue: issue,
-  unlink_issue: issue,
-  list_thread_issues: z.strictObject({}),
+  link_forge_issue: issue,
+  unlink_forge_issue: issue,
+  list_thread_forge_issues: z.strictObject({}),
 };
 const descriptions = {
   watch_workbench_task:
@@ -70,9 +70,12 @@ const descriptions = {
     "Stop a pending notification without interrupting the child thread or CI.",
   list_workbench_watches:
     "List this thread's recent background watches, deadlines and outcomes.",
-  link_issue: "Associate an issue with this thread and its Story.",
-  unlink_issue: "Remove the issue association without closing the issue.",
-  list_thread_issues: "List issue associations for this thread.",
+  link_forge_issue:
+    "Link an existing external forge issue to this thread and its Story, if present. Keep requirements and acceptance criteria in Concord.",
+  unlink_forge_issue:
+    "Remove this thread's link without closing the external forge issue.",
+  list_thread_forge_issues:
+    "List external forge issues linked to this thread and identify its Story, if present.",
 };
 export const followupTools = Object.entries(schemas).map(([name, schema]) => ({
   name,

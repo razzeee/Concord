@@ -424,7 +424,35 @@ describe.skipIf(!url)(
       expect(submit).toHaveBeenCalledTimes(1);
     });
 
-    test("concurrent Forgejo comment retries submit once and cannot cross actors", async () => {
+    test.each([
+      [
+        "create_issue",
+        "create_forge_issue",
+        { number: 8, html_url: "https://forge.test/org/repo/issues/8" },
+      ],
+      ["comment_on_issue", "comment_on_forge_issue", { id: 32 }],
+    ] as const)(
+      "retries of %s recover the receipt after the tool rename",
+      async (previous, current, receipt) => {
+        const input = { requestId: randomUUID(), body: "Checked" };
+        const submit = vi.fn(async () => receipt);
+        const run = (name: string) =>
+          submitForgeRequest(
+            database.db,
+            threadId,
+            engineerId,
+            name,
+            input,
+            submit,
+            async () => null,
+          );
+        await run(previous);
+        expect(await run(current)).toMatchObject(receipt);
+        expect(submit).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    test("concurrent forge comment retries submit once and cannot cross actors", async () => {
       const input = { requestId: String(randomUUID()), body: "Checked" };
       const submit = vi.fn(async () => ({ id: 32 }));
       const run = (actor: string) =>
@@ -432,7 +460,7 @@ describe.skipIf(!url)(
           database.db,
           threadId,
           actor,
-          "comment_on_issue",
+          "comment_on_forge_issue",
           input,
           submit,
           async () => null,

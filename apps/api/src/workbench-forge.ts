@@ -107,22 +107,27 @@ const tools = [
     rerunInput,
     false,
   ],
-  ["list_issues", "List or search issues by text and state.", listIssues, true],
   [
-    "get_issue",
-    "Read an issue with 30 comments per page, starting at page 1.",
+    "list_forge_issues",
+    "List or search external forge issues by text and state.",
+    listIssues,
+    true,
+  ],
+  [
+    "get_forge_issue",
+    "Read an external forge issue with 30 comments per page, starting at page 1.",
     issueDetails,
     true,
   ],
   [
-    "create_issue",
-    "Create an issue when requested. Reuse requestId on retries.",
+    "create_forge_issue",
+    "Create an external forge issue only when the user explicitly requests one. For internal tracking use a Concord Story draft. Reuse requestId on retries.",
     createIssue,
     false,
   ],
   [
-    "comment_on_issue",
-    "Reply to an issue or pull request. Set target to pull_request for pull requests; the default is issue. Reuse requestId on retries.",
+    "comment_on_forge_issue",
+    "Reply to an external forge issue or pull request when requested. Set target to pull_request for pull requests; the default is issue. Reuse requestId on retries.",
     numbered.extend({
       target: z.enum(["issue", "pull_request"]).optional(),
       body,
@@ -131,8 +136,8 @@ const tools = [
     false,
   ],
   [
-    "set_issue_state",
-    "Close or reopen an issue at its last observed updated_at.",
+    "set_forge_issue_state",
+    "Close or reopen an external forge issue when requested. Pass its last observed updated_at.",
     editIssue,
     false,
   ],
@@ -201,7 +206,7 @@ export async function executeForgeTool(
       submit,
       () => client(name, input, true),
     );
-  if (name === "update_pull_request" || name === "set_issue_state") {
+  if (name === "update_pull_request" || name === "set_forge_issue_state") {
     const { connectionId, number } = numbered.strip().parse(input);
     return db.transaction(async (tx) => {
       await tx.execute(
@@ -223,8 +228,14 @@ export async function submitForgeRequest(
   reconcile: () => Promise<unknown>,
 ) {
   const { requestId: id } = z.object({ requestId: forgeId }).parse(input);
+  const operation =
+    name === "create_forge_issue"
+      ? "create_issue"
+      : name === "comment_on_forge_issue"
+        ? "comment_on_issue"
+        : name;
   const digest = createHash("sha256")
-    .update(JSON.stringify([name, { ...input, requestId: id }]))
+    .update(JSON.stringify([operation, { ...input, requestId: id }]))
     .digest("hex");
   const [reservation] = await db
     .insert(requests)
@@ -353,7 +364,7 @@ export async function callForge(
       reviews,
     };
   }
-  if (name === "list_issues") {
+  if (name === "list_forge_issues") {
     const issues = await provider.listIssues(listIssues.parse(args));
     return issues.map(({ number, title, state, html_url, updated_at }) => ({
       number,
@@ -363,7 +374,7 @@ export async function callForge(
       updated_at,
     }));
   }
-  if (name === "create_issue") {
+  if (name === "create_forge_issue") {
     const { title, body, requestId } = createIssue.parse(args);
     if (reconcile) return findWrite(provider.issues(), requestId);
     return provider.createIssue(title, forgeBody(body, requestId));
@@ -445,7 +456,7 @@ export async function callForge(
       "The Git host cannot guarantee a conflict-free edit. Open the link to edit directly.",
     url,
   });
-  if (name === "comment_on_issue") {
+  if (name === "comment_on_forge_issue") {
     const target = args.target === "pull_request" ? "pull_request" : "issue";
     if (reconcile)
       return findWrite(provider.allComments(number, target), args.requestId);
@@ -455,10 +466,10 @@ export async function callForge(
       forgeBody(body.parse(args.body), args.requestId),
     );
   }
-  if (name === "get_issue" || name === "set_issue_state") {
+  if (name === "get_forge_issue" || name === "set_forge_issue_state") {
     const { value: current, etag } = await provider.getIssue(number);
     if (current.pull_request) throw new Error("Use the pull request tools");
-    if (name === "get_issue")
+    if (name === "get_forge_issue")
       return {
         issue: current,
         comments: await provider.comments(

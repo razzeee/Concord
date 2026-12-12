@@ -95,7 +95,7 @@ test("GitLab repository capabilities and issue links respect subgroups and disab
   );
   expect(gitForgeIssueUrl("gitlab", base, project, 8)).toBe(resource.web_url);
   expect(
-    await run("set_issue_state", {
+    await run("set_forge_issue_state", {
       number: 8,
       state: "closed",
       updatedAt: "now",
@@ -122,11 +122,11 @@ test.each(["issue", "pull_request"])(
     );
     const path = target === "issue" ? "issues/8" : "merge_requests/8";
     const input = { target, number: 8, body: "Checked", requestId };
-    expect(await run("comment_on_issue", input)).toMatchObject({
+    expect(await run("comment_on_forge_issue", input)).toMatchObject({
       id: 32,
       html_url: `${base}/${project}/-/${path}#note_32`,
     });
-    expect(await run("comment_on_issue", input, true)).toMatchObject({
+    expect(await run("comment_on_forge_issue", input, true)).toMatchObject({
       id: 32,
     });
     expect(send.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
@@ -141,7 +141,7 @@ test.each(["issue", "pull_request"])(
 test("GitLab comments cannot run quick actions", async () => {
   const { run, send } = gitlab();
   await expect(
-    run("comment_on_issue", {
+    run("comment_on_forge_issue", {
       number: 8,
       body: "Hello\n/close",
       requestId: crypto.randomUUID(),
@@ -329,7 +329,7 @@ test("reconciliation finds an edited comment by its marker on the second page", 
   vi.stubGlobal("fetch", fetch);
   expect(
     await callForge(
-      "comment_on_issue",
+      "comment_on_forge_issue",
       { ...args, body: "Original", requestId: requestId.toUpperCase() },
       "https://forge.test",
       "org/repo",

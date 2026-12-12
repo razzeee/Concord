@@ -608,7 +608,7 @@ export function createConcordSkillsExtension(input: {
               : "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
             ...(lookupWorkspaceContext
               ? [
-                  "Use `workspace_context` (read-only) to browse, search, or read Concord's indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
+                  "For product questions, tracking work or changing product documents, search Concord first with `workspace_context`. Published Features, Stories, Requirements and Decisions are authoritative. Use this read-only tool for the glossary and Penpot design briefs too.",
                 ]
               : []),
             "When a user message includes `@path` or `@symbol (path:line)` mentions, bounded excerpts may be attached as `<mentioned_file>` or `<mentioned_symbol>` blocks; use `read` if you need more of a file.",
@@ -2691,9 +2691,14 @@ export function createConcordMcpExtension(
     namespace: {
       name: "concord",
       description:
-        "Concord workspace tools for Context drafts, Story validation, code search, designs, Browser checks, pull requests, CI, issues, Schedules, reports and Workbench threads.",
+        "Concord workspace tools for Context drafts, Story validation, code search, designs, Browser checks, pull requests, CI, external forge issues, Schedules, reports and Workbench threads.",
     },
     sections: [
+      section(
+        "concord-product-tracking",
+        () =>
+          "Track bugs and user outcomes in Concord Stories by default. Check `list_context_drafts` for existing work. Use `update_context_draft` or `create_context_draft` to propose changes to Stories and other product documents. Drafts are unpublished. Use external forge issues only when the user explicitly asks for external tracking or refers to a specific external issue. Check `list_thread_forge_issues` and use `link_forge_issue` to connect an existing issue to the current thread and its Story. Keep requirements and acceptance criteria in Concord rather than copying them into the issue.",
+      ),
       section(
         "concord-mcp",
         () =>

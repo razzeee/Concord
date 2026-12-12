@@ -441,7 +441,7 @@ const actions = [
   ),
   routeAction(
     "create_context_draft",
-    "Save a Context draft without publishing. Reuse requestId on retries.",
+    "Save a Context draft for a Story, Feature, Requirement or other product document without publishing. Use a Story draft to track a bug or user outcome. Reuse requestId on retries.",
     "POST",
     "drafts",
     createContextDraftSchema.required({ requestId: true }),
