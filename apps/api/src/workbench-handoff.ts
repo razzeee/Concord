@@ -236,7 +236,7 @@ export async function handoff(
     ) ||
     !patch ||
     redactToolSecrets(patch) !== patch ||
-    /^[+ -][^:\s]+:(?:\*|\d+):[^:\s]+:[^:\s]+:\S+/m.test(patch) ||
+    /^[+ -][^:\r\n]*:(?:\*|\d*):[^:\r\n]*:[^:\r\n]*:.+/m.test(patch) ||
     /\b(?:password|passwd|authorization|token|secret|api[_-]?key)\s+\S+/i.test(
       patch,
     ) ||

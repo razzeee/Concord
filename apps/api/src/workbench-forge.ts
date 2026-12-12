@@ -9,6 +9,7 @@ import { redactToolSecrets } from "@concord/agents/interactive";
 import {
   codeReviewSourceQuerySchema,
   forgeReceiptSchema,
+  workbenchWaitLimits,
   type WorkbenchWatchTarget,
   commitShaSchema,
   repositoryFullNameSchema,
@@ -112,7 +113,13 @@ const tools = [
   [
     "wait_for_pull_request",
     "Wait for a Forgejo pull request's checks to finish, its head to change or the request to close. Interrupt this turn to stop waiting.",
-    checks.extend({ timeoutMs: z.int().min(1000).max(86400000).optional() }),
+    checks.extend({
+      timeoutMs: z
+        .int()
+        .min(1000)
+        .max(workbenchWaitLimits.pullRequest)
+        .optional(),
+    }),
     true,
   ],
   [

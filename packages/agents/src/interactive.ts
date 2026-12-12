@@ -141,6 +141,7 @@ import {
   type WorkbenchTranscriptImage,
   type WorkbenchUploadedAttachment,
   replaceWorkbenchPromptBlocks,
+  workbenchWaitLimits,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -2755,7 +2756,9 @@ export function createConcordMcpExtension(
                     "wait_deadline",
                     api.now() +
                       Math.min(
-                        child ? 300000 : 86400000,
+                        child
+                          ? workbenchWaitLimits.thread
+                          : workbenchWaitLimits.pullRequest,
                         Math.max(1000, Number(input.timeoutMs ?? 60000)),
                       ),
                     context,

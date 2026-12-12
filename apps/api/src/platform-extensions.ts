@@ -111,6 +111,7 @@ import {
   agentProfileSchema,
   browserCheckProposalSchema,
   forgeIssueSelectionSchema,
+  workbenchWaitLimits,
   browserCheckConfirmationSchema,
   legacyBrowserCheckIdSchema,
   ambiguousBrowserCheckMessage,
@@ -336,6 +337,7 @@ import {
   readInteractiveEntryContext,
   readInteractiveRunBusy,
   MAX_MCP_TOOL_OUTPUT_BYTES,
+  redactToolSecrets,
   readWorkbenchCommandsToResume,
   readInteractiveSubmissionReceipt,
   readInteractiveSubmittedEntry,
@@ -13338,8 +13340,7 @@ export function registerPlatformExtensionRoutes(
           threadId: { type: "string" },
           timeoutMs: {
             type: "number",
-            description:
-              "Maximum time to wait in milliseconds (default 60000, min 1000, max 300000).",
+            description: `Maximum time to wait in milliseconds (default 60000, min 1000, max ${workbenchWaitLimits.thread}).`,
           },
         },
         required: ["threadId"],
@@ -13982,8 +13983,9 @@ export function registerPlatformExtensionRoutes(
       if (!applyDigest) {
         const preview = { ...proposal, digest, names, patch, partial: false };
         while (
-          Buffer.byteLength(JSON.stringify(preview, null, 2)) >
-          MAX_MCP_TOOL_OUTPUT_BYTES
+          Buffer.byteLength(
+            redactToolSecrets(JSON.stringify(preview, null, 2)),
+          ) > MAX_MCP_TOOL_OUTPUT_BYTES
         ) {
           if (!preview.patch.length)
             return fail(
@@ -14268,8 +14270,9 @@ export function registerPlatformExtensionRoutes(
           ...("criterionOffset" in input ? { confirmationId } : {}),
         };
         if (
-          Buffer.byteLength(JSON.stringify(review, null, 2)) >
-          MAX_MCP_TOOL_OUTPUT_BYTES
+          Buffer.byteLength(
+            redactToolSecrets(JSON.stringify(review, null, 2)),
+          ) > MAX_MCP_TOOL_OUTPUT_BYTES
         )
           return fail(
             -32602,
@@ -14868,7 +14871,7 @@ export function registerPlatformExtensionRoutes(
           return fail(-32602, "A Workbench thread cannot wait for itself");
         }
         const timeoutMs = Math.min(
-          300_000,
+          workbenchWaitLimits.thread,
           Math.max(1_000, Math.floor(input.timeoutMs ?? 60_000)),
         );
         const thread = await loadWorkspaceWorkbenchThread(
@@ -15316,6 +15319,20 @@ export function registerPlatformExtensionRoutes(
       );
     return session;
   }
+  function notificationRequestId(watch: typeof workbenchWatches.$inferSelect) {
+    const hash = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "workbench.notification",
+          watch.id,
+          watch.threadId,
+          watch.actorId,
+          watch.outcome,
+        ]),
+      )
+      .digest("hex");
+    return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+  }
   async function runWatches() {
     await checkWatches(
       db,
@@ -15381,7 +15398,14 @@ export function registerPlatformExtensionRoutes(
               "verify_pull_request_head",
               target,
             );
-            if (current && "headChanged" in current) outcome = "Head changed";
+            if (
+              current &&
+              "headChanged" in current &&
+              outcome !== "Head changed"
+            )
+              throw new Error(
+                "The pull request head changed before notification. Recheck the watch.",
+              );
           } else if (!(await canReadWatchTarget(ctx, target)))
             return { delivered: false } as const;
           const label =
@@ -15395,7 +15419,7 @@ export function registerPlatformExtensionRoutes(
             ctx,
             ctx.thread,
             {
-              requestId: watch.id,
+              requestId: notificationRequestId(watch),
               mode: "follow-up",
               content: `Automated Workbench notification for ${label}: ${outcome}.`,
             },
@@ -15406,6 +15430,7 @@ export function registerPlatformExtensionRoutes(
       },
       notifyThreadUpdated,
       async (watch) => {
+        const requestId = notificationRequestId(watch);
         const [plan] = await db
           .select({ submissionId: workbenchMessageRequests.submissionId })
           .from(workbenchMessageRequests)
@@ -15413,7 +15438,7 @@ export function registerPlatformExtensionRoutes(
             messageRequestKey({
               threadId: watch.threadId,
               actorId: watch.actorId,
-              requestId: watch.id,
+              requestId,
             }),
           );
         if (!plan) return false;
@@ -15424,7 +15449,7 @@ export function registerPlatformExtensionRoutes(
           !!(await readInteractiveSubmissionId(
             ctx.thread.storagePath,
             watch.actorId,
-            watch.id,
+            requestId,
           ))
         );
       },

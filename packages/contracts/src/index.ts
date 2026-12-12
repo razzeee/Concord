@@ -227,6 +227,10 @@ export const workbenchIssueSchema = z.strictObject({
   sourceGeneration: z.int().positive(),
   number: z.int().positive(),
 });
+export const workbenchWaitLimits = {
+  thread: 300_000,
+  pullRequest: 86_400_000,
+} as const;
 export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("analysis"), sessionId: idSchema }),
   z.strictObject({ kind: z.literal("thread"), threadId: idSchema }),
