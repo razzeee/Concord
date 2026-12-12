@@ -1,13 +1,19 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import * as concord from "@/api/generated/concord";
 import {
   omitUndefined,
-  type contextChangeSchema,
+  contextChangeSchema,
   type ContextPublicationMode,
   type DraftArtifactInput,
 } from "@concord/contracts";
+import { projectStoryMarkdown } from "@concord/context/story";
 import { Button } from "@/components/ui/button";
+import { SparklesIcon } from "lucide-react";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import {
   Dialog,
   DialogContent,
@@ -19,7 +25,8 @@ import {
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { DraftAiReviewCard } from "@/platform-views";
 import { ChangeComparison } from "@/components/change-comparison";
-import { useWorkspace } from "@/lib/page-primitives";
+import { markdownBody, useWorkspace } from "@/lib/page-primitives";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   localEdits,
   keepEditsAfterSubmission,
@@ -29,6 +36,23 @@ import {
   retainedInputs,
   retainInput,
 } from "@/lib/local-context-edit";
+
+const AnnotatedStoryPreview = lazy(() =>
+  import("@/components/annotated-story-preview").then((module) => ({
+    default: module.AnnotatedStoryPreview,
+  })),
+);
+
+function snapshotStory(input: string) {
+  try {
+    const request = contextChangeSchema.safeParse(JSON.parse(input));
+    const artifact = request.data?.artifact;
+    if (artifact?.type === "story") return artifact;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 export function SubmitContextChange({
   workspaceId,
@@ -56,6 +80,7 @@ export function SubmitContextChange({
   };
 }) {
   const [open, setOpen] = useState(false);
+  const [storyReviewOpen, setStoryReviewOpen] = useState(false);
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const session = concord.useGetApiSession();
@@ -126,6 +151,13 @@ export function SubmitContextChange({
       ...review.data,
       input: JSON.stringify(review.variables?.data),
     });
+  const isStory = artifact.type === "story";
+  const reviewedStory =
+    isStory && storyReviewOpen && snapshot
+      ? snapshotStory(snapshot.input)
+      : undefined;
+  const canReview =
+    workspace?.aiValidationEnabled && workspace.actions.includes("product.use");
   const label = reviewUpdate
     ? "Update review"
     : mode === "forge_review"
@@ -183,15 +215,15 @@ export function SubmitContextChange({
       <Button type="button" disabled={!baseRevision || !mode} onClick={check}>
         {label}
       </Button>
-      {workspace?.aiValidationEnabled &&
-        workspace.actions.includes("product.use") &&
+      {canReview &&
         (artifact.type === "story" || artifact.type === "feature") && (
           <>
             <Button
               type="button"
               variant="outline"
               disabled={!baseRevision || review.isPending}
-              onClick={() =>
+              onClick={() => {
+                if (isStory) setStoryReviewOpen(true);
                 review.mutate(
                   { workspaceId, data },
                   {
@@ -204,17 +236,29 @@ export function SubmitContextChange({
                       setSelectedInput(record.id);
                     },
                   },
-                )
-              }
+                );
+              }}
             >
+              {isStory && (
+                <SparklesIcon data-icon="inline-start" aria-hidden="true" />
+              )}
               Review inputs for AI
             </Button>
-            {review.error && (
+            {isStory && snapshot && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setStoryReviewOpen(true)}
+              >
+                View snapshot review
+              </Button>
+            )}
+            {!isStory && review.error && (
               <Alert variant="destructive">
                 <AlertDescription>{review.error.message}</AlertDescription>
               </Alert>
             )}
-            {snapshot && (
+            {!isStory && snapshot && (
               <div>
                 {inputs.length > 1 && (
                   <label>
@@ -246,6 +290,105 @@ export function SubmitContextChange({
             )}
           </>
         )}
+      {isStory && canReview && (
+        <Dialog open={storyReviewOpen} onOpenChange={setStoryReviewOpen}>
+          <DialogContent
+            initialFocus="content"
+            className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 motion-reduce:animate-none sm:max-w-5xl"
+          >
+            <DialogHeader className="shrink-0 border-b px-4 py-4 pe-12 sm:px-6">
+              <DialogTitle>AI story review</DialogTitle>
+              <DialogDescription className="[overflow-wrap:anywhere]">
+                {reviewedStory?.title ?? (artifact.title || "Untitled story")}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 sm:p-6">
+              {review.isPending ? (
+                <p role="status">Preparing a snapshot of your edits…</p>
+              ) : (
+                <>
+                  {review.error && (
+                    <Alert variant="destructive">
+                      <AlertDescription>
+                        {review.error.message} Close the review and choose
+                        Review inputs for AI to try again.
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                  {snapshot && (
+                    <>
+                      {inputs.length > 1 && (
+                        <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                          Draft snapshot
+                          <NativeSelect
+                            value={snapshot.id}
+                            onChange={(event) =>
+                              setSelectedInput(event.target.value)
+                            }
+                          >
+                            {inputs.map((item) => (
+                              <NativeSelectOption key={item.id} value={item.id}>
+                                {new Date(item.updatedAt).toLocaleString()}
+                              </NativeSelectOption>
+                            ))}
+                          </NativeSelect>
+                        </label>
+                      )}
+                      {snapshot.input !== inputVersion && (
+                        <p className="border-l-2 border-warning pl-3 text-sm">
+                          This snapshot contains an earlier version of your
+                          edits.
+                        </p>
+                      )}
+                      <DraftAiReviewCard
+                        key={snapshot.id}
+                        workspaceId={workspaceId}
+                        draftId={snapshot.id}
+                        draftUpdatedAt={snapshot.updatedAt}
+                        dirty={false}
+                        inputLabel="Draft snapshot"
+                        {...(reviewedStory && {
+                          renderStory: (report) => {
+                            const body = projectStoryMarkdown(
+                              reviewedStory.markdown,
+                            );
+                            return (
+                              <section
+                                aria-label="Story snapshot"
+                                className="flex min-w-0 flex-col gap-4"
+                              >
+                                <h2 className="text-base font-semibold tracking-tight">
+                                  {report
+                                    ? "Annotated story"
+                                    : "Story snapshot"}
+                                </h2>
+                                <Suspense
+                                  fallback={
+                                    <Skeleton className="h-48 w-full rounded-lg" />
+                                  }
+                                >
+                                  <AnnotatedStoryPreview
+                                    workspaceId={workspaceId}
+                                    title={reviewedStory.title}
+                                    description={body.description}
+                                    acceptanceCriteria={body.acceptanceCriteria}
+                                    report={report ?? null}
+                                    markdownClassName={markdownBody}
+                                  />
+                                </Suspense>
+                              </section>
+                            );
+                          },
+                        })}
+                      />
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent
           initialFocus="content"

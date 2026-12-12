@@ -134,7 +134,7 @@ import {
   RichCombobox,
   type RichComboboxOption,
 } from "@/components/rich-combobox";
-import type { StorySectionKey } from "@/lib/story-annotations";
+import type { StoryAiReport, StorySectionKey } from "@/lib/story-annotations";
 const AnnotatedStoryPreview = lazy(() =>
   import("@/components/annotated-story-preview").then((m) => ({
     default: m.AnnotatedStoryPreview,
@@ -281,7 +281,7 @@ import {
 } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { createThemeController, type ThemePreviewOverride } from "@/theme";
 import { useAccountTheme } from "@/theme/use-account-theme";
@@ -678,6 +678,7 @@ const artifactRoute = createRoute({
           positiveIntegerSearch(search.mergeReceiptId) || undefined,
       }),
       ...(rev ? { rev } : {}),
+      ...(search.view === "validation" ? { view: "validation" as const } : {}),
     };
   },
   component: ArtifactPage,
@@ -3788,7 +3789,8 @@ function ArtifactPage() {
   const hash = useRouterState({ select: (state) => state.location.hash });
   const { _splat } = artifactRoute.useParams();
   const path = _splat ?? "";
-  const { rev: revision, product, mergeReceiptId } = artifactRoute.useSearch();
+  const { view, ...overviewSearch } = artifactRoute.useSearch();
+  const { rev: revision, product, mergeReceiptId } = overviewSearch;
   const { data: workspace } = useWorkspace(workspaceId);
   const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
@@ -3830,24 +3832,30 @@ function ArtifactPage() {
   const isStoryOrFeature = Boolean(
     artifact?.id && (artifact.type === "story" || artifact.type === "feature"),
   );
+  const canReadValidation = Boolean(
+    workspace &&
+    (decideAnalysisRead(workspace.roles, workspace.capabilities).outcome ===
+      "allow" ||
+      decideWorkspaceAction(
+        workspace.roles,
+        workspace.capabilities,
+        "product.use",
+      ).outcome === "allow"),
+  );
+  const canStartValidation = Boolean(
+    !detail.data?.historical &&
+    isStoryOrFeature &&
+    workspace?.actions.some(
+      (a) => a === "product.use" || a === "engineering.use",
+    ),
+  );
   const storySessionsQuery =
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(
       workspaceId,
       artifact?.id ? { artifactId: artifact.id } : undefined,
       {
         query: {
-          enabled:
-            isStoryOrFeature &&
-            Boolean(
-              workspace &&
-              (decideAnalysisRead(workspace.roles, workspace.capabilities)
-                .outcome === "allow" ||
-                decideWorkspaceAction(
-                  workspace.roles,
-                  workspace.capabilities,
-                  "product.use",
-                ).outcome === "allow"),
-            ),
+          enabled: isStoryOrFeature && canReadValidation,
           retry: false,
           refetchInterval: (query) =>
             validationRefreshInterval(
@@ -4016,7 +4024,12 @@ function ArtifactPage() {
   );
   const hasPrimaryWorkflowAction = showContinueThread || showReviewPr;
 
-  const showValidationCard = Boolean(isStoryOrFeature && displayedValidation);
+  const isStory = artifact?.type === "story";
+  const showValidationTab =
+    isStory &&
+    canReadValidation &&
+    (!detail.data?.historical || validationHistory.length > 0);
+  const showStoryValidation = showValidationTab && view === "validation";
   const showImplementCard = Boolean(
     isStoryOrFeature &&
     artifact?.authoritative &&
@@ -4038,12 +4051,69 @@ function ArtifactPage() {
     workspace?.actions.includes("delivery.use"),
   );
   const hasWorkflowPanels =
-    showValidationHistory ||
-    showValidationCard ||
+    (!isStory && (showValidationHistory || displayedValidation)) ||
     showImplementCard ||
     showDesignLinksCard ||
     showRequirementImpact ||
     showImplementationPlan;
+
+  const validateAction = canStartValidation &&
+    artifact?.id &&
+    detail.data &&
+    workspace && (
+      <ValidateArtifactButton
+        onQueued={() => selectValidation(undefined)}
+        workspaceId={workspaceId}
+        artifactId={artifact.id}
+        revision={detail.data.indexedRevision}
+        title={artifact.title ?? artifact.path}
+        capabilities={workspace.capabilities}
+      />
+    );
+
+  const validationPicker = showValidationHistory && (
+    <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
+      Validation history
+      <NativeSelect
+        value={displayedValidation?.session.id ?? ""}
+        onChange={(event) => selectValidation(event.target.value)}
+      >
+        {!currentValidations.length && (
+          <NativeSelectOption value="">
+            No validation at this revision
+          </NativeSelectOption>
+        )}
+        {validationHistory.map(({ session, pin }) => (
+          <NativeSelectOption key={session.id} value={session.id}>
+            #{session.number}: {analysisStatusLabel(session.status)}
+            {pin !== detail.data?.indexedRevision
+              ? ` at ${pin.slice(0, 7)}`
+              : session.id === currentValidations[0]?.session.id
+                ? " (latest)"
+                : ""}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    </label>
+  );
+  const validationReport = displayedValidation && artifact?.id && (
+    <StoryValidationReport
+      key={displayedValidation.session.id}
+      workspaceId={workspaceId}
+      sessionId={displayedValidation.session.id}
+      storyId={artifact.id}
+      storyRevision={displayedValidation.pin}
+      viewedRevision={detail.data?.indexedRevision}
+      targetRepositoryId={
+        displayedValidation.pin === detail.data?.indexedRevision
+          ? storyTargetRepositoryId
+          : undefined
+      }
+      canEngineer={workspace?.actions.includes("engineering.use") === true}
+      canUseProduct={workspace?.actions.includes("product.use") === true}
+      dedicated={isStory}
+    />
+  );
 
   return (
     <WorkspaceShell
@@ -4192,20 +4262,7 @@ function ArtifactPage() {
               </div>
 
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                {!detail.data.historical &&
-                isStoryOrFeature &&
-                workspace?.actions.some(
-                  (a) => a === "product.use" || a === "engineering.use",
-                ) ? (
-                  <ValidateArtifactButton
-                    onQueued={() => selectValidation(undefined)}
-                    workspaceId={workspaceId}
-                    artifactId={artifact.id!}
-                    revision={detail.data.indexedRevision}
-                    title={artifact.title ?? artifact.path}
-                    capabilities={workspace.capabilities}
-                  />
-                ) : null}
+                {!isStory && validateAction}
                 {showContinueThread && activeStoryThread ? (
                   <Link
                     to="/$workspaceSlug/workbench/$threadNumber"
@@ -4360,8 +4417,81 @@ function ArtifactPage() {
               </Alert>
             ) : null}
 
+            {showValidationTab && (
+              <nav aria-label="Story views" className="flex gap-1 border-b">
+                <Link
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: path }}
+                  search={overviewSearch}
+                  hash={hash}
+                  activeOptions={{ exact: true }}
+                  aria-current={showStoryValidation ? undefined : "page"}
+                  className="border-b-2 border-transparent px-3 pb-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                >
+                  Overview
+                </Link>
+                <Link
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: path }}
+                  search={{ ...overviewSearch, view: "validation" }}
+                  hash={hash}
+                  activeOptions={{ exact: true }}
+                  aria-current={showStoryValidation ? "page" : undefined}
+                  className="border-b-2 border-transparent px-3 pb-2 text-sm text-muted-foreground hover:text-foreground aria-[current=page]:border-primary aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                >
+                  AI validation
+                </Link>
+              </nav>
+            )}
+
+            {showStoryValidation && (
+              <section
+                aria-labelledby="story-validation-title"
+                className="flex min-w-0 flex-col gap-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h2
+                      id="story-validation-title"
+                      className="text-xl font-semibold tracking-tight"
+                    >
+                      Story validation
+                    </h2>
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      Check feasibility, acceptance criteria, and risks against
+                      pinned sources.
+                    </p>
+                  </div>
+                  {validateAction}
+                </div>
+                {storySessionsQuery.isError ? (
+                  <RequestErrorAlert error={storySessionsQuery.error} />
+                ) : storySessionsQuery.isPending ? (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    Loading validation history…
+                  </p>
+                ) : (
+                  <>
+                    {validationPicker}
+                    {validationReport ?? (
+                      <p className="rounded-lg border bg-card p-5 text-sm text-muted-foreground">
+                        No validation has run for this revision.
+                      </p>
+                    )}
+                  </>
+                )}
+              </section>
+            )}
+
             {/* Studio 2-column layout: Elevated Editorial Document + Workflow on left, Sticky Inspector Rail on right */}
-            <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
+            <div
+              hidden={showStoryValidation}
+              className={
+                showStoryValidation
+                  ? "hidden"
+                  : "grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start"
+              }
+            >
               <div className="flex min-w-0 flex-col gap-7">
                 {/* Elevated Document Reading Surface */}
                 <article
@@ -4399,59 +4529,8 @@ function ArtifactPage() {
                   )}
                 {hasWorkflowPanels ? (
                   <div className="flex min-w-0 flex-col gap-5">
-                    {showValidationHistory && (
-                      <label className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                        Validation history
-                        <NativeSelect
-                          value={displayedValidation?.session.id ?? ""}
-                          onChange={(event) =>
-                            selectValidation(event.target.value)
-                          }
-                        >
-                          {!currentValidations.length && (
-                            <NativeSelectOption value="">
-                              No validation at this revision
-                            </NativeSelectOption>
-                          )}
-                          {validationHistory.map(({ session, pin }) => (
-                            <NativeSelectOption
-                              key={session.id}
-                              value={session.id}
-                            >
-                              #{session.number}:{" "}
-                              {analysisStatusLabel(session.status)}
-                              {pin !== detail.data.indexedRevision
-                                ? ` at ${pin.slice(0, 7)}`
-                                : session.id ===
-                                    currentValidations[0]?.session.id
-                                  ? " (latest)"
-                                  : ""}
-                            </NativeSelectOption>
-                          ))}
-                        </NativeSelect>
-                      </label>
-                    )}
-                    {showValidationCard && displayedValidation ? (
-                      <InlineStoryValidationCard
-                        key={displayedValidation.session.id}
-                        workspaceId={workspaceId}
-                        sessionId={displayedValidation.session.id}
-                        storyId={artifact.id!}
-                        storyRevision={displayedValidation.pin}
-                        targetRepositoryId={
-                          displayedValidation.pin ===
-                          detail.data.indexedRevision
-                            ? storyTargetRepositoryId
-                            : undefined
-                        }
-                        canEngineer={Boolean(
-                          workspace?.actions.includes("engineering.use"),
-                        )}
-                        canUseProduct={Boolean(
-                          workspace?.actions.includes("product.use"),
-                        )}
-                      />
-                    ) : null}
+                    {!isStory && validationPicker}
+                    {!isStory && validationReport}
 
                     {showImplementCard && artifact.id ? (
                       <ImplementStoryCard
@@ -4768,7 +4847,8 @@ function ArtifactPage() {
               </aside>
             </div>
 
-            {(neighborhood.data?.edges.length ?? 0) > 0 ? (
+            {!showStoryValidation &&
+            (neighborhood.data?.edges.length ?? 0) > 0 ? (
               <RelatedContext
                 workspaceId={workspaceId}
                 depth={depth}
@@ -5158,22 +5238,26 @@ function StartImplementationPlan({
   );
 }
 
-function InlineStoryValidationCard({
+function StoryValidationReport({
   workspaceId,
   sessionId,
   storyId,
   storyRevision,
+  viewedRevision,
   targetRepositoryId,
   canEngineer,
   canUseProduct,
+  dedicated,
 }: {
   workspaceId: string;
   sessionId: string;
   storyId: string;
   storyRevision: string | undefined;
+  viewedRevision: string | undefined;
   targetRepositoryId?: string | undefined;
   canEngineer: boolean;
   canUseProduct: boolean;
+  dedicated: boolean;
 }) {
   const client = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -5273,7 +5357,13 @@ function InlineStoryValidationCard({
     account.data?.user.id === session.requestedByUserId,
   );
 
-  if (!detail.isSuccess || !session) return null;
+  if (detail.isError) return <RequestErrorAlert error={detail.error} />;
+  if (!session)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading validation…
+      </p>
+    );
 
   return (
     <Card variant="surface">
@@ -5281,7 +5371,7 @@ function InlineStoryValidationCard({
         <div className="flex flex-wrap items-center gap-2">
           <CardTitle variant="subsection" className="flex items-center gap-2">
             <SparklesIcon className="size-4 text-muted-foreground" />
-            AI validation
+            {dedicated ? `Validation #${session.number}` : "AI validation"}
           </CardTitle>
           <Badge variant={analysisStatusVariant(session.status)}>
             {isActive ? <Spinner data-icon="inline-start" /> : null}
@@ -5323,6 +5413,11 @@ function InlineStoryValidationCard({
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-4">
+        {dedicated && storyRevision !== viewedRevision && (
+          <p className="border-l-2 border-warning pl-3 text-sm">
+            This validation covers an earlier story revision.
+          </p>
+        )}
         {canEngineer &&
           pending.attempts.map((attempt) => {
             const attemptLabel = `attempt ${attempt.requestId.slice(0, 8)}`;
@@ -5479,14 +5574,68 @@ function InlineStoryValidationCard({
             </span>
           </div>
         ) : null}
-        {findings.map((finding) => (
-          <AnalysisFindingCard key={finding.id} finding={finding} />
-        ))}
-        {!isActive && findings.length === 0 && !session.error ? (
-          <p className="text-sm text-muted-foreground">
-            Validation finished with no structured findings.
-          </p>
-        ) : null}
+        <div className={dedicated ? "@container" : undefined}>
+          <div
+            className={
+              dedicated
+                ? "grid items-start gap-5 @min-[48rem]:grid-cols-[minmax(0,1fr)_15rem]"
+                : undefined
+            }
+          >
+            <div className="flex min-w-0 flex-col gap-3">
+              {dedicated &&
+                (findings.length > 0 || session.status === "completed") && (
+                  <h3 className="text-base font-semibold">
+                    {findings.length}{" "}
+                    {findings.length === 1 ? "finding" : "findings"}
+                  </h3>
+                )}
+              {findings.map((finding) => (
+                <AnalysisFindingCard
+                  key={finding.id}
+                  finding={finding}
+                  compact={dedicated}
+                />
+              ))}
+              {findings.length === 0 && session.status === "completed" && (
+                <p className="text-sm text-muted-foreground">
+                  This validation returned no structured findings.
+                </p>
+              )}
+            </div>
+            {dedicated && session.sources.length > 0 && (
+              <aside className="min-w-0 rounded-lg border bg-muted/30 p-4">
+                <h3 className="text-sm font-semibold">Pinned sources</h3>
+                <dl className="mt-3 flex flex-col gap-3 text-sm">
+                  {session.sources.map((source) => (
+                    <div key={source.kind}>
+                      <dt className="font-medium">
+                        {source.kind === "code"
+                          ? "Application code"
+                          : "Canonical context"}
+                      </dt>
+                      {source.revision && (
+                        <dd>
+                          <code
+                            title={source.revision}
+                            className="font-mono text-xs text-muted-foreground"
+                          >
+                            {source.revision.slice(0, 7)}
+                          </code>
+                        </dd>
+                      )}
+                      {source.availability === "unavailable" && (
+                        <dd className="wrap-anywhere text-xs text-muted-foreground">
+                          {source.reason}
+                        </dd>
+                      )}
+                    </div>
+                  ))}
+                </dl>
+              </aside>
+            )}
+          </div>
+        </div>
       </CardContent>
     </Card>
   );
@@ -6519,6 +6668,7 @@ function DraftPage() {
   const [activeStoryFindingId, setActiveStoryFindingId] = useState<
     string | null
   >(null);
+  const [storyView, setStoryView] = useState("edit");
   const fallbackActive =
     Object.keys(returnFilters).length > 0 &&
     workspace?.capabilities.includes("product")
@@ -6767,8 +6917,16 @@ function DraftPage() {
             <ArrowLeftIcon className="size-3.5" />
             All stories
           </Link>
-          <PageHeading description={draftGuidance(current, reviewProvider)}>
-            {(liveArtifact?.title ?? current.artifact.title) || "New story"}
+          <PageHeading
+            description={
+              current.status === "draft" && storyView === "review"
+                ? "Inspect findings and the sources behind the verdict."
+                : draftGuidance(current, reviewProvider)
+            }
+          >
+            {(storyView === "review"
+              ? current.artifact.title
+              : (liveArtifact?.title ?? current.artifact.title)) || "New story"}
           </PageHeading>
           {publicationNotice}
           {savedAttribution}
@@ -6785,10 +6943,7 @@ function DraftPage() {
             </div>
           ) : null}
           {current.status === "draft" ? (
-            <fieldset
-              disabled={savedDraftChanged}
-              className="mt-4 grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]"
-            >
+            <fieldset disabled={savedDraftChanged} className="mt-4 min-w-0">
               <StoryForm
                 key={`${current.id}:${current.baseRevision}:${current.updatedAt}`}
                 workspaceId={workspaceId}
@@ -6826,29 +6981,65 @@ function DraftPage() {
                   abandon.mutate({ workspaceId, draftId });
                 }}
                 activeFindingId={activeStoryFindingId}
-                onSelectFinding={setActiveStoryFindingId}
-                renderSidebar={(addFinding, dirty, focusPassage) => (
-                  <div className="flex min-w-0 flex-col gap-6">
-                    <StoryPreview
-                      workspaceId={workspaceId}
-                      draft={current}
-                      liveArtifact={liveArtifact}
-                      preview={preview}
-                      addFinding={addFinding}
-                      dirty={dirty}
-                      activeFindingId={activeStoryFindingId}
-                      onSelectFinding={setActiveStoryFindingId}
-                      onFocusInEditor={focusPassage}
-                    />
-                    <DraftAiReviewCard
-                      workspaceId={workspaceId}
-                      draftId={current.id}
-                      draftUpdatedAt={current.updatedAt}
-                      addFinding={addFinding}
-                      dirty={dirty}
-                      inlineIntegrated
-                    />
-                  </div>
+                onSelectFinding={(id) => {
+                  setActiveStoryFindingId(id);
+                  setStoryView("review");
+                }}
+                onPreview={() => setStoryView("review")}
+                renderLayout={(editor, addFinding, dirty, focusPassage) => (
+                  <Tabs
+                    value={storyView}
+                    onValueChange={(view) => setStoryView(view ?? "edit")}
+                    className="gap-5"
+                  >
+                    <div className="border-b">
+                      <TabsList variant="line" aria-label="Story views">
+                        <TabsTrigger value="edit" className="px-3">
+                          Edit story
+                        </TabsTrigger>
+                        <TabsTrigger value="review" className="px-3">
+                          AI story review
+                        </TabsTrigger>
+                      </TabsList>
+                    </div>
+                    <TabsContent value="edit" keepMounted className="max-w-3xl">
+                      {editor}
+                    </TabsContent>
+                    <TabsContent value="review" keepMounted>
+                      <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+                        <DraftAiReviewCard
+                          workspaceId={workspaceId}
+                          draftId={current.id}
+                          draftUpdatedAt={current.updatedAt}
+                          dirty={dirty}
+                          aiValidationEnabled={
+                            workspace?.aiValidationEnabled === true
+                          }
+                          renderStory={(report, sourcesChanged) => (
+                            <StoryPreview
+                              workspaceId={workspaceId}
+                              artifact={current.artifact}
+                              preview={preview}
+                              report={report}
+                              sourcesChanged={sourcesChanged}
+                              isStale={Boolean(
+                                report &&
+                                (dirty ||
+                                  report.draftUpdatedAt !== current.updatedAt),
+                              )}
+                              addFinding={addFinding}
+                              activeFindingId={activeStoryFindingId}
+                              onSelectFinding={setActiveStoryFindingId}
+                              onFocusInEditor={(section, quote) => {
+                                setStoryView("edit");
+                                focusPassage(section, quote);
+                              }}
+                            />
+                          )}
+                        />
+                      </Suspense>
+                    </TabsContent>
+                  </Tabs>
                 )}
               />
             </fieldset>
@@ -7341,46 +7532,28 @@ function PublicationIntent({
 
 function StoryPreview({
   workspaceId,
-  draft,
-  liveArtifact,
+  artifact,
   preview,
+  report,
+  sourcesChanged,
+  isStale,
   addFinding,
-  dirty = false,
   activeFindingId,
   onSelectFinding,
   onFocusInEditor,
 }: {
   workspaceId: string;
-  draft: ContextDraft;
-  liveArtifact?: DraftArtifactInput | undefined;
+  artifact: DraftArtifactInput;
   preview?: ContextDraftPreview | undefined;
+  report: StoryAiReport | undefined;
+  sourcesChanged: boolean;
+  isStale: boolean;
   addFinding?: ((area: string, text: string) => void) | undefined;
-  dirty?: boolean;
   activeFindingId?: string | null;
   onSelectFinding?: (id: string | null) => void;
   onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
 }) {
-  const shown = liveArtifact ?? draft.artifact;
-  const body = projectStoryMarkdown(shown.markdown);
-  const retainedReview =
-    concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
-      workspaceId,
-      draft.id,
-      {
-        query: {
-          refetchInterval: (query) =>
-            ["queued", "running"].includes(
-              query.state.data?.session?.status ?? "",
-            )
-              ? 1000
-              : false,
-        },
-      },
-    );
-  const report = retainedReview.data?.report ?? null;
-  const isStale = Boolean(
-    report && (dirty || report.draftUpdatedAt !== draft.updatedAt),
-  );
+  const body = projectStoryMarkdown(artifact.markdown);
 
   return (
     <section
@@ -7389,8 +7562,8 @@ function StoryPreview({
       aria-label="Story preview"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-muted-foreground">
-          {report ? "Annotated story preview" : "Live preview"}
+        <h2 className="text-base font-semibold tracking-tight">
+          {report ? "Annotated story" : "Story preview"}
         </h2>
         {preview ? (
           <Badge variant={preview.errors.length ? "destructive" : "default"}>
@@ -7398,9 +7571,7 @@ function StoryPreview({
               ? `${preview.errors.length} ${preview.errors.length === 1 ? "issue" : "issues"}`
               : "Checks passed"}
           </Badge>
-        ) : (
-          <Badge variant="outline">Not checked yet</Badge>
-        )}
+        ) : null}
       </div>
       {preview ? (
         <Alert variant={preview.errors.length ? "destructive" : "default"}>
@@ -7425,12 +7596,12 @@ function StoryPreview({
       <Suspense fallback={<Skeleton className="h-48 w-full rounded-lg" />}>
         <AnnotatedStoryPreview
           workspaceId={workspaceId}
-          title={shown.title}
+          title={artifact.title}
           description={body.description}
           acceptanceCriteria={body.acceptanceCriteria}
-          report={report}
+          report={report ?? null}
           isStale={isStale}
-          sourcesChanged={Boolean(retainedReview.data?.sourcesChanged)}
+          sourcesChanged={sourcesChanged}
           addFinding={addFinding}
           activeFindingId={activeFindingId}
           onSelectFinding={onSelectFinding}

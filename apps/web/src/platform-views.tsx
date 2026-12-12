@@ -5,6 +5,8 @@ import {
   matchesStoryPullRequest,
 } from "@/lib/story-pull-requests";
 import { toast } from "@/components/ui/toast";
+import type { StoryAiReport } from "@/lib/story-annotations";
+import { cn } from "@/lib/utils";
 import { FindingDecision } from "@/components/finding-decision";
 import { FindingWorkbench } from "@/components/finding-workbench";
 import { DeliveryMergeReceipt, ReviewMergeButton } from "./merge-receipt";
@@ -536,7 +538,9 @@ export function DraftAiReviewCard({
   addDesignLink,
   dirty,
   kind = "story",
-  inlineIntegrated = false,
+  renderStory,
+  aiValidationEnabled = true,
+  inputLabel = "Saved draft",
 }: {
   kind?: "story" | "feature";
   workspaceId: string;
@@ -545,7 +549,12 @@ export function DraftAiReviewCard({
   addFinding?: ((area: string, text: string) => void) | undefined;
   addDesignLink?: (path: string) => void;
   dirty: boolean;
-  inlineIntegrated?: boolean;
+  renderStory?: (
+    report: StoryAiReport | undefined,
+    sourcesChanged: boolean,
+  ) => React.ReactNode;
+  aiValidationEnabled?: boolean;
+  inputLabel?: string;
 }) {
   const queryClient = useQueryClient();
   const workspaceSlug = useWorkspaceSlug(workspaceId);
@@ -571,7 +580,12 @@ export function DraftAiReviewCard({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
-  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
+  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(
+    workspaceId,
+    {
+      query: { enabled: aiValidationEnabled },
+    },
+  );
   const enabledAgents = (agentsQuery.data ?? []).filter(
     (a) => a.enabled && a.allowedCapabilities.includes("product"),
   );
@@ -624,724 +638,833 @@ export function DraftAiReviewCard({
     });
   const sessionAction = cancel.submittedAt > retry.submittedAt ? cancel : retry;
   const isStale = Boolean(result && result.draftUpdatedAt !== draftUpdatedAt);
+  const inlineIntegrated = Boolean(renderStory);
+  const story = kind === "story";
+  const feasibility =
+    result?.feasibility === "high_risk"
+      ? "High risk"
+      : result?.feasibility === "ready"
+        ? "Ready"
+        : "Needs clarification";
+
+  const controls = (
+    <div className="flex min-w-0 flex-col gap-3">
+      {!aiValidationEnabled ? (
+        <p className="text-sm text-muted-foreground">
+          AI validation is disabled for your workspace membership.
+        </p>
+      ) : agentsQuery.isPending ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading agents…
+        </p>
+      ) : agentsQuery.isError ? (
+        <div className="flex flex-wrap items-center gap-2" role="alert">
+          <p className="text-sm">Could not load agents.</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void agentsQuery.refetch()}
+          >
+            Retry loading agents
+          </Button>
+        </div>
+      ) : enabledAgents.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <WorkspaceModelPicker
+            workspaceId={workspaceId}
+
+            value={selectedModel}
+            onChange={setSelectedModel}
+            disabled={reviewMutation.isPending || active}
+            allowedAgentIds={enabledAgents.map((agent) => agent.id)}
+          />
+          {kind === "feature" && (
+            <Field
+              orientation="horizontal"
+              className="w-auto items-center gap-2"
+            >
+              <FieldLabel
+                htmlFor="feature-review-type"
+                className="whitespace-nowrap"
+              >
+                Review type
+              </FieldLabel>
+              <NativeSelect
+                id="feature-review-type"
+                value={reviewKind}
+                onChange={(event) =>
+                  setReviewKind(
+                    event.target.value === "impact" ? "impact" : "validation",
+                  )
+                }
+              >
+                <NativeSelectOption value="validation">
+                  Feature validation
+                </NativeSelectOption>
+                <NativeSelectOption value="impact">
+                  Change impact
+                </NativeSelectOption>
+              </NativeSelect>
+            </Field>
+          )}
+          {kind === "feature" && !dirty ? (
+            <section
+              className="basis-full text-sm"
+              aria-label="Feature review sources"
+            >
+              <h3 className="font-medium">Sources for this review</h3>
+              {preflight.isError ? (
+                <p role="alert">
+                  {preflight.error.message}{" "}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void preflight.refetch()}
+                  >
+                    Refresh sources
+                  </Button>
+                </p>
+              ) : !preflight.data ? (
+                <p role="status">Checking available evidence…</p>
+              ) : (
+                <dl className="grid gap-1 break-words">
+                  <dt>Saved feature</dt>
+                  <dd className="break-all">
+                    Base {preflight.data.baseRevision} · SHA-256{" "}
+                    {preflight.data.contentHash}
+                  </dd>
+                  <dt>Model</dt>
+                  <dd>
+                    {preflight.data.provider}/{preflight.data.model}
+                  </dd>
+                  {(["context", "code"] as const).map((kind) => (
+                    <div key={kind}>
+                      <dt>
+                        {kind === "code"
+                          ? "Application code"
+                          : "Product context"}
+                      </dt>
+                      <dd className="break-all">
+                        {preflight.data[kind].revision &&
+                          `${preflight.data[kind].revision} (${preflight.data[kind].excerpts} ${preflight.data[kind].excerpts === 1 ? "excerpt" : "excerpts"})`}{" "}
+                        {preflight.data[kind].note}
+                      </dd>
+                    </div>
+                  ))}
+                  <dt>Penpot designs</dt>
+                  {preflight.data.designs.map((pin) => (
+                    <dd className="break-all" key={pin.snapshotId}>
+                      {pin.name}: revision {pin.revision}, snapshot{" "}
+                      {pin.snapshotId}
+                    </dd>
+                  ))}
+                  {preflight.data.designNotes.map((note, index) => (
+                    <dd key={index}>{note}</dd>
+                  ))}
+                </dl>
+              )}
+            </section>
+          ) : null}
+          <Button
+            type="button"
+            variant={story ? "default" : "outline"}
+            size="sm"
+            disabled={
+              reviewMutation.isPending ||
+              retained.isPending ||
+              active ||
+              dirty ||
+              (kind === "feature" &&
+                (!preflight.data || preflight.isFetching || preflight.isError))
+            }
+            onClick={() =>
+              reviewMutation.mutate({
+                workspaceId,
+                draftId,
+                data: omitUndefined({
+                  ...selection,
+                  preflightDigest:
+                    kind === "feature" ? preflight.data?.digest : undefined,
+                }),
+              })
+            }
+          >
+            {story && (
+              <SparklesIcon data-icon="inline-start" aria-hidden="true" />
+            )}
+            {reviewMutation.isPending ? "Starting review…" : "Review with AI"}
+          </Button>
+          {dirty ? (
+            <p className="basis-full text-xs text-muted-foreground">
+              {story
+                ? "To review your latest edits, save the draft or choose Review inputs for AI in Edit story."
+                : "Choose Review inputs for AI to review your unsaved changes."}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          No enabled agent has Product access. Configure a workspace bot or
+          personal agent in{" "}
+          <Link
+            to="/$workspaceSlug/agents"
+            params={{ workspaceSlug }}
+            className="text-primary underline"
+          >
+            Agents &amp; skills
+          </Link>
+          .
+        </p>
+      )}
+
+      {session && session.status !== "completed" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span role="status">
+            Review {session.status}
+            {session.error ? `: ${session.error}` : ""}
+          </span>
+          {active ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={sessionAction.isPending}
+              onClick={() =>
+                cancel.mutate({
+                  workspaceId,
+                  sessionId: session.id,
+                  data: {},
+                })
+              }
+            >
+              Cancel review
+            </Button>
+          ) : null}
+          {session.retryable && aiValidationEnabled ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={sessionAction.isPending}
+              onClick={() =>
+                retry.mutate({ workspaceId, sessionId: session.id, data: {} })
+              }
+            >
+              Retry review
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {sessionAction.isError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Could not update review</AlertTitle>
+          <AlertDescription>{sessionAction.error.message}</AlertDescription>
+        </Alert>
+      ) : null}
+      {retained.isError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Could not load the saved review</AlertTitle>
+          <AlertDescription>{retained.error.message}</AlertDescription>
+        </Alert>
+      ) : null}
+      {reviewMutation.isError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Review failed</AlertTitle>
+          <AlertDescription>{reviewMutation.error.message}</AlertDescription>
+        </Alert>
+      ) : null}
+    </div>
+  );
+
+  const reportDetails = result && (
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-5 [overflow-wrap:anywhere]",
+        story
+          ? "rounded-lg border bg-muted/35 p-4 sm:p-5"
+          : "border-t pt-4 text-sm",
+      )}
+    >
+      {story ? (
+        <h2 className="text-base font-semibold tracking-tight">
+          Review evidence
+        </h2>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {result.reviewKind && (
+            <strong>
+              {result.reviewKind === "impact"
+                ? "Change impact report"
+                : "Feature validation report"}
+            </strong>
+          )}
+          <Badge
+            variant={
+              result.feasibility === "high_risk"
+                ? "destructive"
+                : result.feasibility === "ready"
+                  ? "default"
+                  : "outline"
+            }
+          >
+            {result.feasibility.replaceAll("_", " ")}
+          </Badge>
+          <span className="font-mono text-xs text-muted-foreground">
+            {result.provider}/{result.model}
+            {result.codeRevision
+              ? ` · code ${result.codeRevision.slice(0, 8)}`
+              : " · no code supplied"}
+          </span>
+        </div>
+      )}
+      {!story && isStale ? (
+        <p className="text-xs text-muted-foreground">
+          This draft was saved again after this review ran. Re-run to review the
+          latest version.
+        </p>
+      ) : null}
+      {!story && retained.data?.sourcesChanged ? (
+        <p className="text-xs text-muted-foreground">
+          The indexed sources have changed or are no longer current. Run a new
+          review before applying these findings.
+        </p>
+      ) : null}
+      <details className="group/inputs text-xs text-muted-foreground">
+        <summary className="cursor-pointer rounded-sm text-sm font-medium text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          Review inputs
+        </summary>
+        <dl className="mt-3 grid gap-2 [overflow-wrap:anywhere] *:[dd]:font-mono *:[dt]:font-medium">
+          {story && (
+            <>
+              <dt>Model</dt>
+              <dd>
+                {result.provider}/{result.model}
+              </dd>
+            </>
+          )}
+          <dt>Session</dt>
+          <dd>{result.sessionId}</dd>
+          {result.evidence ? (
+            <>
+              <dt>Adapter</dt>
+              <dd>{result.evidence.adapter}</dd>
+              {result.evidence.parentFeature && (
+                <div role="group" aria-label="Reviewed parent feature">
+                  <dt>Parent feature</dt>
+                  <dd>{result.evidence.parentFeature.target}</dd>
+                  {result.evidence.parentFeature.path ? (
+                    <dd>
+                      <code>
+                        {result.evidence.parentFeature.path} @{" "}
+                        {result.contextRevision}
+                      </code>
+                      <pre className="whitespace-pre-wrap">
+                        {result.evidence.parentFeature.excerpt}
+                      </pre>
+                    </dd>
+                  ) : (
+                    <dd>
+                      Parent feature unavailable in the authorized context
+                      revision.
+                    </dd>
+                  )}
+                </div>
+              )}
+              <dt>Supplied evidence</dt>
+              <dd>
+                {result.evidence.codeFilesSupplied} code excerpts,{" "}
+                {result.evidence.contextArtifactsSupplied} context artifacts,{" "}
+                {result.evidence.designSnapshotIds.length} design snapshots
+              </dd>
+              {result.evidence.contextExcerpts?.map((excerpt) => (
+                <dd key={excerpt.path}>
+                  <details>
+                    <summary>{excerpt.path}</summary>
+                    <pre className="whitespace-pre-wrap">{excerpt.content}</pre>
+                  </details>
+                </dd>
+              ))}
+              {result.evidence.designSnapshotIds.map((id) => (
+                <dd key={id}>{id}</dd>
+              ))}
+            </>
+          ) : null}
+          <dt>Completed</dt>
+          <dd>{formatExactTime(result.completedAt)}</dd>
+          <dt>Saved draft SHA-256</dt>
+          <dd>{result.draftContentHash}</dd>
+          <dt>Draft base revision</dt>
+          <dd>{result.baseRevision}</dd>
+          <dt>Context revision</dt>
+          <dd>{result.contextRevision ?? "No context indexed"}</dd>
+          <dt>Code revision</dt>
+          <dd>{result.codeRevision ?? "No code supplied"}</dd>
+        </dl>
+      </details>
+      {!story && <p className="leading-relaxed">{result.summary}</p>}
+      {!inlineIntegrated && result.storyRisks && (
+        <section aria-label="Story risks">
+          <h3 className={eyebrow}>Risks</h3>
+          {result.storyRisks.length ? (
+            result.storyRisks.map((risk, index) => (
+              <div key={index}>
+                <p>{risk.detail}</p>
+                <blockquote>{risk.draftQuote}</blockquote>
+                <small className="break-all">
+                  Saved story · {result.draftContentHash}
+                </small>
+              </div>
+            ))
+          ) : (
+            <p>No risks identified from the supplied evidence.</p>
+          )}
+        </section>
+      )}
+      {inlineIntegrated &&
+      result.storyRisks &&
+      result.storyRisks.length === 0 ? (
+        <section aria-label="Story risks">
+          <h3 className={eyebrow}>Risks</h3>
+          <p className="text-xs text-muted-foreground">
+            No risks identified from the supplied evidence.
+          </p>
+        </section>
+      ) : null}
+      {result.storyUnknowns && (
+        <section
+          aria-label="Unresolved story questions"
+          className="flex flex-col gap-2"
+        >
+          <h3 className={eyebrow}>What remains unknown</h3>
+          {result.storyUnknowns.length ? (
+            result.storyUnknowns.map((item, index) => (
+              <div
+                key={index}
+                className="rounded-md border border-border/80 bg-muted/25 px-3 py-2 text-xs"
+              >
+                <p className="leading-relaxed text-foreground">
+                  {item.question}
+                </p>
+                <small className="mt-1 block text-[11px] text-muted-foreground">
+                  {item.coverageNote}
+                </small>
+              </div>
+            ))
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No unresolved questions attributed to a coverage gap.
+            </p>
+          )}
+        </section>
+      )}
+      {result.storyCodeImpact && result.codeRevision && (
+        <section
+          aria-label="Affected story symbols"
+          className="flex flex-col gap-2"
+        >
+          <h3 className={eyebrow}>Affected symbols</h3>
+          {result.storyCodeImpact.symbols.length ? (
+            <ul className="flex flex-col gap-1.5">
+              {result.storyCodeImpact.symbols.map((symbol, index) => (
+                <li
+                  key={index}
+                  className="rounded-md border border-border/70 bg-muted/25 px-3 py-2 text-xs"
+                >
+                  <a
+                    className="break-all font-mono text-primary underline underline-offset-4"
+                    href={`/${workspaceSlug}/code/${encodeRepoPath(symbol.path)}?${new URLSearchParams(
+                      {
+                        connectionId: result.storyCodeImpact!.connectionId,
+                        sourceGeneration: String(
+                          result.storyCodeImpact!.sourceGeneration,
+                        ),
+                        rev: result.codeRevision!,
+                      },
+                    )}#L${symbol.line}`}
+                  >
+                    {symbol.name} · {symbol.path}:{symbol.line}
+                  </a>
+                  <p className="mt-1 text-muted-foreground">{symbol.reason}</p>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              No affected indexed symbols identified.
+            </p>
+          )}
+        </section>
+      )}
+      {!inlineIntegrated &&
+        result.storyDesignConflicts?.map(
+          ({ detail, draftQuote, object }, index) => (
+            <section key={index} aria-label="Design conflict">
+              <h3 className={eyebrow}>Design conflict · AI finding</h3>
+              <p>{detail}</p>
+              <blockquote>{draftQuote}</blockquote>
+              <small className="break-all">
+                Saved story · {result.draftContentHash}
+              </small>
+              <p>
+                Human-confirmed mapping · artifact{" "}
+                {object.artifactRevision ?? "revision unknown"}
+              </p>
+              <a
+                className="break-all underline"
+                href={`/${workspaceSlug}/design-evidence?${new URLSearchParams({
+                  source: object.sourceId,
+                  snapshot: object.snapshotId,
+                  object: object.objectId,
+                })}`}
+              >
+                {object.name} · snapshot {object.snapshotId} · object{" "}
+                {object.objectId}
+              </a>
+            </section>
+          ),
+        )}
+      {!inlineIntegrated &&
+        result.storyFindings?.map((finding, index) => (
+          <section
+            key={index}
+            aria-label={
+              finding.kind === "acceptance_gap"
+                ? "Acceptance criteria gap"
+                : "Requirement conflict"
+            }
+          >
+            <h3 className={eyebrow}>
+              {finding.kind === "acceptance_gap"
+                ? "Acceptance criteria gap"
+                : "Requirement conflict"}{" "}
+              · AI finding
+            </h3>
+            <p>{finding.detail}</p>
+            <blockquote>{finding.draftQuote}</blockquote>
+            <small className="break-all">
+              Saved story · {result.draftContentHash}
+            </small>
+            {finding.requirement && (
+              <>
+                <blockquote>{finding.requirement.quote}</blockquote>
+                <small className="break-all">
+                  {finding.requirement.path} @ {result.contextRevision}
+                </small>
+              </>
+            )}
+            {finding.kind === "acceptance_gap" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={
+                  !addFinding || isStale || !!retained.data?.sourcesChanged
+                }
+                onClick={() =>
+                  addFinding?.("acceptance_criteria", finding.detail)
+                }
+              >
+                Add to acceptance criteria
+              </Button>
+            )}
+          </section>
+        ))}
+      {kind === "story" && Boolean(result.evidence?.coverageNotes?.length) && (
+        <section aria-label="Story evidence coverage">
+          <h3 className={eyebrow}>Evidence coverage</h3>
+          {result.evidence?.coverageNotes?.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </section>
+      )}
+      {result.assessment && (
+        <section
+          aria-label="Feature assessment"
+          className="flex flex-col gap-3"
+        >
+          <h3 className={eyebrow}>Affected symbols</h3>
+          {result.assessment.affectedSymbols.length ? (
+            <ul>
+              {result.assessment.affectedSymbols.map((symbol, index) => (
+                <li key={index}>
+                  <code>
+                    {symbol.path}:{symbol.line} · {symbol.name}
+                  </code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No affected indexed symbols identified.</p>
+          )}
+          {(
+            [
+              ["Requirement or design gaps", result.assessment.gaps],
+              ["Risks", result.assessment.risks],
+              ["Uncertainty", [result.assessment.uncertainty]],
+            ] as const
+          ).map(([title, findings]) => (
+            <div key={title}>
+              <h3 className={eyebrow}>{title}</h3>
+              {findings.length ? (
+                <ul>
+                  {findings.map((finding, index) => (
+                    <li key={index}>
+                      {finding.detail}
+                      <p className="break-all text-xs text-muted-foreground">
+                        Sources: {finding.sources.join(", ")}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>None identified in the supplied evidence.</p>
+              )}
+            </div>
+          ))}
+          <h3 className={eyebrow}>Evidence coverage</h3>
+          {result.evidence && (
+            <p>
+              {result.evidence.codeFilesSupplied} code excerpts,{" "}
+              {result.evidence.contextArtifactsSupplied} context artifacts,{" "}
+              {result.evidence.designSnapshotIds.length} design snapshots
+            </p>
+          )}
+          {result.evidence?.coverageNotes?.map((note, index) => (
+            <p key={index}>{note}</p>
+          ))}
+          {result.evidence?.citedExcerpts.map((file) => (
+            <details key={file.path}>
+              <summary>{file.path}</summary>
+              <pre className="whitespace-pre-wrap break-all">
+                {file.content}
+              </pre>
+            </details>
+          ))}
+        </section>
+      )}
+      {addDesignLink && result.suggestedDesignLinks?.length ? (
+        <section className="flex flex-col gap-2">
+          <h3 className={eyebrow}>Suggested design links</h3>
+          {result.suggestedDesignLinks.map((link) => (
+            <div key={link.target} className="rounded-sm border p-3 text-xs">
+              <code>{link.target}</code>
+              <p className="my-2">{link.reason}</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={isStale || !!retained.data?.sourcesChanged}
+                onClick={() => addDesignLink(`/${link.target}`)}
+              >
+                Add design link to draft
+              </Button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {addDesignLink &&
+        result.suggestedPenpotObjects?.map((object) => (
+          <section
+            key={`${object.snapshotId}:${object.objectId}`}
+            className="space-y-2 rounded-sm border p-3 text-sm"
+          >
+            <h3 className="font-medium">
+              Suggested Penpot {object.kind}: {object.name}
+            </h3>
+            <p>{object.reason}</p>
+            <p className="break-all">
+              Object {object.objectId} · revision {object.revision} · snapshot{" "}
+              {object.snapshotId}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={isStale || !!retained.data?.sourcesChanged}
+              onClick={() =>
+                addDesignLink(penpotReviewTarget(result.sessionId, object))
+              }
+            >
+              Add Penpot object to draft
+            </Button>
+          </section>
+        ))}
+      {!inlineIntegrated && result.recommendations.length > 0 ? (
+        <div className="space-y-2">
+          <p className={eyebrow}>
+            Recommendations ({result.recommendations.length})
+          </p>
+          {result.recommendations.map((rec, i) => (
+            <div key={i} className="rounded-sm border p-3 text-xs">
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">{rec.area.replaceAll("_", " ")}</Badge>
+                <span className="font-medium text-sm">{rec.title}</span>
+              </div>
+              <p className="mt-1.5 text-muted-foreground">{rec.detail}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-2"
+                disabled={
+                  !addFinding || isStale || !!retained.data?.sourcesChanged
+                }
+                onClick={() =>
+                  addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)
+                }
+              >
+                Add to{" "}
+                {kind === "feature"
+                  ? "proposal"
+                  : rec.area === "acceptance_criteria"
+                    ? "acceptance criteria"
+                    : "description"}
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {result.affectedFiles.length > 0 ? (
+        <div className="space-y-1.5">
+          <p className={eyebrow}>Affected repo files</p>
+          <ul className="space-y-1 text-xs">
+            {result.affectedFiles.map((f, i) => (
+              <li key={i} className="rounded-sm bg-muted/50 px-2.5 py-1.5">
+                <code className="font-mono text-primary">{f.path}</code>:{" "}
+                <span className="text-muted-foreground">{f.reason}</span>
+                {result.evidence?.citedExcerpts
+                  .filter((excerpt) => excerpt.path === f.path)
+                  .map((excerpt) => (
+                    <details key={excerpt.path} className="mt-2">
+                      <summary>Inspect reviewed excerpt</summary>
+                      <pre className="mt-1 whitespace-pre-wrap break-all">
+                        {excerpt.content}
+                      </pre>
+                    </details>
+                  ))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {result.questions.length > 0 ? (
+        <div className="space-y-1">
+          <p className={eyebrow}>Open questions</p>
+          <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+            {result.questions.map((q, i) => (
+              <li key={i}>{q}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      {!story && (
+        <p className="text-[.7rem] text-muted-foreground">
+          Advisory review only. Your draft is not modified automatically.
+        </p>
+      )}
+    </div>
+  );
+
+  if (story) {
+    return (
+      <div className="@container flex min-w-0 flex-col gap-6">
+        <section
+          aria-label="Review overview"
+          className="flex min-w-0 flex-col gap-4 rounded-lg border bg-card p-4 sm:p-6"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="text-xs font-medium text-muted-foreground">
+                {inputLabel}
+              </p>
+              <h2 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
+                {result && (
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "size-2.5 shrink-0 rounded-full",
+                      result.feasibility === "high_risk"
+                        ? "bg-destructive"
+                        : result.feasibility === "ready"
+                          ? "bg-success"
+                          : "bg-warning",
+                    )}
+                  />
+                )}
+                {result
+                  ? feasibility
+                  : active
+                    ? "Review in progress"
+                    : retained.isPending
+                      ? "Loading review…"
+                      : retained.isError
+                        ? "Review unavailable"
+                        : session
+                          ? "No completed review"
+                          : "Review this story"}
+              </h2>
+            </div>
+            {controls}
+          </div>
+          <p className="max-w-[72ch] text-sm leading-relaxed text-muted-foreground sm:text-base">
+            {result?.summary ??
+              "Check feasibility, acceptance criteria, and risks against the workspace sources the selected agent can read."}
+          </p>
+          {(dirty || isStale || retained.data?.sourcesChanged) && result && (
+            <div className="flex flex-col gap-1 border-l-2 border-warning pl-3 text-sm text-foreground">
+              {dirty ? (
+                <p>
+                  This report covers the saved draft. Your unsaved changes are
+                  not included.
+                </p>
+              ) : isStale ? (
+                <p>
+                  This draft was saved again after this review ran. Run a new
+                  review to check the latest version.
+                </p>
+              ) : null}
+              {retained.data?.sourcesChanged && (
+                <p>
+                  The indexed sources have changed. Run a new review before
+                  applying findings.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+        <div
+          className={cn(
+            "grid min-w-0 items-start gap-6",
+            renderStory &&
+              reportDetails &&
+              "@min-[52rem]:grid-cols-[minmax(0,1fr)_minmax(0,20rem)]",
+          )}
+        >
+          {renderStory?.(
+            result ?? undefined,
+            Boolean(retained.data?.sourcesChanged),
+          )}
+          {reportDetails}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <Card className="mt-6">
       <CardHeader className="pb-3">
-        <CardTitle className="text-base font-semibold tracking-tight">
-          AI {kind === "feature" ? "feature proposal" : "story"} review
-        </CardTitle>
+        <CardTitle>AI feature proposal review</CardTitle>
         <CardDescription>
           Review your saved draft against the workspace's codebase and existing
           product context for feasibility and recommendations.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {enabledAgents.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <WorkspaceModelPicker
-              workspaceId={workspaceId}
-
-              value={selectedModel}
-              onChange={setSelectedModel}
-              disabled={reviewMutation.isPending}
-              allowedAgentIds={enabledAgents.map((agent) => agent.id)}
-            />
-            {kind === "feature" && (
-              <Field
-                orientation="horizontal"
-                className="w-auto items-center gap-2"
-              >
-                <FieldLabel
-                  htmlFor="feature-review-type"
-                  className="whitespace-nowrap"
-                >
-                  Review type
-                </FieldLabel>
-                <NativeSelect
-                  id="feature-review-type"
-                  value={reviewKind}
-                  onChange={(event) =>
-                    setReviewKind(
-                      event.target.value === "impact" ? "impact" : "validation",
-                    )
-                  }
-                >
-                  <NativeSelectOption value="validation">
-                    Feature validation
-                  </NativeSelectOption>
-                  <NativeSelectOption value="impact">
-                    Change impact
-                  </NativeSelectOption>
-                </NativeSelect>
-              </Field>
-            )}
-            {kind === "feature" && !dirty ? (
-              <section
-                className="basis-full text-sm"
-                aria-label="Feature review sources"
-              >
-                <h3 className="font-medium">Sources for this review</h3>
-                {preflight.isError ? (
-                  <p role="alert">
-                    {preflight.error.message}{" "}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void preflight.refetch()}
-                    >
-                      Refresh sources
-                    </Button>
-                  </p>
-                ) : !preflight.data ? (
-                  <p role="status">Checking available evidence…</p>
-                ) : (
-                  <dl className="grid gap-1 break-words">
-                    <dt>Saved feature</dt>
-                    <dd className="break-all">
-                      Base {preflight.data.baseRevision} · SHA-256{" "}
-                      {preflight.data.contentHash}
-                    </dd>
-                    <dt>Model</dt>
-                    <dd>
-                      {preflight.data.provider}/{preflight.data.model}
-                    </dd>
-                    {(["context", "code"] as const).map((kind) => (
-                      <div key={kind}>
-                        <dt>
-                          {kind === "code"
-                            ? "Application code"
-                            : "Product context"}
-                        </dt>
-                        <dd className="break-all">
-                          {preflight.data[kind].revision &&
-                            `${preflight.data[kind].revision} (${preflight.data[kind].excerpts} ${preflight.data[kind].excerpts === 1 ? "excerpt" : "excerpts"})`}{" "}
-                          {preflight.data[kind].note}
-                        </dd>
-                      </div>
-                    ))}
-                    <dt>Penpot designs</dt>
-                    {preflight.data.designs.map((pin) => (
-                      <dd className="break-all" key={pin.snapshotId}>
-                        {pin.name}: revision {pin.revision}, snapshot{" "}
-                        {pin.snapshotId}
-                      </dd>
-                    ))}
-                    {preflight.data.designNotes.map((note, index) => (
-                      <dd key={index}>{note}</dd>
-                    ))}
-                  </dl>
-                )}
-              </section>
-            ) : null}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={
-                reviewMutation.isPending ||
-                active ||
-                dirty ||
-                (kind === "feature" &&
-                  (!preflight.data ||
-                    preflight.isFetching ||
-                    preflight.isError))
-              }
-              onClick={() =>
-                reviewMutation.mutate({
-                  workspaceId,
-                  draftId,
-                  data: omitUndefined({
-                    ...selection,
-                    preflightDigest:
-                      kind === "feature" ? preflight.data?.digest : undefined,
-                  }),
-                })
-              }
-            >
-              {reviewMutation.isPending
-                ? "Reviewing draft..."
-                : "Review with AI"}
-            </Button>
-            {dirty ? (
-              <p className="text-xs text-muted-foreground">
-                Choose Review inputs for AI to review your unsaved changes.
-              </p>
-            ) : null}
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            No enabled agent has Product access. Configure a workspace bot or
-            personal agent in{" "}
-            <Link
-              to="/$workspaceSlug/agents"
-              params={{ workspaceSlug }}
-              className="text-primary underline"
-            >
-              Agents &amp; skills
-            </Link>
-            .
-          </p>
-        )}
-
-        {session && session.status !== "completed" ? (
-          <div className="flex items-center gap-2">
-            <span role="status">
-              Review {session.status}
-              {session.error ? `: ${session.error}` : ""}
-            </span>
-            {active ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={sessionAction.isPending}
-                onClick={() =>
-                  cancel.mutate({
-                    workspaceId,
-                    sessionId: session.id,
-                    data: {},
-                  })
-                }
-              >
-                Cancel review
-              </Button>
-            ) : null}
-            {session.retryable ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={sessionAction.isPending}
-                onClick={() =>
-                  retry.mutate({ workspaceId, sessionId: session.id, data: {} })
-                }
-              >
-                Retry review
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        {sessionAction.isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>Could not update review</AlertTitle>
-            <AlertDescription>{sessionAction.error.message}</AlertDescription>
-          </Alert>
-        ) : null}
-        {retained.isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>Could not load the saved review</AlertTitle>
-            <AlertDescription>{retained.error.message}</AlertDescription>
-          </Alert>
-        ) : null}
-        {reviewMutation.isError ? (
-          <Alert variant="destructive">
-            <AlertTitle>Review failed</AlertTitle>
-            <AlertDescription>{reviewMutation.error.message}</AlertDescription>
-          </Alert>
-        ) : null}
-
-        {result ? (
-          <div className="space-y-4 border-t pt-4 text-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              {result.reviewKind && (
-                <strong>
-                  {result.reviewKind === "impact"
-                    ? "Change impact report"
-                    : "Feature validation report"}
-                </strong>
-              )}
-              <Badge
-                variant={
-                  result.feasibility === "high_risk"
-                    ? "destructive"
-                    : result.feasibility === "ready"
-                      ? "default"
-                      : "outline"
-                }
-              >
-                {result.feasibility.replaceAll("_", " ")}
-              </Badge>
-              <span className="font-mono text-xs text-muted-foreground">
-                {result.provider}/{result.model}
-                {result.codeRevision
-                  ? ` · code ${result.codeRevision.slice(0, 8)}`
-                  : " · no code supplied"}
-              </span>
-            </div>
-            {isStale ? (
-              <p className="text-xs text-muted-foreground">
-                This draft was saved again after this review ran. Re-run to
-                review the latest version.
-              </p>
-            ) : null}
-            {retained.data?.sourcesChanged ? (
-              <p className="text-xs text-muted-foreground">
-                The indexed sources have changed or are no longer current. Run a
-                new review before applying these findings.
-              </p>
-            ) : null}
-            <details className="text-xs text-muted-foreground">
-              <summary>Review inputs</summary>
-              <dl className="mt-2 grid gap-1 break-all">
-                <dt>Session</dt>
-                <dd>{result.sessionId}</dd>
-                {result.evidence ? (
-                  <>
-                    <dt>Adapter</dt>
-                    <dd>{result.evidence.adapter}</dd>
-                    {result.evidence.parentFeature && (
-                      <div role="group" aria-label="Reviewed parent feature">
-                        <dt>Parent feature</dt>
-                        <dd>{result.evidence.parentFeature.target}</dd>
-                        {result.evidence.parentFeature.path ? (
-                          <dd>
-                            <code>
-                              {result.evidence.parentFeature.path} @{" "}
-                              {result.contextRevision}
-                            </code>
-                            <pre className="whitespace-pre-wrap">
-                              {result.evidence.parentFeature.excerpt}
-                            </pre>
-                          </dd>
-                        ) : (
-                          <dd>
-                            Parent feature unavailable in the authorized context
-                            revision.
-                          </dd>
-                        )}
-                      </div>
-                    )}
-                    <dt>Supplied evidence</dt>
-                    <dd>
-                      {result.evidence.codeFilesSupplied} code excerpts,{" "}
-                      {result.evidence.contextArtifactsSupplied} context
-                      artifacts, {result.evidence.designSnapshotIds.length}{" "}
-                      design snapshots
-                    </dd>
-                    {result.evidence.contextExcerpts?.map((excerpt) => (
-                      <dd key={excerpt.path}>
-                        <details>
-                          <summary>{excerpt.path}</summary>
-                          <pre className="whitespace-pre-wrap">
-                            {excerpt.content}
-                          </pre>
-                        </details>
-                      </dd>
-                    ))}
-                    {result.evidence.designSnapshotIds.map((id) => (
-                      <dd key={id}>{id}</dd>
-                    ))}
-                  </>
-                ) : null}
-                <dt>Completed</dt>
-                <dd>{formatExactTime(result.completedAt)}</dd>
-                <dt>Saved draft SHA-256</dt>
-                <dd>{result.draftContentHash}</dd>
-                <dt>Draft base revision</dt>
-                <dd>{result.baseRevision}</dd>
-                <dt>Context revision</dt>
-                <dd>{result.contextRevision ?? "No context indexed"}</dd>
-                <dt>Code revision</dt>
-                <dd>{result.codeRevision ?? "No code supplied"}</dd>
-              </dl>
-            </details>
-            <p className="leading-relaxed">{result.summary}</p>
-            {inlineIntegrated &&
-            (result.storyFindings?.length ?? 0) +
-              (result.storyDesignConflicts?.length ?? 0) +
-              (result.storyRisks?.length ?? 0) +
-              result.recommendations.length >
-              0 ? (
-              <p className="rounded-md border border-border/75 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
-                Inline findings and recommendations are anchored directly in the
-                annotated story preview above.
-              </p>
-            ) : null}
-            {!inlineIntegrated && result.storyRisks && (
-              <section aria-label="Story risks">
-                <h3 className={eyebrow}>Risks</h3>
-                {result.storyRisks.length ? (
-                  result.storyRisks.map((risk, index) => (
-                    <div key={index}>
-                      <p>{risk.detail}</p>
-                      <blockquote>{risk.draftQuote}</blockquote>
-                      <small className="break-all">
-                        Saved story · {result.draftContentHash}
-                      </small>
-                    </div>
-                  ))
-                ) : (
-                  <p>No risks identified from the supplied evidence.</p>
-                )}
-              </section>
-            )}
-            {inlineIntegrated &&
-            result.storyRisks &&
-            result.storyRisks.length === 0 ? (
-              <section aria-label="Story risks">
-                <h3 className={eyebrow}>Risks</h3>
-                <p className="text-xs text-muted-foreground">
-                  No risks identified from the supplied evidence.
-                </p>
-              </section>
-            ) : null}
-            {result.storyUnknowns && (
-              <section
-                aria-label="Unresolved story questions"
-                className="flex flex-col gap-2"
-              >
-                <h3 className={eyebrow}>What remains unknown</h3>
-                {result.storyUnknowns.length ? (
-                  result.storyUnknowns.map((item, index) => (
-                    <div
-                      key={index}
-                      className="rounded-md border border-border/80 bg-muted/25 px-3 py-2 text-xs"
-                    >
-                      <p className="leading-relaxed text-foreground">
-                        {item.question}
-                      </p>
-                      <small className="mt-1 block text-[11px] text-muted-foreground">
-                        {item.coverageNote}
-                      </small>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    No unresolved questions attributed to a coverage gap.
-                  </p>
-                )}
-              </section>
-            )}
-            {result.storyCodeImpact && result.codeRevision && (
-              <section
-                aria-label="Affected story symbols"
-                className="flex flex-col gap-2"
-              >
-                <h3 className={eyebrow}>Affected symbols</h3>
-                {result.storyCodeImpact.symbols.length ? (
-                  <ul className="flex flex-col gap-1.5">
-                    {result.storyCodeImpact.symbols.map((symbol, index) => (
-                      <li
-                        key={index}
-                        className="rounded-md border border-border/70 bg-muted/25 px-3 py-2 text-xs"
-                      >
-                        <a
-                          className="break-all font-mono text-primary underline underline-offset-4"
-                          href={`/${workspaceSlug}/code/${encodeRepoPath(symbol.path)}?${new URLSearchParams(
-                            {
-                              connectionId:
-                                result.storyCodeImpact!.connectionId,
-                              sourceGeneration: String(
-                                result.storyCodeImpact!.sourceGeneration,
-                              ),
-                              rev: result.codeRevision!,
-                            },
-                          )}#L${symbol.line}`}
-                        >
-                          {symbol.name} · {symbol.path}:{symbol.line}
-                        </a>
-                        <p className="mt-1 text-muted-foreground">
-                          {symbol.reason}
-                        </p>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    No affected indexed symbols identified.
-                  </p>
-                )}
-              </section>
-            )}
-            {!inlineIntegrated &&
-              result.storyDesignConflicts?.map(
-                ({ detail, draftQuote, object }, index) => (
-                  <section key={index} aria-label="Design conflict">
-                    <h3 className={eyebrow}>Design conflict · AI finding</h3>
-                    <p>{detail}</p>
-                    <blockquote>{draftQuote}</blockquote>
-                    <small className="break-all">
-                      Saved story · {result.draftContentHash}
-                    </small>
-                    <p>
-                      Human-confirmed mapping · artifact{" "}
-                      {object.artifactRevision ?? "revision unknown"}
-                    </p>
-                    <a
-                      className="break-all underline"
-                      href={`/${workspaceSlug}/design-evidence?${new URLSearchParams(
-                        {
-                          source: object.sourceId,
-                          snapshot: object.snapshotId,
-                          object: object.objectId,
-                        },
-                      )}`}
-                    >
-                      {object.name} · snapshot {object.snapshotId} · object{" "}
-                      {object.objectId}
-                    </a>
-                  </section>
-                ),
-              )}
-            {!inlineIntegrated &&
-              result.storyFindings?.map((finding, index) => (
-                <section
-                  key={index}
-                  aria-label={
-                    finding.kind === "acceptance_gap"
-                      ? "Acceptance criteria gap"
-                      : "Requirement conflict"
-                  }
-                >
-                  <h3 className={eyebrow}>
-                    {finding.kind === "acceptance_gap"
-                      ? "Acceptance criteria gap"
-                      : "Requirement conflict"}{" "}
-                    · AI finding
-                  </h3>
-                  <p>{finding.detail}</p>
-                  <blockquote>{finding.draftQuote}</blockquote>
-                  <small className="break-all">
-                    Saved story · {result.draftContentHash}
-                  </small>
-                  {finding.requirement && (
-                    <>
-                      <blockquote>{finding.requirement.quote}</blockquote>
-                      <small className="break-all">
-                        {finding.requirement.path} @ {result.contextRevision}
-                      </small>
-                    </>
-                  )}
-                  {finding.kind === "acceptance_gap" && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        !addFinding ||
-                        isStale ||
-                        !!retained.data?.sourcesChanged
-                      }
-                      onClick={() =>
-                        addFinding?.("acceptance_criteria", finding.detail)
-                      }
-                    >
-                      Add to acceptance criteria
-                    </Button>
-                  )}
-                </section>
-              ))}
-            {kind === "story" &&
-              Boolean(result.evidence?.coverageNotes?.length) && (
-                <section aria-label="Story evidence coverage">
-                  <h3 className={eyebrow}>Evidence coverage</h3>
-                  {result.evidence?.coverageNotes?.map((note) => (
-                    <p key={note}>{note}</p>
-                  ))}
-                </section>
-              )}
-            {result.assessment && (
-              <section
-                aria-label="Feature assessment"
-                className="flex flex-col gap-3"
-              >
-                <h3 className={eyebrow}>Affected symbols</h3>
-                {result.assessment.affectedSymbols.length ? (
-                  <ul>
-                    {result.assessment.affectedSymbols.map((symbol, index) => (
-                      <li key={index}>
-                        <code>
-                          {symbol.path}:{symbol.line} · {symbol.name}
-                        </code>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>No affected indexed symbols identified.</p>
-                )}
-                {(
-                  [
-                    ["Requirement or design gaps", result.assessment.gaps],
-                    ["Risks", result.assessment.risks],
-                    ["Uncertainty", [result.assessment.uncertainty]],
-                  ] as const
-                ).map(([title, findings]) => (
-                  <div key={title}>
-                    <h3 className={eyebrow}>{title}</h3>
-                    {findings.length ? (
-                      <ul>
-                        {findings.map((finding, index) => (
-                          <li key={index}>
-                            {finding.detail}
-                            <p className="break-all text-xs text-muted-foreground">
-                              Sources: {finding.sources.join(", ")}
-                            </p>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p>None identified in the supplied evidence.</p>
-                    )}
-                  </div>
-                ))}
-                <h3 className={eyebrow}>Evidence coverage</h3>
-                {result.evidence && (
-                  <p>
-                    {result.evidence.codeFilesSupplied} code excerpts,{" "}
-                    {result.evidence.contextArtifactsSupplied} context
-                    artifacts, {result.evidence.designSnapshotIds.length} design
-                    snapshots
-                  </p>
-                )}
-                {result.evidence?.coverageNotes?.map((note, index) => (
-                  <p key={index}>{note}</p>
-                ))}
-                {result.evidence?.citedExcerpts.map((file) => (
-                  <details key={file.path}>
-                    <summary>{file.path}</summary>
-                    <pre className="whitespace-pre-wrap break-all">
-                      {file.content}
-                    </pre>
-                  </details>
-                ))}
-              </section>
-            )}
-            {addDesignLink && result.suggestedDesignLinks?.length ? (
-              <section className="flex flex-col gap-2">
-                <h3 className={eyebrow}>Suggested design links</h3>
-                {result.suggestedDesignLinks.map((link) => (
-                  <div
-                    key={link.target}
-                    className="rounded-sm border p-3 text-xs"
-                  >
-                    <code>{link.target}</code>
-                    <p className="my-2">{link.reason}</p>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      disabled={isStale || !!retained.data?.sourcesChanged}
-                      onClick={() => addDesignLink(`/${link.target}`)}
-                    >
-                      Add design link to draft
-                    </Button>
-                  </div>
-                ))}
-              </section>
-            ) : null}
-
-            {addDesignLink &&
-              result.suggestedPenpotObjects?.map((object) => (
-                <section
-                  key={`${object.snapshotId}:${object.objectId}`}
-                  className="space-y-2 rounded-sm border p-3 text-sm"
-                >
-                  <h3 className="font-medium">
-                    Suggested Penpot {object.kind}: {object.name}
-                  </h3>
-                  <p>{object.reason}</p>
-                  <p className="break-all">
-                    Object {object.objectId} · revision {object.revision} ·
-                    snapshot {object.snapshotId}
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={isStale || !!retained.data?.sourcesChanged}
-                    onClick={() =>
-                      addDesignLink(
-                        penpotReviewTarget(result.sessionId, object),
-                      )
-                    }
-                  >
-                    Add Penpot object to draft
-                  </Button>
-                </section>
-              ))}
-            {!inlineIntegrated && result.recommendations.length > 0 ? (
-              <div className="space-y-2">
-                <p className={eyebrow}>
-                  Recommendations ({result.recommendations.length})
-                </p>
-                {result.recommendations.map((rec, i) => (
-                  <div key={i} className="rounded-sm border p-3 text-xs">
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline">
-                        {rec.area.replaceAll("_", " ")}
-                      </Badge>
-                      <span className="font-medium text-sm">{rec.title}</span>
-                    </div>
-                    <p className="mt-1.5 text-muted-foreground">{rec.detail}</p>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="mt-2"
-                      disabled={
-                        !addFinding ||
-                        isStale ||
-                        !!retained.data?.sourcesChanged
-                      }
-                      onClick={() =>
-                        addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)
-                      }
-                    >
-                      Add to{" "}
-                      {kind === "feature"
-                        ? "proposal"
-                        : rec.area === "acceptance_criteria"
-                          ? "acceptance criteria"
-                          : "description"}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-
-            {result.affectedFiles.length > 0 ? (
-              <div className="space-y-1.5">
-                <p className={eyebrow}>Affected repo files</p>
-                <ul className="space-y-1 text-xs">
-                  {result.affectedFiles.map((f, i) => (
-                    <li
-                      key={i}
-                      className="rounded-sm bg-muted/50 px-2.5 py-1.5"
-                    >
-                      <code className="font-mono text-primary">{f.path}</code>:{" "}
-                      <span className="text-muted-foreground">{f.reason}</span>
-                      {result.evidence?.citedExcerpts
-                        .filter((excerpt) => excerpt.path === f.path)
-                        .map((excerpt) => (
-                          <details key={excerpt.path} className="mt-2">
-                            <summary>Inspect reviewed excerpt</summary>
-                            <pre className="mt-1 whitespace-pre-wrap break-all">
-                              {excerpt.content}
-                            </pre>
-                          </details>
-                        ))}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            {result.questions.length > 0 ? (
-              <div className="space-y-1">
-                <p className={eyebrow}>Open questions</p>
-                <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-                  {result.questions.map((q, i) => (
-                    <li key={i}>{q}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-
-            <p className="text-[.7rem] text-muted-foreground">
-              Advisory review only. Your draft is not modified automatically.
-            </p>
-          </div>
-        ) : null}
+        {controls}
+        {reportDetails}
       </CardContent>
     </Card>
   );

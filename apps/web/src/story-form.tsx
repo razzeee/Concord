@@ -132,12 +132,14 @@ export function StoryForm({
   resolveMode,
   activeFindingId,
   onSelectFinding,
-  renderSidebar,
+  onPreview,
+  renderLayout,
   renderSubmission,
 }: {
   workspaceId: string;
   renderSubmission?: (artifact: DraftArtifactInput) => React.ReactNode;
-  renderSidebar?: (
+  renderLayout?: (
+    editor: React.ReactNode,
     addFinding: ((area: string, text: string) => void) | undefined,
     dirty: boolean,
     focusPassage: (section: StorySectionKey, quote: string) => void,
@@ -166,6 +168,7 @@ export function StoryForm({
   };
   activeFindingId?: string | null;
   onSelectFinding?: (id: string) => void;
+  onPreview?: () => void;
 }) {
   const startingArtifact = initialArtifact ?? draft.artifact;
   const repositories =
@@ -254,18 +257,14 @@ export function StoryForm({
     const applyFocus = () => {
       const el = targetRef.current;
       if (!el) return;
-      el.scrollIntoView({ behavior: "smooth", block: "center" });
-      el.focus();
+      el.scrollIntoView({ block: "center" });
+      el.focus({ preventScroll: true });
       if (range) {
         el.setSelectionRange(range.start, range.end);
       }
     };
-    if (repair) {
-      setRepair(false);
-      requestAnimationFrame(applyFocus);
-    } else {
-      applyFocus();
-    }
+    if (repair) setRepair(false);
+    requestAnimationFrame(applyFocus);
   }
 
   const projection = projectStoryMarkdown(artifact.markdown);
@@ -406,7 +405,7 @@ export function StoryForm({
     );
   }
 
-  return (
+  const editor = (
     <>
       <form
         className="flex min-w-0 flex-col gap-5"
@@ -423,11 +422,10 @@ export function StoryForm({
             await onSave(artifact);
             if (savingVersion === editVersion.current) setDirty(false);
           } catch {
-            /* The parent displays the request error; keep the buffer. */
+            return;
           }
         }}
       >
-        {/* Status strip */}
         {!resolveMode ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -461,7 +459,6 @@ export function StoryForm({
         <FieldSet disabled={pending}>
           <FieldLegend className="sr-only">Story details</FieldLegend>
           <FieldGroup className="gap-5">
-            {/* Title + Status row (aligned with New Document) */}
             <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_11rem]">
               <Field data-invalid={errors("title").length > 0}>
                 <FieldLabel htmlFor="story-title">Title</FieldLabel>
@@ -494,7 +491,6 @@ export function StoryForm({
               </Field>
             </FieldGroup>
 
-            {/* Owners (aligned with New Document's OwnerPicker) */}
             <Field data-invalid={errors("owners").length > 0}>
               <FieldLabel htmlFor="story-owner">Owner</FieldLabel>
               <OwnerPicker
@@ -627,7 +623,6 @@ export function StoryForm({
               />
             </Field>
 
-            {/* Story Content with Markdown mode toggle */}
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
                 <span className="text-xs font-medium text-muted-foreground">
@@ -751,7 +746,6 @@ export function StoryForm({
               )}
             </div>
 
-            {/* Git metadata strip (aligned with New Document) */}
             <div className="rounded-md border bg-muted/20 p-3">
               <button
                 type="button"
@@ -839,13 +833,10 @@ export function StoryForm({
                 {pending ? "Saving..." : saveLabel}
               </Button>
               {!localError && renderSubmission?.(artifact)}
-              {preview ? (
-                <a
-                  href="#story-preview"
-                  className="text-sm text-primary underline"
-                >
-                  Jump to preview
-                </a>
+              {preview && onPreview ? (
+                <Button type="button" variant="link" onClick={onPreview}>
+                  View publication checks
+                </Button>
               ) : null}
               <p role="status" className="w-full text-xs text-muted-foreground">
                 {localError
@@ -856,13 +847,21 @@ export function StoryForm({
           )}
         </div>
       </form>
-      {renderSidebar?.(
-        pending || repair || localError || projection.errors.length
-          ? undefined
-          : addFinding,
-        dirty,
-        focusPassage,
-      )}
+    </>
+  );
+
+  return (
+    <>
+      {renderLayout
+        ? renderLayout(
+            editor,
+            pending || repair || localError || projection.errors.length
+              ? undefined
+              : addFinding,
+            dirty,
+            focusPassage,
+          )
+        : editor}
       <ConfirmDialog
         open={confirmCloseOpen}
         onOpenChange={setConfirmCloseOpen}
