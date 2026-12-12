@@ -37,6 +37,12 @@ export function forgejoOperations(
       );
     return `issues/${number}/comments`;
   }
+  const runJob = (runId: number) =>
+    actionSummary.extend({
+      run_id: z.literal(runId),
+      name: z.string(),
+      attempt: z.int().positive().optional(),
+    });
   return {
     actionsUrl: `${web}/actions`,
     retryScope: "run",
@@ -69,15 +75,26 @@ export function forgejoOperations(
       return workflow_runs.filter((run) => run.commit_sha === headRevision);
     },
     async listJobs(runId, page) {
-      return actionSummary
-        .extend({ run_id: z.literal(runId), name: z.string() })
+      return runJob(runId)
         .array()
         .parse(await read(`actions/runs/${runId}/jobs?limit=30&page=${page}`));
     },
-    async getRun(runId) {
-      return workflowSummary
+    async getRun(runId, includeAttempt) {
+      const run = workflowSummary
         .extend({ id: z.literal(runId) })
         .parse(await read(`actions/runs/${runId}`));
+      if (!includeAttempt || run.run_attempt) return run;
+      let attempt: number | undefined;
+      for await (const batch of pages(
+        `actions/runs/${runId}/jobs`,
+        runJob(runId),
+      )) {
+        for (const job of batch) {
+          if (!job.attempt || (attempt && job.attempt !== attempt)) return run;
+          attempt = job.attempt;
+        }
+      }
+      return attempt ? { ...run, run_attempt: attempt } : run;
     },
     async retry(runId) {
       await request(`actions/runs/${runId}/rerun`, "POST");
