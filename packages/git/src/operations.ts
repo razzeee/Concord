@@ -1,6 +1,6 @@
 import { commitShaSchema, repositoryFullNameSchema } from "@concord/contracts";
 import { z } from "zod";
-import { GitForgeRequestError } from "./forge.js";
+import { GitForgeRequestError, rethrowForgeConnectionError } from "./forge.js";
 
 export const issue = z.object({
   number: z.int(),
@@ -40,6 +40,11 @@ export const action = z.object({
 export const workflow = action.extend({
   run_attempt: z.int().positive().optional(),
 });
+export const runJob = action.extend({
+  run_id: z.int().positive(),
+  name: z.string(),
+  attempt: z.int().positive().optional(),
+});
 export const comment = z.object({
   id: z.int(),
   html_url: z.string().optional(),
@@ -62,12 +67,7 @@ export interface GitForgeOperations {
     sha: string,
     page: number,
   ): Promise<(Run & { commit_sha: string; title: string })[]>;
-  listJobs(
-    runId: number,
-    page: number,
-  ): Promise<
-    (Run & { run_id: number; name: string; attempt?: number | undefined })[]
-  >;
+  listJobs(runId: number, page: number): Promise<z.infer<typeof runJob>[]>;
   getRun(runId: number, includeAttempt?: boolean): Promise<Run>;
   retry(runId: number): Promise<void>;
   job(jobId: number): Promise<{ url: string; sha?: string | undefined }>;
@@ -138,7 +138,7 @@ export function projectApi(
         },
         ...(payload ? { body: JSON.stringify(payload) } : {}),
       },
-    );
+    ).catch(rethrowForgeConnectionError);
     if (!response.ok) throw new GitForgeRequestError(response.status);
     return response;
   }

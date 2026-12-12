@@ -20,7 +20,10 @@ import {
   sessionCookieName,
 } from "@concord/auth";
 import { openInteractivePiSession } from "@concord/agents/interactive";
-import { encryptRepositoryCredential } from "@concord/git";
+import {
+  createGitForgeOperations,
+  encryptRepositoryCredential,
+} from "@concord/git";
 import { recordCommandRequest } from "@concord/commands";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { prepareCommandExecution } from "@concord/commands/execution";
@@ -57,7 +60,11 @@ import {
   activeWaits,
   childWaitStore,
 } from "./workbench-followups.js";
-import { submitForgeRequest } from "./workbench-forge.js";
+import {
+  callForge,
+  executeForgeTool,
+  submitForgeRequest,
+} from "./workbench-forge.js";
 import { workbenchWatches } from "@concord/database";
 import { loadWorkbenchCommandResult } from "./platform-extensions.js";
 
@@ -416,6 +423,95 @@ describe.skipIf(!url)(
       expect((await sweep({ authorization })).json()).toEqual({
         checked: true,
       });
+    });
+
+    function forgeRequest(
+      host: "forgejo" | "gitlab",
+      tool: string,
+      fetch: typeof globalThis.fetch,
+    ) {
+      const requestId = randomUUID();
+      const provider = createGitForgeOperations(
+        host,
+        "https://forge.test",
+        "org/repo",
+        "private",
+        fetch,
+      );
+      return (input: Record<string, unknown>) =>
+        executeForgeTool(
+          database.db,
+          { threadId, actorId: engineerId },
+          tool,
+          { requestId, connectionId: repoId, sourceGeneration: 1, ...input },
+          (name, args, reconcile) =>
+            callForge(name, args, provider, "private", reconcile),
+        );
+    }
+
+    test("a rejected comment target can be corrected with the same request ID", async () => {
+      let writes = 0;
+      const run = forgeRequest(
+        "forgejo",
+        "comment_on_forge_issue",
+        async (_, init) => {
+          if (init?.method === "POST") return Response.json({ id: ++writes });
+          return Response.json({
+            number: 8,
+            title: "Review",
+            state: "open",
+            html_url: "https://forge.test/org/repo/pulls/8",
+            updated_at: "",
+            pull_request: {},
+          });
+        },
+      );
+      const input = { number: 8, body: "Checked" };
+      await expect(run(input)).rejects.toThrow("comment target");
+      expect(await run({ ...input, target: "pull_request" })).toMatchObject({
+        id: 1,
+      });
+      expect(writes).toBe(1);
+    });
+
+    test("an invalid write response and a failed lookup never release a comment retry", async () => {
+      let writes = 0;
+      const run = forgeRequest(
+        "gitlab",
+        "comment_on_forge_issue",
+        async (_, init) => {
+          if (init?.method !== "POST")
+            return new Response(null, { status: 404 });
+          writes++;
+          return Response.json({});
+        },
+      );
+      for (let attempt = 0; attempt < 3; attempt++)
+        expect(await run({ number: 8, body: "Checked" })).toMatchObject({
+          unconfirmed: true,
+        });
+      expect(writes).toBe(1);
+    });
+
+    test("invalid and stale attempts do not reserve a CI retry", async () => {
+      let writes = 0;
+      const run = forgeRequest("forgejo", "rerun_ci", async (_, init) => {
+        if (init?.method === "POST") writes++;
+        return Response.json({
+          id: 9,
+          run_attempt: 2,
+          status: "failed",
+          html_url: "https://forge.test/run/9",
+        });
+      });
+      await expect(run({ runId: 9, expectedAttempt: 0 })).rejects.toThrow();
+      await expect(run({ runId: 9, expectedAttempt: 1 })).rejects.toThrow(
+        "attempt changed",
+      );
+      expect(await run({ runId: 9, expectedAttempt: 2 })).toMatchObject({
+        requested: true,
+      });
+      expect(writes).toBe(1);
     });
 
     test("a lost rerun response stays unconfirmed even if a workflow is running", async () => {

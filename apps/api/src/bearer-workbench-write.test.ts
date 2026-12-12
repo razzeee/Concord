@@ -1456,6 +1456,7 @@ describe.skipIf(!url)(
       const title = "Keep receipts available after reload";
       const body = "## Why\n\nKeep receipt history when the page reloads.";
       let remoteBody = "";
+      let changeRepository = false;
       const generate = vi
         .spyOn(piDurable, "generateModelText")
         .mockResolvedValueOnce("Invalid response")
@@ -1465,6 +1466,11 @@ describe.skipIf(!url)(
         .mockImplementation(async (url, init) => {
           if (init?.method === "GET") {
             expect(String(url)).toContain("/repos/acme/app/pulls?state=all");
+            if (changeRepository)
+              await database.db
+                .update(repositoryConnections)
+                .set({ sourceGeneration: 2 })
+                .where(eq(repositoryConnections.id, repoId));
             return Response.json([
               {
                 id: 17,
@@ -1516,6 +1522,15 @@ describe.skipIf(!url)(
           ).stdout,
         ).toBe("");
 
+        forge.mockRejectedValueOnce(
+          new TypeError("fetch failed", {
+            cause: Object.assign(new Error("connect ECONNREFUSED"), {
+              code: "ECONNREFUSED",
+            }),
+          }),
+        );
+        const refused = await push();
+        expect(refused.statusCode, refused.body).toBe(502);
         const lost = await push();
         expect(lost.statusCode, lost.body).toBe(502);
         expect(remoteBody).toContain("<!-- concord-operation:");
@@ -1527,6 +1542,18 @@ describe.skipIf(!url)(
         const unmatched = await push();
         expect(unmatched.statusCode, unmatched.body).toBe(409);
         remoteBody = marked;
+        changeRepository = true;
+        try {
+          const changed = await push();
+          expect(changed.statusCode, changed.body).toBe(409);
+          expect(changed.json().error.code).toBe("repository_changed");
+        } finally {
+          changeRepository = false;
+          await database.db
+            .update(repositoryConnections)
+            .set({ sourceGeneration: 1 })
+            .where(eq(repositoryConnections.id, repoId));
+        }
         await writeFile(
           join(thread!.worktreePath, "later.txt"),
           "not reviewed",
@@ -1539,6 +1566,8 @@ describe.skipIf(!url)(
         });
         expect(forge.mock.calls.map(([, init]) => init?.method)).toEqual([
           "POST",
+          "POST",
+          "GET",
           "GET",
           "GET",
         ]);

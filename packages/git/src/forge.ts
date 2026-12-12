@@ -283,6 +283,42 @@ export function gitForgeCommitUrl(
   return `${base}/${fullName}${commitPath}${revision}`;
 }
 
+export class GitForgePreflightError extends Error {}
+
+export function rethrowForgeConnectionError(error: unknown): never {
+  const cause = error instanceof Error ? (error.cause ?? error) : undefined;
+  if (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    (cause.code === "ECONNREFUSED" ||
+      cause.code === "ENOTFOUND" ||
+      cause.code === "EAI_AGAIN" ||
+      cause.code === "UND_ERR_CONNECT_TIMEOUT")
+  )
+    throw new GitForgePreflightError("Could not connect to the Git host.", {
+      cause: error,
+    });
+  throw error;
+}
+
+export function forgeWriteRejected(error: unknown) {
+  return (
+    error instanceof GitForgePreflightError ||
+    (error instanceof GitForgeRequestError &&
+      [400, 401, 403, 404, 409, 422].includes(error.status))
+  );
+}
+
+export function pullRequestBody(
+  input: GitForgeCreatePullRequestInput,
+  marker: (id: string) => string,
+) {
+  return input.operationId
+    ? `${input.body}\n\n${marker(input.operationId)}`
+    : input.body;
+}
+
 export class GitForgeRequestError extends Error {
   constructor(
     public readonly status: number,

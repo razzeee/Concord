@@ -382,6 +382,7 @@ import {
   decryptRepositoryCredential,
   gitHttpUsername,
   GitForgeRequestError,
+  GitForgePreflightError,
   type GitForgePullRequestDetail,
   type RepositorySnapshotReader,
   type RepositoryBatchPublisher,
@@ -12616,6 +12617,16 @@ export function registerPlatformExtensionRoutes(
         externalRepositoryId: codeRepo.externalRepositoryId,
         sourceGeneration: codeRepo.sourceGeneration,
       };
+      const requirePushAccess = async (tx: ReviewTransaction) => {
+        await requireCurrentThreadAccess(
+          tx,
+          ctx,
+          thread,
+          getActiveWorkbenchProfileId(thread.id) ?? thread.agentProfileId,
+          request.cookies[sessionCookieName],
+        );
+        await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
+      };
       const review = workbenchPullRequest(
         db,
         provider,
@@ -12627,6 +12638,7 @@ export function registerPlatformExtensionRoutes(
           head: thread.branch,
           base: thread.baseBranch,
         },
+        requirePushAccess,
       );
       const pending =
         !thread.pullRequestNumber && (await pendingPullRequest(db, thread.id));
@@ -12701,17 +12713,7 @@ export function registerPlatformExtensionRoutes(
           );
         });
         draft = await draftWorkbenchPullRequest(ctx, draftingThread, changes);
-        await db.transaction(async (tx) => {
-          await requireCurrentThreadAccess(
-            tx,
-            ctx,
-            draftingThread,
-            getActiveWorkbenchProfileId(thread.id) ??
-              draftingThread.agentProfileId,
-            request.cookies[sessionCookieName],
-          );
-          await lockReviewSource(tx, ctx.workspaceId, repositoryPin);
-        });
+        await db.transaction(requirePushAccess);
       };
       if (
         pin &&
@@ -14594,7 +14596,9 @@ export function registerPlatformExtensionRoutes(
       return textOffset === null
         ? respond(result)
         : pinnedDetailPage(result, textOffset, selection.resultDigest);
-    } catch {
+    } catch (error) {
+      if (error instanceof GitForgePreflightError)
+        return fail(-32000, error.message);
       return fail(
         -32000,
         "The Git host could not complete this action. Check the current revision, host support and access before retrying.",

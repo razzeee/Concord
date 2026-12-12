@@ -1,5 +1,6 @@
 import { commitShaSchema } from "@concord/contracts";
 import { z } from "zod";
+import { GitForgePreflightError } from "./forge.js";
 import {
   action as actionSummary,
   check,
@@ -9,6 +10,7 @@ import {
   pull,
   repositoryLocation,
   review,
+  runJob as jobSummary,
   workflow as workflowSummary,
   type CommentTarget,
   type GitForgeOperations,
@@ -32,17 +34,13 @@ export function forgejoOperations(
       item.number !== number ||
       !!item.pull_request !== (target === "pull_request")
     )
-      throw new Error(
+      throw new GitForgePreflightError(
         "The comment target does not match the issue or pull request.",
       );
     return `issues/${number}/comments`;
   }
   const runJob = (runId: number) =>
-    actionSummary.extend({
-      run_id: z.literal(runId),
-      name: z.string(),
-      attempt: z.int().positive().optional(),
-    });
+    jobSummary.extend({ run_id: z.literal(runId) });
   return {
     actionsUrl: `${web}/actions`,
     retryScope: "run",
@@ -207,7 +205,12 @@ export function forgejoOperations(
       yield* pages(await commentPath(number, target), comment);
     },
     async comment(number, target, body) {
-      const path = await commentPath(number, target);
+      const path = await commentPath(number, target).catch((error) => {
+        if (error instanceof GitForgePreflightError) throw error;
+        throw new GitForgePreflightError(
+          "Could not verify the comment target.",
+        );
+      });
       return comment
         .pick({ id: true, html_url: true })
         .parse(await (await request(path, "POST", { body })).json());

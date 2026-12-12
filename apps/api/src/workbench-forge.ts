@@ -1,4 +1,10 @@
-import type { GitForgeOperations, ForgeCheck, ForgeReview } from "@concord/git";
+import {
+  forgeWriteRejected,
+  GitForgePreflightError,
+  type GitForgeOperations,
+  type ForgeCheck,
+  type ForgeReview,
+} from "@concord/git";
 import { createHash } from "node:crypto";
 import { redactWorkbenchCredentials, readPage } from "./workbench-text.js";
 import {
@@ -196,7 +202,8 @@ export async function executeForgeTool(
   ) => Promise<unknown>,
 ) {
   const submit = () => client(name, input);
-  if (forgeTools.find((tool) => tool.name === name)?.requestIdentity)
+  if (forgeTools.find((tool) => tool.name === name)?.requestIdentity) {
+    forgeInput(name, input);
     return submitForgeRequest(
       db,
       context.threadId,
@@ -206,6 +213,7 @@ export async function executeForgeTool(
       submit,
       () => client(name, input, true),
     );
+  }
   if (name === "update_pull_request" || name === "set_forge_issue_state") {
     const { connectionId, number } = numbered.strip().parse(input);
     return db.transaction(async (tx) => {
@@ -257,7 +265,16 @@ export async function submitForgeRequest(
     if (!existing) throw new Error("Request ID conflict");
     if (existing.receipt) return { ...existing.receipt, requestId: id };
   }
-  const result = await (reservation ? submit : reconcile)().catch(() => null);
+  const identity = and(eq(requests.id, id), eq(requests.digest, digest));
+  const result = await (reservation ? submit : reconcile)().catch(
+    async (error) => {
+      if (reservation && forgeWriteRejected(error)) {
+        await db.delete(requests).where(identity);
+        throw error;
+      }
+      return null;
+    },
+  );
   if (!reservation && name === "rerun_ci" && result) {
     const { expectedAttempt } = rerunInput.strip().parse(input);
     const { run_attempt } = z
@@ -282,7 +299,7 @@ export async function submitForgeRequest(
         "The Git host did not confirm the action. Repeat the same call with this requestId to check it. Do not submit a new request.",
     };
   const receipt = forgeReceiptSchema.parse(result);
-  await db.update(requests).set({ receipt }).where(eq(requests.id, id));
+  await db.update(requests).set({ receipt }).where(identity);
   return { ...receipt, requestId: id };
 }
 
@@ -388,7 +405,9 @@ export async function callForge(
         .catch(() => null);
       if (reconcile) return current;
       if (current?.run_attempt !== expectedAttempt)
-        throw new Error("Workflow attempt changed or unavailable.");
+        throw new GitForgePreflightError(
+          "Workflow attempt changed or unavailable.",
+        );
     }
     await provider.retry(runId);
     return { runId, requested: true };

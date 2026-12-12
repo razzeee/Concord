@@ -4,6 +4,8 @@ import {
   GitForgeError,
   GitForgePullRequestRejectedError,
   GitForgeRequestError,
+  rethrowForgeConnectionError,
+  pullRequestBody,
   type GitForgeConnection,
   type GitForgeCoreProvider,
   type GitForgeErrorCode,
@@ -988,14 +990,12 @@ export function createForgejoProvider(
         method: "POST",
         body: {
           title: input.title,
-          body: input.operationId
-            ? `${input.body}\n\n${operationMarker(input.operationId)}`
-            : input.body,
+          body: pullRequestBody(input, operationMarker),
           head: input.head,
           base: input.base,
         },
         timeoutMs: 15_000,
-      });
+      }).catch(rethrowForgeConnectionError);
       await assertOk(res);
       const json: unknown = await res.json();
       if (!isRecord(json) || typeof json.number !== "number") {
