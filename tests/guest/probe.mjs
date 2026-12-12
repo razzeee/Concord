@@ -13,12 +13,23 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { guestConnection } from "../../packages/agents/dist/guest-transport.js";
-import { imageDigest } from "../../packages/agents/dist/workbench-guest.js";
+import {
+  copyGuestImage,
+  imageDigest,
+} from "../../packages/agents/dist/workbench-guest.js";
 import { checkIsolation } from "./isolation.mjs";
 import { checkCaptureFailure } from "./capture.mjs";
 
 const kernel = `/boot/vmlinuz-${release()}`;
 const integrations = process.argv.includes("--integrations");
+if (
+  process.argv.includes("--pinned") &&
+  (!process.env.CONCORD_WORKBENCH_GUEST_DIR ||
+    !process.env.CONCORD_WORKBENCH_GUEST_SHA256)
+)
+  throw Error(
+    "Set CONCORD_WORKBENCH_GUEST_DIR and CONCORD_WORKBENCH_GUEST_SHA256 to qualify a pinned image",
+  );
 if (integrations && !process.env.TEST_DATABASE_URL)
   throw Error("Set TEST_DATABASE_URL to a disposable PostgreSQL database");
 
@@ -105,7 +116,6 @@ async function exercise(env) {
 assert.equal(process.platform, "linux");
 assert.equal(process.arch, "x64");
 assert.notEqual(process.getuid(), 0, "Run this probe as a non-root user");
-accessSync(kernel, constants.R_OK);
 accessSync("/dev/kvm", constants.R_OK | constants.W_OK);
 const shutdown = new AbortController();
 function interrupt(signal) {
@@ -119,7 +129,10 @@ try {
   const configured =
     process.env.CONCORD_WORKBENCH_GUEST_DIR ||
     process.env.CONCORD_WORKBENCH_GUEST_SHA256;
-  const build = [join(import.meta.dirname, "build.sh"), localDaemon()];
+  const build = [
+    join(import.meta.dirname, "build.sh"),
+    configured ? "--disks-only" : localDaemon(),
+  ];
   if (integrations && !configured) build.push("--browser");
   execFileSync("bash", build, {
     cwd: directory,
@@ -127,13 +140,14 @@ try {
     stdio: "inherit",
     timeout: integrations ? 240000 : 60000,
   });
-  copyFileSync(kernel, join(directory, "kernel"));
+  if (!configured) copyFileSync(kernel, join(directory, "kernel"));
   const image = configured
     ? {
         directory: process.env.CONCORD_WORKBENCH_GUEST_DIR,
         digest: process.env.CONCORD_WORKBENCH_GUEST_SHA256,
       }
     : { directory, digest: await imageDigest(directory) };
+  if (configured) await copyGuestImage(directory, image);
   console.log(
     image.directory === directory
       ? "Testing local fixture"
@@ -151,9 +165,11 @@ try {
   if (!shutdown.signal.aborted) {
     console.log("Timeout, guest exit and refusal to reconnect passed");
     rmSync(join(directory, "workspace.raw"));
+    if (!configured) rmSync(join(directory, "root"), { recursive: true });
+    if (configured) rmSync(join(directory, "boot.cpio"));
     const env = {
       ...process.env,
-      TMPDIR: directory,
+      TMPDIR: process.env.TMPDIR || directory,
       TEST_WORKBENCH_GUEST: "1",
       CONCORD_WORKBENCH_GUEST_DIR: image.directory,
       CONCORD_WORKBENCH_GUEST_SHA256: image.digest,
@@ -168,6 +184,7 @@ try {
     if (integrations) {
       await checkCaptureFailure(directory, image);
       env.TEST_GUEST_INTEGRATIONS = "1";
+      if (process.argv.includes("--pinned")) env.TEST_GUEST_ACCEPTANCE = "1";
       test("commands", "src/index.test.ts", "-t", "a signed guest command");
       test(
         "api",
@@ -175,7 +192,10 @@ try {
         "--disableConsoleIntercept",
       );
     }
-    if (process.env.TEST_DATABASE_URL)
+    if (
+      process.env.TEST_DATABASE_URL &&
+      (integrations || !process.argv.includes("--pinned"))
+    )
       test(
         "api",
         "src/bearer-workbench-write.test.ts",

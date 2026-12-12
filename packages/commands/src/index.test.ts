@@ -180,6 +180,94 @@ integration("durable command approval", () => {
     });
   }
 
+  async function pinGuestSource(root: string) {
+    const cwd = join(root, "preview");
+    await mkdir(cwd);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    git("init", "-q", "--template=");
+    await writeFile(join(cwd, "pin"), "approved");
+    git("add", "pin");
+    git(
+      "-c",
+      "user.name=Concord",
+      "-c",
+      "user.email=test@example.test",
+      "commit",
+      "-qm",
+      "Pin",
+      "--no-gpg-sign",
+    );
+    return pinApplication(git("rev-parse", "HEAD"));
+  }
+
+  test.runIf(process.env.TEST_GUEST_ACCEPTANCE)(
+    "a signed guest command times out and replays its terminal receipt",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "timeout-guest-"));
+      try {
+        const pin = await pinGuestSource(root);
+        const input = request("node", ["-e", "setInterval(()=>{},1000)"]);
+        input.sources[1] = pin;
+        const command = await recordCommandRequest(
+          database.db,
+          input,
+          "timeout",
+        );
+        const review = await reviewCommand(database.db, {
+          workspaceId,
+          analysisSessionId: sessionId,
+          commandId: command.id,
+          reviewerUserId: reviewerId,
+          requestId: randomUUID(),
+          outcome: "approved",
+          expectedDigest: command.digest,
+        });
+        const job = {
+          workspaceId,
+          analysisSessionId: sessionId,
+          attemptId,
+          commandId: command.id,
+          policyDecisionId: review.policyDecisionId,
+          operationId: review.consumingOperationId!,
+        };
+        const body = await prepareCommandExecution(database.db, job);
+        if (body?.version !== "command-execution-v1")
+          throw Error("command was not dispatched");
+        const env = { ...process.env, CONCORD_ARTIFACT_DIR: root };
+        const child = promisify(execFile)(
+          process.execPath,
+          ["../../tests/guest/signed.mjs"],
+          { env, timeout: 380000 },
+        );
+        child.child.stdin!.end(JSON.stringify(body) + "\n");
+        const result = commandResultSchema.parse(
+          JSON.parse((await child).stdout),
+        );
+        expect(result).toMatchObject({
+          state: "timed_out",
+          reason: "wall_time_limit",
+          cleanup: "completed",
+          sourceCleanup: "completed",
+        });
+        expect(
+          Date.parse(result.completedAt) - Date.parse(result.startedAt),
+        ).toBeGreaterThanOrEqual(commandLimits.wallTimeMs - 100);
+        expect(
+          await finishCommandExecution(
+            database.db,
+            job,
+            result,
+            createCommandArtifactStore(env),
+          ),
+        ).toBe(true);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    390000,
+  );
+
   async function runGuestGrant(
     root: string,
     access:
@@ -194,16 +282,15 @@ integration("durable command approval", () => {
       secretNames: secret ? [access.secretName] : [],
     });
     const code = readFileSync("../../tests/guest/grant.mjs", "utf8");
-    const command = await recordCommandRequest(
-      database.db,
-      request("node", [
-        "--input-type=module",
-        "-e",
-        code,
-        ...(secret ? [access.hash, String(access.exitCode)] : []),
-      ]),
-      "grant",
-    );
+    const pin = await pinGuestSource(root);
+    const input = request("node", [
+      "--input-type=module",
+      "-e",
+      code,
+      ...(secret ? [access.hash, String(access.exitCode)] : []),
+    ]);
+    input.sources[1] = pin;
+    const command = await recordCommandRequest(database.db, input, "grant");
     await database.db
       .update(commandRequests)
       .set(
@@ -456,13 +543,13 @@ integration("durable command approval", () => {
     ).toMatchObject({ commandDigest: command.digest });
   });
 
-  test("a frozen diff requires its displayed digest and grants one launch across database clients", async () => {
-    const revision = "b".repeat(40);
+  async function pinApplication(revision: string) {
     const [repo] = await database.db
       .insert(repositoryConnections)
       .values({
         workspaceId,
         kind: "primary_application",
+        url: "https://example.test/app",
         currentRevision: revision,
         status: "current",
       })
@@ -476,6 +563,21 @@ integration("durable command approval", () => {
         sourceUrl: "https://example.test/app",
         sourceRef: "main",
         jobId: "frozen",
+        status: "completed",
+        current: true,
+        coverage: {
+          totalFileCount: 1,
+          indexedFileCount: 1,
+          excludedFileCount: 0,
+          exclusionCounts: {
+            binary: 0,
+            generated: 0,
+            oversized: 0,
+            ignored: 0,
+            policyDenied: 0,
+            symlink: 0,
+          },
+        },
       })
       .returning();
     const pin = {
@@ -503,6 +605,12 @@ integration("durable command approval", () => {
           eq(analysisSessionSources.kind, "code"),
         ),
       );
+    return pin;
+  }
+
+  test("a frozen diff requires its displayed digest and grants one launch across database clients", async () => {
+    const revision = "b".repeat(40);
+    const pin = await pinApplication(revision);
     const [profile] = await database.db
       .insert(workspaceAgentProfiles)
       .values({
@@ -523,7 +631,7 @@ integration("durable command approval", () => {
         title: "Test",
         branch: "test",
         baseRevision: revision,
-        applicationConnectionId: repo!.id,
+        applicationConnectionId: pin.connectionId,
         applicationSourceGeneration: 1,
         worktreePath: "unused",
         storagePath: "unused",

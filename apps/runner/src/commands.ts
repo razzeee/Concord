@@ -291,7 +291,12 @@ export async function registerCommandRoutes(
     return {
       execution,
       ...(options?.workbench && options.claimWorkbench
-        ? { workbenchExecution: await options.workbench.available() }
+        ? {
+            workbenchExecution: Boolean(
+              Object.keys(options.signingKeys).length &&
+              (await options.workbench.available()),
+            ),
+          }
         : {}),
       reason: execution
         ? "ready"

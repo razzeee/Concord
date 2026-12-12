@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,16 +18,12 @@ import {
   createRunnerApp as createProductionRunnerApp,
   type RunnerAppOptions,
 } from "./app.js";
-import {
-  bootstrapCommandPool,
-  finalizeCommandPool,
-} from "./command-bootstrap.js";
+import { initializeGuestJournal } from "./command-bootstrap.js";
+import { createHostCommandRuntime } from "./command-host-runtime.js";
 import {
   createRunnerAppWithStubAdmission,
-  inventory,
-  podmanContainerFixture,
+  legacyCommandJournal,
 } from "./command-runtime-fixtures.js";
-import type { CommandPodman, PodmanContainer } from "./command-podman.js";
 import type { CommandRunnerOptions, CommandRuntime } from "./commands.js";
 
 function createRunnerAppWithRuntimeStub(
@@ -442,29 +438,52 @@ test.each(["claim", "denial", "cancellation", "cleanup"])(
   },
 );
 
+test("missing guest image disables execution even with signing, verification and an initialized journal", async () => {
+  const root = await mkdtemp(join(tmpdir(), "guest-unavailable-"));
+  try {
+    vi.stubEnv("CONCORD_WORKBENCH_GUEST_DIR", join(root, "missing"));
+    vi.stubEnv("CONCORD_WORKBENCH_GUEST_SHA256", "a".repeat(128));
+    vi.stubEnv("CONCORD_ARTIFACT_DIR", root);
+    await expect(createHostCommandRuntime({ root })).rejects.toThrow();
+    await initializeGuestJournal(root, "fresh");
+    const runtime = await createHostCommandRuntime({ root });
+    const fixture = await signedExecutionFixture();
+    const app = await createProductionRunnerApp({
+      checkoutRoot: root,
+      token: fixture.token,
+      logger: false,
+      commands: {
+        signingKeys: { v1: fixture.key },
+        verifyDecision: async () => ({
+          verified: true,
+          verificationDigest: "a".repeat(64),
+        }),
+        runtime,
+      },
+    });
+    try {
+      const response = await app.inject({
+        url: "/capabilities",
+        headers: { authorization: `Bearer ${fixture.token}` },
+      });
+      expect(response.json()).toMatchObject({
+        execution: false,
+        reason: "runtime_unavailable",
+      });
+      expect((await app.inject(fixture.post())).statusCode).toBe(503);
+    } finally {
+      await app.close();
+      await runtime?.close();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("signed HTTP admission retains receipts and rolls back conflicting operations on restart", async () => {
   const fixture = await signedExecutionFixture();
   const root = await mkdtemp(join(tmpdir(), "command-finalized-route-"));
-  let marker: PodmanContainer | null = null;
-  const podman: CommandPodman = {
-    identity: async () => ({
-      engineKind: "rootless-podman",
-      version: "5.8.4",
-      runtime: "crun-1.28",
-    }),
-    image: async () => `sha256:${"b".repeat(64)}`,
-    inspect: async () => marker,
-    list: async () => [],
-    create: async (spec) => {
-      marker = podmanContainerFixture(spec);
-      marker.Config.Cmd = ["identity"];
-      marker.State = { ...marker.State, Running: false, Status: "created" };
-      return marker.Id;
-    },
-    start: async () => {},
-    remove: async () => {},
-    control: async () => Buffer.alloc(0),
-  };
   const execute = vi.fn(async (): Promise<CommandResult> => {
     throw new Error("unexpected execution");
   });
@@ -488,26 +507,7 @@ test("signed HTTP admission retains receipts and rolls back conflicting operatio
   };
   let app: Awaited<ReturnType<typeof createProductionRunnerApp>> | undefined;
   try {
-    const journal = await bootstrapCommandPool(
-      root,
-      {
-        poolId: inventory.poolId,
-        serviceUid: inventory.serviceUid,
-        serviceGid: inventory.serviceGid,
-        image: `example/image@sha256:${"b".repeat(64)}`,
-      },
-      podman,
-    );
-    await finalizeCommandPool(
-      root,
-      {
-        ...inventory,
-        sourceRoot: join(root, "command-sources"),
-        journalId: journal.journalId,
-        markerId: journal.markerId!,
-      },
-      podman,
-    );
+    await initializeGuestJournal(root, "fresh");
     app = await createProductionRunnerApp(options);
     const first = await app.inject(fixture.post());
     expect(first.statusCode, first.body).toBe(200);
@@ -1161,6 +1161,45 @@ test("signed retries retain nonce and operation history across restart and never
     expect(runtime.execute).toHaveBeenCalledTimes(1);
     expect(verifyDecision).toHaveBeenCalledTimes(1);
     await app.close();
+    const restored = join(root, "restore");
+    await cp(join(root, "command-state"), join(restored, "command-state"), {
+      recursive: true,
+    });
+    const { state, journal } = await legacyCommandJournal(restored);
+    journal
+      .prepare("INSERT INTO executions VALUES(?,'complete',0,?)")
+      .run(id, JSON.stringify(result));
+    journal.close();
+    state.close();
+    await initializeGuestJournal(restored, "upgrade");
+    const offline = await createProductionRunnerApp({
+      ...options,
+      checkoutRoot: restored,
+      commands: { signingKeys: { v1: key } },
+    });
+    try {
+      const request = {
+        method: "POST" as const,
+        url: "/commands/executions",
+        payload: body,
+      };
+      expect((await offline.inject({ ...request, headers })).statusCode).toBe(
+        409,
+      );
+      const replay = await offline.inject({
+        ...request,
+        headers: {
+          ...headers,
+          ...signCommandRequest(
+            { ...input, body, method: "POST", route: request.url },
+            { keyId: "v1", key },
+          ),
+        },
+      });
+      expect(replay.json()).toEqual(result);
+    } finally {
+      await offline.close();
+    }
     app = await createRunnerAppWithRuntimeStub(options);
     expect(
       (

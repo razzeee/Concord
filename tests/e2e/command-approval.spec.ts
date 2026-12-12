@@ -11,7 +11,7 @@ test.skip(
 );
 
 for (const action of ["approve", "deny"] as const)
-  test(`command ${action} survives reload with reviewer separation`, async ({
+  test(`command ${action} requires the reviewed digest and cannot be reused`, async ({
     page,
     baseURL,
   }) => {
@@ -75,7 +75,12 @@ for (const action of ["approve", "deny"] as const)
       note: "Reviewed exact command and fixed limits",
     };
     expect(
-      (await page.request.post(endpoint, { headers: { origin }, data })).ok(),
+      (
+        await page.request.post(endpoint, {
+          headers: { origin },
+          data: { ...data, expectedDigest: "0".repeat(64) },
+        })
+      ).ok(),
     ).toBe(false);
     expect(
       (
@@ -88,6 +93,13 @@ for (const action of ["approve", "deny"] as const)
     expect(
       (await page.request.post(endpoint, { headers: { origin }, data })).ok(),
     ).toBe(true);
+    expect(
+      (
+        await page.request.post(endpoint, { headers: { origin }, data })
+      ).status(),
+    ).toBe(409);
+    const reviewed = (await read()).commands[0];
+    expect(reviewed.review.reviewerUserId).not.toBe(reviewed.requestedByUserId);
     if (action === "deny") {
       await expect
         .poll(async () => (await read()).session.status, { timeout: 15_000 })

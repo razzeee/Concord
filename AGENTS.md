@@ -16,7 +16,7 @@ Drafts and AI agent findings never become authoritative product knowledge merely
 ### 2. Fail-closed security and isolation
 
 - Enforce workspace RBAC and capability gating (`core`, `product`, `design`, `delivery`) on the server via `packages/policy`. UI gating is convenience, never the security boundary.
-- Sandboxed command execution runs on a dedicated Linux host with rootless Podman and XFS project quotas. There is no Docker fallback. Without that host setup, the runner refuses sandboxed commands fail-closed.
+- Run approved commands only in fresh QEMU/KVM guests with pinned images. Missing guest prerequisites disable execution. Preserve both runner journals and never retry an uncertain launch as a new operation.
 - Penpot callback URLs are bearer secrets because Penpot does not sign webhooks, and scoped command secrets are sealed one-use files. Keep both redacted from logs, receipts, and audit events.
 
 ### 3. Simple systems, minimal scope
@@ -58,7 +58,7 @@ See [README.md](README.md) for local setup, ports, and Compose profiles.
   - Database-backed API and worker integration: `TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:integration`
   - Browser flows: run `pnpm test:e2e <spec>` for each affected flow on desktop and narrow screens. Run `pnpm test:e2e` when a change affects behavior shared across flows.
   - Disposable live Penpot 2.19.5 qualification after `pnpm build`: `pnpm test:penpot`
-  - Rootless command runner isolation and full acceptance on a configured runner host: `pnpm test:isolation`, `pnpm test:acceptance`
+  - Pinned KVM image and disposable `TEST_DATABASE_URL`: `pnpm test:isolation`, `pnpm test:acceptance`. For the full Compose stack use `pnpm test:acceptance:compose`.
 - For user-visible UI changes, inspect the rendered flow in a real browser when a dev server or Compose stack is available. Check layout, visual hierarchy, and ergonomics on both desktop and narrow viewports.
 
 ## Navigation
@@ -73,7 +73,7 @@ Read the matching document before changing code in that area:
 | Area                                   | Read first                                                                                                       |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Penpot integration and live acceptance | [docs/penpot.md](docs/penpot.md)                                                                                 |
-| Rootless command runner host setup     | [docs/runner-host.md](docs/runner-host.md)                                                                       |
+| KVM command runner host setup          | [docs/runner-host.md](docs/runner-host.md)                                                                       |
 | Backup and recovery                    | [docs/reference-recovery.md](docs/reference-recovery.md)                                                         |
 | Product workflows and V1 boundaries    | [docs/product-owner-guide.md](docs/product-owner-guide.md), [docs/v1-release-notes.md](docs/v1-release-notes.md) |
 

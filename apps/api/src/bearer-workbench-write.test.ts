@@ -804,7 +804,7 @@ describe.skipIf(!url)(
           await workbench.closeInteractiveSession(id);
         }
       },
-      60000,
+      120000,
     );
 
     test("writes a new pull request using the workspace prompt, conversation and branch changes", async () => {

@@ -65,7 +65,6 @@ export function createWorkbenchRuntime(
       );
       running.set(executionOperationId, controller);
       try {
-        if (!(await hostReady())) throw Error("command_runtime_unavailable");
         const verificationDigest = await claim();
         if (!verificationDigest) return;
         checkpoint(

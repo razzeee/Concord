@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Fail before registering destructive application-volume cleanup. This check is
-# read-only; it neither provisions a host nor substitutes the rootful daemon.
-node scripts/check-command-runtime-config.mjs
-export COMPOSE_FILE=compose.yaml:compose.runner-rootless.yaml:compose.command-acceptance.yaml
+pnpm test:isolation
+export KVM_GID=$(stat -c %g /dev/kvm)
+export COMPOSE_FILE=compose.yaml:compose.runner-kvm.yaml:compose.command-acceptance.yaml
 export ACCEPTANCE_PROXY_TOKEN="${ACCEPTANCE_PROXY_TOKEN:-$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')}"
 export COMMAND_PROXY_URL="http://127.0.0.1:${COMMAND_PROXY_PORT:-4103}"
 
@@ -35,11 +34,12 @@ cleanup() {
 trap cleanup EXIT
 
 docker compose down --volumes --remove-orphans
-docker compose run --rm --build --no-deps artifact-permissions
-docker compose up --wait forgejo
+docker compose up --wait forgejo postgres
 source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
 export PROVISIONING_FORGEJO_TOKEN="$FORGEJO_TEST_TOKEN"
+docker compose run --rm --build --no-deps api node packages/database/dist/migrate.js
+docker compose run --rm --build --no-deps -e DATABASE_URL=postgres://concord:concord@postgres:5432/concord runner node scripts/command-journal.mjs fresh
 docker compose up --build --wait
 running_services="$(docker compose ps --status running --services)"
 for service in postgres forgejo api worker runner web; do
@@ -49,7 +49,10 @@ for service in postgres forgejo api worker runner web; do
   esac
 done
 
-docker compose exec -T -e RUNNER_ISOLATION_POOL_ID="$RUNNER_ISOLATION_POOL_ID" runner node node_modules/vitest/vitest.mjs run tests/isolation/command-runtime.test.ts --maxWorkers=1 --no-file-parallelism
+docker compose exec -T runner node --input-type=module -e '
+  const response = await fetch("http://localhost:4102/capabilities", {headers: {authorization: `Bearer ${process.env.RUNNER_TOKEN}`}});
+  if (!(await response.json()).execution) throw Error("Command guests unavailable");
+'
 
 docker compose exec -T api node --input-type=module -e '
   const reference = await fetch("http://web:8080/api/openapi.json");

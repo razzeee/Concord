@@ -1,9 +1,5 @@
 ARG NODE_IMAGE=node:26-alpine
 ARG PNPM_VERSION=10.33.2
-FROM ${NODE_IMAGE} AS acceptance-artifact-permissions
-RUN apk add --no-cache acl && mkdir -p /var/lib/concord-artifacts && chown 1000:1000 /var/lib/concord-artifacts
-USER 1000:1000
-
 FROM ${NODE_IMAGE} AS build
 ARG PNPM_VERSION=10.33.2
 WORKDIR /app
@@ -46,3 +42,8 @@ RUN apk add --no-cache git util-linux && mkdir -p /var/lib/concord-runner && cho
 USER node
 EXPOSE 4102
 CMD ["node", "--enable-source-maps", "apps/runner/dist/server.js"]
+
+FROM runner AS runner-kvm
+USER root
+RUN apk add --no-cache qemu-system-x86_64 util-linux-misc e2fsprogs coreutils tar
+USER node

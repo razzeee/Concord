@@ -215,11 +215,17 @@ export async function prepareGuestFile(
   if (code !== 0) throw Error(`Guest preparation failed: ${tool}`);
 }
 
-export async function makeGuestDisks(directory: string, leaseFd?: number) {
-  for (const [file, source] of [
-    ["base.raw", "base"],
-    ["workspace.raw", "files"],
-  ] as const) {
+export async function makeGuestDisks(
+  directory: string,
+  leaseFd?: number,
+  prepared?: { code: string; context?: string },
+) {
+  const disks = new Map([
+    ["base.raw", prepared?.code ?? "base"],
+    ["workspace.raw", prepared?.code ?? "files"],
+  ]);
+  if (prepared?.context) disks.set("context.raw", prepared.context);
+  for (const [file, source] of disks) {
     await prepareGuestFile(directory, leaseFd, "fallocate", ["-l", "1G", file]);
     await prepareGuestFile(directory, leaseFd, "mkfs.ext4", [
       "-q",
@@ -234,7 +240,7 @@ export async function makeGuestDisks(directory: string, leaseFd?: number) {
     const disk = await lstat(join(directory, file));
     if (disk.blocks * 512 < 1024 ** 3)
       throw Error("Guest disk reservation failed");
-    await rm(join(directory, source), { recursive: true });
+    if (!prepared) await rm(join(directory, source), { recursive: true });
   }
 }
 
