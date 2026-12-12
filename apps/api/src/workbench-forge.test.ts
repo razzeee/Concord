@@ -174,7 +174,17 @@ test("GitLab waits read checks at the pinned head and reviews include approvals 
   const user = { id: 4, username: "reviewer" };
   const { run, send } = gitlab(
     Response.json(mr),
-    Response.json([{ sha, name: "test", status: "failed" }]),
+    Response.json([
+      { id: 9, sha, name: "test", status: "failed", target_url: null },
+    ]),
+    Response.json({
+      id: 9,
+      pipeline: { id: 7 },
+      name: "test",
+      commit: { id: sha },
+      status: "failed",
+      web_url: `${base}/${project}/-/jobs/9`,
+    }),
     Response.json(mr),
     Response.json({ approved_by: [{ user }] }),
     Response.json([
@@ -195,11 +205,18 @@ test("GitLab waits read checks at the pinned head and reviews include approvals 
   ).toMatchObject({
     waiting: false,
     state: "open",
-    checks: [{ status: "failure", context: "test" }],
+    checks: [
+      {
+        status: "failure",
+        context: "test",
+        target_url: `${base}/${project}/-/jobs/9`,
+      },
+    ],
   });
   expect(send.mock.calls[1]?.[0]).toBe(
     `${root}/repository/commits/${sha}/statuses?per_page=50&page=1`,
   );
+  expect(send.mock.calls[2]?.[0]).toBe(`${root}/jobs/9`);
   expect(await run("list_pull_request_reviews", { number: 8 })).toMatchObject({
     partial: false,
     reviews: [
