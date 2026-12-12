@@ -25,7 +25,8 @@
     "@concord/reporting": "workspace:*",
     "drizzle-orm": "^0.44.5",
     "fastify": "^5.6.0",
-    "pg-boss": "^12.8.0"
+    "pg-boss": "^12.8.0",
+    "undici": "^7.30.5"
   },
   "devDependencies": {
     "tsx": "^4.20.5",

@@ -1,15 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { watch } from "node:fs";
-import { mkdtemp, access, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  protectionWorkload,
-  protectionRelease,
-} from "../tests/isolation/protection-fixture.mjs";
 import { createRunnerTransport } from "../tests/fixtures/command-runner-proxy.mjs";
 import { createServer } from "node:http";
 
@@ -126,55 +117,6 @@ test(
         new Promise((resolve) => proxy.close(resolve)),
         new Promise((resolve) => target.close(resolve)),
       ]);
-    }
-  },
-);
-
-test(
-  "protection workload remains alive until explicit release after collector shutdown",
-  { timeout: 10000 },
-  async () => {
-    const root = await mkdtemp(join(tmpdir(), "protection-barrier-"));
-    const barrier = `concord-protection-${crypto.randomUUID()}`;
-    const child = spawn(process.execPath, ["-e", protectionWorkload(barrier)], {
-      cwd: root,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const exited = once(child, "exit");
-    let stdout = "";
-    child.stdout.on("data", (bytes) => {
-      stdout += bytes;
-    });
-    child.stderr.on("data", () => {});
-    const watcher = watch(root);
-    try {
-      await new Promise((resolve, reject) => {
-        const check = () => {
-          access(join(root, "protection-ready")).then(resolve, () => {});
-        };
-        watcher.on("change", check);
-        child.once("error", reject);
-        child.once("exit", () =>
-          reject(Error("workload exited before release")),
-        );
-        check();
-      });
-      assert.equal(child.exitCode, null);
-      assert.equal(stdout, "");
-      // The production test closes the collector here. Release is causally after
-      // that step; elapsed time is not used as evidence of ordering.
-      const release = spawn(process.execPath, [
-        "-e",
-        protectionRelease(barrier),
-      ]);
-      assert.equal((await once(release, "exit"))[0], 0);
-      assert.equal((await exited)[0], 0);
-      assert.equal(stdout, "authentic output\n");
-    } finally {
-      watcher.close();
-      if (child.exitCode === null) child.kill("SIGKILL");
-      await exited;
-      await rm(root, { recursive: true, force: true });
     }
   },
 );

@@ -31,8 +31,11 @@ export async function checkIsolation(root, image) {
     openCommandGuest(
       root,
       image,
-      { base: gzipSync(Buffer.alloc(129 * 1024 ** 2)), worktree: archive },
-      digest,
+      {
+        base: gzipSync(Buffer.alloc(129 * 1024 ** 2)),
+        worktree: archive,
+        reviewDiffChecksum: digest,
+      },
       new AbortController().signal,
     ),
     /command_capture_expanded_limit/,
@@ -50,8 +53,7 @@ export async function checkIsolation(root, image) {
     const guest = await openCommandGuest(
       root,
       image,
-      { base: archive, worktree: archive },
-      digest,
+      { base: archive, worktree: archive, reviewDiffChecksum: digest },
       controller.signal,
     );
     try {
@@ -137,6 +139,36 @@ export async function checkIsolation(root, image) {
   } finally {
     server.close();
     delete process.env.CONCORD_CREDENTIAL_CANARY;
+  }
+  const context = join(root, "context");
+  mkdirSync(context);
+  writeFileSync(join(context, "spec"), "reviewed");
+  mkdirSync(join(tree, ".git"));
+  const prepared = await openCommandGuest(
+    root,
+    image,
+    { code: tree, context },
+    AbortSignal.timeout(60000),
+  );
+  try {
+    const result = await prepared.execute({
+      executable: "node",
+      workingDirectory: ".",
+      arguments: [
+        "-e",
+        `
+        const fs=require("fs"), assert=require("assert/strict");
+        fs.writeFileSync("story","changed");
+        for(const [path,expected] of [["/inputs/context/spec","reviewed"],["/inputs/code/story","approved"]]) {
+          assert.equal(fs.readFileSync(path,"utf8"),expected);
+          assert.throws(()=>fs.writeFileSync(path,"changed"),{code:"EROFS"});
+        }
+      `,
+      ],
+    });
+    assert.equal(result.exitCode, 0, result.stderr.toString());
+  } finally {
+    await prepared.close();
   }
   console.log(
     "Command isolation, resource enforcement and host cancellation passed",

@@ -20,6 +20,7 @@ import {
   prepareGuestFile,
   type GuestImage,
 } from "./workbench-guest.js";
+export { imageDigest } from "./workbench-guest.js";
 
 export async function stageWorkbenchDiff(
   base: string,
@@ -102,8 +103,9 @@ async function restore(
 export async function openCommandGuest(
   root: string,
   image: GuestImage,
-  capture: { base: Buffer; worktree: Buffer },
-  reviewDiffChecksum: string,
+  capture:
+    | { base: Buffer; worktree: Buffer; reviewDiffChecksum: string }
+    | { code: string; context?: string },
   signal: AbortSignal,
   leaseFd?: number,
 ) {
@@ -115,6 +117,7 @@ export async function openCommandGuest(
   const connection = guestConnection(directory, {
     signal,
     leaseFd,
+    contextDisk: "context" in capture && Boolean(capture.context),
     timeout: 0,
     started(child) {
       setupTimeout = setTimeout(() => child.kill("SIGKILL"), 60000);
@@ -206,24 +209,41 @@ export async function openCommandGuest(
     if (storage.bavail * storage.bsize < 4 * 1024 ** 3)
       throw Error("command_guest_capacity");
     await copyGuestImage(directory, image);
-    await restore(directory, "base", capture.base, leaseFd);
-    await restore(directory, "files", capture.worktree, leaseFd);
-    await makeGuestDisks(directory, leaseFd);
+    if ("code" in capture) {
+      await makeGuestDisks(directory, leaseFd, capture);
+    } else {
+      await restore(directory, "base", capture.base, leaseFd);
+      await restore(directory, "files", capture.worktree, leaseFd);
+      await makeGuestDisks(directory, leaseFd);
+    }
     await connection.info();
     if (
       (await run(["/bin/concord-command", "/bin/bash", "-c", "exit 0"]))
         .exitCode !== 0
     )
       throw Error("command_guest_limits_unavailable");
-    const review = await stage("/workspace/.git");
-    const reviewed = await review("--binary");
-    if (
-      createHash("sha256")
-        .update(reviewed.length ? reviewed : "(no diff)")
-        .digest("hex") !== reviewDiffChecksum
-    )
-      throw Error("command_review_diff_mismatch");
-    await git("/workspace/.git", "/workspace", "read-tree", "HEAD");
+    if ("code" in capture) {
+      if (
+        (
+          await run([
+            "/bin/bash",
+            "-c",
+            "test -w .git && test -d /inputs/code/.git",
+          ])
+        ).exitCode !== 0
+      )
+        throw Error("command_guest_sources_unavailable");
+    } else {
+      const review = await stage("/workspace/.git");
+      const reviewed = await review("--binary");
+      if (
+        createHash("sha256")
+          .update(reviewed.length ? reviewed : "(no diff)")
+          .digest("hex") !== capture.reviewDiffChecksum
+      )
+        throw Error("command_review_diff_mismatch");
+      await git("/workspace/.git", "/workspace", "read-tree", "HEAD");
+    }
     function execute(
       command: Command,
       secret?: Uint8Array,

@@ -24,7 +24,6 @@ const sources = await createCommandSources(
 );
 const hostRuntime = await createHostCommandRuntime({
   root: checkoutRoot,
-  sources,
 }).catch((error) => {
   reportException(error);
   console.warn("command_runtime_configuration_unavailable");

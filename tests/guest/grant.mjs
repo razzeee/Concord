@@ -3,6 +3,9 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 
+assert.equal(readFileSync("pin", "utf8"), "approved");
+assert.throws(() => writeFileSync("/inputs/code/pin", "changed"));
+
 function read(url) {
   return new Promise((resolve, reject) => {
     const client = connect(process.env.CONCORD_DESTINATION_SOCKET, () =>

@@ -3,7 +3,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createDatabase } from "../../packages/database/dist/index.js";
-import { createRunnerAppWithStubAdmission } from "../../apps/runner/dist/command-runtime-fixtures.js";
+import { createRunnerApp } from "../../apps/runner/dist/app.js";
+import { initializeGuestJournal } from "../../apps/runner/dist/command-bootstrap.js";
+import { createHostCommandRuntime } from "../../apps/runner/dist/command-host-runtime.js";
 import { createWorkbenchRuntime } from "../../apps/runner/dist/workbench-runtime.js";
 import {
   createCommandRunnerClient,
@@ -16,7 +18,10 @@ const token = randomUUID();
 const key = randomBytes(32).toString("base64");
 const checkoutRoot = join(ROOT, "runner");
 process.env.CONCORD_ARTIFACT_DIR = join(ROOT, "artifacts");
-const runtime = createWorkbenchRuntime(checkoutRoot, async () => true);
+if (!existsSync(checkoutRoot))
+  await initializeGuestJournal(checkoutRoot, "fresh");
+const host = await createHostCommandRuntime({ root: checkoutRoot });
+const runtime = createWorkbenchRuntime(checkoutRoot, host.available);
 const slot = join(checkoutRoot, "command-state", "workbench-slot");
 const mode = process.argv[3];
 if (mode === "interrupt") {
@@ -36,7 +41,7 @@ if (mode === "interrupt") {
   runtime.execute = async () =>
     assert.fail("recovery attempted another launch");
 }
-const runner = await createRunnerAppWithStubAdmission({
+const runner = await createRunnerApp({
   token,
   checkoutRoot,
   logger: false,
@@ -91,5 +96,6 @@ try {
     );
 } finally {
   await runner.close();
+  await host.close();
   await pool.end();
 }

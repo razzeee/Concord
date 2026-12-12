@@ -75,7 +75,7 @@ The web image includes the `concord-acp` downloads under workspace **Settings > 
 
 ## Architecture and state ownership
 
-The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The runner manages isolated Git checkouts. Sandboxed commands require a [dedicated rootless Podman host](docs/runner-host.md). The default Compose stack refuses those commands.
+The React app calls the Fastify API. The worker runs repository sync, indexing, Penpot imports, and agent analysis through `pg-boss`. The runner manages isolated Git checkouts. To execute approved commands, [configure a Linux runner with KVM](docs/runner-host.md). The default Compose stack refuses those commands.
 
 | Where                   | What to keep                                                                                             |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -98,7 +98,7 @@ Run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, `pnpm lint`, a
 | Test the API and worker with PostgreSQL   | Set `TEST_DATABASE_URL` to a migrated, disposable local database and run `pnpm test:integration`.                                                                                          |
 | Test desktop and narrow layouts           | Install Chromium with `pnpm exec playwright install chromium`, then run `pnpm test:e2e` against Compose. Set `PLAYWRIGHT_BASE_URL`, `BOOTSTRAP_EMAIL`, and `BOOTSTRAP_PASSWORD` as needed. |
 | Test a live Penpot import                 | Build first, then run `pnpm test:penpot` against its disposable stack.                                                                                                                     |
-| Test command isolation and the full stack | Run `pnpm test:acceptance` on a configured runner host. It uses the separate `concord-acceptance` Compose project.                                                                         |
+| Test command isolation and the full stack | Run `pnpm test:acceptance` with a pinned guest and disposable `TEST_DATABASE_URL`. `pnpm test:acceptance:compose` rebuilds the separate `concord-acceptance` Compose project.              |
 
 ## Guides
 

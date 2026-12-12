@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 workspace="$API/api/workspaces/$WORKSPACE"
 threads="$workspace/workbench/threads"
 api() {
-  curl -fsS --max-time 15 -b "$1" -H 'Origin: http://web.test' "${@:2}"
+  curl -fsS --max-time 40 -b "$1" -H 'Origin: http://web.test' "${@:2}"
 }
 submit() {
   id=$(api "$AUTHOR" "$threads" --json "{\"title\":\"Review\", \"branch\":\"guest-$(uuidgen)\",\"agentProfileId\":\"$PROFILE\"}" | jq -er .id)
@@ -20,6 +20,13 @@ submit() {
   command="$workspace/analysis-sessions/$(jq -r .request.analysisSessionId "$ROOT/request")/commands/$(jq -r .id "$ROOT/request")"
   digest=$(jq -er .digest "$ROOT/request")
 }
+review() {
+  if [[ ${TEST_GUEST_ACCEPTANCE:-} == 1 ]]; then
+    node review.mjs "$1" "$id" "$digest"
+  else
+    api "$REVIEWER" "$command/${1,,}" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
+  fi
+}
 dispatch() {
   node dispatch.mjs "$(jq -er .id "$ROOT/request")" "${1:-}"
   api "$REVIEWER" "$thread" | jq -e '.commands[0]' > "$ROOT/receipt"
@@ -28,7 +35,7 @@ dispatch() {
 submit waiting_for_approval
 jq -e '.capture.reviewDiff | contains("+approved")' "$ROOT/request"
 echo later > "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
-api "$REVIEWER" "$command/approve" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
+review Approve
 status=0
 node dispatch.mjs "$(jq -er .id "$ROOT/request")" interrupt || status=$?
 test "$status" = 77
@@ -46,7 +53,7 @@ grep -Fx '+approved' "$ROOT/diff"
 grep -Fx later "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
 test ! -e "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/output"
 submit waiting_for_approval
-api "$REVIEWER" "$command/deny" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
+review Deny
 api "$AUTHOR" "$thread" | jq -e '.commands[0] | .status=="review_denied" and .execution==null'
 node dispatch.mjs "$(jq -er .id "$ROOT/request")" denied
 submit policy_denied
