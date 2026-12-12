@@ -43,6 +43,7 @@ import {
   createDatabase,
   jobOutbox,
   migrateDatabase,
+  privateCommandResponses,
   users,
   workspaceMemberships,
   workspaces,
@@ -64,6 +65,7 @@ import {
 } from "@concord/database";
 import { commandBodyDigest } from "./protocol.js";
 import {
+  consumePrivateResponse,
   finishCommandExecution,
   prepareCommandExecution,
   verifyExecutionAuthority,
@@ -72,6 +74,19 @@ import { readCommandReceipts } from "./receipts.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
+type Interruption = "before" | "after" | "receipt";
+
+async function checkGuestFiles(root: string, markers: string[]) {
+  for (const file of await readdir(root, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    expect(markers.some((marker) => file.name.includes(marker))).toBe(false);
+    if (!file.isFile()) continue;
+    const bytes = await readFile(join(file.parentPath, file.name));
+    expect(markers.some((marker) => bytes.includes(marker))).toBe(false);
+  }
+}
 
 integration("durable command approval", () => {
   const database = createDatabase(
@@ -261,6 +276,7 @@ integration("durable command approval", () => {
           hash: string;
           exitCode: number;
           privateValue?: string;
+          race?: { competingValue: string; interrupt: Interruption };
         },
     cancel?: Promise<void>,
   ) {
@@ -277,6 +293,13 @@ integration("durable command approval", () => {
       "-e",
       code,
       ...(secret ? [access.hash, String(access.exitCode)] : []),
+      ...(secret && access.race
+        ? [
+            createHash("sha256")
+              .update(access.race.competingValue)
+              .digest("hex"),
+          ]
+        : []),
     ]);
     input.sources[1] = pin;
     const command = await recordCommandRequest(database.db, input, "grant");
@@ -293,22 +316,61 @@ integration("durable command approval", () => {
           },
         })
         .where(eq(commandRequests.id, command.id));
-      const approved = await reviewCommand(database.db, {
-        workspaceId,
-        analysisSessionId: sessionId,
-        commandId: command.id,
-        reviewerUserId: reviewerId,
-        requestId: randomUUID(),
-        outcome: "approved",
-        expectedDigest: command.digest,
-        privateDecision: {
-          threadId,
-          action: "answer",
-          value: access.privateValue,
-          encryptionKey: Buffer.alloc(32, 9).toString("base64"),
-        },
-      });
-      return dispatchSignedGuest(root, command.id, approved, 75000);
+      const answer = (reviewerUserId: string, value: string) =>
+        reviewCommand(database.db, {
+          workspaceId,
+          analysisSessionId: sessionId,
+          commandId: command.id,
+          reviewerUserId,
+          requestId: randomUUID(),
+          outcome: "approved",
+          expectedDigest: command.digest,
+          privateDecision: {
+            threadId,
+            action: "answer",
+            value,
+            encryptionKey: Buffer.alloc(32, 9).toString("base64"),
+          },
+        });
+      if (!access.race)
+        return dispatchSignedGuest(
+          root,
+          command.id,
+          await answer(reviewerId, access.privateValue),
+          75000,
+        );
+      const [other] = await database.db
+        .insert(users)
+        .values({
+          email: "second@example.com",
+          name: "Second reviewer",
+          passwordHash: "unused",
+        })
+        .returning();
+      await database.db
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId: other!.id, roles: ["engineer"] });
+      const answers = await Promise.allSettled([
+        answer(reviewerId, access.privateValue),
+        answer(other!.id, access.race.competingValue),
+      ]);
+      expect(answers.filter((a) => a.status === "rejected")).toMatchObject([
+        { reason: { code: "command_already_reviewed" } },
+      ]);
+      const winner = answers.find((a) => a.status === "fulfilled")!.value;
+      const result = await dispatchSignedGuest(
+        root,
+        command.id,
+        winner,
+        75000,
+        undefined,
+        access.race.interrupt,
+      );
+      if (access.race.interrupt === "receipt")
+        expect(result.exitCode).toBe(
+          winner.reviewerUserId === reviewerId ? 0 : 17,
+        );
+      return result;
     }
     await database.db
       .update(commandRequests)
@@ -343,6 +405,7 @@ integration("durable command approval", () => {
     approved: Awaited<ReturnType<typeof reviewCommand>>,
     timeout: number,
     cancel?: Promise<void>,
+    interrupt?: Interruption,
   ) {
     const job = {
       workspaceId,
@@ -373,16 +436,37 @@ integration("durable command approval", () => {
         ? { NODE_EXTRA_CA_CERTS: join(root, "cert") }
         : {}),
     };
+    if (interrupt) {
+      const first = promisify(execFile)(
+        process.execPath,
+        ["../../tests/guest/signed.mjs", interrupt],
+        { env, timeout },
+      );
+      first.child.stdin!.end(JSON.stringify(body) + "\n");
+      await first.then(
+        () => {
+          throw Error("Runner did not stop");
+        },
+        async (error) => {
+          expect(error.code, error.stderr).toBe(75);
+          await writeFile(join(root, "first.log"), error.stdout + error.stderr);
+        },
+      );
+    }
     const pending = promisify(execFile)(
       process.execPath,
-      ["../../tests/guest/signed.mjs", ...(cancel ? ["cancel"] : [])],
+      [
+        "../../tests/guest/signed.mjs",
+        ...(cancel ? ["cancel"] : interrupt ? ["retry"] : []),
+      ],
       { env, timeout },
     );
     const stdin = pending.child.stdin!;
     stdin.write(JSON.stringify(body) + "\n");
     if (cancel) void cancel.then(() => stdin.end("cancel\n"));
     else stdin.end();
-    const { stdout } = await pending;
+    const { stdout, stderr } = await pending;
+    if (interrupt) await writeFile(join(root, "retry.log"), stdout + stderr);
     const result = commandResultSchema.parse(JSON.parse(stdout));
     expect(result).toMatchObject({
       cleanup: "completed",
@@ -396,8 +480,79 @@ integration("durable command approval", () => {
         createCommandArtifactStore(env),
       ),
     ).toBe(true);
+    if (interrupt) {
+      const claim = await consumePrivateResponse(
+        database.db,
+        job.policyDecisionId,
+        job.operationId,
+        commandBodyDigest(JSON.stringify(body)),
+        Buffer.alloc(32, 9).toString("base64"),
+      );
+      expect(claim === null).toBe(true);
+      expect(
+        await database.db.select().from(privateCommandResponses),
+      ).toHaveLength(0);
+    }
     return result;
   }
+
+  test
+    .runIf(process.env.TEST_GUEST_INTEGRATIONS)
+    .each(["before", "after", "receipt"] as const)(
+    "a signed guest command receives one sealed file at most across a private delivery interruption: %s",
+    async (interrupt) => {
+      const root = await mkdtemp(join(tmpdir(), "private-guest-"));
+      try {
+        const privateValue = randomUUID(),
+          competingValue = randomUUID();
+        const result = await runGuestGrant(root, {
+          secretName: "PRIVATE",
+          privateValue,
+          race: { competingValue, interrupt },
+          hash: createHash("sha256").update(privateValue).digest("hex"),
+          exitCode: 0,
+        });
+        expect(result).toMatchObject({
+          outputWithheld: "secret",
+          diff: null,
+          stdout: { artifact: null },
+          stderr: { artifact: null },
+          ...(interrupt === "receipt"
+            ? { state: "completed" }
+            : { state: "failed", exitCode: null }),
+        });
+        const audit = await database.db.select().from(auditEvents);
+        expect(
+          audit.filter(
+            (event) => event.action === "command.private_response_consumed",
+          ),
+        ).toHaveLength(interrupt === "before" ? 0 : 1);
+        const retained = JSON.stringify({
+          result,
+          audit,
+          receipts: await readCommandReceipts(
+            database.db,
+            workspaceId,
+            sessionId,
+          ),
+          events: await database.db.select().from(analysisSessionEvents),
+          jobs: await database.db.select().from(jobOutbox),
+          executions: await database.db.select().from(commandExecutions),
+          requests: await database.db.select().from(commandRequests),
+          reviews: await database.db.select().from(commandReviews),
+        });
+        const markers = [privateValue, competingValue].flatMap((value) => [
+          value,
+          Buffer.from(value).toString("base64"),
+        ]);
+        expect(markers.some((marker) => retained.includes(marker))).toBe(false);
+        await checkGuestFiles(root, markers);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+    90000,
+  );
 
   test.runIf(process.env.TEST_GUEST_INTEGRATIONS).each([
     [0, "configured"],
@@ -441,19 +596,10 @@ integration("durable command approval", () => {
           secret,
         );
         if (kind === "private") {
-          for (const file of await readdir(root, {
-            recursive: true,
-            withFileTypes: true,
-          })) {
-            expect(file.name.includes(secret)).toBe(false);
-            if (file.isFile()) {
-              const retained = await readFile(join(file.parentPath, file.name));
-              expect(retained.includes(secret)).toBe(false);
-              expect(
-                retained.includes(Buffer.from(secret).toString("base64")),
-              ).toBe(false);
-            }
-          }
+          await checkGuestFiles(root, [
+            secret,
+            Buffer.from(secret).toString("base64"),
+          ]);
           const events = await database.db.select().from(analysisSessionEvents);
           const jobs = await database.db.select().from(jobOutbox);
           expect(JSON.stringify({ events, jobs })).not.toContain(secret);

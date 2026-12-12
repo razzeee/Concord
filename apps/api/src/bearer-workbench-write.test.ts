@@ -5,6 +5,7 @@ import {
   copyFile,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rename as renameFile,
   rm,
@@ -91,6 +92,7 @@ describe.skipIf(!url)(
     let prevWorktreeRoot: string | undefined;
     let fakeLlmServer: Server | null = null;
     let fakeLlmUrl = "";
+    let lastModelInput = "";
     let guestWrite = false;
     const guestCalls: { name: string; arguments: object }[] = [];
     const verificationToken = randomUUID();
@@ -217,6 +219,7 @@ describe.skipIf(!url)(
           body += chunk;
         });
         req.on("end", () => {
+          lastModelInput = body;
           const messages = guestCalls.length ? JSON.parse(body).messages : [];
           const edit = guestWrite
             ? {
@@ -4129,6 +4132,7 @@ describe.skipIf(!url)(
           },
         });
       return {
+        threadId,
         command,
         sessionId,
         read,
@@ -4285,6 +4289,7 @@ describe.skipIf(!url)(
               .set({ roles: ["engineer"] })
               .where(eq(workspaceMemberships.userId, teammateId));
         }
+        expect((await claim()).statusCode).toBe(403);
       },
     );
 
@@ -4292,6 +4297,7 @@ describe.skipIf(!url)(
       "only another reviewer can %s a private request in the originating thread",
       async (action) => {
         const {
+          threadId,
           command,
           sessionId,
           read,
@@ -4313,6 +4319,9 @@ describe.skipIf(!url)(
             false,
           );
           expect((await respond(teammateCookie, action)).statusCode).toBe(503);
+          expect(await read(teammateCookie)).toMatchObject([
+            { status: "waiting_for_approval", review: null },
+          ]);
           runnerReady = true;
           try {
             expect(
@@ -4321,11 +4330,15 @@ describe.skipIf(!url)(
             expect((await respond(engineerCookie, action)).statusCode).toBe(
               403,
             );
-            const answers = await Promise.all(
-              [teammateCookie, _ownerCookie].map((cookie) =>
-                respond(cookie, action),
-              ),
-            );
+            const otherValue = randomUUID();
+            const markers = [value, otherValue].flatMap((candidate) => [
+              candidate,
+              Buffer.from(candidate).toString("base64"),
+            ]);
+            const answers = await Promise.all([
+              respond(teammateCookie, action, value),
+              respond(_ownerCookie, action, otherValue),
+            ]);
             expect(answers.map((r) => r.statusCode).sort()).toEqual([204, 409]);
             expect((await respond(teammateCookie, action)).statusCode).toBe(
               409,
@@ -4346,7 +4359,48 @@ describe.skipIf(!url)(
                   },
                 },
               ]);
-              expect(JSON.stringify(receipts)).not.toContain(value);
+              const retained = JSON.stringify({
+                receipts,
+                replies: answers.map((answer) => answer.body),
+              });
+              expect(markers.some((marker) => retained.includes(marker))).toBe(
+                false,
+              );
+            }
+            const content = `Check progress ${randomUUID()}`;
+            const followUp = await app.inject({
+              method: "POST",
+              url: `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/messages`,
+              headers: { cookie: engineerCookie, origin: "http://web.test" },
+              payload: { content, requestId: randomUUID() },
+            });
+            expect(followUp.statusCode).toBe(202);
+            await vi.waitFor(() =>
+              expect(lastModelInput.includes(content)).toBe(true),
+            );
+            expect(
+              markers.some((marker) => lastModelInput.includes(marker)),
+            ).toBe(false);
+            const sessions = join(
+              tempRoot,
+              "worktrees-root",
+              workspaceId,
+              "sessions",
+              threadId,
+            );
+            const files = await readdir(sessions, {
+              recursive: true,
+              withFileTypes: true,
+            });
+            expect(files.some((file) => file.name === "session.sqlite")).toBe(
+              true,
+            );
+            for (const file of files) {
+              if (!file.isFile()) continue;
+              const bytes = await readFile(join(file.parentPath, file.name));
+              expect(markers.some((marker) => bytes.includes(marker))).toBe(
+                false,
+              );
             }
           } finally {
             runnerReady = false;

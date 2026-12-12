@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { createDestinationReader } from "../../apps/runner/dist/command-destination.js";
 import { createSecretDelivery } from "../../apps/runner/dist/command-secret.js";
@@ -30,7 +30,9 @@ const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const body = JSON.parse((await lines.next()).value);
 const root = process.env.CONCORD_ARTIFACT_DIR;
 const checkoutRoot = join(root, "runner");
-await initializeGuestJournal(checkoutRoot, "fresh");
+const mode = process.argv[2];
+if (mode === "retry") await verifyRestoredJournal(checkoutRoot);
+else await initializeGuestJournal(checkoutRoot, "fresh");
 const sources = await createCommandSources(
   join(checkoutRoot, "command-sources"),
   { localRepository: () => join(root, "preview") },
@@ -54,8 +56,21 @@ if (
     process.env.CONCORD_ARTIFACT_DIR = root;
   }
 }
-const consumePrivate = (...args) =>
-  consumePrivateResponse(db, ...args, Buffer.alloc(32, 9).toString("base64"));
+let claims = 0;
+const consumePrivate = async (...args) => {
+  claims++;
+  if (mode === "before") throw Error("disconnected before claim");
+  const bytes = await consumePrivateResponse(
+    db,
+    ...args,
+    Buffer.alloc(32, 9).toString("base64"),
+  );
+  if (mode === "after" && bytes) {
+    bytes.fill(0);
+    throw Error("disconnected after claim");
+  }
+  return bytes;
+};
 const runtime = await createHostCommandRuntime({
   root: checkoutRoot,
   secretRoot: root,
@@ -92,44 +107,46 @@ try {
     operationId: body.executionOperationId,
     policyDecisionId: body.policyDecisionId,
   };
-  assert.equal(
-    (await client.execute(body)).version,
-    "command-preparation-required-v1",
-  );
-  const delivery = await recordCommandSourceDelivery(
-    db,
-    job,
-    [],
-    body.command.sources.map((source) => ({
-      ...source,
-      credentialEncrypted: null,
-    })),
-  );
-  const prepared = await client.prepare(delivery);
-  assert.equal(prepared.state, "prepared", JSON.stringify(prepared));
-  await finishCommandSourceDelivery(db, job, delivery, prepared);
-  if (body.secretGrant) {
-    const deliver = createSecretDelivery(journal, root, consumePrivate);
-    const changed = structuredClone(body);
-    changed.command.command.arguments = ["-e", "process.exit(0)"];
-    await assert.rejects(
-      deliver(changed, async () => assert.fail()),
-      /command_secret_unavailable/,
+  if (mode !== "retry") {
+    assert.equal(
+      (await client.execute(body)).version,
+      "command-preparation-required-v1",
     );
-    const other = structuredClone(body);
-    other.command.workspaceId = randomUUID();
-    other.objectPrefix = other.objectPrefix.replace(
-      body.command.workspaceId,
-      other.command.workspaceId,
+    const delivery = await recordCommandSourceDelivery(
+      db,
+      job,
+      [],
+      body.command.sources.map((source) => ({
+        ...source,
+        credentialEncrypted: null,
+      })),
     );
-    other.commandDigest = await digestCommandRequest(other.command);
-    await assert.rejects(client.execute(other));
-    other.secretGrant.commandDigest = other.commandDigest;
-    if (body.secretGrant.name !== null)
+    const prepared = await client.prepare(delivery);
+    assert.equal(prepared.state, "prepared", JSON.stringify(prepared));
+    await finishCommandSourceDelivery(db, job, delivery, prepared);
+    if (body.secretGrant) {
+      const deliver = createSecretDelivery(journal, root, consumePrivate);
+      const changed = structuredClone(body);
+      changed.command.command.arguments = ["-e", "process.exit(0)"];
       await assert.rejects(
-        deliver(other, async () => assert.fail()),
-        /ENOENT/,
+        deliver(changed, async () => assert.fail()),
+        /command_secret_unavailable/,
       );
+      const other = structuredClone(body);
+      other.command.workspaceId = randomUUID();
+      other.objectPrefix = other.objectPrefix.replace(
+        body.command.workspaceId,
+        other.command.workspaceId,
+      );
+      other.commandDigest = await digestCommandRequest(other.command);
+      await assert.rejects(client.execute(other));
+      other.secretGrant.commandDigest = other.commandDigest;
+      if (body.secretGrant.name !== null)
+        await assert.rejects(
+          deliver(other, async () => assert.fail()),
+          /ENOENT/,
+        );
+    }
   }
   const pending = client.execute(body);
   if (process.argv[2] === "cancel") {
@@ -148,6 +165,19 @@ try {
     assert.equal(cancelled.started, true);
   }
   const result = await pending;
+  const receipt = join(root, "receipt.sha256");
+  const digest = createHash("sha256")
+    .update(JSON.stringify(result))
+    .digest("hex");
+  if (["before", "after", "receipt"].includes(mode)) {
+    assert.equal(claims, 1);
+    writeFileSync(receipt, digest);
+    process.exit(75);
+  }
+  if (mode === "retry") {
+    assert.equal(claims, 0);
+    assert.equal(digest, readFileSync(receipt, "utf8"));
+  }
   await verifyRestoredJournal(checkoutRoot);
   assert.deepEqual(await client.execute(body), result);
   assert(
