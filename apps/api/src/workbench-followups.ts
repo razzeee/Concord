@@ -1,8 +1,20 @@
 import { recordAudit } from "@concord/audit";
 import { visibleWorkspaceAnalysisSessions } from "./analysis-session-visibility.js";
-import { and, asc, desc, eq, isNull, isNotNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  isNull,
+  isNotNull,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 import {
   type createDatabase,
+  users,
+  auditEvents,
   workbenchWatches as watches,
   workbenchIssueLinks as links,
   interactiveThreads,
@@ -22,6 +34,8 @@ import type {
 import {
   workbenchIssueSchema as issue,
   workbenchWatchTargetSchema,
+  childWaitOutcomeSchema,
+  type ChildWaitOutcome,
   type ForgeIssueSelection,
   idSchema,
 } from "@concord/contracts";
@@ -29,7 +43,6 @@ import {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Watch = typeof watches.$inferSelect;
 const cancelledOutcome = "Cancelled";
-const endedOutcome = "Wait ended";
 const deliveryFailure = "Notification could not be delivered.";
 export const accessChanged = "Access changed";
 const missingJournal =
@@ -105,15 +118,19 @@ export async function activeWaits(
       id: watches.id,
       target: watches.target,
       childNumber: interactiveThreads.number,
+      childTitle: interactiveThreads.title,
+      actorName: users.name,
       sessionNumber: analysisSessions.number,
       repository: repositoryConnections.fullName,
       actorId: watches.actorId,
       expiresAt: watches.expiresAt,
       outcome: watches.outcome,
+      deliveredAt: watches.deliveredAt,
       retrying: watches.retrying,
       nextCheckAt: watches.nextCheckAt,
     })
     .from(watches)
+    .innerJoin(users, eq(users.id, watches.actorId))
     .leftJoin(
       interactiveThreads,
       and(
@@ -147,41 +164,81 @@ export async function activeWaits(
     .where(
       and(
         eq(watches.threadId, threadId),
-        isNull(watches.deliveredAt),
-        sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
+        or(
+          isNotNull(interactiveThreads.id),
+          and(
+            isNull(watches.deliveredAt),
+            sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
+          ),
+        ),
         sql`(${workspaceAgentProfiles.id} is not null or ${analysisSessions.id} is not null or (${delivery} and ${repositoryConnections.id} is not null))`,
       ),
     )
-    .orderBy(asc(watches.expiresAt));
-  return (await authorizedWatches(rows, authorize)).map(
+    .orderBy(
+      sql`(${watches.nextCheckAt} is null or ${watches.deliveredAt} is not null)`,
+      asc(watches.expiresAt),
+    );
+  const visible = await authorizedWatches(rows, authorize);
+  const cancellations = visible.some((row) => row.outcome === cancelledOutcome)
+    ? await db
+        .select({
+          id: sql<string>`${auditEvents.metadata}->>'watchId'`,
+          name: users.name,
+        })
+        .from(auditEvents)
+        .innerJoin(users, eq(users.id, auditEvents.actorId))
+        .where(
+          and(
+            eq(auditEvents.workspaceId, workspaceId),
+            eq(auditEvents.targetId, threadId),
+            eq(auditEvents.action, "workbench.wait_cancelled"),
+          ),
+        )
+    : [];
+  const cancelledBy = new Map(cancellations.map((row) => [row.id, row.name]));
+  return visible.map(
     ({
       id,
       target,
       childNumber,
+      childTitle,
+      actorName,
       sessionNumber,
       repository,
       actorId,
       expiresAt,
       outcome,
+      deliveredAt,
       retrying,
       nextCheckAt,
     }) => ({
       id,
-      ...(outcome
+      actorName,
+      ...(target.kind === "thread" &&
+      outcome &&
+      (!nextCheckAt || deliveredAt) &&
+      ![deliveryFailure, missingJournal, accessChanged].includes(outcome)
         ? {
-            deliveryStatus: nextCheckAt
-              ? retrying
-                ? ("retrying" as const)
-                : ("delivering" as const)
-              : outcome === missingJournal
-                ? ("missing_journal" as const)
-                : ("failed" as const),
+            outcome: childWaitOutcomeSchema
+              .catch("Failed")
+              .parse(outcome.split(": ")[0]),
+            cancelledBy: cancelledBy.get(id),
           }
-        : {}),
+        : outcome
+          ? {
+              deliveryStatus: nextCheckAt
+                ? retrying
+                  ? ("retrying" as const)
+                  : ("delivering" as const)
+                : outcome === missingJournal
+                  ? ("missing_journal" as const)
+                  : ("failed" as const),
+            }
+          : {}),
       actorId,
       deadline: expiresAt.toISOString(),
       ...(target.kind === "thread"
-        ? { childNumber: childNumber! }
+        ? { childNumber: childNumber!, childTitle: childTitle! }
         : {
             label:
               target.kind === "analysis"
@@ -270,11 +327,11 @@ export function childWaitStore(
       if (!row) throw new Error("Wait identity changed");
       return row.outcome !== cancelledOutcome;
     },
-    async finishChildWait(id: string, cancelled: boolean) {
+    async finishChildWait(id: string, outcome: ChildWaitOutcome) {
       const updated = await db
         .update(watches)
         .set({
-          outcome: cancelled ? cancelledOutcome : endedOutcome,
+          outcome,
           nextCheckAt: null,
         })
         .where(
@@ -287,7 +344,7 @@ export function childWaitStore(
         )
         .returning();
       notify();
-      if (updated.length) return cancelled;
+      if (updated.length) return outcome === cancelledOutcome;
       const [row] = await db
         .select({ outcome: watches.outcome })
         .from(watches)

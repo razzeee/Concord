@@ -3339,16 +3339,24 @@ export function InteractiveWorkbenchPanel({
                 </div>
               ) : null}
               {accessibleDetail?.activeWaits?.length ? (
-                <div className="max-h-32 shrink-0 overflow-y-auto border-b bg-muted/40 px-4 py-1 text-xs">
+                <div className="max-h-[30%] shrink-0 divide-y overflow-y-auto border-b bg-muted/40 px-4 text-xs">
                   {accessibleDetail.activeWaits.map((wait) => (
                     <div
                       key={wait.id}
-                      className="flex flex-wrap items-center gap-2 py-1"
+                      role="group"
+                      aria-label={
+                        wait.childNumber
+                          ? `Wait for thread #${wait.childNumber}`
+                          : wait.label
+                      }
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 [overflow-wrap:anywhere]"
                     >
                       <span>
-                        {wait.deliveryStatus
-                          ? "Notification for"
-                          : "Waiting for"}{" "}
+                        {wait.outcome
+                          ? null
+                          : wait.deliveryStatus
+                            ? "Notification for"
+                            : "Waiting for"}{" "}
                         {wait.childNumber ? (
                           <Link
                             className="text-primary underline underline-offset-2"
@@ -3359,11 +3367,17 @@ export function InteractiveWorkbenchPanel({
                             }}
                           >
                             thread #{wait.childNumber}
+                            {wait.childTitle && `: ${wait.childTitle}`}
                           </Link>
                         ) : (
                           wait.label
                         )}{" "}
-                        {wait.deliveryStatus === "delivering" ? (
+                        {wait.outcome ? (
+                          <span className="font-medium">
+                            {wait.outcome}
+                            {wait.cancelledBy && ` by ${wait.cancelledBy}`}
+                          </span>
+                        ) : wait.deliveryStatus === "delivering" ? (
                           "is being delivered."
                         ) : wait.deliveryStatus === "missing_journal" ? (
                           "failed. Restore the thread journal and start a new wait."
@@ -3380,7 +3394,21 @@ export function InteractiveWorkbenchPanel({
                           </>
                         )}
                       </span>
+                      <span className="text-muted-foreground">
+                        Owner: {wait.actorName}
+                      </span>
+                      {(wait.outcome ||
+                        (wait.deliveryStatus &&
+                          wait.deliveryStatus !== "retrying")) && (
+                        <span className="text-muted-foreground">
+                          Deadline:{" "}
+                          <time dateTime={wait.deadline}>
+                            {new Date(wait.deadline).toLocaleString()}
+                          </time>
+                        </span>
+                      )}
                       {canUseEngineering &&
+                        !wait.outcome &&
                         (!wait.deliveryStatus ||
                           wait.deliveryStatus === "retrying") && (
                           <Button

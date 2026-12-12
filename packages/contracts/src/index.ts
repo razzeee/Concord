@@ -250,12 +250,25 @@ export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type WorkbenchWatchTarget = z.infer<typeof workbenchWatchTargetSchema>;
+export const childWaitOutcomeSchema = z.enum([
+  "Cancelled",
+  "Needs input",
+  "Finished",
+  "Failed",
+  "Timed out",
+  "Wait ended",
+]);
+export type ChildWaitOutcome = z.infer<typeof childWaitOutcomeSchema>;
 export const workbenchWaitSchema = z.strictObject({
   deliveryStatus: z
     .enum(["delivering", "retrying", "failed", "missing_journal"])
     .optional(),
   id: idSchema,
   childNumber: z.int().positive().optional(),
+  childTitle: z.string().optional(),
+  actorName: z.string(),
+  outcome: childWaitOutcomeSchema.optional(),
+  cancelledBy: z.string().optional(),
   label: z.string().optional(),
   actorId: idSchema,
   deadline: z.iso.datetime(),
