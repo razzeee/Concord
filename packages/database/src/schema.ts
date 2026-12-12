@@ -2870,6 +2870,7 @@ export const workbenchWatches = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     target: jsonb("target").$type<WorkbenchWatchTarget>().notNull(),
     parkedTaskId: text("parked_task_id"),
+    retrying: boolean("retrying").notNull().default(false),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     nextCheckAt: timestamp("next_check_at", {
       withTimezone: true,

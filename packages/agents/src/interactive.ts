@@ -2603,6 +2603,10 @@ export const MAX_MCP_TOOL_OUTPUT_BYTES = 20_480;
 
 const TOOL_SECRET_PATTERNS: Array<{ pattern: RegExp; replacement: string }> = [
   {
+    pattern: /concord_(?:pat|mcp)_[A-Za-z0-9._~-]+/gi,
+    replacement: "[REDACTED]",
+  },
+  {
     pattern: /\b(PRIVATE-TOKEN|JOB-TOKEN|DEPLOY-TOKEN):[ \t]*[^\s"',}]+/gi,
     replacement: "$1: [REDACTED]",
   },
@@ -2642,6 +2646,10 @@ function sliceUtf8Bytes(text: string, maxBytes: number): string {
     end -= 1;
   }
   return buf.subarray(0, end).toString("utf8");
+}
+
+function cancelledWait() {
+  return { output: [{ type: "text" as const, text: "Wait cancelled." }] };
 }
 
 function boundMcpContent(
@@ -2783,11 +2791,7 @@ export function createConcordMcpExtension(
                         deadline,
                       }))
                     )
-                      return {
-                        output: [
-                          { type: "text" as const, text: "Wait cancelled." },
-                        ],
-                      };
+                      return cancelledWait();
                   }
                   if (child)
                     await subscribe?.(api.taskId, String(input.threadId), key);
@@ -2822,9 +2826,7 @@ export function createConcordMcpExtension(
             if (child) {
               const id = await api.memo<string>("child_wait", context);
               if (id && (await mcp.finishChildWait?.(id, false)))
-                return {
-                  output: [{ type: "text" as const, text: "Wait cancelled." }],
-                };
+                return cancelledWait();
             }
             return {
               output: boundMcpContent(result.content),

@@ -1,0 +1,1 @@
+ALTER TABLE "workbench_watches" ADD COLUMN "retrying" boolean DEFAULT false NOT NULL;

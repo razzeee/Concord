@@ -30,7 +30,7 @@ for (const theme of ["light", "dark"] as const)
         route.request().method() === "POST"
       ) {
         waiting = false;
-        return route.fulfill({ json: { cancelled: true } });
+        return route.fulfill({ json: { cancelled: theme === "dark" } });
       }
       const responses: Record<string, unknown> = {
         "/api/account/theme": { themePreference: "system" },
@@ -82,8 +82,16 @@ for (const theme of ["light", "dark"] as const)
                 {
                   id: workspaceId,
                   childNumber: 2,
+                  deliveryStatus: theme === "dark" ? "retrying" : undefined,
                   actorId: workspaceId,
                   deadline: new Date(Date.now() + 60000).toISOString(),
+                },
+                {
+                  id: thread.id,
+                  label: "checks on billing/web PR #8",
+                  actorId: workspaceId,
+                  deliveryStatus: "failed",
+                  deadline: new Date().toISOString(),
                 },
               ]
             : [],
@@ -128,8 +136,23 @@ for (const theme of ["light", "dark"] as const)
     await expect(linked).toBeVisible();
     const child = page.getByRole("link", { name: "thread #2" });
     await expect(child).toHaveAttribute("href", "/billing/workbench/2");
+    if (theme === "dark")
+      await expect(page.getByText(/will retry until/)).toBeVisible();
+    await expect(
+      page.getByText(
+        "Notification for checks on billing/web PR #8 failed. Start a new wait.",
+      ),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Cancel wait" }).click();
     await expect(child).toHaveCount(0);
+    if (theme === "light") {
+      const notice = page.getByText(
+        "The wait changed before you could cancel it.",
+      );
+      await expect(notice).toBeVisible();
+      await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+      await expect(notice).toHaveCount(0);
+    }
     await expect(page).toHaveURL(/\/billing\/workbench\/1$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(page.getByRole("cell", { name: "Cart" })).toBeVisible();

@@ -28,9 +28,15 @@ import {
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Watch = typeof watches.$inferSelect;
+const cancelledOutcome = "Cancelled";
+const endedOutcome = "Wait ended";
+const deliveryFailure = "Notification could not be delivered.";
+export const accessChanged = "Access changed";
+const missingJournal =
+  "Restore the missing Workbench journal before resuming the wait.";
 export class MissingWaitJournal extends Error {
   constructor() {
-    super("Restore the missing Workbench journal before resuming the wait.");
+    super(missingJournal);
   }
 }
 export function requireWaitJournal(storagePath: string) {
@@ -89,6 +95,7 @@ export async function activeWaits(
   workspaceId: string,
   actorId: string,
   delivery: boolean,
+  authorize: (target: Watch["target"]) => Promise<boolean>,
 ) {
   const rows = await db
     .select({
@@ -99,6 +106,9 @@ export async function activeWaits(
       repository: repositoryConnections.fullName,
       actorId: watches.actorId,
       expiresAt: watches.expiresAt,
+      outcome: watches.outcome,
+      retrying: watches.retrying,
+      nextCheckAt: watches.nextCheckAt,
     })
     .from(watches)
     .leftJoin(
@@ -134,12 +144,13 @@ export async function activeWaits(
     .where(
       and(
         eq(watches.threadId, threadId),
-        isNull(watches.outcome),
+        isNull(watches.deliveredAt),
+        sql`(${watches.nextCheckAt} is not null or (${watches.outcome} in (${deliveryFailure}, ${missingJournal}, ${accessChanged}) and ${watches.expiresAt} > now() - interval '1 day'))`,
         sql`(${workspaceAgentProfiles.id} is not null or ${analysisSessions.id} is not null or (${delivery} and ${repositoryConnections.id} is not null))`,
       ),
     )
     .orderBy(asc(watches.expiresAt));
-  return rows.map(
+  return (await authorizedWatches(rows, authorize)).map(
     ({
       id,
       target,
@@ -148,8 +159,22 @@ export async function activeWaits(
       repository,
       actorId,
       expiresAt,
+      outcome,
+      retrying,
+      nextCheckAt,
     }) => ({
       id,
+      ...(outcome
+        ? {
+            deliveryStatus: nextCheckAt
+              ? retrying
+                ? ("retrying" as const)
+                : ("delivering" as const)
+              : outcome === missingJournal
+                ? ("missing_journal" as const)
+                : ("failed" as const),
+          }
+        : {}),
       actorId,
       deadline: expiresAt.toISOString(),
       ...(target.kind === "thread"
@@ -163,6 +188,20 @@ export async function activeWaits(
     }),
   );
 }
+export async function authorizedWatches<T extends Pick<Watch, "target">>(
+  rows: T[],
+  authorize: (target: Watch["target"]) => Promise<boolean>,
+) {
+  const permissions = new Map<string, boolean>();
+  const visible: T[] = [];
+  for (const row of rows) {
+    const key = JSON.stringify(row.target);
+    if (!permissions.has(key))
+      permissions.set(key, await authorize(row.target));
+    if (permissions.get(key)) visible.push(row);
+  }
+  return visible;
+}
 
 export async function cancelWatch(
   db: Pick<Database, "update">,
@@ -172,13 +211,15 @@ export async function cancelWatch(
 ) {
   const rows = await db
     .update(watches)
-    .set({ outcome: "Cancelled", nextCheckAt: null })
+    .set({ outcome: cancelledOutcome, nextCheckAt: null, retrying: false })
     .where(
       and(
         eq(watches.threadId, threadId),
         eq(watches.id, id),
         scope,
-        isNull(watches.outcome),
+        isNull(watches.deliveredAt),
+        isNotNull(watches.nextCheckAt),
+        sql`(${watches.outcome} is null or ${watches.retrying})`,
       ),
     )
     .returning();
@@ -224,13 +265,13 @@ export function childWaitStore(
           ),
         );
       if (!row) throw new Error("Wait identity changed");
-      return row.outcome !== "Cancelled";
+      return row.outcome !== cancelledOutcome;
     },
     async finishChildWait(id: string, cancelled: boolean) {
       const updated = await db
         .update(watches)
         .set({
-          outcome: cancelled ? "Cancelled" : "Wait ended",
+          outcome: cancelled ? cancelledOutcome : endedOutcome,
           nextCheckAt: null,
         })
         .where(
@@ -248,7 +289,7 @@ export function childWaitStore(
         .select({ outcome: watches.outcome })
         .from(watches)
         .where(and(eq(watches.id, id), eq(watches.threadId, threadId)));
-      return row?.outcome === "Cancelled";
+      return row?.outcome === cancelledOutcome;
     },
   };
 }
@@ -427,7 +468,12 @@ export function issueStore(
 export async function checkWatches(
   db: Database,
   inspect: (watch: Watch) => Promise<string | null>,
-  deliver: (watch: Watch, outcome: string) => Promise<boolean>,
+  deliver: (
+    watch: Watch & { retryDeadline: Date | null },
+    outcome: string,
+  ) => Promise<{ delivered: false } | { delivered: true; outcome: string }>,
+  notify?: (threadId: string) => void,
+  alreadySubmitted?: (watch: Watch) => Promise<boolean>,
 ) {
   const pending = await db
     .select()
@@ -437,6 +483,7 @@ export async function checkWatches(
     )
     .orderBy(asc(watches.nextCheckAt))
     .limit(10);
+  const failures: unknown[] = [];
   for (const item of pending) {
     const lease = new Date(Date.now() + 90000);
     const [claimed] = await db
@@ -451,6 +498,18 @@ export async function checkWatches(
       )
       .returning();
     if (!claimed) continue;
+    if (
+      claimed.outcome &&
+      !claimed.parkedTaskId &&
+      (await alreadySubmitted?.(claimed))
+    ) {
+      await db
+        .update(watches)
+        .set({ deliveredAt: new Date(), retrying: false, nextCheckAt: null })
+        .where(and(eq(watches.id, claimed.id), eq(watches.nextCheckAt, lease)));
+      notify?.(claimed.threadId);
+      continue;
+    }
     const outcome =
       (claimed.target.kind === "pull_request" ? null : claimed.outcome) ??
       (claimed.expiresAt <= new Date()
@@ -465,27 +524,42 @@ export async function checkWatches(
       eq(watches.nextCheckAt, lease),
       isNull(watches.deliveredAt),
     );
+    const retryDeadline = claimed.outcome !== null ? claimed.expiresAt : null;
+    if (retryDeadline && retryDeadline <= new Date()) {
+      await db
+        .update(watches)
+        .set({ retrying: false, nextCheckAt: null, outcome: deliveryFailure })
+        .where(ownsLease);
+      notify?.(claimed.threadId);
+      continue;
+    }
     if (!outcome) {
       await db
         .update(watches)
-        .set({ outcome: null, nextCheckAt: new Date(Date.now() + 30000) })
+        .set({
+          outcome: null,
+          retrying: false,
+          nextCheckAt: new Date(Date.now() + 30000),
+        })
         .where(ownsLease);
+      if (claimed.outcome) notify?.(claimed.threadId);
       continue;
     }
     const [ready] = await db
       .update(watches)
-      .set({ outcome })
+      .set({ outcome, retrying: false })
       .where(ownsLease)
       .returning();
     if (!ready) continue;
+    notify?.(ready.threadId);
     try {
-      const delivered = await deliver(ready, outcome);
+      const delivery = await deliver({ ...ready, retryDeadline }, outcome);
       await db
         .update(watches)
         .set(
-          delivered
-            ? { deliveredAt: new Date() }
-            : { outcome: "Access changed", nextCheckAt: null },
+          delivery.delivered
+            ? { deliveredAt: new Date(), outcome: delivery.outcome }
+            : { outcome: accessChanged, nextCheckAt: null },
         )
         .where(ownsLease);
     } catch (error) {
@@ -500,11 +574,29 @@ export async function checkWatches(
             outcome:
               error instanceof MissingWaitJournal
                 ? error.message
-                : "Notification could not be delivered.",
+                : deliveryFailure,
+          })
+          .where(ownsLease);
+      } else {
+        await db
+          .update(watches)
+          .set({
+            retrying: true,
+            nextCheckAt: new Date(
+              Math.min(Date.now() + 10000, ready.expiresAt.getTime()),
+            ),
           })
           .where(ownsLease);
       }
-      throw error;
+      failures.push(error);
+    } finally {
+      notify?.(ready.threadId);
     }
   }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length)
+    throw new AggregateError(
+      failures,
+      "Workbench notifications failed. Check delivery status in the affected threads.",
+    );
 }

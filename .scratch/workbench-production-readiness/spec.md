@@ -4,7 +4,7 @@ Status: ready-for-agent
 
 ## Problem Statement
 
-I can ask a Workbench agent to follow a pull request, delegate work and prepare changes. I still have to leave the thread to supply a private value or explore a preview. A scripted screenshot tied to a Story cannot replace an exploratory session. When several people act at once, a service restarts or Forgejo loses a response, I need to know what actually happened before I retry.
+I can ask a Workbench agent to follow a pull request, delegate work and prepare changes. I still have to leave the thread to supply a private value or explore a preview. A scripted screenshot tied to a Story cannot replace an exploratory session. After a restart or a lost Forgejo response, I need to see which actions succeeded before I retry.
 
 ## Solution
 

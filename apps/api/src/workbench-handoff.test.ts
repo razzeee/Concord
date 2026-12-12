@@ -34,16 +34,48 @@ test("a handoff pins the preview and preserves unrelated target changes on impor
     const id = randomUUID();
     const run = (opts: { applyDigest?: string; reverseDigest?: string } = {}) =>
       handoff(source, target, base, id, { ...input, ...opts });
-    await writeFile(join(source, "feature"), "password=fixture\n");
+    for (const key of [
+      "password",
+      "token",
+      "client_secret",
+      "session",
+      "cookies",
+    ]) {
+      await writeFile(join(source, "feature"), `${key}=fixture\n`);
+      await expect(run()).rejects.toThrow("without credentials");
+    }
+    await writeFile(join(source, "feature"), "Cookie: session=fixture\n");
+    await expect(run()).rejects.toThrow("without credentials");
+    await writeFile(join(source, "feature"), "界".repeat(8000));
+    await expect(run()).rejects.toThrow("without credentials");
+    await writeFile(
+      join(source, "feature"),
+      "example.test\tTRUE\t/\tTRUE\t0\tid\tfixture\n",
+    );
     await expect(run()).rejects.toThrow("without credentials");
     await writeFile(join(source, "feature"), "first\n");
     const preview = await run();
+    git(
+      "-C",
+      source,
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "new revision",
+      "--allow-empty",
+    );
+    await expect(run({ applyDigest: preview.digest })).rejects.toThrow(
+      "changed",
+    );
     await writeFile(join(source, "feature"), "second\n");
     await expect(run({ applyDigest: preview.digest })).rejects.toThrow(
       "changed",
     );
     expect(await readFile(join(target, "feature"), "utf8")).toBe("base\n");
-    const { digest: reverseDigest } = await run({
+    const { reverseDigest } = await run({
       applyDigest: (await run()).digest,
     });
     expect(await readFile(join(target, "feature"), "utf8")).toBe("second\n");
@@ -52,13 +84,17 @@ test("a handoff pins the preview and preserves unrelated target changes on impor
       "changed",
     );
     await run({
-      reverseDigest,
-      applyDigest: (await run({ reverseDigest })).digest,
+      reverseDigest: reverseDigest!,
+      applyDigest: (await run({ reverseDigest: reverseDigest! })).digest,
     });
     expect(await readFile(join(target, "feature"), "utf8")).toBe("base\n");
     expect(await readFile(join(target, "other"), "utf8")).toBe("keep");
     input.paths = ["new.txt"];
     await writeFile(join(source, "new.txt"), "new\n");
+    const excludes = join(target, ".git", "info", "exclude");
+    await writeFile(excludes, "new.txt\n");
+    await expect(run()).rejects.toThrow("ignores");
+    await writeFile(excludes, "");
     const added = await run();
     await expect(
       handoff(
@@ -75,10 +111,13 @@ test("a handoff pins the preview and preserves unrelated target changes on impor
     await expect(readFile(join(target, "new.txt"))).rejects.toMatchObject({
       code: "ENOENT",
     });
-    await run({ applyDigest: added.digest });
+    const imported = await run({ applyDigest: added.digest });
     expect(await readFile(join(target, "new.txt"), "utf8")).toBe("new\n");
-    const undo = await run({ reverseDigest: added.digest });
-    await run({ reverseDigest: added.digest, applyDigest: undo.digest });
+    const undo = await run({ reverseDigest: imported.reverseDigest! });
+    await run({
+      reverseDigest: imported.reverseDigest!,
+      applyDigest: undo.digest,
+    });
     await expect(readFile(join(target, "new.txt"))).rejects.toMatchObject({
       code: "ENOENT",
     });

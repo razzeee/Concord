@@ -6,7 +6,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { commitShaSchema, idSchema } from "@concord/contracts";
-import { redactToolSecrets } from "@concord/agents/interactive";
+import {
+  MAX_MCP_TOOL_OUTPUT_BYTES,
+  redactToolSecrets,
+} from "@concord/agents/interactive";
 import {
   interactiveThreads as threads,
   repositoryConnections as repositories,
@@ -78,7 +81,10 @@ const filePath = z
   .refine(
     (path) =>
       !path.split("/").some((part) => !part || part.startsWith(".")) &&
-      !/\.(pem|key|p12|env)$/i.test(path),
+      !/\.(pem|key|p12|pfx|env|jks|keystore|kdbx|sqlite|db)$/i.test(path) &&
+      !/(?:^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)|(?:[a-z0-9_-]+[._-])?(?:sessions?|cookies?|credentials?|secrets?|tokens?|auth|passwords?|netrc|pgpass|htpasswd|kubeconfig|storage[-_]?state))(?:[._/-]|$)/i.test(
+        path,
+      ),
   );
 export const handoffInput = z.strictObject({
   sourceThreadId: idSchema,
@@ -187,13 +193,17 @@ export async function handoffSources(
   return sources;
 }
 
+type HandoffAudit = (receipt: {
+  digest: string;
+  reverse: boolean;
+}) => Promise<unknown>;
 export async function handoff(
   source: string,
   target: string,
   base: string,
   targetId: string,
   input: z.infer<typeof handoffInput>,
-  audit?: (receipt: { digest: string; reverse: boolean }) => Promise<unknown>,
+  audit?: HandoffAudit,
 ) {
   commitShaSchema.parse(base);
   const run = async (cwd: string, ...args: string[]) =>
@@ -204,7 +214,6 @@ export async function handoff(
         timeout: 15000,
       })
     ).stdout;
-  const head = (await run(target, "rev-parse", "HEAD")).trim();
   const diffArgs = [
     "diff",
     "--full-index",
@@ -217,7 +226,7 @@ export async function handoff(
   ];
   const reverse = !!input.reverseDigest;
   const from = reverse ? target : source;
-  const { patch, names } = await previewTree(from, base, input.paths);
+  const { patch, names, head } = await previewTree(from, base, input.paths);
   if (
     names.length !== input.paths.length ||
     names.some(
@@ -226,44 +235,70 @@ export async function handoff(
     ) ||
     !patch ||
     redactToolSecrets(patch) !== patch ||
-    /-----BEGIN [\w ]*PRIVATE KEY-----|\b(?:password|secret|api[_-]?key|access[_-]?token)\b["']?\s*[:=]\s*["']?\S+/i.test(
+    /^[+ -][^:\s]+:(?:\*|\d+):[^:\s]+:[^:\s]+:\S+/m.test(patch) ||
+    /\b(?:password|passwd|authorization|token|secret|api[_-]?key)\s+\S+/i.test(
+      patch,
+    ) ||
+    /-----BEGIN [\w ]*PRIVATE KEY-----|\b[a-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|cookies?|authorization|session(?:[_-]?id)?|credentials?)\b["']?\s*[:=]\s*["']?\S+/i.test(
       patch,
     ) ||
     patch.includes("\uFFFD") ||
-    patch.length > 15000 ||
+    Buffer.byteLength(JSON.stringify(patch)) >
+      MAX_MCP_TOOL_OUTPUT_BYTES - 2048 ||
+    /^(?:[+ -])?(?:#HttpOnly_)?[^\t\r\n]+\t(?:TRUE|FALSE)\t[^\t\r\n]*\t(?:TRUE|FALSE)\t\d+\t/im.test(
+      patch,
+    ) ||
     /^(?:Binary files |(?:new file |deleted file |old |new )?mode (?:120|160)|index .* (?:120|160))/m.test(
       patch,
     )
   )
     throw new Error("Choose changed text files without credentials.");
-  const current = reverse
-    ? (await previewTree(target, base, input.paths)).patch
-    : await run(target, ...diffArgs);
-  if (
-    head !== base ||
-    current !== (reverse ? patch : "") ||
-    (
-      await run(
-        target,
-        "diff",
-        "--cached",
-        "--name-only",
-        base,
-        "--",
-        ...input.paths,
-      )
-    ).trim()
-  )
-    throw new Error("The target has conflicting changes or a different base.");
-  const fingerprint = (undo: boolean) =>
+  async function checkTarget() {
+    const ignored = await git("git", ["check-ignore", "--", ...input.paths], {
+      cwd: target,
+      timeout: 15000,
+    }).then(
+      () => true,
+      (error) => {
+        if (error.code === 1) return false;
+        throw error;
+      },
+    );
+    if (ignored) throw new Error("The target ignores a selected file.");
+    const head = (await run(target, "rev-parse", "HEAD")).trim();
+    const current = reverse
+      ? (await previewTree(target, base, input.paths)).patch
+      : await run(target, ...diffArgs);
+    if (
+      head !== base ||
+      current !== (reverse ? patch : "") ||
+      (
+        await run(
+          target,
+          "diff",
+          "--cached",
+          "--name-only",
+          base,
+          "--",
+          ...input.paths,
+        )
+      ).trim()
+    )
+      throw new Error(
+        "The target has conflicting changes or a different base.",
+      );
+  }
+  await checkTarget();
+  const fingerprint = (revision: string) =>
     createHash("sha256")
       .update(
-        JSON.stringify([input.sourceThreadId, targetId, base, undo, patch]),
+        JSON.stringify([input.sourceThreadId, targetId, base, revision, patch]),
       )
       .digest("hex");
-  if (reverse && input.reverseDigest !== fingerprint(false))
+  const reverseDigest = fingerprint("imported");
+  if (reverse && input.reverseDigest !== reverseDigest)
     throw new Error("The imported files have changed.");
-  const digest = fingerprint(reverse);
+  const digest = fingerprint(reverse ? "undo" : head);
   if (input.applyDigest && input.applyDigest !== digest)
     throw new Error("The handoff changed. Preview it again.");
   const dir = await mkdtemp(join(tmpdir(), "concord-handoff-"));
@@ -277,11 +312,12 @@ export async function handoff(
     ];
     await run(target, ...args, "--check", file);
     if (input.applyDigest) {
-      if (
-        !reverse &&
-        (await previewTree(source, base, input.paths)).patch !== patch
-      )
-        throw new Error("Source changed during handoff.");
+      if (!reverse) {
+        const latest = await previewTree(source, base, input.paths);
+        if (latest.head !== head || latest.patch !== patch)
+          throw new Error("Source changed during handoff.");
+      }
+      await checkTarget();
       await run(target, ...args, file);
       try {
         await audit?.({ digest, reverse });
@@ -298,6 +334,8 @@ export async function handoff(
     }
     return {
       applied: !!input.applyDigest,
+      head,
+      ...(!reverse && input.applyDigest ? { reverseDigest } : {}),
       digest,
       base,
       patch,
@@ -313,7 +351,7 @@ export function lockedHandoff(
   target: typeof threads.$inferSelect,
   base: string,
   input: z.infer<typeof handoffInput>,
-  audit?: (receipt: { digest: string; reverse: boolean }) => Promise<unknown>,
+  audit?: HandoffAudit,
 ) {
   const [first, second] =
     origin.id < target.id ? [origin, target] : [target, origin];

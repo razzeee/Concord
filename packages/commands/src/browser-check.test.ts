@@ -5,6 +5,9 @@ import {
   draftPreviewExpectation,
   previewScreenshotAction,
   previewStepsAction,
+  previewStepsSchema,
+  matchesCheckProposal,
+  isPreviewScreenshot,
   previewScreenshotExpectation,
 } from "@concord/contracts";
 import { collectBrowserCheck } from "./browser-check.js";
@@ -26,6 +29,34 @@ const check = {
     height: 844,
   },
 };
+test("the screenshot step budget includes the serialized confirmation", () => {
+  expect(
+    previewStepsSchema.safeParse(
+      Array(10).fill({ action: "click", text: "x".repeat(100) }),
+    ).success,
+  ).toBe(false);
+});
+test("stored screenshot steps keep their confirmation after JSONB reorders keys", () => {
+  const steps = [{ action: "click" as const, text: "Open" }];
+  const submitted = {
+    ...check.proposal,
+    action: previewStepsAction(steps),
+    expected: previewScreenshotExpectation,
+    steps,
+  };
+  const stored = {
+    ...submitted,
+    steps: [{ text: "Open", action: "click" as const }],
+  };
+  expect(isPreviewScreenshot(stored)).toBe(true);
+  expect(matchesCheckProposal(stored, submitted)).toBe(true);
+  expect(
+    matchesCheckProposal(stored, {
+      ...submitted,
+      steps: [{ action: "click", text: "Close" }],
+    }),
+  ).toBe(false);
+});
 const record = {
   id: check.id,
   revision: check.proposal.application.revision,

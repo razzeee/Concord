@@ -1,5 +1,6 @@
 import {
   followupTools,
+  accessChanged,
   followupSchemas,
   checkWatches,
   watchStore,
@@ -8,6 +9,7 @@ import {
   childWaitStore,
   requireWaitJournal,
   activeWaits,
+  authorizedWatches,
   cancelWatch,
   visibleIssueLinks,
 } from "./workbench-followups.js";
@@ -60,12 +62,11 @@ import {
 } from "./workbench-search.js";
 import { Readable } from "node:stream";
 import { readFile } from "node:fs/promises";
+import { fileTools, prepareWorkbenchFile } from "./workbench-files.js";
 import {
   reportFrame,
   reportType,
-  fileTools,
   storedReport,
-  prepareWorkbenchFile,
   reportPolicy,
 } from "./workbench-reports.js";
 import { parsePositiveResourceNumber } from "./resource-number.js";
@@ -331,6 +332,7 @@ import {
   readInteractiveSubmissionId,
   readInteractiveEntryContext,
   readInteractiveRunBusy,
+  MAX_MCP_TOOL_OUTPUT_BYTES,
   readWorkbenchCommandsToResume,
   readInteractiveSubmissionReceipt,
   readInteractiveSubmittedEntry,
@@ -5354,12 +5356,17 @@ export function registerPlatformExtensionRoutes(
 
   // ==================== 2E. LIST FORGEJO PULL REQUESTS ====================
 
+  async function forgejoRepository(
+    workspaceId: string,
+    selection: ReviewSource,
+  ) {
+    const repository = await deliveryRepository(workspaceId, selection);
+    return repository?.forge.provider === "forgejo" ? repository : null;
+  }
   function forgeClient({
     forge,
     fullName,
-  }: NonNullable<Awaited<ReturnType<typeof deliveryRepository>>>) {
-    if (forge.provider !== "forgejo")
-      throw new Error("Select a Forgejo repository.");
+  }: NonNullable<Awaited<ReturnType<typeof forgejoRepository>>>) {
     const { token } = decryptRepositoryCredential(
       forge.apiTokenEncrypted,
       options.encryptionKey,
@@ -8004,19 +8011,25 @@ export function registerPlatformExtensionRoutes(
     }
   }
 
+  async function checkJournalProfiles(
+    ctx: { workspaceId: string; user: { id: string } },
+    thread: typeof interactiveThreads.$inferSelect,
+  ) {
+    const current = await requireReadableThreadProfile(ctx, thread);
+    await requireReadableActiveProfile(
+      ctx,
+      current,
+      await getCachedInteractiveSession(thread.id),
+    );
+    return current;
+  }
   async function requireReadableJournalThread(
     ctx: { workspaceId: string; user: { id: string } },
     thread: typeof interactiveThreads.$inferSelect,
   ) {
-    return withThreadMutation(thread.id, async () => {
-      const current = await requireReadableThreadProfile(ctx, thread);
-      await requireReadableActiveProfile(
-        ctx,
-        current,
-        await getCachedInteractiveSession(thread.id),
-      );
-      return current;
-    });
+    return withThreadMutation(thread.id, () =>
+      checkJournalProfiles(ctx, thread),
+    );
   }
 
   async function resolveInteractiveContext(
@@ -13056,7 +13069,7 @@ export function registerPlatformExtensionRoutes(
     {
       name: "handoff_worktree_changes",
       description:
-        "Preview selected text files in another thread with the same base revision. Pass the returned digest as applyDigest to import them here. To undo, preview with the original digest as reverseDigest and apply the new digest.",
+        "Preview selected text files in another thread with the same base revision. Pass the returned digest as applyDigest to import them here. To undo, preview with the reverseDigest returned by the import and apply the new digest.",
       inputSchema: z.toJSONSchema(handoffInput),
     },
     ...fileTools,
@@ -13774,6 +13787,340 @@ export function registerPlatformExtensionRoutes(
     })
     .strict();
 
+  const respond = (data: unknown): McpToolResult => ({ ok: true, data });
+  const fail = (code: number, message: string): McpToolResult => ({
+    ok: false,
+    code,
+    message,
+  });
+
+  type WorkbenchSource = Extract<McpExecutionSource, { kind: "workbench" }>;
+  async function canReadWatchTarget(
+    ctx: WorkspaceActorContext,
+    target: (typeof workbenchWatches.$inferSelect)["target"],
+  ) {
+    try {
+      if (target.kind === "analysis")
+        return !!(await watchedAnalysis(ctx, target.sessionId));
+      if (target.kind === "pull_request")
+        return !!(await forgejoRepository(ctx.workspaceId, target));
+      await checkJournalProfiles(
+        ctx,
+        await findWorkspaceThread(ctx.workspaceId, target.threadId),
+      );
+      return true;
+    } catch (error) {
+      if (error instanceof ExtensionHttpError || error instanceof DeliveryError)
+        return false;
+      throw error;
+    }
+  }
+  async function executeFollowup(
+    ctx: WorkspaceActorContext,
+    source: WorkbenchSource,
+    toolName: string,
+    args: Record<string, unknown>,
+    requestId: string,
+  ): Promise<McpToolResult> {
+    const threadId = source.threadId;
+    const delivery =
+      decideWorkspaceAction(
+        ctx.access.roles,
+        ctx.access.capabilities,
+        "delivery.use",
+        ctx.access.archived,
+      ).outcome === "allow";
+    const watches = watchStore(db, threadId, ctx.user.id, delivery);
+    if (toolName === "list_workbench_watches") {
+      return respond(
+        await authorizedWatches(await watches.list(), (target) =>
+          canReadWatchTarget(ctx, target),
+        ),
+      );
+    }
+    if (toolName === "cancel_workbench_watch") {
+      const result = await watches.cancel(
+        followupSchemas.cancel_workbench_watch.parse(args).watchId,
+      );
+      notifyThreadUpdated(threadId);
+      return respond(result);
+    }
+    if (toolName === "watch_workbench_task") {
+      const {
+        target,
+        timeoutMinutes,
+        requestId: watchId,
+      } = followupSchemas.watch_workbench_task.parse(args);
+      if (target.kind === "thread") {
+        if (target.threadId === threadId)
+          return fail(-32602, "Choose a different thread.");
+        await requireReadableJournalThread(
+          ctx,
+          await findWorkspaceThread(ctx.workspaceId, target.threadId),
+        );
+      } else if (target.kind === "analysis") {
+        if (!(await watchedAnalysis(ctx, target.sessionId)))
+          return fail(-32004, "Analysis unavailable.");
+      } else if (!delivery || !(await canReadWatchTarget(ctx, target)))
+        return fail(-32001, "Select an accessible repository.");
+      const created = await watches.create(target, timeoutMinutes, watchId);
+      notifyThreadUpdated(threadId);
+      return respond(created);
+    }
+    if (!delivery) return fail(-32001, "Delivery permission required");
+    const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
+    const issues = issueStore(
+      db,
+      threadId,
+      ctx.user.id,
+      ctx.workspaceId,
+      requestId,
+    );
+    if (toolName === "list_thread_issues")
+      return respond({
+        storyArtifactId: thread.storyArtifactId,
+        issues: await issues.list(),
+      });
+    const link = followupSchemas.link_issue.parse(args);
+    if (toolName === "unlink_issue") {
+      await issues.remove(link);
+    } else {
+      const repository = await forgejoRepository(ctx.workspaceId, link);
+      if (!repository) return fail(-32004, "Choose a Forgejo repository.");
+      await forgeClient(repository)("get_issue", link).catch(() => {
+        throw new ExtensionHttpError(
+          404,
+          "issue_unavailable",
+          "Issue unavailable",
+        );
+      });
+      await issues.add(link);
+    }
+    notifyThreadUpdated(threadId);
+    return respond({
+      threadId,
+      ...link,
+      linked: toolName === "link_issue",
+      storyArtifactId: thread.storyArtifactId,
+    });
+  }
+  async function executeHandoff(
+    ctx: WorkspaceActorContext,
+    source: WorkbenchSource,
+    toolName: string,
+    args: Record<string, unknown>,
+    requestId: string,
+  ): Promise<McpToolResult> {
+    if (toolName === "list_handoff_sources") {
+      const target = await requireReadableJournalThread(
+        ctx,
+        await findWorkspaceThread(ctx.workspaceId, source.threadId),
+      );
+      assertThreadActive(target);
+      return respond(
+        await handoffSources(db, target, ctx.user.id, (thread) =>
+          requireReadableJournalThread(ctx, thread),
+        ),
+      );
+    }
+    {
+      const input = handoffInput.parse(args);
+      if (input.sourceThreadId === source.threadId)
+        return fail(-32602, "Choose a different source thread.");
+      const origin = await requireReadableJournalThread(
+        ctx,
+        await findWorkspaceThread(ctx.workspaceId, input.sourceThreadId),
+      );
+      const target = await requireReadableJournalThread(
+        ctx,
+        await findWorkspaceThread(ctx.workspaceId, source.threadId),
+      );
+      assertThreadActive(target);
+      if (
+        !origin.applicationConnectionId ||
+        origin.applicationConnectionId !== target.applicationConnectionId ||
+        !origin.applicationSourceGeneration ||
+        origin.applicationSourceGeneration !==
+          target.applicationSourceGeneration ||
+        !origin.baseRevision ||
+        origin.baseRevision !== target.baseRevision
+      )
+        return fail(
+          -32602,
+          "Choose threads with the same repository generation and base revision.",
+        );
+      try {
+        const base = origin.baseRevision;
+        const slug = await loadWorkspaceSlug(ctx.workspaceId);
+        const result = await lockedHandoff(
+          origin,
+          target,
+          base,
+          input,
+          (result) =>
+            db.transaction((tx) =>
+              recordAudit(tx, {
+                workspaceId: ctx.workspaceId,
+                actorId: ctx.user.id,
+                action: "workbench.handoff",
+                targetType: "workbench_thread",
+                targetId: target.id,
+                requestId,
+                outcome: "succeeded",
+                metadata: {
+                  sourceThreadId: origin.id,
+                  digest: result.digest,
+                  reverse: result.reverse,
+                },
+              }),
+            ),
+        );
+        if (result.applied) {
+          notifyThreadUpdated(target.id);
+          notifyThreadUpdated(origin.id);
+        }
+        return respond({
+          ...result,
+          sourceUrl: formatWorkbenchThreadUrl(slug, origin.number),
+          targetUrl: formatWorkbenchThreadUrl(slug, target.number),
+        });
+      } catch {
+        return fail(
+          -32000,
+          "Cannot apply this handoff. Check the base, selected files and target changes, then preview again.",
+        );
+      }
+    }
+  }
+  async function executeWorkspaceAction(
+    ctx: WorkspaceActorContext,
+    source: WorkbenchSource,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolResult> {
+    const action = workbenchActions.get(toolName);
+    if (!action) return fail(-32601, "Unknown workspace action");
+    if (toolName === "push_workbench_pull_request") {
+      if (
+        decideWorkspaceAction(
+          ctx.access.roles,
+          ctx.access.capabilities,
+          "engineering.use",
+          ctx.access.archived,
+        ).outcome !== "allow"
+      )
+        return fail(-32001, "Engineering permission required.");
+      const thread = await requireReadableJournalThread(
+        ctx,
+        await findWorkspaceThread(ctx.workspaceId, source.threadId),
+      );
+      assertThreadActive(thread);
+      const { applyDigest, ...description } = pushInput.parse(args);
+      const { codeRepo, existingPr } = await threadPullRequestSource(thread);
+      const branch = thread.reviewHandoff
+        ? reviewPushBranch(codeRepo, existingPr)
+        : thread.branch;
+      if (!branch || !thread.baseRevision)
+        return fail(
+          -32602,
+          "Choose a thread with a push branch and base revision.",
+        );
+      const { pin, proposal, digest, names, patch } = await previewPush(
+        { ...thread, baseRevision: thread.baseRevision },
+        codeRepo,
+        branch,
+        existingPr?.headSha ?? null,
+        description,
+      );
+      if (!applyDigest) {
+        const preview = { ...proposal, digest, names, patch, partial: false };
+        while (
+          Buffer.byteLength(JSON.stringify(preview, null, 2)) >
+          MAX_MCP_TOOL_OUTPUT_BYTES
+        ) {
+          if (!preview.patch.length)
+            return fail(
+              -32602,
+              "Reduce the number of files or shorten the pull request description.",
+            );
+          preview.patch = preview.patch.slice(
+            0,
+            Math.floor(preview.patch.length * 0.75),
+          );
+          preview.partial = true;
+        }
+        return respond(preview);
+      }
+      if (applyDigest !== digest)
+        return fail(-32602, "The push changed. Preview it again.");
+      return await action.run(
+        app,
+        ctx.workspaceId,
+        thread.id,
+        source.actor,
+        args,
+        pin,
+      );
+    }
+    const result = await action.run(
+      app,
+      ctx.workspaceId,
+      source.threadId,
+      source.actor,
+      args,
+    );
+    if (result.ok && toolName.endsWith("_context_draft")) {
+      const draft = z
+        .object({ number: z.int().positive() })
+        .safeParse(result.data);
+      if (draft.success)
+        return respond({
+          draft: result.data,
+          reviewUrl: new URL(
+            `/${await loadWorkspaceSlug(ctx.workspaceId)}/drafts/${draft.data.number}`,
+            options.webOrigin,
+          ).href,
+        });
+    }
+    return result;
+  }
+  async function executeForgeAction(
+    ctx: WorkspaceActorContext,
+    source: WorkbenchSource,
+    toolName: string,
+    args: Record<string, unknown>,
+  ): Promise<McpToolResult> {
+    const selection = forgeInput(toolName, args);
+    if (!selection) return fail(-32602, "Invalid Forgejo selection");
+    if (
+      decideWorkspaceAction(
+        ctx.access.roles,
+        ctx.access.capabilities,
+        "delivery.use",
+        ctx.access.archived,
+      ).outcome !== "allow"
+    )
+      return fail(-32001, "Delivery permission required");
+    const repository = await forgejoRepository(ctx.workspaceId, selection);
+    if (!repository)
+      return fail(-32004, "Select a connected Forgejo repository.");
+    try {
+      return respond(
+        await executeForgeTool(
+          db,
+          { threadId: source.threadId, actorId: ctx.user.id },
+          toolName,
+          selection,
+          forgeClient(repository),
+        ),
+      );
+    } catch {
+      return fail(
+        -32000,
+        "Forgejo could not complete this action. Check the current revision, host support and access before retrying.",
+      );
+    }
+  }
   async function executeMcpTool(
     ctx: WorkspaceActorContext,
     toolName: string,
@@ -13799,13 +14146,6 @@ export function registerPlatformExtensionRoutes(
       });
     });
 
-    const respond = (data: unknown): McpToolResult => ({ ok: true, data });
-    const fail = (code: number, message: string): McpToolResult => ({
-      ok: false,
-      code,
-      message,
-    });
-
     try {
       if (source.kind === "workbench") {
         if (
@@ -13822,172 +14162,13 @@ export function registerPlatformExtensionRoutes(
           )
             return fail(-32001, "engineering.use permission required");
         }
-        if (followupTools.some((t) => t.name === toolName)) {
-          const threadId = source.threadId;
-          const delivery =
-            decideWorkspaceAction(
-              ctx.access.roles,
-              ctx.access.capabilities,
-              "delivery.use",
-              ctx.access.archived,
-            ).outcome === "allow";
-          const watches = watchStore(db, threadId, ctx.user.id, delivery);
-          if (toolName === "list_workbench_watches")
-            return respond(await watches.list());
-          if (toolName === "cancel_workbench_watch") {
-            const result = await watches.cancel(
-              followupSchemas.cancel_workbench_watch.parse(args).watchId,
-            );
-            notifyThreadUpdated(threadId);
-            return respond(result);
-          }
-          if (toolName === "watch_workbench_task") {
-            const {
-              target,
-              timeoutMinutes,
-              requestId: watchId,
-            } = followupSchemas.watch_workbench_task.parse(args);
-            if (target.kind === "thread") {
-              if (target.threadId === threadId)
-                return fail(-32602, "Choose a different thread.");
-              await requireReadableJournalThread(
-                ctx,
-                await findWorkspaceThread(ctx.workspaceId, target.threadId),
-              );
-            } else if (target.kind === "analysis") {
-              if (!(await watchedAnalysis(ctx, target.sessionId)))
-                return fail(-32004, "Analysis unavailable.");
-            } else if (
-              !delivery ||
-              !(await deliveryRepository(ctx.workspaceId, target))
-            )
-              return fail(-32001, "Select an accessible repository.");
-            const created = await watches.create(
-              target,
-              timeoutMinutes,
-              watchId,
-            );
-            notifyThreadUpdated(threadId);
-            return respond(created);
-          }
-          if (!delivery) return fail(-32001, "Delivery permission required");
-          const thread = await findWorkspaceThread(ctx.workspaceId, threadId);
-          const issues = issueStore(
-            db,
-            threadId,
-            ctx.user.id,
-            ctx.workspaceId,
-            requestId,
-          );
-          if (toolName === "list_thread_issues")
-            return respond({
-              storyArtifactId: thread.storyArtifactId,
-              issues: await issues.list(),
-            });
-          const link = followupSchemas.link_issue.parse(args);
-          if (toolName === "unlink_issue") {
-            await issues.remove(link);
-          } else {
-            const repository = await deliveryRepository(ctx.workspaceId, link);
-            if (repository?.forge.provider !== "forgejo")
-              return fail(-32004, "Choose a Forgejo repository.");
-            await forgeClient(repository)("get_issue", link).catch(() => {
-              throw new ExtensionHttpError(
-                404,
-                "issue_unavailable",
-                "Issue unavailable",
-              );
-            });
-            await issues.add(link);
-          }
-          notifyThreadUpdated(threadId);
-          return respond({
-            threadId,
-            ...link,
-            linked: toolName === "link_issue",
-            storyArtifactId: thread.storyArtifactId,
-          });
-        }
-        if (toolName === "list_handoff_sources") {
-          const target = await requireReadableJournalThread(
-            ctx,
-            await findWorkspaceThread(ctx.workspaceId, source.threadId),
-          );
-          assertThreadActive(target);
-          return respond(
-            await handoffSources(db, target, ctx.user.id, (thread) =>
-              requireReadableJournalThread(ctx, thread),
-            ),
-          );
-        }
-        if (toolName === "handoff_worktree_changes") {
-          const input = handoffInput.parse(args);
-          if (input.sourceThreadId === source.threadId)
-            return fail(-32602, "Choose a different source thread.");
-          const origin = await requireReadableJournalThread(
-            ctx,
-            await findWorkspaceThread(ctx.workspaceId, input.sourceThreadId),
-          );
-          const target = await requireReadableJournalThread(
-            ctx,
-            await findWorkspaceThread(ctx.workspaceId, source.threadId),
-          );
-          assertThreadActive(target);
-          if (
-            !origin.applicationConnectionId ||
-            origin.applicationConnectionId !== target.applicationConnectionId ||
-            !origin.applicationSourceGeneration ||
-            origin.applicationSourceGeneration !==
-              target.applicationSourceGeneration ||
-            !origin.baseRevision ||
-            origin.baseRevision !== target.baseRevision
-          )
-            return fail(
-              -32602,
-              "Choose threads with the same repository generation and base revision.",
-            );
-          try {
-            const base = origin.baseRevision;
-            const slug = await loadWorkspaceSlug(ctx.workspaceId);
-            const result = await lockedHandoff(
-              origin,
-              target,
-              base,
-              input,
-              (result) =>
-                db.transaction((tx) =>
-                  recordAudit(tx, {
-                    workspaceId: ctx.workspaceId,
-                    actorId: ctx.user.id,
-                    action: "workbench.handoff",
-                    targetType: "workbench_thread",
-                    targetId: target.id,
-                    requestId,
-                    outcome: "succeeded",
-                    metadata: {
-                      sourceThreadId: origin.id,
-                      digest: result.digest,
-                      reverse: result.reverse,
-                    },
-                  }),
-                ),
-            );
-            if (result.applied) {
-              notifyThreadUpdated(target.id);
-              notifyThreadUpdated(origin.id);
-            }
-            return respond({
-              ...result,
-              sourceUrl: formatWorkbenchThreadUrl(slug, origin.number),
-              targetUrl: formatWorkbenchThreadUrl(slug, target.number),
-            });
-          } catch {
-            return fail(
-              -32000,
-              "Cannot apply this handoff. Check the base, selected files and target changes, then preview again.",
-            );
-          }
-        }
+        if (followupTools.some((tool) => tool.name === toolName))
+          return await executeFollowup(ctx, source, toolName, args, requestId);
+        if (
+          toolName === "list_handoff_sources" ||
+          toolName === "handoff_worktree_changes"
+        )
+          return await executeHandoff(ctx, source, toolName, args, requestId);
         if (fileTools.some((tool) => tool.name === toolName)) {
           const result = await prepareWorkbenchFile(
             toolName,
@@ -14011,116 +14192,10 @@ export function registerPlatformExtensionRoutes(
             ? respond(result)
             : fail(-32004, "Attachment unavailable");
         }
-        const action = workbenchActions.get(toolName);
-        if (action) {
-          if (toolName === "push_workbench_pull_request") {
-            if (
-              decideWorkspaceAction(
-                ctx.access.roles,
-                ctx.access.capabilities,
-                "engineering.use",
-                ctx.access.archived,
-              ).outcome !== "allow"
-            )
-              return fail(-32001, "Engineering permission required.");
-            const thread = await requireReadableJournalThread(
-              ctx,
-              await findWorkspaceThread(ctx.workspaceId, source.threadId),
-            );
-            assertThreadActive(thread);
-            const { applyDigest, ...description } = pushInput.parse(args);
-            const { codeRepo, existingPr } =
-              await threadPullRequestSource(thread);
-            const branch = thread.reviewHandoff
-              ? reviewPushBranch(codeRepo, existingPr)
-              : thread.branch;
-            if (!branch || !thread.baseRevision)
-              return fail(
-                -32602,
-                "Choose a thread with a push branch and base revision.",
-              );
-            const { pin, proposal, digest, names, patch } = await previewPush(
-              { ...thread, baseRevision: thread.baseRevision },
-              codeRepo,
-              branch,
-              existingPr?.headSha ?? null,
-              description,
-            );
-            if (!applyDigest)
-              return respond({
-                ...proposal,
-                digest,
-                names,
-                patch: patch.slice(0, 12000),
-                partial: patch.length > 12000,
-              });
-            if (applyDigest !== digest)
-              return fail(-32602, "The push changed. Preview it again.");
-            return await action.run(
-              app,
-              ctx.workspaceId,
-              thread.id,
-              source.actor,
-              args,
-              pin,
-            );
-          }
-          const result = await action.run(
-            app,
-            ctx.workspaceId,
-            source.threadId,
-            source.actor,
-            args,
-          );
-          if (result.ok && toolName.endsWith("_context_draft")) {
-            const draft = z
-              .object({ number: z.int().positive() })
-              .safeParse(result.data);
-            if (draft.success)
-              return respond({
-                draft: result.data,
-                reviewUrl: new URL(
-                  `/${await loadWorkspaceSlug(ctx.workspaceId)}/drafts/${draft.data.number}`,
-                  options.webOrigin,
-                ).href,
-              });
-          }
-          return result;
-        }
-        const selection = forgeInput(toolName, args);
-        if (selection) {
-          if (
-            decideWorkspaceAction(
-              ctx.access.roles,
-              ctx.access.capabilities,
-              "delivery.use",
-              ctx.access.archived,
-            ).outcome !== "allow"
-          )
-            return fail(-32001, "Delivery permission required");
-          const repository = await deliveryRepository(
-            ctx.workspaceId,
-            selection,
-          );
-          if (!repository || repository.forge.provider !== "forgejo")
-            return fail(-32004, "Select a connected Forgejo repository.");
-          try {
-            return respond(
-              await executeForgeTool(
-                db,
-                { threadId: source.threadId, actorId: ctx.user.id },
-                toolName,
-                selection,
-                forgeClient(repository),
-              ),
-            );
-          } catch {
-            return fail(
-              -32000,
-              "Forgejo could not complete this action. Check the current revision, host support and access before retrying.",
-            );
-          }
-        }
+        if (workbenchActions.has(toolName))
+          return await executeWorkspaceAction(ctx, source, toolName, args);
+        if (forgeTools.some((tool) => tool.name === toolName))
+          return await executeForgeAction(ctx, source, toolName, args);
       }
       if (toolName === "get_story_browser_checks") {
         const { storyId } = storyChecksArgs.parse(args);
@@ -14240,11 +14315,20 @@ export function registerPlatformExtensionRoutes(
           options.webOrigin,
         );
         reviewUrl.hash = fragment.toString();
-        return respond({
+        const review = {
           reviewUrl: reviewUrl.href,
           proposal: reviewProposal,
           ...("criterionOffset" in input ? { confirmationId } : {}),
-        });
+        };
+        if (
+          Buffer.byteLength(JSON.stringify(review, null, 2)) >
+          MAX_MCP_TOOL_OUTPUT_BYTES
+        )
+          return fail(
+            -32602,
+            "The confirmation link is too long. Shorten the steps or choose a shorter criterion.",
+          );
+        return respond(review);
       }
       if (toolName === "workspace_overview") {
         const [repos, designSources] = await Promise.all([
@@ -15220,7 +15304,14 @@ export function registerPlatformExtensionRoutes(
         "delivery.use",
         ctx.access.archived,
       ).outcome === "allow";
-    return activeWaits(db, threadId, ctx.workspaceId, ctx.user.id, delivery);
+    return activeWaits(
+      db,
+      threadId,
+      ctx.workspaceId,
+      ctx.user.id,
+      delivery,
+      (target) => canReadWatchTarget(ctx, target),
+    );
   }
   async function watchContext(watch: typeof workbenchWatches.$inferSelect) {
     const [row] = await db
@@ -15280,14 +15371,14 @@ export function registerPlatformExtensionRoutes(
       db,
       async (watch) => {
         const ctx = await watchContext(watch);
-        if (!ctx) return "Access changed";
+        if (!ctx) return accessChanged;
         const target = watch.target;
         if (target.kind === "analysis") {
           const session = await watchedAnalysis(ctx, target.sessionId);
           if (!session) return "Analysis unavailable";
           return session.status === "running" || session.status === "queued"
             ? null
-            : `Analysis ${session.number}: ${session.status}`;
+            : `[Analysis #${session.number}](/api/workspaces/${ctx.workspaceId}/analysis-sessions/${target.sessionId}): ${session.status}`;
         }
         if (target.kind === "thread") {
           const child = await findWorkspaceThread(
@@ -15306,34 +15397,50 @@ export function registerPlatformExtensionRoutes(
           const status = childStatus(view);
           return status ? `${status}: ${link}` : null;
         }
-        const repository = await deliveryRepository(ctx.workspaceId, target);
-        if (repository?.forge.provider !== "forgejo")
-          return "Repository unavailable";
+        const repository = await forgejoRepository(ctx.workspaceId, target);
+        if (!repository) return "Repository unavailable";
         return inspectPullRequest(forgeClient(repository), target);
       },
       async (watch, outcome) => {
-        notifyThreadUpdated(watch.threadId);
+        const checkDeadline = () => {
+          if (watch.retryDeadline && watch.retryDeadline <= new Date())
+            throw new Error("The notification retry expired.");
+        };
         const taskId = watch.parkedTaskId;
         if (taskId) {
           const ctx = await watchContext(watch);
-          if (!ctx) return false;
+          if (!ctx) return { delivered: false } as const;
           requireWaitJournal(ctx.thread.storagePath);
-          const result = await readThreadSession(ctx, ctx.thread, (handle) =>
-            handle.signalChild?.(taskId, watch.id),
-          );
-          if (result === "delivered" || result === "duplicate") return true;
+          const result = await readThreadSession(ctx, ctx.thread, (handle) => {
+            checkDeadline();
+            return handle.signalChild?.(taskId, watch.id);
+          });
+          if (result === "delivered" || result === "duplicate")
+            return { delivered: true, outcome } as const;
           throw new Error("Could not resume the parked Workbench wait.");
         }
         return withThreadMutation(watch.threadId, async () => {
           const ctx = await watchContext(watch);
-          if (!ctx) return false;
+          if (!ctx) return { delivered: false } as const;
+          requireWaitJournal(ctx.thread.storagePath);
           const target = watch.target;
+          if (target.kind === "pull_request" && outcome !== "Timed out") {
+            const repository = await forgejoRepository(ctx.workspaceId, target);
+            if (!repository) return { delivered: false } as const;
+            const current = await forgeClient(repository)(
+              "verify_pull_request_head",
+              target,
+            );
+            if (current && "headChanged" in current) outcome = "Head changed";
+          } else if (!(await canReadWatchTarget(ctx, target)))
+            return { delivered: false } as const;
           const label =
             target.kind === "analysis"
               ? `Analysis session ${target.sessionId}`
               : target.kind === "thread"
                 ? `Workbench thread ${target.threadId}`
                 : `Pull request ${target.number} in repository ${target.connectionId} at generation ${target.sourceGeneration}`;
+          checkDeadline();
           await submitWorkbenchMessage(
             ctx,
             ctx.thread,
@@ -15344,8 +15451,32 @@ export function registerPlatformExtensionRoutes(
             },
             `watch:${watch.id}`,
           );
-          return true;
+          return { delivered: true, outcome } as const;
         });
+      },
+      notifyThreadUpdated,
+      async (watch) => {
+        const [plan] = await db
+          .select({ submissionId: workbenchMessageRequests.submissionId })
+          .from(workbenchMessageRequests)
+          .where(
+            messageRequestKey({
+              threadId: watch.threadId,
+              actorId: watch.actorId,
+              requestId: watch.id,
+            }),
+          );
+        if (!plan) return false;
+        if (plan.submissionId) return true;
+        const ctx = await watchContext(watch);
+        return (
+          !!ctx &&
+          !!(await readInteractiveSubmissionId(
+            ctx.thread.storagePath,
+            watch.actorId,
+            watch.id,
+          ))
+        );
       },
     );
   }

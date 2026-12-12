@@ -388,6 +388,34 @@ describe.skipIf(!url)(
       });
     });
 
+    test("a lost rerun response stays unconfirmed even if a workflow is running", async () => {
+      const input = {
+        requestId: randomUUID(),
+        runId: 9,
+        expectedAttempt: 1,
+        connectionId: repoId,
+        sourceGeneration: 1,
+      };
+      const submit = vi.fn().mockRejectedValue(new Error("offline"));
+      const run = () =>
+        submitForgeRequest(
+          database.db,
+          threadId,
+          engineerId,
+          "rerun_ci",
+          input,
+          submit,
+          async () => ({ id: 9, status: "running", run_attempt: 2 }),
+        );
+      await expect(run()).rejects.toThrow("offline");
+      expect(await run()).toMatchObject({
+        unconfirmed: true,
+        attemptAdvanced: true,
+        currentRun: { status: "running" },
+      });
+      expect(submit).toHaveBeenCalledTimes(1);
+    });
+
     test("concurrent Forgejo comment retries submit once and cannot cross actors", async () => {
       const input = { requestId: randomUUID(), body: "Checked" };
       const submit = vi.fn(async () => ({ id: 32 }));
@@ -452,7 +480,7 @@ describe.skipIf(!url)(
           expiresAt: new Date(Date.now() + 60000),
         })
         .returning();
-      const deliver = vi.fn(async () => false);
+      const deliver = vi.fn(async () => ({ delivered: false }) as const);
       await checkWatches(database.db, async () => "Finished", deliver);
       await checkWatches(database.db, async () => "Finished", deliver);
       expect(deliver).toHaveBeenCalledTimes(1);
@@ -506,7 +534,14 @@ describe.skipIf(!url)(
         10,
       );
       expect(
-        await activeWaits(database.db, threadId, workspaceId, ownerId, true),
+        await activeWaits(
+          database.db,
+          threadId,
+          workspaceId,
+          ownerId,
+          true,
+          async () => true,
+        ),
       ).toContainEqual(
         expect.objectContaining({
           id: watch.id,
@@ -514,15 +549,65 @@ describe.skipIf(!url)(
         }),
       );
       expect(
-        await activeWaits(database.db, threadId, workspaceId, ownerId, false),
+        await activeWaits(
+          database.db,
+          threadId,
+          workspaceId,
+          ownerId,
+          false,
+          async () => true,
+        ),
+      ).toEqual([]);
+      expect(
+        await activeWaits(
+          database.db,
+          threadId,
+          workspaceId,
+          ownerId,
+          true,
+          async () => false,
+        ),
       ).toEqual([]);
       const deliver = vi
         .fn()
         .mockRejectedValueOnce(new Error("offline"))
-        .mockResolvedValue(true);
+        .mockImplementation(async (_watch, outcome) => ({
+          delivered: true,
+          outcome,
+        }));
       await expect(
         checkWatches(database.db, async () => "Checks passed", deliver),
       ).rejects.toThrow("offline");
+      expect(
+        await activeWaits(
+          database.db,
+          threadId,
+          workspaceId,
+          ownerId,
+          true,
+          async () => true,
+        ),
+      ).toContainEqual(
+        expect.objectContaining({ id: watch.id, deliveryStatus: "retrying" }),
+      );
+      await database.db
+        .update(workbenchWatches)
+        .set({ nextCheckAt: new Date(0) })
+        .where(eq(workbenchWatches.id, watch.id));
+      const notify = vi.fn();
+      await checkWatches(database.db, async () => null, deliver, notify);
+      expect(notify).toHaveBeenCalledWith(threadId);
+      const pending = await activeWaits(
+        database.db,
+        threadId,
+        workspaceId,
+        ownerId,
+        true,
+        async () => true,
+      );
+      const resumed = pending.find((item) => item.id === watch.id);
+      expect(resumed).toBeDefined();
+      expect(resumed).not.toHaveProperty("deliveryStatus");
       await database.db
         .update(workbenchWatches)
         .set({ nextCheckAt: new Date(0) })
@@ -532,6 +617,50 @@ describe.skipIf(!url)(
         expect.objectContaining({ id: watch.id }),
         "Head changed",
       );
+    });
+
+    test("a failed delivery does not block other watches or revive expired deliveries", async () => {
+      const ids = [randomUUID(), randomUUID(), randomUUID()];
+      await database.db.insert(workbenchWatches).values(
+        ids.map((id, index) => ({
+          id,
+          threadId,
+          actorId: engineerId,
+          target: { kind: "thread" as const, threadId: randomUUID() },
+          nextCheckAt: new Date(index),
+          expiresAt: new Date(index === 2 ? 1 : Date.now() + 60000),
+          outcome: index === 2 ? "Finished" : null,
+        })),
+      );
+      const delivered: string[] = [];
+      await expect(
+        checkWatches(
+          database.db,
+          async () => "Finished",
+          async (watch, outcome) => {
+            if (watch.id === ids[0]) throw new Error("offline");
+            delivered.push(watch.id);
+            return { delivered: true, outcome };
+          },
+        ),
+      ).rejects.toThrow("offline");
+      expect(delivered).toEqual([ids[1]]);
+      await watchStore(database.db, threadId, engineerId, true).cancel(ids[0]!);
+    });
+    test("cancelling an interrupted notification stops the retry", async () => {
+      const store = watchStore(database.db, threadId, engineerId, true);
+      const watch = await store.create(
+        { kind: "thread", threadId: randomUUID() },
+        10,
+      );
+      const deliver = vi.fn().mockRejectedValue(new Error("offline"));
+      await expect(
+        checkWatches(database.db, async () => "Finished", deliver),
+      ).rejects.toThrow("offline");
+      expect(await store.cancel(watch.id)).toEqual({ cancelled: true });
+      expect(
+        (await store.list()).find((item) => item.id === watch.id),
+      ).toMatchObject({ outcome: "Cancelled", nextCheckAt: null });
     });
 
     test("retrying an interrupted notification uses the same outcome and submission ID", async () => {
@@ -548,7 +677,10 @@ describe.skipIf(!url)(
       const deliver = vi
         .fn()
         .mockRejectedValueOnce(new Error("interrupted"))
-        .mockResolvedValue(true);
+        .mockImplementation(async (_watch, outcome) => ({
+          delivered: true,
+          outcome,
+        }));
       await expect(checkWatches(database.db, inspect, deliver)).rejects.toThrow(
         "interrupted",
       );
@@ -644,6 +776,19 @@ describe.skipIf(!url)(
           summary: "Summary",
           sections: [{ heading: "Tests", text: "Passed" }],
         };
+        for (const columns of [undefined, ["Job"]]) {
+          const invalid = await mcp!.callTool(
+            "render_html_report",
+            {
+              ...report,
+              sections: [
+                { ...report.sections[0], columns, rows: [["Test", "Failed"]] },
+              ],
+            },
+            actor,
+          );
+          expect(invalid.isError).toBe(true);
+        }
         expect(
           (
             await mcp!.callTool("render_html_report", report, {

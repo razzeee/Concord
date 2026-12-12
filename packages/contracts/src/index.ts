@@ -241,6 +241,9 @@ export const workbenchWatchTargetSchema = z.discriminatedUnion("kind", [
 ]);
 export type WorkbenchWatchTarget = z.infer<typeof workbenchWatchTargetSchema>;
 export const workbenchWaitSchema = z.strictObject({
+  deliveryStatus: z
+    .enum(["delivering", "retrying", "failed", "missing_journal"])
+    .optional(),
   id: idSchema,
   childNumber: z.int().positive().optional(),
   label: z.string().optional(),

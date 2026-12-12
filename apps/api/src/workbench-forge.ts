@@ -5,6 +5,7 @@ import {
 } from "@concord/database";
 import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
+import { redactToolSecrets } from "@concord/agents/interactive";
 import {
   codeReviewSourceQuerySchema,
   forgeReceiptSchema,
@@ -40,7 +41,10 @@ const pull = issue.extend({
   head: z.object({ sha: commitShaSchema }),
   merged: z.boolean(),
 });
-const job = pin.extend({ jobId: z.int().positive() });
+const job = pin.extend({
+  jobId: z.int().positive(),
+  expectedHeadRevision: commitShaSchema,
+});
 const checks = numbered.extend({ expectedHeadRevision: commitShaSchema });
 const listIssues = pin.extend({
   q: z.string().max(200).optional(),
@@ -72,6 +76,13 @@ const actionSummary = z.object({
   id: z.int().positive(),
   status: z.string(),
   html_url: z.string(),
+});
+const workflowSummary = actionSummary.extend({
+  run_attempt: z.int().positive().optional(),
+});
+const rerunInput = workflowRunInput.extend({
+  expectedAttempt: z.int().positive().optional(),
+  requestId: z.uuid().optional(),
 });
 const tools = [
   [
@@ -112,8 +123,8 @@ const tools = [
   ],
   [
     "rerun_ci",
-    "Rerun a Forgejo Actions workflow run when requested. Reuse requestId on retries.",
-    workflowRunInput.extend({ requestId: z.uuid().optional() }),
+    "Rerun a Forgejo Actions workflow when requested. Pass run_attempt as expectedAttempt if available. Reuse requestId and expectedAttempt on retries.",
+    rerunInput,
     false,
   ],
   [
@@ -230,10 +241,24 @@ export async function submitForgeRequest(
     if (existing.receipt) return { ...existing.receipt, requestId: id };
   }
   const result = reservation ? await submit() : await reconcile();
-  if (!result)
+  if (!reservation && name === "rerun_ci" && result) {
+    const { expectedAttempt } = rerunInput.strip().parse(input);
+    const { run_attempt } = workflowSummary.partial().parse(result);
+    if (expectedAttempt && run_attempt && run_attempt > expectedAttempt)
+      return {
+        requestId: id,
+        currentRun: result,
+        attemptAdvanced: true,
+        unconfirmed: true,
+        message:
+          "A newer attempt is running or finished. Forgejo cannot identify which request started it. Do not retry.",
+      };
+  }
+  if (!result || (!reservation && name === "rerun_ci"))
     return {
       requestId: id,
       unconfirmed: true,
+      ...(result ? { currentRun: result } : {}),
       message: "Check Forgejo before submitting another request.",
     };
   const receipt = forgeReceiptSchema.parse(result);
@@ -287,11 +312,61 @@ export async function callForge(
     return response;
   }
   const read = async (path: string) => (await request(path)).json();
+  async function* pages<T>(path: string, schema: z.ZodType<T>) {
+    const separator = path.includes("?") ? "&" : "?";
+    for (let page = 1; page <= 20; page++) {
+      const response = await request(
+        `${path}${separator}limit=50&page=${page}`,
+      );
+      const batch = schema.array().parse(await response.json());
+      yield batch;
+      if (
+        !batch.length ||
+        (batch.length < 50 &&
+          !response.headers.get("link")?.includes('rel="next"'))
+      )
+        return;
+    }
+    throw new Error("Too many results. Check Forgejo.");
+  }
+  async function findWrite<T extends { body?: string | null | undefined }>(
+    path: string,
+    schema: z.ZodType<T>,
+    requestId: unknown,
+  ) {
+    const marker = forgeBody("", requestId).trim();
+    let match: T | null = null;
+    for await (const batch of pages(path, schema)) {
+      for (const item of batch) {
+        if (!item.body?.trimEnd().endsWith(marker)) continue;
+        if (match) return null;
+        match = item;
+      }
+    }
+    return match;
+  }
+  async function edit(
+    path: string,
+    response: Response,
+    url: string,
+    changes: object,
+    schema: typeof issue | typeof pull,
+  ) {
+    const tag = response.headers.get("etag");
+    if (!tag || !/^"[^"]+"$/.test(tag))
+      return {
+        unavailable:
+          "Forgejo did not provide a strong revision tag. Edit on Forgejo.",
+        url,
+      };
+    const updated = await request(path, "PATCH", changes, tag);
+    return schema.parse(await updated.json());
+  }
   if (name === "list_ci_runs") {
     const { headRevision } = runs.parse(args);
     const { workflow_runs } = z
       .object({
-        workflow_runs: actionSummary
+        workflow_runs: workflowSummary
           .extend({ commit_sha: commitShaSchema, title: z.string() })
           .array(),
       })
@@ -307,15 +382,33 @@ export async function callForge(
   }
   if (name === "list_pull_request_reviews") {
     const { number } = numbered.parse(args);
-    const reviews = reviewSchema
-      .array()
-      .parse(await read(`pulls/${number}/reviews?limit=50`));
+    const digest = createHash("sha256");
+    let reviews: z.infer<typeof reviewSchema>[] = [];
+    let total = 0;
+    for await (const batch of pages(`pulls/${number}/reviews`, reviewSchema)) {
+      for (const review of batch) digest.update(JSON.stringify(review));
+      total += batch.length;
+      reviews = reviews.concat(batch).slice(-50);
+    }
+    let remaining = 12000;
+    let shortened = false;
+    reviews = reviews
+      .reverse()
+      .filter((review) => {
+        if (Buffer.byteLength(JSON.stringify(review.body ?? "")) > 2000) {
+          review.body = null;
+          shortened = true;
+        }
+        const size = Buffer.byteLength(JSON.stringify(review, null, 2)) + 64;
+        if (size > remaining) return false;
+        remaining -= size;
+        return true;
+      })
+      .reverse();
     return {
+      reviewDigest: digest.digest("hex"),
+      partial: shortened || total > reviews.length,
       reviews,
-      reviewDigest: createHash("sha256")
-        .update(JSON.stringify(reviews))
-        .digest("hex"),
-      partial: reviews.length === 50,
     };
   }
   if (name === "list_issues") {
@@ -328,57 +421,86 @@ export async function callForge(
       page: String(page ?? 1),
     });
     return issue
+      .omit({ body: true, pull_request: true })
       .array()
-      .parse(await read(`issues?${query}`))
-      .map(({ body, pull_request, ...summary }) => summary);
+      .parse(await read(`issues?${query}`));
   }
   if (name === "create_issue") {
     const { title, body, requestId } = createIssue.parse(args);
     const content = forgeBody(body, requestId);
-    if (reconcile) {
-      const recent = issue
-        .array()
-        .parse(await read("issues?type=issues&state=all&limit=50"));
-      return (
-        recent.find((item) => item.title === title && item.body === content) ??
-        null
-      );
-    }
+    if (reconcile)
+      return findWrite("issues?type=issues&state=all", issue, requestId);
     return issue.parse(
       await (await request("issues", "POST", { title, body: content })).json(),
     );
   }
   if (name === "rerun_ci") {
-    const { runId } = workflowRunInput.strip().parse(args);
-    if (reconcile) {
-      const run = actionSummary
-        .extend({ id: z.literal(runId) })
-        .parse(await read(`actions/runs/${runId}`));
-      if (!["waiting", "running", "queued"].includes(run.status)) return null;
-      return { runId, requested: true };
+    const { runId, expectedAttempt } = rerunInput.parse(args);
+    if (reconcile || expectedAttempt) {
+      const current = await read(`actions/runs/${runId}`)
+        .then((data) =>
+          workflowSummary.extend({ id: z.literal(runId) }).parse(data),
+        )
+        .catch(() => null);
+      if (reconcile) return current;
+      if (current?.run_attempt !== expectedAttempt)
+        throw new Error("Workflow attempt changed or unavailable.");
     }
     await request(`actions/runs/${runId}/rerun`, "POST");
     return { runId, requested: true };
   }
   if (name === "get_ci_logs") {
-    const { jobId } = job.parse(args);
+    const { jobId, expectedHeadRevision } = job.parse(args);
     const path = `actions/jobs/${jobId}`;
     const metadata = await read(path)
       .then((data) =>
-        actionSummary.extend({ id: z.literal(jobId) }).parse(data),
+        actionSummary
+          .extend({
+            id: z.literal(jobId),
+            run_id: z.int().positive().optional(),
+            head_sha: commitShaSchema.optional(),
+            commit_sha: commitShaSchema.optional(),
+          })
+          .parse(data),
       )
       .catch(() => null);
-    const jobUrl = metadata?.html_url ?? root + path;
-    const response = await request(`${path}/logs`).catch(() => null);
-    if (!response?.body)
+    const jobUrl = metadata?.html_url || null;
+    const actionsUrl = `${url.origin}${url.pathname.replace(/\/+$/, "")}/${repo}/actions`;
+    let sha = metadata?.head_sha ?? metadata?.commit_sha;
+    if (!sha && metadata?.run_id) {
+      const runId = metadata.run_id;
+      sha = await read(`actions/runs/${runId}`)
+        .then(
+          (data) =>
+            z
+              .object({ id: z.literal(runId), commit_sha: commitShaSchema })
+              .parse(data).commit_sha,
+        )
+        .catch(() => undefined);
+    }
+    if (!sha)
       return {
         jobId,
         jobUrl,
-        unavailable:
-          "Forgejo did not return a job log. Check Actions access and log retention.",
+        actionsUrl,
+        unavailable: jobUrl
+          ? "Forgejo did not identify the job commit."
+          : "Forgejo did not return the job link or commit. Find the job in Actions.",
       };
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error("Log unavailable");
+    if (sha !== expectedHeadRevision)
+      return { jobId, jobUrl, actionsUrl, sha, stale: true };
+    const response = await request(`${path}/logs`).catch(() => null);
+    const unavailable = {
+      sha,
+      jobId,
+      jobUrl,
+      actionsUrl,
+      unavailable: jobUrl
+        ? "Forgejo did not return a job log. Check Actions access and log retention."
+        : "Forgejo did not return the job link or log. Find the job in Actions.",
+    };
+    if (!response?.body) return unavailable;
+    const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let text = "";
     try {
@@ -387,37 +509,50 @@ export async function callForge(
         if (done) break;
         text += decoder.decode(value, { stream: true });
       }
+    } catch {
+      return unavailable;
     } finally {
-      await reader.cancel();
+      await reader.cancel().catch(() => {});
     }
+    if (!text) return unavailable;
+    const sanitized = redactToolSecrets(
+      text
+        .replaceAll(token, "[REDACTED]")
+        .replace(
+          /-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*?(?:-----END [\w ]*PRIVATE KEY-----|$)/gi,
+          "[REDACTED]",
+        )
+        .replace(
+          /^.*(?:password|passwd|token|secret|authorization|private.key|api[_ -]?key|access[_ -]?key|cookie|session|credential|\t(?:TRUE|FALSE)\t).*$/gim,
+          "[REDACTED]",
+        ),
+    );
+    let excerpt = sanitized.slice(-12000);
+    while (Buffer.byteLength(JSON.stringify(excerpt)) > 12000)
+      excerpt = excerpt.slice(Math.ceil(excerpt.length / 4));
     return {
       jobId,
       jobUrl,
-      partial: text.length > 12000,
-      excerpt: text
-        .replaceAll(token, "[REDACTED]")
-        .replace(
-          /^.*(?:password|token|secret|authorization|private.key).*$/gim,
-          "[REDACTED]",
-        )
-        .slice(-12000),
+      actionsUrl,
+      sha,
+      stale: false,
+      partial: text.length >= 256000 || excerpt.length < sanitized.length,
+      excerpt,
     };
   }
   const { number } = numbered.pick({ number: true }).strip().parse(args);
   if (name === "comment_on_issue") {
     const content = forgeBody(body.parse(args.body), args.requestId);
-    if (reconcile) {
-      const comments = z
-        .array(
-          z.object({
-            id: z.int(),
-            html_url: z.string().optional(),
-            body: z.string(),
-          }),
-        )
-        .parse(await read(`issues/${number}/comments?limit=50`));
-      return comments.find((item) => item.body === content) ?? null;
-    }
+    if (reconcile)
+      return findWrite(
+        `issues/${number}/comments`,
+        z.object({
+          id: z.int(),
+          html_url: z.string().optional(),
+          body: z.string(),
+        }),
+        args.requestId,
+      );
     const comment = await request(`issues/${number}/comments`, "POST", {
       body: content,
     });
@@ -442,17 +577,7 @@ export async function callForge(
     const { updatedAt, state } = editIssue.parse(args);
     if (current.updated_at !== updatedAt)
       return { conflict: true, issue: current };
-    if (!strongEtag(response))
-      return {
-        unavailable:
-          "Forgejo did not provide a strong revision tag. Edit the issue on Forgejo.",
-        url: current.html_url,
-      };
-    return issue.parse(
-      await (
-        await request(path, "PATCH", { state }, response.headers.get("etag"))
-      ).json(),
-    );
+    return edit(path, response, current.html_url, { state }, issue);
   }
   const path = `pulls/${number}`;
   const response = await request(path);
@@ -463,39 +588,36 @@ export async function callForge(
     .digest("hex");
   if (args.expectedHeadRevision && sha !== args.expectedHeadRevision)
     return { headChanged: true, sha };
+  if (name === "verify_pull_request_head") return { sha };
   if (name === "update_pull_request") {
     const { title, body, expectedContentDigest } = editPull.parse(args);
     if (contentDigest !== expectedContentDigest)
       return { conflict: true, contentDigest, pullRequest: current };
-    if (!strongEtag(response))
-      return {
-        unavailable:
-          "Forgejo did not provide a strong revision tag. Edit the pull request on Forgejo.",
-        url: current.html_url,
-      };
-    return pull.parse(
-      await (
-        await request(
-          path,
-          "PATCH",
-          { title, body },
-          response.headers.get("etag"),
-        )
-      ).json(),
-    );
+    return edit(path, response, current.html_url, { title, body }, pull);
   }
-  const status = z
-    .object({
-      sha: commitShaSchema,
-      statuses: check.array().nullable(),
-      total_count: z.int(),
-    })
-    .parse(await read(`commits/${sha}/status?limit=50`));
+  const statusSchema = z.object({
+    sha: commitShaSchema,
+    statuses: check.array().nullable(),
+    total_count: z.int(),
+  });
+  const statusPath = `commits/${sha}/status?limit=50`;
+  const status = statusSchema.parse(await read(statusPath));
   if (status.sha !== sha) throw new Error("Stale check response");
   const statuses = status.statuses ?? [];
+  for (
+    let page = 2;
+    statuses.length < status.total_count && page <= 20 && statuses.length;
+    page++
+  ) {
+    const next = statusSchema.parse(await read(`${statusPath}&page=${page}`));
+    if (next.sha !== sha || next.total_count !== status.total_count)
+      throw new Error("Stale check response");
+    if (!next.statuses?.length) break;
+    statuses.push(...next.statuses);
+  }
   const partial = status.total_count > statuses.length;
   const failed = statuses.some(checkFailed);
-  if (name === "wait_for_pull_request") {
+  if (name === "wait_for_pull_request" || name === "get_pull_request") {
     const latest = pull.parse(await read(path));
     if (latest.head.sha !== sha)
       return { headChanged: true, sha: latest.head.sha };
@@ -531,10 +653,6 @@ function checkFailed(item: z.infer<typeof check>) {
   return item.status === "failure" || item.status === "error";
 }
 
-function strongEtag(response: Response) {
-  return /^"[^"]+"$/.test(response.headers.get("etag") ?? "");
-}
-
 export async function inspectPullRequest(
   client: (
     name: string,
@@ -543,27 +661,35 @@ export async function inspectPullRequest(
   target: Extract<WorkbenchWatchTarget, { kind: "pull_request" }>,
 ) {
   const { connectionId, sourceGeneration, number } = target;
+  const reviews = target.reviewDigest
+    ? await client("list_pull_request_reviews", {
+        connectionId,
+        sourceGeneration,
+        number,
+      })
+    : null;
   const result = await client("wait_for_pull_request", target);
   if (!result) return "Status unavailable";
   if ("headChanged" in result) return "Head changed";
   if (!("checks" in result) || !result.checks) return "Status unavailable";
   const link = result.pullRequest.html_url;
-  if (target.reviewDigest && result.state === "open") {
-    const reviews = await client("list_pull_request_reviews", {
-      connectionId,
-      sourceGeneration,
-      number,
-    });
-    if (
-      reviews &&
-      "reviewDigest" in reviews &&
-      reviews.reviewDigest !== target.reviewDigest
-    )
-      return `Reviews changed: ${link}`;
-    if (!result.checks.some(checkFailed)) return null;
+  if (result.state === "closed") return `Closed: ${link}`;
+  const changed =
+    target.reviewDigest &&
+    reviews &&
+    "reviewDigest" in reviews &&
+    reviews.reviewDigest !== target.reviewDigest;
+  const failed = result.checks.filter(checkFailed);
+  if (!failed.length) {
+    if (changed) return `Reviews changed: ${link}`;
+    if (target.reviewDigest || result.waiting) return null;
   }
-  if (result.waiting) return null;
-  return result.state === "closed"
-    ? `Closed: ${link}`
-    : `Checks: ${result.checks.map((c) => `${c.status} ${c.target_url || link}`).join(", ")}`;
+  const summary = (failed.length ? failed : result.checks)
+    .slice(0, 20)
+    .map(
+      (c) =>
+        `${c.status} ${c.target_url || `(${c.context}, job link unavailable; pull request: ${link})`}`,
+    )
+    .join(", ");
+  return `${changed ? `Reviews changed: ${link}. ` : ""}Checks: ${summary}`;
 }

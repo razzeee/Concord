@@ -3353,7 +3353,9 @@ export function InteractiveWorkbenchPanel({
                       className="flex flex-wrap items-center gap-2 py-1"
                     >
                       <span>
-                        Waiting for{" "}
+                        {wait.deliveryStatus
+                          ? "Notification for"
+                          : "Waiting for"}{" "}
                         {wait.childNumber ? (
                           <Link
                             className="text-primary underline underline-offset-2"
@@ -3368,37 +3370,64 @@ export function InteractiveWorkbenchPanel({
                         ) : (
                           wait.label
                         )}{" "}
-                        until{" "}
-                        <time dateTime={wait.deadline}>
-                          {new Date(wait.deadline).toLocaleString()}
-                        </time>
+                        {wait.deliveryStatus === "delivering" ? (
+                          "is being delivered."
+                        ) : wait.deliveryStatus === "missing_journal" ? (
+                          "failed. Restore the thread journal and start a new wait."
+                        ) : wait.deliveryStatus === "failed" ? (
+                          "failed. Start a new wait."
+                        ) : (
+                          <>
+                            {wait.deliveryStatus === "retrying"
+                              ? "will retry until"
+                              : "until"}{" "}
+                            <time dateTime={wait.deadline}>
+                              {new Date(wait.deadline).toLocaleString()}
+                            </time>
+                          </>
+                        )}
                       </span>
-                      {canUseEngineering && (
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={cancelWait.isPending}
-                          onClick={() =>
-                            cancelWait.mutate({
-                              workspaceId,
-                              threadId: accessibleDetail.thread.id,
-                              watchId: wait.id,
-                            })
-                          }
-                        >
-                          Cancel wait
-                        </Button>
-                      )}
-                      {cancelWait.isError &&
-                        cancelWait.variables?.watchId === wait.id && (
-                          <span role="alert">
-                            Could not cancel this wait. Try again.
-                          </span>
+                      {canUseEngineering &&
+                        (!wait.deliveryStatus ||
+                          wait.deliveryStatus === "retrying") && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={cancelWait.isPending}
+                            onClick={() =>
+                              cancelWait.mutate({
+                                workspaceId,
+                                threadId: accessibleDetail.thread.id,
+                                watchId: wait.id,
+                              })
+                            }
+                          >
+                            Cancel wait
+                          </Button>
                         )}
                     </div>
                   ))}
                 </div>
               ) : null}
+              {(cancelWait.isError || cancelWait.data?.cancelled === false) &&
+                cancelWait.variables?.threadId ===
+                  accessibleDetail?.thread.id && (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 border-b px-4 py-1 text-xs"
+                  >
+                    {cancelWait.isError
+                      ? "Could not cancel this wait. Try again."
+                      : "The wait changed before you could cancel it."}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => cancelWait.reset()}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                )}
               {streamState === "reconnecting" || streamState === "error" ? (
                 <div
                   role={streamState === "error" ? "alert" : "status"}
