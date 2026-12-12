@@ -10636,7 +10636,7 @@ export function registerPlatformExtensionRoutes(
         )
         .header("Content-Security-Policy", "sandbox")
         .header("X-Content-Type-Options", "nosniff")
-        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .header("Cache-Control", "private, no-store")
         .send(createReadStream(attachment.diskPath));
     },
   );

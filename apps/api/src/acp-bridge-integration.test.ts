@@ -17,7 +17,7 @@ import { PassThrough } from "node:stream";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -940,6 +940,60 @@ describe.skipIf(!url)("concord-acp live API integration", () => {
         expect(output.length).toBeLessThan(expected.length);
       }
       expect(output).toBe(expected);
+    } finally {
+      await driver.close();
+    }
+  });
+
+  test("an open ACP bridge and web session lose access when a teammate leaves", async () => {
+    const root = `/api/workspaces/${workspaceId}`;
+    const issued = await app.inject({
+      method: "POST",
+      url: `${root}/access-tokens`,
+      headers: { cookie: teammateCookie },
+      payload: { name: "Teammate", scopes: ["workbench:read"] },
+    });
+    expect(issued.statusCode).toBe(201);
+    const driver = createBridgeDriver({
+      url: serverUrl,
+      workspaceId,
+      token: issued.json().secret,
+    });
+    const list = (id: number) => {
+      driver.send({ jsonrpc: "2.0", id, method: "session/list", params: {} });
+      return driver.waitForMessage((message) => message.id === id);
+    };
+    const web = (cookie: string) =>
+      app.inject({ url: `${root}/workbench/threads`, headers: { cookie } });
+    try {
+      expect((await list(1)).result).toMatchObject({
+        sessions: [{ sessionId: threadId }],
+      });
+      expect((await web(teammateCookie)).body).toContain(threadId);
+      expect((await web(ownerCookie)).body).toContain(threadId);
+      const removed = await database.db
+        .delete(workspaceMemberships)
+        .where(
+          and(
+            eq(workspaceMemberships.workspaceId, workspaceId),
+            eq(workspaceMemberships.userId, teammateUserId),
+          ),
+        )
+        .returning();
+      try {
+        const denied = await list(2);
+        expect(denied.error).toBeDefined();
+        expect(denied).not.toHaveProperty("result");
+        const response = await web(teammateCookie);
+        expect(response.statusCode).toBe(404);
+        for (const value of [response.body, JSON.stringify(denied)]) {
+          expect(value).not.toContain(threadId);
+          expect(value).not.toContain("Live ACP Bridge Thread");
+        }
+        expect((await web(ownerCookie)).body).toContain(threadId);
+      } finally {
+        await database.db.insert(workspaceMemberships).values(removed);
+      }
     } finally {
       await driver.close();
     }
