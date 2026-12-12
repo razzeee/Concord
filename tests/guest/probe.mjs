@@ -184,6 +184,7 @@ try {
     if (integrations) {
       await checkCaptureFailure(directory, image);
       env.TEST_GUEST_INTEGRATIONS = "1";
+      test("runner", "src/preview.test.ts");
       if (process.argv.includes("--pinned")) env.TEST_GUEST_ACCEPTANCE = "1";
       test("commands", "src/index.test.ts", "-t", "a signed guest command");
       test(
@@ -200,7 +201,7 @@ try {
         "api",
         "src/bearer-workbench-write.test.ts",
         "-t",
-        "publishes the shared guest|runs the reviewed guest",
+        "publishes the shared guest|runs the reviewed guest|isolated preview",
       );
   }
 } catch (error) {

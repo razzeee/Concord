@@ -1057,6 +1057,22 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
   ),
   "DELETE /workbench/threads/:threadId/command-grants/:grantId": noContent,
+  "POST /workbench/threads/:threadId/preview": {
+    response: {
+      200: {
+        content: {
+          "application/x-ndjson": { schema: c.workbenchPreviewSchema },
+        },
+        description:
+          "Isolated preview frames. Disconnect to close the browser.",
+      },
+    },
+  },
+  "POST /workbench/threads/:threadId/preview/step": response(
+    204,
+    z.null(),
+    c.previewStepSchema,
+  ),
   "POST /workbench/threads/:threadId/private-requests/:commandId": response(
     204,
     z.null(),

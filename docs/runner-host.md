@@ -60,6 +60,12 @@ Route collaborators on a thread to the same API process. Only the process that h
 
 Pi writes in the guest. Concord checks for concurrent edits and updates the thread's Git copy before confirming a write. A command request freezes that copy and the pinned base outside the guest. The runner checks the restored diff before claiming the command. The receipt compares the final files with the pinned base. Command writes never update the thread. Each compressed archive can use 20 MiB and expand to 128 MiB. The shared store admits up to 8 GiB of captures. Retain captures until their reviews and executions finish.
 
+## Exploratory previews
+
+Use the browser image on the runner and route preview steps to the API process that opened the thread's preview. The runner admits one preview at a time. Reserve another 4 GiB for it. Keep response streaming enabled through the proxy. Closing the stream stops the guest.
+
+The captured application must export `startDraftPreview` from `draft-preview.mjs` at the repository root. Start a loopback HTTP server on a free port and return it once it is listening. The [browser driver](../apps/runner/browser-qa/explore.mjs) passes the `persistent` fixture and a synthetic account. Keep account data in the guest. The browser accepts only the preview origin. A session lasts up to five minutes and allows 60 steps.
+
 ## Qualify command guests
 
 After `pnpm build`, run `pnpm test:isolation` with both image variables. Install Chromium with `pnpm exec playwright install chromium`, set `TEST_DATABASE_URL` to a **disposable PostgreSQL database** and run `pnpm test:acceptance`. The tests reset that database. They exercise isolation, browser approval and denial, frozen files, interruption, replay, grants and browser evidence. Allow five minutes for the timeout case alone. Signed preparation uses a local Git fixture with the production materializer. Run `pnpm test:acceptance:compose` for Forgejo and the full stack. It removes the acceptance project's volumes.

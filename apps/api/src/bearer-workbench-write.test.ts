@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -37,6 +38,8 @@ import {
   commandLimits,
   commandRequestSchema,
   commandJobSchema,
+  previewFrames,
+  workbenchPreviewSchema,
 } from "@concord/contracts";
 import {
   analysisContinuations,
@@ -57,6 +60,7 @@ import {
   interactiveThreads,
   migrateDatabase,
   repositoryConnections,
+  storyBrowserChecks,
   users,
   workspaceAgentProfiles,
   workspaceMemberships,
@@ -635,6 +639,146 @@ describe.skipIf(!url)(
       expect((await start(randomUUID())).statusCode).toBe(400);
     });
 
+    test.runIf(process.env.TEST_GUEST_INTEGRATIONS === "1")(
+      "isolated preview follows the engineer's uncommitted capture and closes when it changes",
+      { timeout: 180000 },
+      async () => {
+        await completeApplicationIndex();
+        const { createRunnerApp } = await import(
+          new URL("../../runner/dist/app.js", import.meta.url).href
+        );
+        const token = randomUUID();
+        const runner = await createRunnerApp({
+          checkoutRoot: join(tempRoot, "runner"),
+          token,
+          logger: false,
+        });
+        const headers = { cookie: engineerCookie, origin: "http://web.test" };
+        const root = `/api/workspaces/${workspaceId}/workbench/threads`;
+        const started = await app.inject({
+          method: "POST",
+          url: root,
+          headers,
+          payload: {
+            branch: `preview-${randomUUID()}`,
+            agentProfileId: _botProfileId,
+          },
+        });
+        expect(started.statusCode, started.body).toBe(201);
+        const id = started.json().id;
+        await workbench.closeInteractiveSession(id);
+        const [row] = await database.db
+          .select()
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, id));
+        const path = row!.worktreePath;
+        const fixture = join(import.meta.dirname, "../../../tests/isolation");
+        await copyFile(
+          join(fixture, "draft-preview.mjs"),
+          join(path, "draft-preview.mjs"),
+        );
+        const html = await readFile(
+          join(fixture, "draft-preview.html"),
+          "utf8",
+        );
+        const edit = (title: string) =>
+          writeFile(
+            join(path, "draft-preview.html"),
+            html.replaceAll("Contributor drafts", title).replace(
+              "form.hidden = !contributor;",
+              `if (contributor !== "Disposable contributor") document.title = "Wrong account";
+               form.hidden = !contributor;`,
+            ),
+          );
+        const address = app.server.listening
+          ? `http://127.0.0.1:${app.addresses()[0]!.port}`
+          : await app.listen({ host: "127.0.0.1", port: 0 });
+        const preview = `${address}${root}/${id}/preview`;
+        vi.stubEnv("RUNNER_URL", await runner.listen({ port: 0 }));
+        vi.stubEnv("RUNNER_TOKEN", token);
+        try {
+          expect(
+            (
+              await fetch(preview, {
+                method: "POST",
+                headers: { ...headers, cookie: viewerCookie },
+              })
+            ).status,
+          ).toBe(403);
+          const captures = new Set<string>();
+          await edit("Before");
+          for (const title of ["Before", "After"]) {
+            const response = await fetch(preview, {
+              method: "POST",
+              headers,
+              signal: AbortSignal.timeout(45000),
+            });
+            expect(response.status, title).toBe(200);
+            const frames = previewFrames(response);
+            const frame = workbenchPreviewSchema.parse(
+              (await frames.next()).value,
+            );
+            expect(frame.title).toBe(title);
+            expect(frame.revision).toBe(baseRevision);
+            captures.add(frame.capture);
+            const step = (cookie: string) =>
+              fetch(preview + "/step", {
+                method: "POST",
+                headers: {
+                  ...headers,
+                  cookie,
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify({ id: frame.id, action: "reload" }),
+              });
+            expect((await step(teammateCookie)).status).toBe(410);
+            expect((await step(engineerCookie)).status).toBe(204);
+            expect(
+              workbenchPreviewSchema.parse((await frames.next()).value)
+                .remaining,
+            ).toBe(frame.remaining - 1);
+            if (title === "After") {
+              await execFileAsync(
+                "git",
+                ["commit", "--allow-empty", "-m", "Change revision"],
+                { cwd: path },
+              );
+            } else {
+              await edit("After");
+            }
+            expect((await frames.next()).done).toBe(true);
+            await expect
+              .poll(async () => (await step(engineerCookie)).status)
+              .toBe(410);
+          }
+          expect(captures.size).toBe(2);
+          await writeFile(
+            join(path, "draft-preview.html"),
+            `<script>location.replace("http://127.0.0.1:8081/")</script>`,
+          );
+          expect(
+            (
+              await fetch(preview, {
+                method: "POST",
+                headers,
+                signal: AbortSignal.timeout(45000),
+              })
+            ).status,
+          ).toBe(503);
+          expect(
+            await database.db
+              .select()
+              .from(storyBrowserChecks)
+              .where(eq(storyBrowserChecks.workspaceId, workspaceId)),
+          ).toEqual([]);
+        } finally {
+          vi.unstubAllEnvs();
+          runner.server.closeIdleConnections();
+          await runner.close();
+        }
+      },
+    );
+
     test(
       "a shared handoff excludes ignored content and credentials and refuses a replaced repository",
       { timeout: 30000 },
@@ -791,33 +935,37 @@ describe.skipIf(!url)(
       },
     );
 
+    async function completeApplicationIndex() {
+      await database.db
+        .update(repositoryConnections)
+        .set({ status: "current" })
+        .where(eq(repositoryConnections.id, repoId));
+      await database.db
+        .update(applicationIndexRuns)
+        .set({
+          status: "completed",
+          current: true,
+          coverage: {
+            totalFileCount: 1,
+            indexedFileCount: 1,
+            excludedFileCount: 0,
+            exclusionCounts: {
+              binary: 0,
+              generated: 0,
+              oversized: 0,
+              ignored: 0,
+              policyDenied: 0,
+              symlink: 0,
+            },
+          },
+        })
+        .where(eq(applicationIndexRuns.id, indexRunId));
+    }
+
     test.runIf(process.env.TEST_WORKBENCH_GUEST)(
       "runs the reviewed guest capture",
       async () => {
-        await database.db
-          .update(repositoryConnections)
-          .set({ status: "current" })
-          .where(eq(repositoryConnections.id, repoId));
-        await database.db
-          .update(applicationIndexRuns)
-          .set({
-            status: "completed",
-            current: true,
-            coverage: {
-              totalFileCount: 1,
-              indexedFileCount: 1,
-              excludedFileCount: 0,
-              exclusionCounts: {
-                binary: 0,
-                generated: 0,
-                oversized: 0,
-                ignored: 0,
-                policyDenied: 0,
-                symlink: 0,
-              },
-            },
-          })
-          .where(eq(applicationIndexRuns.id, indexRunId));
+        await completeApplicationIndex();
         const request = (executable: string, args: string[]) => ({
           name: "request_command",
           arguments: { executable, arguments: args, workingDirectory: "." },
@@ -837,7 +985,9 @@ describe.skipIf(!url)(
           request("bash", ["-c", "exit 1"]),
           request("git", ["ls-files"]),
         );
-        const address = await app.listen({ host: "127.0.0.1", port: 0 });
+        const address = app.server.listening
+          ? `http://127.0.0.1:${app.addresses()[0]!.port}`
+          : await app.listen({ host: "127.0.0.1", port: 0 });
         const { stdout } = await execFileAsync(
           "bash",
           ["../../tests/guest/review.sh"],
