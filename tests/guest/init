@@ -1,0 +1,24 @@
+#!/bin/bash
+set -eu
+export PATH=/bin HOME=/workspace
+mount -t devtmpfs devtmpfs /dev
+mount -t sysfs sys /sys
+mount -t proc proc /proc
+mount -t ext4 -o nosuid,nodev /dev/vda /workspace
+mount -t ext4 -o ro,nosuid,nodev /dev/vdb /base
+chown 1000:1000 /workspace
+cd /workspace
+
+mount -t cgroup2 none /sys/fs/cgroup
+echo '+cpu +pids +memory' > /sys/fs/cgroup/cgroup.subtree_control
+group=/sys/fs/cgroup/trial
+mkdir "$group"
+echo '100000 100000' > "$group/cpu.max"
+echo 536870912 > "$group/memory.max"
+echo 0 > "$group/memory.swap.max"
+echo 128 > "$group/pids.max"
+echo $$ > "$group/cgroup.procs"
+
+exec 3<>/dev/vport0p1
+exec setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs \
+  /bin/pi-env serve --token "$1" <&3 >&3 3>&-
