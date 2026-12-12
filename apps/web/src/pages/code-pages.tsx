@@ -250,13 +250,12 @@ function CodeBreadcrumb({
             </span>
           ) : (
             <Link
-              to="/$workspaceSlug/code"
-              params={{ workspaceSlug }}
-              search={{
-                q: "",
-                ...revision,
-                directory: segments.slice(0, i + 1).join("/"),
+              to="/$workspaceSlug/code/tree/$"
+              params={{
+                workspaceSlug,
+                _splat: segments.slice(0, i + 1).join("/"),
               }}
+              search={{ q: "", ...revision }}
               className="break-all hover:underline"
             >
               {segment}
@@ -270,9 +269,11 @@ function CodeBreadcrumb({
 
 export function CodePage({
   workspaceId,
+  directory = "",
   search,
 }: {
   workspaceId: string;
+  directory?: string;
   search: CodeSearchParams;
 }) {
   const navigate = useNavigate();
@@ -280,7 +281,7 @@ export function CodePage({
   const { data: workspace } = useWorkspace(workspaceId);
   const code = concord.useGetApiWorkspacesWorkspaceIdCode(
     workspaceId,
-    codeQueryParams(search),
+    codeQueryParams(search, directory),
     {
       query: {
         refetchInterval: (query) =>
@@ -293,6 +294,20 @@ export function CodePage({
     },
   );
   const hasFilters = Boolean(search.q);
+  const changeSearch = (q: string) => {
+    const nextSearch = { ...search, q };
+    return directory
+      ? navigate({
+          to: "/$workspaceSlug/code/tree/$",
+          params: { workspaceSlug, _splat: directory },
+          search: nextSearch,
+        })
+      : navigate({
+          to: "/$workspaceSlug/code",
+          params: { workspaceSlug },
+          search: nextSearch,
+        });
+  };
   const revision = code.data
     ? {
         connectionId: code.data.repository.connectionId,
@@ -340,11 +355,7 @@ export function CodePage({
           onSubmit={(event) => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
-            void navigate({
-              to: "/$workspaceSlug/code",
-              params: { workspaceSlug },
-              search: { ...search, q: String(data.get("q") ?? "").trim() },
-            });
+            void changeSearch(String(data.get("q") ?? "").trim());
           }}
         >
           <FieldGroup key={search.q} className="flex flex-col gap-3">
@@ -371,13 +382,7 @@ export function CodePage({
                   type="button"
                   size="sm"
                   variant="ghost"
-                  onClick={() =>
-                    void navigate({
-                      to: "/$workspaceSlug/code",
-                      params: { workspaceSlug },
-                      search: { ...search, q: "" },
-                    })
-                  }
+                  onClick={() => void changeSearch("")}
                 >
                   <XIcon data-icon="inline-start" />
                   Clear
@@ -428,7 +433,7 @@ export function CodePage({
                   ) : (
                     <CodeBreadcrumb
                       workspaceSlug={workspaceSlug}
-                      path={search.directory ?? ""}
+                      path={directory}
                       revision={revision}
                     />
                   )}
@@ -445,9 +450,9 @@ export function CodePage({
                     {folders.map((folder) => (
                       <li key={folder}>
                         <Link
-                          to="/$workspaceSlug/code"
-                          params={{ workspaceSlug }}
-                          search={{ ...revision, q: "", directory: folder }}
+                          to="/$workspaceSlug/code/tree/$"
+                          params={{ workspaceSlug, _splat: folder }}
+                          search={{ ...revision, q: "" }}
                           className="flex items-center gap-2.5 px-4 py-3 text-sm hover:bg-muted/50"
                         >
                           <FolderIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -460,7 +465,7 @@ export function CodePage({
                     {code.data.files.map((file) => (
                       <li key={file.path}>
                         <Link
-                          to="/$workspaceSlug/code/$"
+                          to="/$workspaceSlug/code/blob/$"
                           params={{ workspaceSlug, _splat: file.path }}
                           search={revision}
                           className="flex items-center justify-between gap-4 px-4 py-3 text-sm no-underline transition-colors hover:bg-muted/50"
