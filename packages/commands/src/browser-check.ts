@@ -4,6 +4,7 @@ import sharp from "sharp";
 import {
   draftPreviewRecordSchema,
   draftPreviewInstructions,
+  isPreviewScreenshot,
   type DraftPreviewRecord,
   type BrowserCheckProposal,
   type CommandResult,
@@ -131,6 +132,7 @@ export async function collectBrowserCheck(
     observation,
     screenshot: null,
   });
+  const screenshotOnly = isPreviewScreenshot(check.proposal);
   if (
     result.state !== "completed" ||
     result.exitCode !== 0 ||
@@ -168,7 +170,14 @@ export async function collectBrowserCheck(
     record.revision !== check.proposal.application.revision ||
     record.viewport.width !== check.proposal.width ||
     record.viewport.height !== check.proposal.height ||
-    (record.outcome !== "Blocked" &&
+    (record.mode === "screenshot") !== screenshotOnly ||
+    (screenshotOnly &&
+      (record.outcome === "Failed" ||
+        record.listState !== undefined ||
+        record.submissionStatus !== undefined ||
+        record.draftName !== undefined)) ||
+    (!screenshotOnly &&
+      record.outcome !== "Blocked" &&
       (!instructions ||
         !listState ||
         instructions.name !==
@@ -184,7 +193,10 @@ export async function collectBrowserCheck(
     observation: `${rejected ? `The preview returned HTTP ${record.submissionStatus} for the submission. ` : ""}${record.outcome !== "Blocked" && listState ? listObservations[listState] : record.observation}`,
     screenshot: null,
   };
-  if (typeof record.screenshot === "string") {
+  if (
+    typeof record.screenshot === "string" &&
+    (!screenshotOnly || record.outcome === "Passed")
+  ) {
     const png = Buffer.from(record.screenshot, "base64");
     if (
       await isViewportScreenshot(
@@ -202,13 +214,14 @@ export async function collectBrowserCheck(
         );
         evidence.screenshot = { checksum, bytes: png.length };
       } catch {
-        return requireScreenshot && evidence.outcome !== "Blocked"
+        return (requireScreenshot || screenshotOnly) &&
+          evidence.outcome !== "Blocked"
           ? blocked("The required screenshot could not be stored.")
           : evidence;
       }
     }
   }
-  return requireScreenshot &&
+  return (requireScreenshot || screenshotOnly) &&
     !evidence.screenshot &&
     evidence.outcome !== "Blocked"
     ? blocked("The required screenshot is unavailable.")

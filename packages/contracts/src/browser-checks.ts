@@ -84,6 +84,20 @@ export function matchesCheckProposal(
 export const draftPreviewAction = "Submit a named draft and reload.";
 export const draftPreviewExpectation =
   "The submitted draft is listed after reload.";
+export const previewScreenshotAction =
+  "Open the disposable preview and capture the viewport.";
+export const previewScreenshotExpectation =
+  "The preview viewport is captured as a PNG.";
+
+export function isPreviewScreenshot(
+  proposal: Pick<BrowserCheckProposal, "action" | "expected">,
+) {
+  return (
+    proposal.action === previewScreenshotAction &&
+    proposal.expected === previewScreenshotExpectation
+  );
+}
+
 export function draftPreviewInstructions(action: string, expected: string) {
   const command =
     /^submit (?:a named draft|a draft named "([^"\r\n]{1,200})")(?: and |[.]\s+)reload(?: the page)?[.]?$/i.exec(
@@ -111,6 +125,7 @@ export const browserPreviewConfigSchema = z.strictObject({
 });
 export type BrowserPreviewConfig = z.infer<typeof browserPreviewConfigSchema>;
 export const draftPreviewRecordSchema = z.strictObject({
+  mode: z.literal("screenshot").optional(),
   id: z.uuid(),
   revision: commitShaSchema,
   viewport: z.strictObject({

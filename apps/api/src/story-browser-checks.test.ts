@@ -17,6 +17,8 @@ import {
   commandResultSchema,
   draftPreviewAction,
   draftPreviewExpectation,
+  previewScreenshotAction,
+  previewScreenshotExpectation,
 } from "@concord/contracts";
 import {
   createDatabase,
@@ -248,6 +250,10 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         { ...first.json(), confirmationId: linked.confirmationId },
       ]);
       expect(await workspaceCommandCount()).toBe(0);
+      const captureArgs = { criterionOffset: proposal.criterion.offset };
+      expect(
+        (await mcp("capture_preview_screenshot", captureArgs)).error.code,
+      ).toBe(-32000);
       expect(first.json()).toMatchObject({
         ...proposal,
         confirmedBy: engineer,
@@ -352,6 +358,24 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         "The sandboxed command runner is unavailable.",
       );
       ready = true;
+      expect(
+        (await mcp("capture_preview_screenshot", captureArgs, reviewer)).error
+          .code,
+      ).toBe(-32001);
+      expect(
+        (await mcp("capture_preview_screenshot", { criterionOffset: 10000 }))
+          .error.code,
+      ).toBe(-32602);
+      const capture = await mcp("capture_preview_screenshot", captureArgs);
+      const captureReview = JSON.parse(capture.result.content[0].text);
+      expect(captureReview.proposal).toEqual({
+        ...proposal,
+        action: previewScreenshotAction,
+        expected: previewScreenshotExpectation,
+        width: 1280,
+        height: 720,
+      });
+      expect(await workspaceCommandCount()).toBe(0);
       expect((await post(linked)).json()).toEqual(first.json());
       const concurrent = { ...proposal, confirmationId: randomUUID() };
       const [pending, replayed] = await Promise.all([
@@ -488,6 +512,52 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       const image = await get(imagePath, reviewer);
       expect(image.rawPayload).toEqual(png);
       expect(image.headers["cache-control"]).toContain("no-store");
+      await db
+        .update(indexedApplicationFiles)
+        .set(previewFile(applicationRun!.id, '{"fixture":"persistent"}'))
+        .where(eq(indexedApplicationFiles.id, invalidFile!.id));
+      const getScreenshot = () =>
+        mcp(
+          "get_browser_check_screenshot",
+          { attemptId: captured.id },
+          reviewer,
+        );
+      expect((await getScreenshot()).result.content).toContainEqual({
+        type: "image",
+        mimeType: "image/png",
+        data: png.toString("base64"),
+      });
+      expect(
+        (
+          await mcp(
+            "get_browser_check_screenshot",
+            { attemptId: first.json().id },
+            reviewer,
+          )
+        ).error.code,
+      ).toBe(-32004);
+      const confirmationId = new URLSearchParams(
+        new URL(captureReview.reviewUrl).hash.slice(1),
+      ).get("confirmationId");
+      expect(captureReview.confirmationId).toBe(confirmationId);
+      const captureResponse = await post({
+        ...captureReview.proposal,
+        confirmationId,
+      });
+      expect(captureResponse.statusCode, captureResponse.body).toBe(201);
+      const captureAttempt = captureResponse.json();
+      expect(captureAttempt).toMatchObject({
+        outcome: "Pending",
+        hasScreenshot: false,
+      });
+      const [captureCommand] = await db
+        .select()
+        .from(commandRequests)
+        .where(eq(commandRequests.id, captureAttempt.id));
+      expect(captureCommand?.request.command.arguments[2]).toBe("required");
+      expect(
+        JSON.parse(captureCommand!.request.command.arguments[3]!),
+      ).toMatchObject({ mode: "screenshot", width: 1280, height: 720 });
       const updatedRevision = "d".repeat(40);
       await db
         .update(repositoryConnections)
@@ -636,7 +706,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
         .where(eq(repositoryConnections.id, code!.id));
       const history = (await get(path, reviewer)).json();
       expect(history.storyRevision).toBe(next);
-      expect(history.attempts).toHaveLength(8);
+      expect(history.attempts).toHaveLength(9);
       expect(history.attempts[0]).toMatchObject({ application: replacement });
       expect((await post(linked)).json()).toEqual(first.json());
       for (const attempt of history.attempts.slice(1))
@@ -659,6 +729,7 @@ test.skipIf(!process.env.TEST_DATABASE_URL)(
       expect((await get(path, reviewer)).statusCode).toBe(403);
       expect((await post(linked)).statusCode).toBe(403);
       expect((await get(imagePath, reviewer)).statusCode).toBe(403);
+      expect((await getScreenshot()).error.code).toBe(-32001);
       await db
         .update(workspaces)
         .set({ capabilities: ["core", "product"] })

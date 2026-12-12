@@ -2672,7 +2672,7 @@ export function createConcordMcpExtension(
       section(
         "concord-mcp",
         () =>
-          "Discover Concord workspace MCP tools with `tool_search` or call them in `codemode` under `concord`. For a screenshot of a story criterion, use `get_story_browser_checks`, then `propose_story_browser_check`. Share the reviewUrl for human confirmation. Read the story checks again for the observation and protected screenshot link. Use the other tools to inspect workspace context, artifacts, reviews, designs, agent profiles, and sessions, or to spawn (`start_workbench_thread`), wait for (`wait_for_workbench_thread`), inspect (`get_workbench_thread`), message (`send_workbench_message`), or abort (`abort_workbench_thread`) additional Workbench threads. When mentioning a Workbench thread in your reply, include its returned `url`.",
+          "Discover Concord workspace MCP tools with `tool_search` or call them in `codemode` under `concord`. Use `get_story_browser_checks` to find criteria and attempts. Use `capture_preview_screenshot` for a new screenshot or `propose_story_browser_check` to test a criterion. Share the returned `reviewUrl` for human confirmation. Use `get_browser_check_screenshot` for the protected image link once the attempt has a screenshot. Use the other tools to inspect workspace context, artifacts, reviews, designs, agent profiles, and sessions, or to spawn (`start_workbench_thread`), wait for (`wait_for_workbench_thread`), inspect (`get_workbench_thread`), message (`send_workbench_message`), or abort (`abort_workbench_thread`) additional Workbench threads. When mentioning a Workbench thread in your reply, include its returned `url`.",
       ),
     ],
     tools: mcp.tools.map((tool) =>

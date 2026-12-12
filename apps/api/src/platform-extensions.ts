@@ -75,6 +75,9 @@ import {
   matchesCheckProposal,
   browserPreviewConfigSchema,
   draftPreviewAction,
+  isPreviewScreenshot,
+  previewScreenshotAction,
+  previewScreenshotExpectation,
   draftPreviewExpectation,
   aiUsageQuerySchema,
   agentSkillSchema,
@@ -6487,7 +6490,9 @@ export function registerPlatformExtensionRoutes(
           confirmationId,
           proposal: { ...proposal, application },
           outcome: queued ? "Pending" : "Blocked",
-          requireScreenshot: config?.requireScreenshot ?? false,
+          requireScreenshot:
+            isPreviewScreenshot(proposal) ||
+            (config?.requireScreenshot ?? false),
           observation,
         })
         .returning();
@@ -6507,6 +6512,14 @@ export function registerPlatformExtensionRoutes(
       storyArtifactId: string;
       attemptId: string;
     };
+    return loadBrowserCheck(ctx, storyArtifactId, idSchema.parse(attemptId));
+  }
+
+  async function loadBrowserCheck(
+    ctx: WorkspaceActorContext,
+    storyArtifactId: string,
+    attemptId: string,
+  ) {
     const row = await db.transaction(async (tx) => {
       await requireVisibleStory(
         tx,
@@ -6524,7 +6537,7 @@ export function registerPlatformExtensionRoutes(
               storyArtifactId,
               ctx.access.capabilities,
             ),
-            eq(storyBrowserChecks.id, idSchema.parse(attemptId)),
+            eq(storyBrowserChecks.id, attemptId),
           ),
         )
         .limit(1);
@@ -6540,13 +6553,13 @@ export function registerPlatformExtensionRoutes(
     return row ? publicCheck(row) : undefined;
   });
 
-  app.get(`${checksPath}/:attemptId/screenshot`, async (request, reply) => {
-    const row = await readBrowserCheck(request, reply);
-    if (!row) return;
+  async function loadBrowserCheckScreenshot(
+    row: typeof storyBrowserChecks.$inferSelect,
+  ) {
     const { screenshot } = row;
     if (!screenshot || !options.commandArtifacts)
       throw new ExtensionHttpError(404, "not_found", "Screenshot unavailable");
-    const bytes = await options.commandArtifacts
+    return options.commandArtifacts
       .get({
         ...screenshot,
         bucket: options.commandArtifacts.bucket,
@@ -6560,6 +6573,23 @@ export function registerPlatformExtensionRoutes(
           "Screenshot unavailable",
         );
       });
+  }
+
+  function browserCheckScreenshotUrl(
+    workspaceId: string,
+    storyId: string,
+    attemptId: string,
+  ) {
+    return new URL(
+      `/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyId)}/browser-checks/${attemptId}/screenshot`,
+      options.webOrigin,
+    ).href;
+  }
+
+  app.get(`${checksPath}/:attemptId/screenshot`, async (request, reply) => {
+    const row = await readBrowserCheck(request, reply);
+    if (!row) return;
+    const bytes = await loadBrowserCheckScreenshot(row);
     return reply
       .type("image/png")
       .header("X-Content-Type-Options", "nosniff")
@@ -12768,7 +12798,31 @@ export function registerPlatformExtensionRoutes(
   const proposeStoryCheckArgs = storyChecksArgs.extend({
     proposal: browserCheckProposalSchema,
   });
+  const capturePreviewScreenshotArgs = storyChecksArgs.extend({
+    criterionOffset: browserCheckProposalSchema.shape.criterion.shape.offset,
+    width: browserCheckProposalSchema.shape.width.default(1280),
+    height: browserCheckProposalSchema.shape.height.default(720),
+  });
+  const getBrowserCheckScreenshotArgs = storyChecksArgs.extend({
+    attemptId: idSchema,
+  });
   const mcpTools: readonly InteractiveMcpTool[] = [
+    {
+      name: "capture_preview_screenshot",
+      description:
+        "Prepare a screenshot of the disposable preview for a story criterion. Use a criterion offset from get_story_browser_checks. Share the returned reviewUrl for human confirmation; this tool does not start the runner. After the run, use get_browser_check_screenshot with the confirmed attempt ID.",
+      replay: "safe",
+      inputSchema: z.toJSONSchema(capturePreviewScreenshotArgs, {
+        io: "input",
+      }),
+    },
+    {
+      name: "get_browser_check_screenshot",
+      description:
+        "Get the PNG from an existing story browser check attempt. In Workbench, returns a protected link to the image.",
+      replay: "safe",
+      inputSchema: z.toJSONSchema(getBrowserCheckScreenshotArgs),
+    },
     {
       name: "get_story_browser_checks",
       description:
@@ -13410,7 +13464,12 @@ export function registerPlatformExtensionRoutes(
   }
 
   type McpToolResult =
-    { ok: true; data: unknown } | { ok: false; code: number; message: string };
+    | {
+        ok: true;
+        data: unknown;
+        image?: { type: "image"; mimeType: "image/png"; data: string };
+      }
+    | { ok: false; code: number; message: string };
 
   type McpExecutionSource =
     { kind: "http" } | { kind: "workbench"; threadId: string };
@@ -13503,16 +13562,44 @@ export function registerPlatformExtensionRoutes(
           attempts: attempts.map((attempt) => ({
             ...attempt,
             screenshotUrl: attempt.hasScreenshot
-              ? new URL(
-                  `/api/workspaces/${ctx.workspaceId}/stories/${encodeURIComponent(storyId)}/browser-checks/${attempt.id}/screenshot`,
-                  options.webOrigin,
-                ).href
+              ? browserCheckScreenshotUrl(ctx.workspaceId, storyId, attempt.id)
               : null,
           })),
         });
       }
-      if (toolName === "propose_story_browser_check") {
-        const { storyId, proposal } = proposeStoryCheckArgs.parse(args);
+      if (toolName === "get_browser_check_screenshot") {
+        const { storyId, attemptId } =
+          getBrowserCheckScreenshotArgs.parse(args);
+        const attempt = await loadBrowserCheck(ctx, storyId, attemptId);
+        if (!attempt.screenshot) return fail(-32004, "Screenshot unavailable");
+        const data = {
+          screenshotUrl: browserCheckScreenshotUrl(
+            ctx.workspaceId,
+            storyId,
+            attemptId,
+          ),
+        };
+        if (source.kind === "workbench") return respond(data);
+        const png = await loadBrowserCheckScreenshot(attempt);
+        return {
+          ok: true,
+          data,
+          image: {
+            type: "image",
+            mimeType: "image/png",
+            data: png.toString("base64"),
+          },
+        };
+      }
+      if (
+        toolName === "propose_story_browser_check" ||
+        toolName === "capture_preview_screenshot"
+      ) {
+        const input =
+          toolName === "capture_preview_screenshot"
+            ? capturePreviewScreenshotArgs.parse(args)
+            : proposeStoryCheckArgs.parse(args);
+        const { storyId } = input;
         const permission = decideWorkspaceAction(
           ctx.access.roles,
           ctx.access.capabilities,
@@ -13523,6 +13610,33 @@ export function registerPlatformExtensionRoutes(
           return fail(-32001, "Your workspace role cannot run a browser check");
         const checks = await readStoryChecks(ctx, storyId);
         const application = checks.application;
+        let proposal;
+        if ("proposal" in input) {
+          proposal = input.proposal;
+        } else {
+          if (!application || !checks.previewDefaults)
+            return fail(
+              -32000,
+              "No disposable preview is configured for the current application revision.",
+            );
+          const criterion = checks.criteria.find(
+            ({ offset }) => offset === input.criterionOffset,
+          );
+          if (!criterion)
+            return fail(
+              -32602,
+              "Choose a criterion offset from get_story_browser_checks.",
+            );
+          proposal = {
+            application,
+            criterion,
+            storyRevision: checks.storyRevision,
+            action: previewScreenshotAction,
+            expected: previewScreenshotExpectation,
+            width: input.width,
+            height: input.height,
+          };
+        }
         if (
           !application ||
           !checks.storyCurrent ||
@@ -13539,9 +13653,10 @@ export function registerPlatformExtensionRoutes(
           );
         const slug = await loadWorkspaceSlug(ctx.workspaceId);
         const reviewProposal = { ...proposal, application };
+        const confirmationId = crypto.randomUUID();
         const fragment = new URLSearchParams({
           browserCheck: JSON.stringify(reviewProposal),
-          confirmationId: crypto.randomUUID(),
+          confirmationId,
         });
         const reviewUrl = new URL(
           `/${encodeURIComponent(slug)}/artifacts/${checks.path.split("/").map(encodeURIComponent).join("/")}`,
@@ -13551,6 +13666,7 @@ export function registerPlatformExtensionRoutes(
         return respond({
           reviewUrl: reviewUrl.href,
           proposal: reviewProposal,
+          ...("criterionOffset" in input ? { confirmationId } : {}),
         });
       }
       if (toolName === "workspace_overview") {
@@ -14356,11 +14472,15 @@ export function registerPlatformExtensionRoutes(
         error: { code: result.code, message: result.message },
       };
     }
+    if (result.image) reply.header("Cache-Control", "private, no-store");
     return {
       jsonrpc: "2.0",
       id,
       result: {
-        content: [{ type: "text", text: JSON.stringify(result.data, null, 2) }],
+        content: [
+          { type: "text", text: JSON.stringify(result.data, null, 2) },
+          ...(result.image ? [result.image] : []),
+        ],
       },
     };
   });

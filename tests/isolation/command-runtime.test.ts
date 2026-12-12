@@ -359,6 +359,12 @@ test.each([
   ["rejected", "available", "Failed", "The list is empty after reload."],
   ["missing", "available", "Blocked", "The contributor fixture is missing."],
   [
+    "missing",
+    "screenshot",
+    "Passed",
+    "The preview viewport was captured as a PNG.",
+  ],
+  [
     "preexisting",
     "available",
     "Blocked",
@@ -379,6 +385,7 @@ test.each([
 ])(
   "browser observes the pinned %s draft fixture with %s capture",
   async (fixture, capture, outcome, observation) => {
+    const screenshotOnly = capture === "screenshot";
     const id = crypto.randomUUID();
     const viewport =
       fixture === "large-capture"
@@ -387,12 +394,13 @@ test.each([
     const request = await start([
       "/opt/concord/browser-qa/draft-preview-check.mjs",
       fixture,
-      capture,
+      screenshotOnly ? "required" : capture,
       JSON.stringify({
         id,
         revision,
         ...viewport,
-        expectedListState: "listed",
+        expectedListState: screenshotOnly ? null : "listed",
+        ...(screenshotOnly ? { mode: "screenshot" } : {}),
       }),
       "Submit a named draft and reload.",
       "The submitted draft is listed after reload.",
@@ -414,6 +422,11 @@ test.each([
       result.stdout.artifact!,
     );
     const record = JSON.parse(output.toString("utf8"));
+    if (screenshotOnly) {
+      expect(record.mode).toBe("screenshot");
+      expect(record).not.toHaveProperty("submissionStatus");
+      expect(record).not.toHaveProperty("draftName");
+    }
     if (fixture === "rejected") expect(record.submissionStatus).toBe(422);
     expect(record).toMatchObject({
       id,
@@ -422,7 +435,7 @@ test.each([
       observation,
       viewport,
     });
-    if (capture !== "available") {
+    if (capture !== "available" && !screenshotOnly) {
       expect(record.screenshot).toBeNull();
       return;
     }

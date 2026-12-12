@@ -93,70 +93,80 @@ try {
   page.setDefaultTimeout(5000);
   const url = `http://127.0.0.1:${port}/`;
   observation = "The disposable preview did not become ready.";
-  await page.goto(url);
-  await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
-  observation = "The preview did not identify the contributor.";
-  const account = page.locator("#account");
-  await account.waitFor();
-  const contributor = (await account.innerText()).trim();
-  const field = page.getByLabel("Draft name", { exact: true });
-  const submit = page.getByRole("button", {
-    name: "Submit draft",
-    exact: true,
-  });
-  if (!["listed", "empty"].includes(input.expectedListState)) {
-    observation =
-      "This preview cannot test the confirmed action or expectation.";
-  } else if (contributor === "No contributor") {
-    observation = "The contributor fixture is missing.";
-  } else if (contributor) {
-    const name = process.argv[7] || "Disposable contributor draft";
-    const displayedName = name.trim().replace(/\s+/g, " ");
-    observation =
-      "The preview did not show the draft form for the contributor.";
-    await field.waitFor();
-    await submit.waitFor();
-    observation =
-      "The browser could not read the submitted drafts before submission.";
-    const before = await draftNames();
-    observation =
-      "A draft with the confirmed name already exists. Choose another name.";
-    assert.ok(!before.includes(displayedName));
-    observation = "The browser could not enter the confirmed draft name.";
-    await field.fill(name);
-    observation = "The disposable preview did not confirm draft submission.";
-    const [submission] = await Promise.all([
-      page.waitForResponse(
-        (response) =>
-          response.url() === new URL("/drafts", url).href &&
-          response.request().method() === "POST",
-      ),
-      submit.click(),
-    ]);
-    submissionStatus = submission.status();
-    observation = "The browser could not read the draft list after reload.";
-    await page.reload();
+  const response = await page.goto(url);
+  if (input.mode === "screenshot") {
+    assert.ok(response?.ok());
+    outcome = "Passed";
+    observation = "The preview viewport was captured as a PNG.";
+  } else {
     await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
-    const names = await draftNames();
-    observation = "The preview did not keep the same contributor after reload.";
-    assert.equal((await account.innerText()).trim(), contributor);
-    const persisted = names.includes(displayedName);
-    listState = persisted ? "listed" : names.length ? "missing" : "empty";
-    observation = persisted
-      ? "The submitted draft is listed after reload."
-      : names.length
-        ? "The submitted draft is missing from the list after reload."
-        : "The list is empty after reload.";
-    outcome =
-      submission.ok() && listState === input.expectedListState
-        ? "Passed"
-        : "Failed";
+    observation = "The preview did not identify the contributor.";
+    const account = page.locator("#account");
+    await account.waitFor();
+    const contributor = (await account.innerText()).trim();
+    const field = page.getByLabel("Draft name", { exact: true });
+    const submit = page.getByRole("button", {
+      name: "Submit draft",
+      exact: true,
+    });
+    if (!["listed", "empty"].includes(input.expectedListState)) {
+      observation =
+        "This preview cannot test the confirmed action or expectation.";
+    } else if (contributor === "No contributor") {
+      observation = "The contributor fixture is missing.";
+    } else if (contributor) {
+      const name = process.argv[7] || "Disposable contributor draft";
+      const displayedName = name.trim().replace(/\s+/g, " ");
+      observation =
+        "The preview did not show the draft form for the contributor.";
+      await field.waitFor();
+      await submit.waitFor();
+      observation =
+        "The browser could not read the submitted drafts before submission.";
+      const before = await draftNames();
+      observation =
+        "A draft with the confirmed name already exists. Choose another name.";
+      assert.ok(!before.includes(displayedName));
+      observation = "The browser could not enter the confirmed draft name.";
+      await field.fill(name);
+      observation = "The disposable preview did not confirm draft submission.";
+      const [submission] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === new URL("/drafts", url).href &&
+            response.request().method() === "POST",
+        ),
+        submit.click(),
+      ]);
+      submissionStatus = submission.status();
+      observation = "The browser could not read the draft list after reload.";
+      await page.reload();
+      await page.getByRole("heading", { name: "Submitted drafts" }).waitFor();
+      const names = await draftNames();
+      observation =
+        "The preview did not keep the same contributor after reload.";
+      assert.equal((await account.innerText()).trim(), contributor);
+      const persisted = names.includes(displayedName);
+      listState = persisted ? "listed" : names.length ? "missing" : "empty";
+      observation = persisted
+        ? "The submitted draft is listed after reload."
+        : names.length
+          ? "The submitted draft is missing from the list after reload."
+          : "The list is empty after reload.";
+      outcome =
+        submission.ok() && listState === input.expectedListState
+          ? "Passed"
+          : "Failed";
+    }
   }
 } catch {
   outcome = "Blocked";
 } finally {
   const capture = process.argv[3];
-  const captureBytes = await page?.screenshot().catch(() => null);
+  const captureBytes =
+    input.mode === "screenshot" && outcome === "Blocked"
+      ? null
+      : await page?.screenshot().catch(() => null);
   screenshot =
     captureBytes && captureBytes.length <= 7 * 1024 * 1024
       ? captureBytes
@@ -171,6 +181,7 @@ try {
 }
 console.log(
   JSON.stringify({
+    mode: input.mode,
     outcome,
     observation,
     listState,
@@ -179,6 +190,9 @@ console.log(
     id: input.id,
     revision: input.revision,
     screenshot: screenshot?.toString("base64") ?? null,
-    draftName: process.argv[7] || "Disposable contributor draft",
+    draftName:
+      input.mode === "screenshot"
+        ? undefined
+        : process.argv[7] || "Disposable contributor draft",
   }),
 );
