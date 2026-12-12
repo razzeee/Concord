@@ -1090,6 +1090,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
     },
   },
   "DELETE /workbench/threads/:threadId/attachments/:attachmentId": noContent,
+  "GET /workbench/threads/:threadId/reports/:attachmentId/text": read(
+    c.workbenchReportPageSchema,
+    object({ textOffset: c.workbenchNonNegativeIntParamSchema.optional() }),
+  ),
   "GET /workbench/threads/:threadId/attachments/:attachmentId": {
     querystring: object({ preview: z.literal("1").optional() }),
     response: {

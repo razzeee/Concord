@@ -3,6 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   workbenchImageMimeTypeSchema,
   workbenchMessageRequestIdSchema,
+  workbenchReportReadSchema,
+  workbenchReportPageSchema,
   type WorkbenchImageInput,
 } from "@concord/contracts";
 import {
@@ -303,6 +305,20 @@ export class AcpBridge {
     this.registerRequestHandler("session/load", (params) =>
       this.handleSessionLoad(params),
     );
+    this.registerRequestHandler("_concord/read_report", async (params) => {
+      const request = workbenchReportReadSchema.safeParse(params);
+      if (!request.success)
+        throw new JsonRpcError(
+          JSON_RPC_ERRORS.INVALID_PARAMS,
+          "Invalid report request",
+        );
+      const { sessionId, attachmentId, textOffset } = request.data;
+      return workbenchReportPageSchema.parse(
+        await this.client.requestJson(
+          `/workbench/threads/${sessionId}/reports/${attachmentId}/text?textOffset=${textOffset}`,
+        ),
+      );
+    });
     this.registerRequestHandler("session/prompt", (params) =>
       this.handleSessionPrompt(params),
     );
@@ -584,6 +600,7 @@ export class AcpBridge {
       protocolVersion: 1,
       agentCapabilities: {
         loadSession: true,
+        _meta: { concord: { readReport: "_concord/read_report" } },
         sessionCapabilities: {
           list: {},
         },

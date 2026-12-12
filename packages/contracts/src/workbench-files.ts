@@ -224,6 +224,18 @@ export const workbenchAttachmentIdSchema = z
   .string()
   .regex(WORKBENCH_ATTACHMENT_ID_REGEX, "Invalid attachment ID");
 
+export const workbenchReportReadSchema = z.object({
+  sessionId: z.uuid(),
+  attachmentId: workbenchAttachmentIdSchema,
+  textOffset: z.int().nonnegative().default(0),
+});
+
+export const workbenchReportPageSchema = z.strictObject({
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  text: z.string(),
+  nextTextOffset: z.int().positive().optional(),
+});
+
 export const workbenchUploadedAttachmentSchema = z
   .object({
     id: workbenchAttachmentIdSchema,

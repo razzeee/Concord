@@ -689,6 +689,8 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntry
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryId200ItemsItemQuestionAnswersItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesRequestId200';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdText200';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdReportsAttachmentIdTextParams';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200ItemSource';
 export * from './getHealthLive200';

@@ -255,6 +255,7 @@ describe("ACP stdio framing and initialize", () => {
           protocolVersion: 1,
           agentCapabilities: {
             loadSession: true,
+            _meta: { concord: { readReport: "_concord/read_report" } },
             sessionCapabilities: {
               list: {},
             },
