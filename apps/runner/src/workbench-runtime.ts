@@ -15,6 +15,7 @@ import type { WorkbenchRuntime } from "./commands.js";
 
 export function createWorkbenchRuntime(
   root: string,
+  hostReady: () => Promise<boolean>,
 ): WorkbenchRuntime | undefined {
   const directory = process.env.CONCORD_WORKBENCH_GUEST_DIR;
   const digest = process.env.CONCORD_WORKBENCH_GUEST_SHA256;
@@ -27,6 +28,7 @@ export function createWorkbenchRuntime(
     async available() {
       return (
         process.getuid?.() !== 0 &&
+        (await hostReady()) &&
         (await access("/dev/kvm", constants.R_OK | constants.W_OK).then(
           () => true,
           () => false,
@@ -41,6 +43,7 @@ export function createWorkbenchRuntime(
     },
     async execute(body, claim) {
       const { executionOperationId, commandDigest, objectPrefix } = body;
+      if (!(await hostReady())) throw Error("command_runtime_unavailable");
       const capture = await readWorkbenchCapture(store, body);
       const controller = new AbortController();
       const guest = await openCommandGuest(
@@ -57,6 +60,7 @@ export function createWorkbenchRuntime(
       let cleanup: CommandResult["cleanup"] = "completed";
       let result: CommandResult;
       try {
+        if (!(await hostReady())) throw Error("command_runtime_unavailable");
         const verificationDigest = await claim();
         result = {
           version: "command-result-v1",
@@ -84,8 +88,9 @@ export function createWorkbenchRuntime(
         try {
           controller.signal.throwIfAborted();
           const output = await guest.execute(body.command.command);
-          result.exitCode = output.exitCode;
-          const { files, diff } = await guest.changes();
+          result.exitCode = commandResultSchema.shape.exitCode.parse(
+            output.exitCode,
+          );
           result.reason = "object_upload_failed";
           const retain = async (name: string, bytes: Buffer, limit: number) => {
             const retained = await retainCommandOutput(
@@ -107,17 +112,19 @@ export function createWorkbenchRuntime(
             output.stderr,
             commandLimits.stderrBytes,
           );
+          result.reason = "collection_failed";
+          const { files, diff } = await guest.changes();
+          result.changedFiles = commandResultSchema.shape.changedFiles.parse({
+            complete: files.length <= commandLimits.changedFiles,
+            files: files.slice(0, commandLimits.changedFiles),
+          });
+          result.reason = "object_upload_failed";
           result.diff = (
             await retain("diff", diff, commandLimits.diffBytes)
           ).artifact;
           if (files.length > commandLimits.changedFiles) {
             result.reason = "changed_file_limit";
-            result.changedFiles.files = files.slice(
-              0,
-              commandLimits.changedFiles,
-            );
           } else {
-            result.changedFiles = { complete: true, files };
             result.reason = "process_exited";
             result.state = "completed";
           }

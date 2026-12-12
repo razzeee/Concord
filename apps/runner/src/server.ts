@@ -62,7 +62,9 @@ async function verifyCommand(
   return response.json();
 }
 
-const workbench = createWorkbenchRuntime(checkoutRoot);
+const workbench =
+  hostRuntime &&
+  createWorkbenchRuntime(checkoutRoot, () => hostRuntime.available());
 const app = await createRunnerApp({
   token,
   checkoutRoot,

@@ -30,7 +30,9 @@ jq -e '.capture.reviewDiff | contains("+approved")' "$ROOT/request"
 echo later > "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/story"
 api "$REVIEWER" "$command/approve" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
 dispatch
-jq -e --arg reviewer "$REVIEWER_ID" '.review.reviewerUserId==$reviewer and (.execution.result.changedFiles.files | map(.path))==["output","story"]' "$ROOT/receipt"
+jq -e --arg reviewer "$REVIEWER_ID" '.review.reviewerUserId==$reviewer and .execution.result.changedFiles.files==[
+  {path:"README.md",change:"mode_changed"}, {path:"output",change:"added"}, {path:"story",change:"added"}
+]' "$ROOT/receipt"
 for artifact in stdout diff; do
   api "$REVIEWER" "$command/artifacts/$artifact" > "$ROOT/$artifact"
   echo "$(jq -r ".execution.result.$artifact | (.artifact // .).checksum" "$ROOT/receipt")  $ROOT/$artifact" | sha256sum -c -
@@ -43,8 +45,10 @@ test ! -e "$CONCORD_WORKTREE_ROOT/$WORKSPACE/worktrees/$id/output"
 submit waiting_for_approval
 api "$REVIEWER" "$command/deny" --json "{\"expectedDigest\":\"$digest\"}" >/dev/null
 api "$AUTHOR" "$thread" | jq -e '.commands[0] | .status=="review_denied" and .execution==null'
+node dispatch.mjs "$(jq -er .id "$ROOT/request")" denied
 submit policy_denied
 jq -e '.execution==null' "$ROOT/request"
+node dispatch.mjs "$(jq -er .id "$ROOT/request")" denied
 submit execution_queued
 dispatch
 jq -e '.execution.result.stdout.head | contains("README.md")' "$ROOT/receipt"

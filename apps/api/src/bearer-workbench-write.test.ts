@@ -645,7 +645,7 @@ describe.skipIf(!url)(
           },
           request("node", [
             "-e",
-            `const fs=require("fs");console.log(fs.readFileSync("story","utf8").trim(),JSON.stringify(process.argv.slice(1)));fs.writeFileSync("output","result\\n")`,
+            `const fs=require("fs");console.log(fs.readFileSync("story","utf8").trim(),JSON.stringify(process.argv.slice(1)));fs.writeFileSync("output","result\\n");fs.chmodSync("README.md",0o755)`,
             "two words",
             "$(id); *",
           ]),

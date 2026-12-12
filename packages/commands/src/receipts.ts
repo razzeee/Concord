@@ -13,7 +13,7 @@ import {
   commandReceiptSchema,
   type CommandReceipt,
 } from "@concord/contracts";
-import { recordedRequestDigest } from "./workbench-capture.js";
+import { matchesWorkbenchReceipt } from "./workbench-capture.js";
 
 export async function readCommandReceipts(
   db: Omit<ReturnType<typeof createDatabase>["db"], "$client">,
@@ -74,17 +74,7 @@ export async function readCommandReceipts(
       commands.map(async (command) => {
         if (
           command.workbenchCapture &&
-          command.digest !==
-            (await recordedRequestDigest(
-              command.request,
-              command.workbenchCapture,
-              command.requestedByUserId,
-            )) &&
-          command.digest !==
-            (await recordedRequestDigest(
-              command.request,
-              command.workbenchCapture,
-            ))
+          !(await matchesWorkbenchReceipt(command))
         ) {
           throw new Error("command_digest_mismatch");
         }

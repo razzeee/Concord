@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { createDatabase } from "../../packages/database/dist/index.js";
-import { createRunnerApp } from "../../apps/runner/dist/app.js";
+import { createRunnerAppWithStubAdmission } from "../../apps/runner/dist/command-runtime-fixtures.js";
 import { createWorkbenchRuntime } from "../../apps/runner/dist/workbench-runtime.js";
 import {
   createCommandRunnerClient,
@@ -15,13 +15,13 @@ const token = randomUUID();
 const key = randomBytes(32).toString("base64");
 const checkoutRoot = join(ROOT, "runner");
 process.env.CONCORD_ARTIFACT_DIR = join(ROOT, "artifacts");
-const runner = await createRunnerApp({
+const runner = await createRunnerAppWithStubAdmission({
   token,
   checkoutRoot,
   logger: false,
   commands: {
     signingKeys: { v1: key },
-    workbench: createWorkbenchRuntime(checkoutRoot),
+    workbench: createWorkbenchRuntime(checkoutRoot, async () => true),
     async claimWorkbench(decision, operationId, signedBodyDigest) {
       const claim = (digest) =>
         fetch(
@@ -36,6 +36,16 @@ const runner = await createRunnerApp({
           },
         );
       assert.equal((await claim("0".repeat(64))).status, 403);
+      const session = await pool.query(
+        "update analysis_sessions set stale_at=now() where id=(select analysis_session_id from command_executions where operation_id=$1) returning id",
+        [operationId],
+      );
+      assert.equal(session.rowCount, 1);
+      assert.equal((await claim(signedBodyDigest)).status, 403);
+      await pool.query(
+        "update analysis_sessions set stale_at=null where id=$1",
+        [session.rows[0].id],
+      );
       const response = await claim(signedBodyDigest);
       assert.equal(response.status, 200);
       assert.equal((await claim(signedBodyDigest)).status, 403);
@@ -49,12 +59,14 @@ try {
     "select payload from job_outbox where queue='command-execute' and payload->>'commandId'=$1",
     [process.argv[2]],
   );
-  assert.equal(rows.length, 1);
-  await processCommandExecution(
-    db,
-    rows[0].payload,
-    createCommandRunnerClient(url, token, { keyId: "v1", key }),
-  );
+  const denied = process.argv[3] === "denied";
+  assert.equal(rows.length, denied ? 0 : 1);
+  if (!denied)
+    await processCommandExecution(
+      db,
+      rows[0].payload,
+      createCommandRunnerClient(url, token, { keyId: "v1", key }),
+    );
 } finally {
   await runner.close();
   await pool.end();

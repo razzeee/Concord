@@ -41,7 +41,6 @@ import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";
 import {
   createCommandAdmission,
-  createWorkbenchAdmission,
   type CommandAdmission,
   type ExecutionIdentity,
 } from "./command-admission.js";
@@ -162,19 +161,16 @@ export async function registerCommandRoutes(
   });
   const active = new Map<string, Promise<unknown>>();
   const admission = options?.admission ?? createCommandAdmission(root);
-  const workbenchAdmission =
-    options?.admission ?? createWorkbenchAdmission(state);
   async function admit(
     identity: ExecutionIdentity,
     nonce: string,
     work: () => void,
-    authority = admission,
   ) {
     const action = () => {
       state.prepare("INSERT INTO nonces(nonce) VALUES (?)").run(nonce);
       work();
     };
-    await authority.admit(state, identity, action);
+    await admission.admit(state, identity, action);
   }
   async function collectSourceCleanup(input: CommandResult) {
     const execution = state
@@ -313,34 +309,29 @@ export async function registerCommandRoutes(
         return reply.type("application/json").send(bytes);
       };
       try {
-        await admit(
-          identity,
-          auth.nonce,
-          () => {
-            if (
-              state
-                .prepare("SELECT id FROM preparation_actions WHERE id=?")
-                .get(body.requestOperationId)
-            )
-              throw Error("command_operation_conflict");
+        await admit(identity, auth.nonce, () => {
+          if (
             state
-              .prepare(
-                "INSERT OR IGNORE INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'workbench',?,?)",
-              )
-              .run(
-                body.requestOperationId,
-                body.executionOperationId,
-                auth.bodyDigest,
-                raw,
-              );
-            const row = state
-              .prepare("SELECT action,digest FROM operations WHERE id=?")
-              .get(body.requestOperationId);
-            if (row?.action !== "workbench" || row.digest !== auth.bodyDigest)
-              throw Error("command_operation_conflict");
-          },
-          workbenchAdmission,
-        );
+              .prepare("SELECT id FROM preparation_actions WHERE id=?")
+              .get(body.requestOperationId)
+          )
+            throw Error("command_operation_conflict");
+          state
+            .prepare(
+              "INSERT OR IGNORE INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'workbench',?,?)",
+            )
+            .run(
+              body.requestOperationId,
+              body.executionOperationId,
+              auth.bodyDigest,
+              raw,
+            );
+          const row = state
+            .prepare("SELECT action,digest FROM operations WHERE id=?")
+            .get(body.requestOperationId);
+          if (row?.action !== "workbench" || row.digest !== auth.bodyDigest)
+            throw Error("command_operation_conflict");
+        });
       } catch {
         return reply.code(409).send();
       }
@@ -377,7 +368,7 @@ export async function registerCommandRoutes(
               root,
               `workbench-launch:${body.executionOperationId}`,
               async () => {
-                await workbenchAdmission.assert(identity);
+                await admission.assert(identity);
                 if (
                   state
                     .prepare(
@@ -880,14 +871,6 @@ export async function registerCommandRoutes(
                   raw,
                 );
             },
-            body.version === "command-cancellation-v1" &&
-              state
-                .prepare(
-                  "SELECT id FROM operations WHERE id=? AND action='workbench'",
-                )
-                .get(body.executionOperationId)
-              ? workbenchAdmission
-              : admission,
           );
         } catch {
           return reply
