@@ -7,6 +7,8 @@ If a rule here conflicts with the task in front of you, state the conflict clear
 ## Taste
 
 - Keep complexity in adapter modules so `packages/policy` and orchestration stay readable and `apps/web` stays focused on presentation and interaction.
+- When reviewing an integration, identify the existing provider interface. Keep host-specific behavior in adapters. Check each supported provider, including what the caller sees when a capability is unavailable.
+- Review agent tool names, descriptions and defaults against the domain glossary. Check that "track this bug" defaults to a Concord Story and "report this upstream" selects a Forge issue.
 - Narrow and type third-party SDK state directly at the adapter boundary using exported SDK types and runtime checks instead of casting through `unknown` or `Record<string, unknown>`. Loose casts hide field-name mismatches and shape errors, such as array versus record assumptions in `pi-durable`.
 - Derive TypeScript types from Zod schemas and inference instead of duplicating types manually.
 - Keep shadcn and UI SDK styling inside `apps/web/src/components/ui` instead of restyling components at call sites.

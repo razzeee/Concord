@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**External prerequisites:** Check access to staging, both forge providers and the dedicated runner. A release owner must review the independent security assessment and restore evidence before approving production.
+
 - [ ] Record the candidate revision, environment, commands, results and skipped checks. Run repository checks, database integration and affected browser flows on desktop and narrow screens in both themes.
 - [ ] Verify live forge results, rootless runner isolation, enforced XFS quotas and signed-command acceptance on the release revision.
 - [ ] Attach the independent security review and successful staging restore evidence. Confirm that both apply to the release candidate.

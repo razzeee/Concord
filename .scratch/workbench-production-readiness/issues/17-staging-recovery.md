@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**External prerequisites:** Confirm operator access to a disposable staging workspace, worker controls and backups of all four stores before rehearsing recovery.
+
 - [ ] Seed existing threads, parked calls, Schedules, pending forge writes and artifacts. Record their identities and remote counts before upgrading.
 - [ ] Rehearse pausing workers and restoring PostgreSQL, execution journals, Git revisions and artifact storage to a consistent recovery point.
 - [ ] Reconcile outstanding writes before resuming workers. Verify one outcome per parked call and scheduled occurrence, accessible artifacts and no duplicate remote actions.

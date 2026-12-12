@@ -9,6 +9,8 @@ Issues and specs for this repo live as Markdown files in `.scratch/`.
 - Implementation issues are one file per ticket at `.scratch/<feature-slug>/issues/<NN>-<slug>.md`, numbered from `01`. Never use a single combined tickets file.
 - Triage state is recorded as a `Status:` line near the top of each issue file. See `triage-labels.md` for the role strings.
 - Comments and conversation history append to the bottom of the file under a `## Comments` heading.
+- Run `pnpm tickets:check <feature-slug>` to validate one feature or `pnpm tickets:check` for all features. The list shows `ready-for-agent` tickets whose dependencies are completed or resolved. Check any external prerequisites before starting.
+- Write `Blocked by: None` or separate blockers with semicolons, for example `Blocked by: 01: Open a preview; 02: Select a viewport`. Put infrastructure, access checks and approvals under `External prerequisites:` instead.
 
 ## When a skill says "publish to the issue tracker"
 

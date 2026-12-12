@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**External prerequisites:** Verify that the dedicated runner can execute a signed test command before testing one-use delivery.
+
 - [ ] Bind the response to the workspace, pending command digest, permitted use, responder policy and expiry. Recheck authorization before consumption.
 - [ ] Accept only the first authorized response. Other responders see that the request has been answered without seeing the value.
 - [ ] Deliver the value through a sealed one-use file. Reject changed commands, expired or revoked grants, cancellation and unavailable runners.
