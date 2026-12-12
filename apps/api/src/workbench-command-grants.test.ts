@@ -4,7 +4,15 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+  vi,
+} from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
 import {
   bootstrapAdministrator,
@@ -270,6 +278,13 @@ describe.skipIf(!url)(
       });
     });
 
+    afterEach(async () => {
+      await workbench.closeInteractiveSession(threadId);
+      await database.db
+        .delete(workbenchWatches)
+        .where(eq(workbenchWatches.threadId, threadId));
+    });
+
     afterAll(async () => {
       if (app) await app.close();
       await database.pool.end();
@@ -531,6 +546,7 @@ describe.skipIf(!url)(
           actorId: engineerId,
           target: { kind: "analysis", sessionId: randomUUID() },
           outcome: "Private analysis result",
+          nextCheckAt: new Date(0),
           expiresAt: new Date(Date.now() + 60000),
         })
         .returning();
@@ -589,6 +605,7 @@ describe.skipIf(!url)(
         .values({
           threadId,
           actorId: engineerId,
+          nextCheckAt: new Date(0),
           target: { kind: "thread", threadId: randomUUID() },
           expiresAt: new Date(Date.now() + 60000),
         })
@@ -613,12 +630,17 @@ describe.skipIf(!url)(
     }) => {
       onTestFinished(async () => {
         await database.db
-          .delete(workbenchWatches)
-          .where(eq(workbenchWatches.threadId, threadId));
-        await database.db
           .delete(interactiveThreads)
           .where(eq(interactiveThreads.parentThreadId, threadId));
       });
+      await mkdir(storagePath, { recursive: true });
+      const session = await openInteractivePiSession({
+        storageDir: storagePath,
+        worktreeDir: worktreePath,
+        provider: "fixture",
+        model: "fixture",
+      });
+      await session.close();
       const [parent] = await database.db
         .select()
         .from(interactiveThreads)
@@ -789,7 +811,7 @@ describe.skipIf(!url)(
           .where(eq(workbenchWatches.id, watch.id));
         await sweep();
       };
-      await expect(sweep()).rejects.toThrow("Restore the missing");
+      await expect(retry()).rejects.toThrow("Restore the missing");
       expect(
         await activeWaits(
           database.db,
@@ -821,6 +843,10 @@ describe.skipIf(!url)(
         taskId: "19",
       };
       await childWaitStore(database.db, threadId).parkChild(wait);
+      await database.db
+        .update(workbenchWatches)
+        .set({ nextCheckAt: new Date(0) })
+        .where(eq(workbenchWatches.id, wait.id));
       const response = await app.inject({
         method: "POST",
         url: "/api/internal/workbench/watches/check",

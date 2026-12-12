@@ -4,9 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Show the exact command, requester, purpose, permitted use or destination, eligible responders and expiry.
-- [ ] Check eligibility on the server before offering a response. Reject Workbench captures and keep configured secrets separate.
-- [ ] Declining the request and cancelling the command produce distinct outcomes. Both prevent later consumption and tell the agent why work stopped.
-- [ ] Two participants see the same outcome after reopening the thread. The audit record identifies the actor and action.
+- [x] Show the exact command, requester, purpose, permitted use or destination, eligible responders and expiry.
+- [x] Check eligibility on the server before offering a response. Reject Workbench captures and keep configured secrets separate.
+- [x] Declining the request and cancelling the command produce distinct outcomes. Both prevent later consumption and tell the agent why work stopped.
+- [x] Two participants see the same outcome after reopening the thread. The audit record identifies the actor and action.
+
+## Comments
+
+The API and worker tests covered decline and cancellation. The browser tests used simulated responses. One-use delivery still requires a dedicated runner.

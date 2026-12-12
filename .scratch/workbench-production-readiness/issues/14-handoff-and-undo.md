@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Change the source, target, repository generation, base revision or selected content after preview. Verify that applying a stale selection stops before writing.
-- [ ] Exercise ignored files and synthetic credentials. Verify that rejected content cannot enter the handoff or its retained evidence.
-- [ ] Import and undo a valid selection. Compare both worktrees and indexes, including unrelated changes. Refuse an undo that would overwrite a later edit.
-- [ ] Interrupt audit recording and verify either complete rollback or a visible recovery action that identifies the affected handoff.
+- [x] Change the source, target, repository generation, base revision or selected content after preview. Verify that applying a stale selection stops before writing.
+- [x] Exercise ignored files and synthetic credentials. Verify that rejected content cannot enter the handoff or its retained evidence.
+- [x] Import and undo a valid selection. Compare both worktrees and indexes, including unrelated changes. Refuse an undo that would overwrite a later edit.
+- [x] Interrupt audit recording and verify either complete rollback or a visible recovery action that identifies the affected handoff.

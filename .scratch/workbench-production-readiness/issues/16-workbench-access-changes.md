@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Change membership, role, capability, profile access and archive state while two participants are active. Verify the next affected read or write enforces the change.
-- [ ] Try to forward a private attachment or open a saved result link after revocation. Verify that neither content nor private metadata reaches the other participant.
-- [ ] Revoke access while a notification is pending. Verify that delivery does not expose a private result and the audit record identifies the actor and outcome.
-- [ ] Exercise the web and scoped ACP clients. Verify that external MCP cannot discover or invoke thread-only tools or private input.
+- [x] Change membership, role, capability, profile access and archive state while two participants are active. Verify the next affected read or write enforces the change.
+- [x] Try to forward a private attachment or open a saved result link after revocation. Verify that neither content nor private metadata reaches the other participant.
+- [x] Revoke access while a notification is pending. Verify that delivery does not expose a private result and the audit record identifies the actor and outcome.
+- [x] Exercise the web and scoped ACP clients. Verify that external MCP cannot discover or invoke thread-only tools or private input.
